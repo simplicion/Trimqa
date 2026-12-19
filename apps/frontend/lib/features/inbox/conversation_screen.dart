@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/inbox.dart';
@@ -211,20 +212,20 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
             ),
             if (c.aiAnswers)
               IconButton(
-                tooltip: 'AI Agent is Active. Tap to take over.',
-                icon: Icon(Icons.smart_toy_rounded, color: AppTheme.accent),
+                tooltip: '180 AI is handling this chat. Tap to take over.',
+                icon: const BrandLogoIcon(size: 24, padding: 2, borderRadius: 7),
                 onPressed: () => _takeoverAiAgent(c),
               )
             else if (c.isHumanTakeover)
               IconButton(
-                tooltip: 'Human Takeover active. Tap to re-enable AI.',
+                tooltip: 'Human Takeover active. Tap to assign AI.',
                 icon: Icon(Icons.person_pin_rounded, color: AppTheme.warning),
                 onPressed: () => _toggleAiAgent(c),
               )
             else
               IconButton(
-                tooltip: 'Enable AI Agent for this thread',
-                icon: Icon(Icons.smart_toy_outlined),
+                tooltip: 'Assign 180 AI to this chat',
+                icon: const Opacity(opacity: 0.6, child: BrandLogoIcon(size: 22, padding: 2, borderRadius: 6)),
                 onPressed: () => _toggleAiAgent(c),
               ),
             if (c.convertedLeadId == null)
@@ -267,18 +268,82 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 ),
             ]),
           ),
+        if (c != null && c.aiAnswers)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            color: AppTheme.primary.withValues(alpha: 0.12),
+            child: Row(
+              children: [
+                const BrandLogoIcon(size: 16, padding: 1.5, borderRadius: 4),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '180 AI is assigned to handle this chat',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _takeoverAiAgent(c),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Take over', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          ),
         SafeArea(
           top: false,
           child: Container(
-            padding: EdgeInsets.fromLTRB(8, 8, 8, 8),
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
             decoration: BoxDecoration(color: AppTheme.surface, border: Border(top: BorderSide(color: AppTheme.border))),
             child: Row(children: [
+              if (c != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => c.aiAnswers ? _takeoverAiAgent(c) : _toggleAiAgent(c),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: c.aiAnswers
+                            ? AppTheme.primary.withValues(alpha: 0.18)
+                            : AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: c.aiAnswers ? AppTheme.primary : AppTheme.border,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const BrandLogoIcon(size: 16, padding: 1.5, borderRadius: 4),
+                          const SizedBox(width: 4),
+                          Text(
+                            c.aiAnswers ? 'AI On' : 'AI',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.aiAnswers ? AppTheme.primary : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               IconButton(
                 tooltip: 'Suggest replies in brand voice',
                 onPressed: _suggesting ? null : _suggest,
+                visualDensity: VisualDensity.compact,
                 icon: _suggesting
-                    ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(Icons.auto_awesome_rounded, color: AppTheme.primary),
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.auto_fix_high_rounded, color: AppTheme.primary, size: 20),
               ),
               Expanded(
                 child: TextField(

@@ -72,6 +72,11 @@
                 android:resource="@xml/provider_paths" />
         </provider>
 
+        <!-- Default FCM push notification icon (unified 180 ring+arrow mark) -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_render" />
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/sync_indicator.dart';
 import '../../data/models/project.dart';
@@ -39,8 +39,9 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
             Text(detail.valueOrNull!.project.name, style: Theme.of(context).textTheme.labelSmall),
         ]),
         actions: [
+          if (tab == 'analytics') AnalyticsFilterButton(projectId: projectId),
           IconButton(
-            icon: Icon(Icons.auto_awesome_rounded, color: AppTheme.accent),
+            icon: const BrandLogoIcon(size: 26, padding: 3, borderRadius: 8),
             tooltip: '180 Manager AI',
             onPressed: () => show180ManagerCopilot(context, projectId: projectId),
           ),

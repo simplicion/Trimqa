@@ -12,6 +12,17 @@ import '../config/app_config.dart';
 import 'device_capability_service.dart';
 import 'local_model_catalog.dart';
 
+/// Thrown when native LiteRT-LM storage has no active inference model ready.
+class LocalModelNotActiveException implements Exception {
+  const LocalModelNotActiveException([
+    this.message = 'No local AI model is activated yet. Open Settings → Local AI to install or activate a model.',
+  ]);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Represents one installed local tier on disk.
 class InstalledLocalModel {
   const InstalledLocalModel({
@@ -195,6 +206,18 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
       builder.withCancelToken(cancelToken);
     }
     await builder.install();
+
+    // Ensure the newly installed model is explicitly activated in LiteRT-LM V2 storage.
+    try {
+      final installed = await listInstalled();
+      final match = installed.where((m) => m.spec.id == spec.id).firstOrNull ?? installed.firstOrNull;
+      if (match != null && !match.isActive) {
+        await FlutterEdgeAi.activateModel(match.installationId);
+      }
+    } catch (e) {
+      debugPrint('[LocalLitertEngine] Post-install activation notice: $e');
+    }
+
     onProgress(100);
 
     // Clean up temporary staging file now that V2 storage owns the verified bundle.
@@ -369,19 +392,50 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
       return cached;
     }
     await unloadModel();
-    // Keep vision/audio encoders unloaded by default for text/JSON script & director tasks
-    // so 8 GB and 16 GB devices preserve maximum memory headroom.
-    final model = await FlutterEdgeAi.getActiveModel(
-      defaults: spec.variant.runtimeDefaults,
-      maxTokens: 4096,
-      preferredBackend: PreferredBackend.gpu,
-      supportImage: false,
-      supportAudio: false,
-      maxConcurrentSessions: 1,
-    );
-    _loadedModel = model;
-    _loadedModelId = spec.id;
-    return model;
+
+    // Ensure the requested tier (or any installed tier) is explicitly marked active in FlutterEdgeAi
+    // before invoking getActiveModel(), avoiding "Bad state: No active inference model set".
+    final installed = await listInstalled();
+    if (installed.isEmpty) {
+      throw const LocalModelNotActiveException();
+    }
+    final target = installed.where((m) => m.spec.id == spec.id).firstOrNull ??
+        installed.where((m) => m.isActive).firstOrNull ??
+        installed.first;
+    if (!target.isActive) {
+      await FlutterEdgeAi.activateModel(target.installationId);
+    }
+
+    Future<InferenceModel> openActive() => FlutterEdgeAi.getActiveModel(
+          defaults: target.spec.variant.runtimeDefaults,
+          maxTokens: 4096,
+          preferredBackend: PreferredBackend.gpu,
+          supportImage: false,
+          supportAudio: false,
+          maxConcurrentSessions: 1,
+        );
+
+    try {
+      final model = await openActive();
+      _loadedModel = model;
+      _loadedModelId = target.spec.id;
+      return model;
+    } catch (e) {
+      final msg = '$e';
+      if (msg.contains('No active inference model') || msg.contains('installModel')) {
+        // Retry once after explicitly re-activating the installation ID
+        try {
+          await FlutterEdgeAi.activateModel(target.installationId);
+          final model = await openActive();
+          _loadedModel = model;
+          _loadedModelId = target.spec.id;
+          return model;
+        } catch (_) {
+          throw const LocalModelNotActiveException();
+        }
+      }
+      rethrow;
+    }
   }
 
   @override

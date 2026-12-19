@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -246,7 +247,9 @@ Future<void> showCreateFolderDialog(BuildContext context, WidgetRef ref, {VaultF
         TextField(
           controller: nameController,
           autofocus: true,
-          decoration: fieldDecoration('Folder Name', hint: 'Folder name'),
+          maxLength: 15,
+          inputFormatters: [LengthLimitingTextInputFormatter(15)],
+          decoration: fieldDecoration('Folder Name', hint: 'Max 15 characters'),
         ),
       ],
     ),

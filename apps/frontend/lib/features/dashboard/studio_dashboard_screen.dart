@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/sync_indicator.dart';
 import '../../core/widgets/universal_skeleton.dart';
@@ -78,25 +79,12 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
         },
       ),
       IconButton(
-        icon: Icon(Icons.auto_awesome_rounded, color: AppTheme.accent),
+        icon: const BrandLogoIcon(size: 26, padding: 3, borderRadius: 8),
         tooltip: '180 Manager AI',
         visualDensity: VisualDensity.compact,
         onPressed: () {
           final p = ref.read(activeProjectProvider).valueOrNull;
           show180ManagerCopilot(context, projectId: p?.id);
-        },
-      ),
-      IconButton(
-        icon: Icon(Icons.insights_rounded, color: AppTheme.accent),
-        tooltip: 'Analytics',
-        visualDensity: VisualDensity.compact,
-        onPressed: () {
-          final p = ref.read(activeProjectProvider).valueOrNull;
-          if (p != null) {
-            context.push('/projects/${p.id}/analytics');
-          } else {
-            context.push('/analytics');
-          }
         },
       ),
       SyncIndicator(),
@@ -191,7 +179,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    session?.user.name ?? 'Simplicion',
+                                    session?.user.name ?? 'Account',
                                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -202,7 +190,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                   decoration: AppDecorations.statusBanner(AppTheme.accent, radius: 6),
                                   child: Text(
-                                    session?.company.name ?? 'Simplicion',
+                                    session?.company.name ?? 'Workspace',
                                     style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppTheme.accent),
                                   ),
                                 ),
@@ -830,11 +818,7 @@ class _Overview extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 8),
-                child: Icon(Icons.auto_awesome_rounded, color: AppTheme.accent, size: 16),
-              ),
+              const BrandLogoIcon(size: 28, padding: 3, borderRadius: 8),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

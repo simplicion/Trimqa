@@ -451,6 +451,11 @@ class CompositionFactory internal constructor(
         if (fx.any { it.type == "vignette" }) compositionFx.add(OverlayEffect(listOf(VignetteOverlay(fx))))
         val imageLayers = ir.overlays.filter { it.isLayer && it.isImage }
         if (imageLayers.isNotEmpty()) compositionFx.add(OverlayEffect(listOf(ImageLayersOverlay(imageLayers, media.overlayPaths))))
+        if (ir.scenes2d.isNotEmpty()) {
+            val splitTransform = SplitScreenVideoTransform(ir.scenes2d)
+            if (!splitTransform.isNoOp(cw, ch)) compositionFx.add(splitTransform)
+            compositionFx.add(OverlayEffect(listOf(Scene2DOverlay(ir.scenes2d, ::typefaceFor))))
+        }
         if (ir.captions.isNotEmpty()) {
             checkCaptionGlyphs()
             compositionFx.add(OverlayEffect(listOf(CaptionOverlay(ir.captions, ::typefaceFor, ir.canvas.width, ir.faceBoxes))))

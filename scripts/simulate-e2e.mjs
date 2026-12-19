@@ -47,8 +47,8 @@ if (!skipFlutter) {
             cwd: `${rootDir}/apps/frontend`,
         },
         {
-            name: 'Flutter Mobile Full Suite (BYOK, Gemma 4, 1-30d Slider, UI)',
-            cmd: 'flutter test',
+            name: 'Flutter Mobile Full Suite (BYOK, Gemma 4, 2D Director, 1-30d Slider, UI)',
+            cmd: 'flutter test -j 4',
             cwd: `${rootDir}/apps/frontend`,
         },
         {

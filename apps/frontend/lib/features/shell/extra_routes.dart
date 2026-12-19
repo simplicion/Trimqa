@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/util/json.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
 import '../inbox/conversation_screen.dart';
@@ -24,6 +25,7 @@ import '../studio/studio_session_screen.dart';
 import '../workspace/analytics_tab.dart';
 import '../workspace/oauth_callback_screen.dart';
 import '../workspace/project_workspace_screen.dart';
+import '../manager/manager_copilot_sheet.dart';
 import '../planner/detailed_script_screen.dart';
 import '../planner/planner_providers.dart';
 import '../projects/project_provider.dart';
@@ -63,13 +65,24 @@ List<RouteBase> extraRoutes() => [
       GoRoute(path: '/more-info', builder: (_, s) => MoreInfoScreen(initialTopicId: _q(s, 'topic'))),
       GoRoute(
         path: '/analytics',
-        builder: (_, s) => Consumer(builder: (_, ref, _) {
+        builder: (_, s) => Consumer(builder: (ctx, ref, _) {
           final project = ref.watch(activeProjectProvider).valueOrNull;
           if (project == null) {
             return const Scaffold(body: Center(child: Text('Select a project first')));
           }
           return Scaffold(
-            appBar: AppBar(title: const Text('Analytics'), centerTitle: false),
+            appBar: AppBar(
+              title: const Text('Analytics'),
+              centerTitle: false,
+              actions: [
+                AnalyticsFilterButton(projectId: project.id),
+                IconButton(
+                  icon: const BrandLogoIcon(size: 26, padding: 3, borderRadius: 8),
+                  tooltip: '180 Manager AI',
+                  onPressed: () => show180ManagerCopilot(ctx, projectId: project.id),
+                ),
+              ],
+            ),
             body: AnalyticsTab(project: project),
           );
         }),
@@ -220,6 +233,7 @@ List<RouteBase> extraRoutes() => [
                   folderName: _q(s, 'folderName') ?? jStr(x['folderName']),
                   draftId: _q(s, 'draftId') ?? jStr(x['draftId']),
                   draft: x['draft'] is StudioDraft ? x['draft'] as StudioDraft : null,
+                  autoPickGallery: x['autoPickGallery'] == true || _q(s, 'autoPick') == '1',
                 )
               : StudioScreen();
         },

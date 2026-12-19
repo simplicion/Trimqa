@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { prisma } from '@workspace/db';
 import { LinkedInPublishingTools, LinkedInIntegrationError } from '../../src/linkedin';
 
+process.env.LINKEDIN_PROVIDER_MODE = 'mock';
+
 test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn account', async () => {
     const companyId = `comp_${Date.now()}`;
     const projectA = `proj_A_${Date.now()}`;

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../config/app_config.dart';
+import '../widgets/brand_logo.dart';
 
 /// In-app authentication bottom sheet / full-page sheet for 180 Profile & Sovereign Identity.
 /// Renders an in-app WebView on mobile so the user never leaves the application.
@@ -11,7 +12,7 @@ class IdentityBottomSheet extends StatefulWidget {
   const IdentityBottomSheet({
     super.key,
     required this.initialUrl,
-    this.initialFullScreen = false,
+    this.initialFullScreen = true,
   });
 
   final Uri initialUrl;
@@ -21,15 +22,29 @@ class IdentityBottomSheet extends StatefulWidget {
   static Future<Uri?> show(
     BuildContext context, {
     required Uri initialUrl,
-    bool fullScreen = false,
+    bool fullScreen = true,
   }) {
+    if (fullScreen) {
+      return Navigator.of(context, rootNavigator: true).push<Uri>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (ctx) => Scaffold(
+            backgroundColor: const Color(0xFF09090B),
+            body: IdentityBottomSheet(
+              initialUrl: initialUrl,
+              initialFullScreen: true,
+            ),
+          ),
+        ),
+      );
+    }
     return showModalBottomSheet<Uri>(
       context: context,
     useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.76),
-      enableDrag: !fullScreen,
+      enableDrag: true,
       builder: (ctx) => IdentityBottomSheet(
         initialUrl: initialUrl,
         initialFullScreen: fullScreen,
@@ -318,23 +333,7 @@ class _IdentityBottomSheetState extends State<IdentityBottomSheet> {
                 ),
                 child: Row(
                   children: [
-                    // Brand Icon Box
-                    Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF18181B),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFF27272A), width: 1),
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.lock_outline_rounded,
-                          size: 13,
-                          color: Color(0xFFFAFAFA),
-                        ),
-                      ),
-                    ),
+                    const BrandLogoIcon(size: 24, padding: 2, borderRadius: 6),
                     const SizedBox(width: 10),
                     const Expanded(
                       child: Text(

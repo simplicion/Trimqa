@@ -53,7 +53,7 @@ export type OfflineIntent = DirectorIntent & { unknown?: boolean };
 /** Tools that act on each kind of target. A scoped turn only offers these (plus reply / finish). */
 export const TOOLS_BY_TARGET: Record<IntentTargetKind, readonly string[]> = {
   caption: ["autoCaptions", "applyCaptionTemplate", "styleCaption", "addCaption", "editText", "updateTextStyle", "emphasizeWord", "translateCaptions", "retimeItem", "removeItem"],
-  title: ["addText", "renderMotionGraphic", "editText", "updateTextStyle", "retimeItem", "removeItem"],
+  title: ["addText", "renderMotionGraphic", "addScene2D", "applyProTemplate", "editText", "updateTextStyle", "retimeItem", "removeItem"],
   music: ["addBackgroundMusic", "updateMusic", "changeMusicTrack", "adjustVolume", "duckAudio", "muteTrack", "removeItem"],
   zoom: ["addZoom", "updateZoom", "retimeItem", "removeItem"],
   broll: ["insertBroll", "updateOverlay", "setKeyframe", "removeKeyframe", "retimeItem", "removeItem", "processFootage"],
@@ -81,7 +81,7 @@ const TRACK_OF: Partial<Record<IntentTargetKind, DirectorLockableTrack>> = {
 /** Tools that create new items. A request to change what is there does not get them ("make the title bigger" never adds a title). */
 export const CREATION_TOOLS = new Set([
   "addText", "addZoom", "insertBroll", "addSticker", "addSoundEffect", "autoSoundDesign", "addEffect", "addCaption", "autoCaptions",
-  "addBackgroundMusic", "addNarration", "renderMotionGraphic", "addImage",
+  "addBackgroundMusic", "addNarration", "renderMotionGraphic", "addScene2D", "applyProTemplate", "addImage",
 ]);
 
 /** Tools a scoped intent may use: the ones it names that exist, plus those of its targets. */

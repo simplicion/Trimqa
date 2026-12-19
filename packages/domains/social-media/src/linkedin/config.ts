@@ -73,18 +73,13 @@ export function getLinkedInApiConfig(): LinkedInApiConfig {
 }
 
 export function getLinkedInProviderMode(): LinkedInProviderMode {
-    // Production never serves the demo member: missing credentials surface as PUBLISH_NOT_CONFIGURED instead.
     if (process.env.NODE_ENV === 'production') return 'live';
     const forced = process.env.LINKEDIN_PROVIDER_MODE?.toLowerCase().trim();
     if (forced === 'mock' || forced === 'live') {
         return forced;
     }
-    const hasClientId = Boolean(process.env.LINKEDIN_CLIENT_ID?.trim());
-    const hasClientSecret = Boolean(process.env.LINKEDIN_CLIENT_SECRET?.trim());
     const simPublishing = ['true', '1'].includes(String(process.env.SIMULATE_SOCIAL_PUBLISHING ?? '').trim().toLowerCase());
-
-    // If simulator enabled, or credentials missing, or not in production: fallback to mock safely
-    if (simPublishing || !hasClientId || !hasClientSecret) {
+    if (simPublishing) {
         return 'mock';
     }
     return 'live';

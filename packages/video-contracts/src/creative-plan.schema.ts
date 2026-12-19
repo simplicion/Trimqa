@@ -4,6 +4,8 @@ import { RationalTimeSchema, TimeRangeSchema } from "./time";
 import { CAPTION_TEMPLATE_IDS, CAPTION_ANIMATIONS, resolveCaptionTemplate } from "./caption-templates";
 import { CaptionOverridesSchema, EMPHASIS_ROLES } from "./caption-style-v2";
 import { SpringConfigSchema, TextEnterSchema, TextExitSchema, TextLoopSchema } from "./edit-ir.schema";
+import { Scene2DSchema } from "./scene2d.schema";
+import { ProTemplateIdSchema } from "./pro-templates";
 
 /** Fonts the phone renders and exports (mirrors CaptionFonts.exportFamilies in the Flutter app). */
 export const EDITOR_FONTS = ["Inter", "Anton", "Montserrat", "Poppins", "Syne", "Outfit", "Roboto", "Bebas Neue"] as const;
@@ -809,7 +811,30 @@ export const RenderMotionGraphicOpSchema = z.object({
   reason: z.string().optional().describe("Why the AI Director autonomously placed this motion graphic."),
 });
 
+export const AddScene2DOpSchema = z.object({
+  type: z.literal("addScene2D"),
+  scene: Scene2DSchema,
+  replaceSameId: z.boolean().default(true).optional(),
+  reason: z.string().optional(),
+});
+
+export const ApplyProTemplateOpSchema = z.object({
+  type: z.literal("applyProTemplate"),
+  templateId: ProTemplateIdSchema,
+  title: z.string().max(120).optional(),
+  hook: z.string().max(240).optional(),
+  metricValue: z.string().max(32).optional(),
+  metricLabel: z.string().max(64).optional(),
+  bullets: z.array(z.string().max(120)).max(6).optional(),
+  ctaText: z.string().max(80).optional(),
+  hasSpeakerVideo: z.boolean().default(true).optional(),
+  replaceExistingScenes: z.boolean().default(true).optional(),
+  reason: z.string().optional(),
+});
+
 export type RenderMotionGraphicOp = z.infer<typeof RenderMotionGraphicOpSchema>;
+export type AddScene2DOp = z.infer<typeof AddScene2DOpSchema>;
+export type ApplyProTemplateOp = z.infer<typeof ApplyProTemplateOpSchema>;
 
 export const CreativeOperationSchema = z.discriminatedUnion("type", [
   RemoveRangeOpSchema,
@@ -876,6 +901,8 @@ export const CreativeOperationSchema = z.discriminatedUnion("type", [
   MuteTrackOpSchema,
   UpdateVoiceoverOpSchema,
   JLCutOpSchema,
+  AddScene2DOpSchema,
+  ApplyProTemplateOpSchema,
 ]);
 
 export type CreativeOperation = z.infer<typeof CreativeOperationSchema>;

@@ -753,7 +753,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
 
     if (stage == 'research') {
       agentName = 'Agent 1: Neuromarketing & Audience Psychology';
-      agentIcon = Icons.psychology_rounded;
+      agentIcon = Icons.insights_rounded;
       agentColor = AppTheme.accent;
     } else if (stage == 'strategy') {
       agentName = 'Agent 2: Cadence & Content Flow Planner';

@@ -47,3 +47,5 @@ export * from "./caption-enhance";
 export * from "./caption-emphasis";
 export * from "./caption-provenance";
 export * from "./caption-template-apply";
+export * from "./scene2d.schema";
+export * from "./pro-templates";

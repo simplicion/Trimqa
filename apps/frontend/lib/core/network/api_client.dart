@@ -329,7 +329,9 @@ class ApiClient {
     }
     final canRefresh = status == 401 && opts.extra['auth'] != false && opts.extra['retried'] != true;
     if (!canRefresh) {
-      if (status == 401 && !isBilling) onSessionExpired?.call();
+      if (status == 401 && opts.extra['auth'] != false && opts.extra['retried'] == true && !isBilling) {
+        onSessionExpired?.call();
+      }
       return handler.next(err);
     }
 
@@ -395,7 +397,7 @@ class ApiClient {
       return _Refreshed(token);
     } on DioException catch (e) {
       final status = e.response?.statusCode;
-      if (status != null && status >= 400 && status < 500) {
+      if (status == 401 || status == 403) {
         await _tokens.clearSession();
         return const _RefreshRejected();
       }

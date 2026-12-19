@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +13,7 @@ import '../../data/models/vault_item.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../projects/project_provider.dart';
 import '../studio/teleprompter_setup_sheet.dart';
+import '../studio/video_thumbnails.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
 
@@ -649,7 +653,7 @@ class LibraryScreen extends ConsumerWidget {
                     crossAxisCount: gridCols,
                     crossAxisSpacing: 8,
                     mainAxisSpacing: 10,
-                    childAspectRatio: 0.9,
+                    childAspectRatio: 0.82,
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (ctx, i) {
@@ -919,18 +923,20 @@ class _FolderCard extends StatelessWidget {
             Icon(
               Icons.folder_rounded,
               color: AppTheme.textPrimary,
-              size: 30,
+              size: 28,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 5),
             Text(
-              folder.name,
+              folder.name.length > 15 ? folder.name.substring(0, 15) : folder.name,
               style: TextStyle(
                 fontWeight: FontWeight.w600,
                 fontSize: 11,
+                height: 1.15,
                 color: AppTheme.textPrimary,
               ),
               textAlign: TextAlign.center,
-              maxLines: 1,
+              maxLines: 2,
+              softWrap: true,
               overflow: TextOverflow.ellipsis,
             ),
             if (itemCount > 0) ...[
@@ -986,38 +992,8 @@ class _VaultItemTile extends StatelessWidget {
           children: [
             Row(
               children: [
-                // Type Icon Badge
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: AppDecorations.iconBadge(
-                    isNote
-                        ? item.noteCategory.color
-                        : isVideo
-                            ? AppTheme.success
-                            : isImage
-                                ? AppTheme.primary
-                                : AppTheme.accent,
-                    radius: 8,
-                  ),
-                  child: Icon(
-                    isNote
-                        ? Icons.edit_note_rounded
-                        : isVideo
-                            ? Icons.videocam_rounded
-                            : isImage
-                                ? Icons.image_rounded
-                                : Icons.description_rounded,
-                    color: isNote
-                        ? item.noteCategory.color
-                        : isVideo
-                            ? AppTheme.success
-                            : isImage
-                                ? AppTheme.primary
-                                : AppTheme.accent,
-                    size: 20,
-                  ),
-                ),
+                // Media Thumbnail (Video frame / Image preview) or Script/Doc Icon
+                _VaultMediaLeading(item: item),
                 const SizedBox(width: 12),
 
                 // Title & Meta Info
@@ -1095,5 +1071,81 @@ class _VaultItemTile extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Renders an automatic video frame thumbnail for videos, an image preview for photos,
+/// and a crisp icon badge for scripts/notes/documents.
+class _VaultMediaLeading extends StatelessWidget {
+  const _VaultMediaLeading({required this.item});
+  final VaultItem item;
+
+  Widget _iconFallback(Color color, IconData icon) => Container(
+        width: 44,
+        height: 44,
+        decoration: AppDecorations.iconBadge(color, radius: 10),
+        child: Icon(icon, color: color, size: 22),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (item.type == VaultItemType.note) {
+      return _iconFallback(item.noteCategory.color, Icons.edit_note_rounded);
+    }
+    if (item.type == VaultItemType.image) {
+      final path = item.localPath;
+      if (!kIsWeb && path != null && path.isNotEmpty && File(path).existsSync()) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.file(
+            File(path),
+            width: 44,
+            height: 44,
+            fit: BoxFit.cover,
+            cacheWidth: 160,
+            errorBuilder: (_, _, _) => _iconFallback(AppTheme.primary, Icons.image_rounded),
+          ),
+        );
+      }
+      return _iconFallback(AppTheme.primary, Icons.image_rounded);
+    }
+    if (item.type == VaultItemType.video) {
+      final path = item.localPath;
+      if (!kIsWeb && path != null && VideoThumbnails.isLocalVideo(path)) {
+        return FutureBuilder<String?>(
+          future: VideoThumbnails.frameFor(path),
+          builder: (context, snap) {
+            final thumbPath = snap.data;
+            if (thumbPath != null && thumbPath.isNotEmpty && File(thumbPath).existsSync()) {
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.file(
+                        File(thumbPath),
+                        fit: BoxFit.cover,
+                        cacheWidth: 160,
+                        errorBuilder: (_, _, _) => _iconFallback(AppTheme.success, Icons.videocam_rounded),
+                      ),
+                      Container(color: Colors.black.withValues(alpha: 0.22)),
+                      const Center(
+                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 18),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return _iconFallback(AppTheme.success, Icons.videocam_rounded);
+          },
+        );
+      }
+      return _iconFallback(AppTheme.success, Icons.videocam_rounded);
+    }
+    return _iconFallback(AppTheme.accent, Icons.description_rounded);
   }
 }

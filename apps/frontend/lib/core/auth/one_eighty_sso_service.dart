@@ -42,10 +42,10 @@ class OneEightySsoService {
     return base64Url.encode(bytes).replaceAll('=', '');
   }
 
-  /// Launch 180 Identity SSO in bottom sheet (or full page inside the app)
+  /// Launch 180 Identity SSO (defaults to full-page mode inside the app)
   Future<Map<String, dynamic>?> launch180IdentityLogin({
     BuildContext? context,
-    bool fullScreen = false,
+    bool fullScreen = true,
   }) async {
     final verifier = _randomString(64);
     final digest = sha256.convert(utf8.encode(verifier));
@@ -347,11 +347,37 @@ class OneEightySsoService {
       throw Exception('180 Identity error: $error (${params['error_description'] ?? ''})');
     }
 
-    // Direct token authorization bypass (when webview postMessage already contains valid JWT)
+    // Direct token authorization (exchange through Studio backend for a durable 30d refresh token)
     if (directToken != null && directToken.isNotEmpty) {
       await _storage.write(key: _kAccessToken, value: directToken);
       await _storage.delete(key: _kCodeVerifier);
       await _storage.delete(key: _kOAuthState);
+
+      try {
+        final exchangeRes = await _dio.post(
+          '${AppConfig.apiBaseUrl}/api/auth/sso-exchange',
+          data: {'token': directToken},
+          options: Options(headers: {'Content-Type': 'application/json'}),
+        );
+        if (exchangeRes.statusCode == 200 && exchangeRes.data is Map) {
+          final exchanged = Map<String, dynamic>.from(exchangeRes.data as Map);
+          final access = (exchanged['access_token'] ?? exchanged['accessToken'] ?? exchanged['token'])?.toString();
+          final refresh = (exchanged['refresh_token'] ?? exchanged['refreshToken'])?.toString();
+          if (access != null && access.isNotEmpty) {
+            await _storage.write(key: _kAccessToken, value: access);
+            if (refresh != null && refresh.isNotEmpty) {
+              await _storage.write(key: _kRefreshToken, value: refresh);
+            }
+            return {
+              ...exchanged,
+              'access_token': access,
+              if (refresh != null && refresh.isNotEmpty) 'refresh_token': refresh,
+            };
+          }
+        }
+      } catch (e) {
+        debugPrint('[OneEightySsoService] sso-exchange notice: $e');
+      }
 
       Map<String, dynamic> userInfo = {'id': 'authenticated'};
       try {
@@ -392,15 +418,16 @@ class OneEightySsoService {
       throw Exception('PKCE code verifier missing.');
     }
 
-    // Candidate token endpoints across identity provider domain and primary API domain
+    // Prioritize Studio backend token exchange so every login receives a durable Studio refresh token,
+    // falling back to 180 Core identity endpoints if needed.
     final candidateEndpoints = [
+      '${AppConfig.apiBaseUrl}/api/oauth/token',
+      '${AppConfig.apiBaseUrl}/api/v1/identity/oauth/token',
       '${AppConfig.identityServerUrl}/api/v1/auth/token',
       'https://api.180core.cloud/api/v1/auth/token',
       '${AppConfig.identityServerUrl}/api/oauth/token',
       '${AppConfig.identityServerUrl}/oauth/token',
       'https://services.180workspace.com/api/oauth/token',
-      '${AppConfig.apiBaseUrl}/api/oauth/token',
-      '${AppConfig.apiBaseUrl}/api/v1/identity/oauth/token',
     ];
 
     Response? response;

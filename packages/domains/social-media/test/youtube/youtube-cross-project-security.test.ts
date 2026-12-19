@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { prisma } from '@workspace/db';
 import { YouTubePublishingTools, YouTubeIntegrationError } from '../../src/youtube';
 
+process.env.YOUTUBE_PROVIDER_MODE = 'mock';
+
 test('MANDATORY SECURITY: Project A cannot publish using Project B YouTube channel', async () => {
     const companyId = `comp_${Date.now()}`;
     const projectA = `proj_A_${Date.now()}`;

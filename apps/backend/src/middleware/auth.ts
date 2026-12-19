@@ -33,7 +33,12 @@ function getJwtSecret(): string {
     return '180_social_studio_jwt_secret_dev';
 }
 
-async function verify180CoreSsoToken(token: string): Promise<any | null> {
+type VerifySsoResult =
+    | { status: 'ok'; payload: any }
+    | { status: 'invalid' }
+    | { status: 'unavailable' };
+
+async function verify180CoreSsoToken(token: string): Promise<VerifySsoResult> {
     const unverified = jwt.decode(token) as any;
     if (unverified?.exp && typeof unverified.exp === 'number' && unverified.exp * 1000 <= Date.now()) {
         const expiredErr: any = new Error('Token expired');
@@ -44,7 +49,7 @@ async function verify180CoreSsoToken(token: string): Promise<any | null> {
     const identitySecret = process.env.IDENTITY_JWT_SECRET || process.env.IDENTITY_JWT_PUBLIC_KEY;
     if (identitySecret && identitySecret.trim().length > 0) {
         try {
-            return jwt.verify(token, identitySecret) as any;
+            return { status: 'ok', payload: jwt.verify(token, identitySecret) as any };
         } catch (err: any) {
             if (err?.name === 'TokenExpiredError') throw err;
         }
@@ -53,7 +58,7 @@ async function verify180CoreSsoToken(token: string): Promise<any | null> {
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const cached = verifiedSsoCache.get(tokenHash);
     if (cached && cached.expiresAtMs > Date.now()) {
-        return cached.payload;
+        return { status: 'ok', payload: cached.payload };
     }
     verifiedSsoCache.delete(tokenHash);
 
@@ -63,10 +68,13 @@ async function verify180CoreSsoToken(token: string): Promise<any | null> {
         `${identityServer}/api/v1/auth/userinfo`,
     ];
 
+    let sawTransientError = false;
+    let sawExplicitReject = false;
+
     for (const url of endpoints) {
         try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 4000);
+            const timer = setTimeout(() => controller.abort(), 5000);
             const res = await fetch(url, {
                 headers: { Authorization: `Bearer ${token}` },
                 signal: controller.signal,
@@ -90,15 +98,22 @@ async function verify180CoreSsoToken(token: string): Promise<any | null> {
                     const ttlUntil = Math.min(jwtExpMs, Date.now() + 5 * 60 * 1000);
                     if (verifiedSsoCache.size > 5000) verifiedSsoCache.clear();
                     verifiedSsoCache.set(tokenHash, { payload: normalized, expiresAtMs: ttlUntil });
-                    return normalized;
+                    return { status: 'ok', payload: normalized };
                 }
+            } else if (res.status === 401 || res.status === 403) {
+                sawExplicitReject = true;
+            } else if (res.status >= 500 || res.status === 429) {
+                sawTransientError = true;
             }
         } catch {
-            // Try next userinfo endpoint
+            sawTransientError = true;
         }
     }
 
-    return null;
+    if (sawTransientError && !sawExplicitReject) {
+        return { status: 'unavailable' };
+    }
+    return { status: 'invalid' };
 }
 
 /**
@@ -128,10 +143,17 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
                 return res.status(401).json({ success: false, error: 'Session expired. Please refresh your token.', code: 'TOKEN_EXPIRED' });
             }
             const verifiedSso = await verify180CoreSsoToken(token);
-            if (!verifiedSso) {
+            if (verifiedSso.status === 'unavailable') {
+                return res.status(503).json({
+                    success: false,
+                    code: 'IDENTITY_UNAVAILABLE',
+                    error: '180 Identity verification service is temporarily unreachable. Please retry.',
+                });
+            }
+            if (verifiedSso.status !== 'ok') {
                 return res.status(401).json({ success: false, error: 'Invalid or expired token.' });
             }
-            decoded = verifiedSso;
+            decoded = verifiedSso.payload;
         }
 
         const userId = decoded.id || decoded.userId || decoded.sub || 'creator_user';

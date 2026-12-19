@@ -100,7 +100,7 @@ void main() {
 
     appTest('tapping a folder opens full-screen folder view without Vault Root', (tester) async {
       final h = await pumpApp(tester, seededBackend(), location: '/library');
-      final folder = await h.container.read(vaultFoldersProvider.notifier).createFolder(name: 'Reels Collection');
+      final folder = await h.container.read(vaultFoldersProvider.notifier).createFolder(name: 'Reels Library');
       await h.container.read(vaultItemsProvider.notifier).addItem(
             folderId: folder.id,
             name: 'Product Teaser Script',
@@ -109,8 +109,8 @@ void main() {
             noteContent: 'HOOK: High converting teaser',
           );
       await settle(tester);
-      expect(find.text('Reels Collection'), findsOneWidget);
-      await tester.tap(find.text('Reels Collection'));
+      expect(find.text('Reels Library'), findsOneWidget);
+      await tester.tap(find.text('Reels Library'));
       await settle(tester);
       expect(find.text('Vault Root'), findsNothing);
       expect(find.text('Product Teaser Script'), findsOneWidget);

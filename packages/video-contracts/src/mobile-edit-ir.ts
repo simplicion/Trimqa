@@ -13,6 +13,7 @@ function v2Extras(style: { styleV2?: unknown; presetLabel?: string; preset?: str
   return Object.fromEntries(V2_EXTRA_KEYS.filter((k) => full[k] !== undefined).map((k) => [k, full[k]]));
 }
 import { ShotLogSchema } from "./shot-log";
+import { Scene2DSchema } from "./scene2d.schema";
 import { z } from "zod";
 import {
   EditIR, VideoClip, CaptionSegment, VIDEO_EFFECT_TYPES,
@@ -384,6 +385,8 @@ export const MobileEditIRSchema = z.object({
       z.object({ origin: z.enum(["manual", "director", "template"]).optional(), locked: z.boolean().optional() })
     )
     .optional(),
+  /** Free-hand composable 2D motion graphic scenes synchronized to timeline ms. */
+  scenes2d: z.array(Scene2DSchema).max(60).optional(),
 });
 
 export type MobileEditIR = z.infer<typeof MobileEditIRSchema>;
@@ -1059,6 +1062,13 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
     ...(effects.length > 0 ? { effects } : {}),
     audio: { originalTrack: { volumeDb: originalVolumeDb }, music, speechRangesMs: speech, ...(sfx.length ? { sfx: sfx.sort((a, b) => a.timelineStartMs - b.timelineStartMs) } : {}), ...(voiceovers.length ? { voiceovers: voiceovers.sort((a, b) => a.timelineStartMs - b.timelineStartMs) } : {}) },
     ...(watermark ? { watermark } : {}),
+    ...((editIR.tracks.scenes2d?.length)
+      ? {
+          scenes2d: editIR.tracks.scenes2d
+            .filter((s) => s.endMs > s.startMs && s.startMs < durationMs)
+            .map((s) => ({ ...s, startMs: clampT(s.startMs), endMs: Math.min(durationMs, Math.max(clampT(s.startMs) + 100, clampT(s.endMs))) })),
+        }
+      : {}),
   };
   return { editIR: MobileEditIRSchema.parse(mobile), warnings: Array.from(new Set(warnings)) };
 }
@@ -1279,6 +1289,7 @@ export function editIRFromMobile(m: MobileEditIR, title = "Mobile project"): Edi
           }]
           : []),
       ],
+      ...(m.scenes2d?.length ? { scenes2d: m.scenes2d } : {}),
     },
   };
 }

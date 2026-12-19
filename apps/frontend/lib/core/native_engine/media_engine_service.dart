@@ -589,8 +589,77 @@ class MediaEngineService {
     double rate = 1,
     double pitch = 1,
   }) async {
-    final m = await _invokeMap('synthesizeSpeech', {'text': text, 'outputPath': outputPath, 'language': ?language, 'rate': rate, 'pitch': pitch});
-    return (path: m['path'] as String, durationMs: (m['durationMs'] as num).toInt());
+    final res = await synthesizeSpeechSegmented(
+      text: text,
+      outputPath: outputPath,
+      language: language,
+      rate: rate,
+      pitch: pitch,
+    );
+    return (path: res.path, durationMs: res.durationMs);
+  }
+
+  /// Multi-sentence chunked on-device TTS returning exact per-sentence timestamps
+  /// so captions and 2D motion scenes align with generated voiceover.
+  static Future<({String path, int durationMs, List<({String text, int startMs, int endMs})> segments})>
+      synthesizeSpeechSegmented({
+    required String text,
+    required String outputPath,
+    String? language,
+    double rate = 1,
+    double pitch = 1,
+  }) async {
+    final m = await _invokeMap('synthesizeSpeech', {
+      'text': text,
+      'outputPath': outputPath,
+      'language': ?language,
+      'rate': rate,
+      'pitch': pitch,
+    });
+    final rawSegs = (m['segments'] as List?) ?? const [];
+    final segments = [
+      for (final s in rawSegs)
+        if (s is Map)
+          (
+            text: (s['text'] as String?) ?? '',
+            startMs: (s['startMs'] as num?)?.toInt() ?? 0,
+            endMs: (s['endMs'] as num?)?.toInt() ?? 0,
+          ),
+    ];
+    return (
+      path: m['path'] as String,
+      durationMs: (m['durationMs'] as num).toInt(),
+      segments: segments,
+    );
+  }
+
+  /// Synthesizes crisp 48kHz stereo WAV SFX (`pop`, `click`, `whoosh`, `snap`, `chime`)
+  /// and procedural background music loop directly on-device.
+  static Future<({Map<String, String> sfx, String musicPath})> synthesizeAudioPack({
+    String mood = 'lofi_rhodes',
+    int bpm = 100,
+    int bars = 4,
+  }) async {
+    final m = await _invokeMap('synthesizeAudioPack', {'mood': mood, 'bpm': bpm, 'bars': bars});
+    final sfxRaw = (m['sfx'] as Map?) ?? const {};
+    return (
+      sfx: {for (final e in sfxRaw.entries) '${e.key}': '${e.value}'},
+      musicPath: m['musicPath'] as String,
+    );
+  }
+
+  /// Ensures a blank solid PNG canvas image exists locally for zero-footage 2D video renders.
+  static Future<String> ensureBaseCanvas({
+    int width = 1080,
+    int height = 1920,
+    String colorHex = '#09090B',
+  }) async {
+    final path = await _invoke<String>('ensureBaseCanvas', {
+      'width': width,
+      'height': height,
+      'colorHex': colorHex,
+    });
+    return path ?? '';
   }
 
   /// Stops and deletes the recording in progress, if any.

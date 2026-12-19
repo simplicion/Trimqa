@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/engagement_rule.dart';
@@ -77,7 +78,7 @@ class _ConversationListState extends ConsumerState<ConversationList> {
     super.dispose();
   }
 
-  Future<void> _handleSync({bool includeSample = false}) async {
+  Future<void> _handleSync() async {
     if (_syncing) return;
     setState(() => _syncing = true);
     final f = InboxFilter(projectId: widget.projectId, platform: _platform?.id, unreadOnly: _unread, search: _search);
@@ -85,7 +86,6 @@ class _ConversationListState extends ConsumerState<ConversationList> {
       final res = await ref.read(socialApiProvider).syncInbox(
             projectId: widget.projectId,
             platform: _platform?.id,
-            includeSample: includeSample,
           );
       ref.invalidate(conversationsProvider(f));
       if (widget.projectId != null) {
@@ -107,16 +107,17 @@ class _ConversationListState extends ConsumerState<ConversationList> {
     }
   }
 
-  void _openAiReplyAllModal(BuildContext context, InboxFilter f) {
+  void _openAiReplyAllModal(BuildContext context, InboxFilter f, List<Conversation> conversations) {
     showModalBottomSheet(
       context: context,
-    useRootNavigator: true,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: AppTheme.surfaceElevated,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (_) => _AiReplyAllModal(
         projectId: widget.projectId,
         platform: _platform?.id,
+        conversations: conversations,
         onSuccess: () {
           ref.invalidate(conversationsProvider(f));
           if (widget.projectId != null) {
@@ -156,8 +157,8 @@ class _ConversationListState extends ConsumerState<ConversationList> {
           ),
           SizedBox(width: 8),
           ActionChip(
-            avatar: Icon(Icons.smart_toy_outlined, size: 16, color: AppTheme.accent),
-            label: Text('AI auto-reply'),
+            avatar: const BrandLogoIcon(size: 18, padding: 2, borderRadius: 5),
+            label: const Text('AI auto-reply'),
             tooltip: 'AI auto-reply settings',
             onPressed: () => showAiInboxSettings(context, projectId: widget.projectId),
           ),
@@ -182,72 +183,81 @@ class _ConversationListState extends ConsumerState<ConversationList> {
         ]),
       ),
 
-      // 1-Click AI Reply All Action Banner
+      // Clean AI Reply All Action Card
       Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
         child: Container(
-          padding: EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                AppTheme.primary.withValues(alpha: 0.15),
-                AppTheme.accent.withValues(alpha: 0.08),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+            color: AppTheme.surfaceElevated,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppTheme.primary.withValues(alpha: 0.32)),
           ),
           child: Row(
             children: [
-              Icon(Icons.auto_awesome, color: AppTheme.accent, size: 20),
-              SizedBox(width: 10),
+              const BrandLogoIcon(size: 36, padding: 4, borderRadius: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 6,
-                      runSpacing: 2,
+                    Row(
                       children: [
-                        const Text(
-                          'AI Reply All',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        const Flexible(
+                          child: Text(
+                            'AI Reply All',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          ),
                         ),
-                        if (unreadCount > 0)
+                        if (unreadCount > 0) ...[
+                          const SizedBox(width: 8),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                             decoration: BoxDecoration(
-                              color: AppTheme.error.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: AppTheme.error.withValues(alpha: 0.4)),
+                              color: AppTheme.primary.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
                             ),
                             child: Text(
-                              '$unreadCount awaiting',
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.error),
+                              '$unreadCount unread',
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
                             ),
                           ),
+                        ],
                       ],
                     ),
+                    const SizedBox(height: 3),
                     Text(
-                      'Reply to open messages in your brand voice',
-                      maxLines: 1,
+                      'Select chats or reply to all in your brand voice',
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppTheme.textSecondary, fontSize: 11),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                            height: 1.3,
+                          ),
                     ),
                   ],
                 ),
               ),
-              FilledButton.tonalIcon(
-                onPressed: () => _openAiReplyAllModal(context, f),
-                icon: Icon(Icons.bolt_rounded, size: 16),
-                label: Text('Reply All'),
+              const SizedBox(width: 10),
+              FilledButton(
+                onPressed: () => _openAiReplyAllModal(
+                  context,
+                  f,
+                  list.valueOrNull ?? const <Conversation>[],
+                ),
                 style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
                   backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  minimumSize: const Size(0, 38),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
+                child: const Text('Reply All', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
               ),
             ],
           ),
@@ -344,12 +354,20 @@ class _ConversationListState extends ConsumerState<ConversationList> {
                       ),
                       if (c.aiAnswers)
                         Container(
-                          padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          margin: const EdgeInsets.only(right: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(
                             color: AppTheme.accent.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(4),
+                            borderRadius: BorderRadius.circular(6),
                           ),
-                          child: Text('🤖 AI Active', style: TextStyle(fontSize: 10, color: AppTheme.accent, fontWeight: FontWeight.bold)),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const BrandLogoIcon(size: 12, padding: 1, borderRadius: 3),
+                              const SizedBox(width: 4),
+                              Text('AI Active', style: TextStyle(fontSize: 10, color: AppTheme.accent, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
                         ),
                       if (c.isHotLead)
                         Padding(
@@ -394,9 +412,15 @@ class _ConversationListState extends ConsumerState<ConversationList> {
 }
 
 class _AiReplyAllModal extends ConsumerStatefulWidget {
-  const _AiReplyAllModal({this.projectId, this.platform, required this.onSuccess});
+  const _AiReplyAllModal({
+    this.projectId,
+    this.platform,
+    required this.conversations,
+    required this.onSuccess,
+  });
   final String? projectId;
   final String? platform;
+  final List<Conversation> conversations;
   final VoidCallback onSuccess;
 
   @override
@@ -404,7 +428,9 @@ class _AiReplyAllModal extends ConsumerStatefulWidget {
 }
 
 class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
-  bool _loading = true;
+  final Set<String> _selectedIds = {};
+  bool _inReviewStep = false;
+  bool _loading = false;
   bool _dispatching = false;
   List<BatchAiReplySuggestion> _suggestions = const [];
   Object? _error;
@@ -412,24 +438,38 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
   @override
   void initState() {
     super.initState();
-    _fetchSuggestions();
+    final unread = widget.conversations.where((c) => !c.isRead).map((c) => c.id).toSet();
+    if (unread.isNotEmpty) {
+      _selectedIds.addAll(unread);
+    } else {
+      _selectedIds.addAll(widget.conversations.map((c) => c.id));
+    }
   }
 
-  Future<void> _fetchSuggestions() async {
+  Future<void> _generateForSelected({required bool autoSend}) async {
+    if (_selectedIds.isEmpty) {
+      showError(context, 'Select at least one chat first');
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
+      _inReviewStep = true;
     });
     try {
       final items = await ref.read(socialApiProvider).getAiReplyAllSuggestions(
             projectId: widget.projectId,
             platform: widget.platform,
+            limit: _selectedIds.length.clamp(1, 50),
+            conversationIds: _selectedIds.toList(),
           );
-      if (mounted) {
-        setState(() {
-          _suggestions = items;
-          _loading = false;
-        });
+      if (!mounted) return;
+      setState(() {
+        _suggestions = items;
+        _loading = false;
+      });
+      if (autoSend && items.any((s) => s.selected && s.canSend)) {
+        await _dispatch();
       }
     } catch (e) {
       if (mounted) {
@@ -469,10 +509,9 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
       final sent = res['dispatched'] is num ? res['dispatched'] as num : 0;
       widget.onSuccess();
       if (notSent.isEmpty) {
-        showInfo(context, 'Sent $sent replies', color: AppTheme.success);
+        showInfo(context, 'Sent $sent AI replies', color: AppTheme.success);
         Navigator.of(context).pop();
       } else {
-        // Keep what was not sent on screen with its reason so it can be edited and sent again.
         setState(() {
           _suggestions.removeWhere((s) => s.selected && !notSent.containsKey(s.conversationId));
           for (final s in _suggestions) {
@@ -490,29 +529,47 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
 
   @override
   Widget build(BuildContext context) {
-    final selectedCount = _suggestions.where((s) => s.selected).length;
+    final chats = widget.conversations;
+    final allChatsSelected = chats.isNotEmpty && _selectedIds.length == chats.length;
+    final selectedDraftCount = _suggestions.where((s) => s.selected).length;
 
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.88),
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
-        top: 20,
+        top: 16,
         bottom: MediaQuery.of(context).viewInsets.bottom + 20,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)))),
+          const SizedBox(height: 12),
           Row(
             children: [
-              Icon(Icons.auto_awesome, color: AppTheme.accent),
-              SizedBox(width: 8),
-              Text(
-                'AI Reply All',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+              const BrandLogoIcon(size: 28, padding: 3, borderRadius: 8),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _inReviewStep ? 'Review AI Replies' : 'Select Chats for AI Reply',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                ),
               ),
-              Spacer(),
-              if (!_loading && _suggestions.isNotEmpty)
+              if (!_inReviewStep && chats.isNotEmpty)
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      if (allChatsSelected) {
+                        _selectedIds.clear();
+                      } else {
+                        _selectedIds.addAll(chats.map((c) => c.id));
+                      }
+                    });
+                  },
+                  child: Text(allChatsSelected ? 'Deselect All' : 'Select All'),
+                ),
+              if (_inReviewStep && !_loading && _suggestions.isNotEmpty)
                 TextButton(
                   onPressed: () {
                     final allSelected = _suggestions.every((s) => s.selected);
@@ -526,107 +583,260 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
                 ),
             ],
           ),
-          SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            'The AI has analyzed unread inquiries using your project\'s Brand Voice DNA. Review and approve before sending.',
+            _inReviewStep
+                ? 'AI drafted responses in your Brand Voice. Review or send immediately.'
+                : 'Choose specific conversations or select all to reply automatically with 180 AI.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppTheme.textSecondary),
           ),
-          Divider(height: 24, color: AppTheme.borderSubtle),
+          Divider(height: 20, color: AppTheme.borderSubtle),
 
-          Expanded(
-            child: _loading
-                ? UniversalSkeleton(type: SkeletonType.chat)
-                : _error != null
-                    ? ErrorView(error: _error!, onRetry: _fetchSuggestions)
-                    : _suggestions.isEmpty
-                        ? EmptyView(
-                            icon: Icons.mark_chat_read_rounded,
-                            title: 'Nothing waiting for a reply',
-                            message: 'Every conversation has been answered.',
-                            actionLabel: 'Close',
-                            onAction: () => Navigator.pop(context),
-                          )
-                        : ListView.separated(
-                            itemCount: _suggestions.length,
-                            separatorBuilder: (_, _) => SizedBox(height: 12),
-                            itemBuilder: (_, i) {
-                              final item = _suggestions[i];
-                              return Container(
-                                padding: EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.surface,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: item.selected ? AppTheme.primary.withValues(alpha: 0.4) : AppTheme.borderSubtle,
+          if (!_inReviewStep) ...[
+            Expanded(
+              child: chats.isEmpty
+                  ? EmptyView(
+                      icon: Icons.mark_chat_read_rounded,
+                      title: 'No chats available',
+                      message: 'Sync your inbox first to select conversations.',
+                      actionLabel: 'Close',
+                      onAction: () => Navigator.pop(context),
+                    )
+                  : ListView.separated(
+                      itemCount: chats.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final c = chats[i];
+                        final checked = _selectedIds.contains(c.id);
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            setState(() {
+                              if (checked) {
+                                _selectedIds.remove(c.id);
+                              } else {
+                                _selectedIds.add(c.id);
+                              }
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surface,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: checked ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.borderSubtle,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Checkbox(
+                                  value: checked,
+                                  activeColor: AppTheme.primary,
+                                  onChanged: (v) {
+                                    setState(() {
+                                      if (v == true) {
+                                        _selectedIds.add(c.id);
+                                      } else {
+                                        _selectedIds.remove(c.id);
+                                      }
+                                    });
+                                  },
+                                ),
+                                CircleAvatar(
+                                  radius: 18,
+                                  backgroundColor: c.platform.color.withValues(alpha: 0.15),
+                                  child: Icon(c.platform.icon, size: 16, color: c.platform.color),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              c.participantName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontWeight: c.isRead ? FontWeight.w600 : FontWeight.w800,
+                                                fontSize: 13,
+                                              ),
+                                            ),
+                                          ),
+                                          if (!c.isRead)
+                                            Container(
+                                              width: 7,
+                                              height: 7,
+                                              margin: const EdgeInsets.only(left: 6),
+                                              decoration: BoxDecoration(color: AppTheme.primary, shape: BoxShape.circle),
+                                            ),
+                                        ],
+                                      ),
+                                      if ((c.lastMessageSnippet ?? '').isNotEmpty)
+                                        Text(
+                                          c.lastMessageSnippet!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                        ),
+                                    ],
                                   ),
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Checkbox(
-                                          value: item.selected,
-                                          activeColor: AppTheme.primary,
-                                          onChanged: (v) => setState(() => item.selected = v ?? false),
-                                        ),
-                                        Text('@${item.participantHandle}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                        Spacer(),
-                                        Container(
-                                          padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: AppTheme.primary.withValues(alpha: 0.1),
-                                            borderRadius: BorderRadius.circular(4),
-                                          ),
-                                          child: Text(item.tone, style: TextStyle(fontSize: 10, color: AppTheme.primary)),
-                                        ),
-                                      ],
-                                    ),
-                                    Padding(
-                                      padding: EdgeInsets.only(left: 48, right: 8, bottom: 8),
-                                      child: Text(
-                                        'Inquiry: "${item.lastCustomerMessage}"',
-                                        style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: AppTheme.textSecondary),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: EdgeInsets.only(left: 48),
-                                      child: TextFormField(
-                                        initialValue: item.suggestedReply,
-                                        maxLines: 2,
-                                        onChanged: (v) => item.suggestedReply = v,
-                                        style: TextStyle(fontSize: 12),
-                                        decoration: fieldDecoration('Draft AI Reply'),
-                                      ),
-                                    ),
-                                    if ((item.dispatchError ?? item.blockedReason) != null)
-                                      Padding(
-                                        padding: EdgeInsets.only(left: 48, top: 4),
-                                        child: Text(
-                                          item.dispatchError ?? 'Cannot send: ${item.blockedReason}',
-                                          style: TextStyle(fontSize: 11, color: AppTheme.error),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              );
-                            },
+                              ],
+                            ),
                           ),
-          ),
-
-          SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: FilledButton.icon(
-              onPressed: (_dispatching || _suggestions.isEmpty || selectedCount == 0) ? null : _dispatch,
-              icon: _dispatching
-                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : Icon(Icons.send_rounded),
-              label: Text(_dispatching ? 'Sending...' : 'Approve & send ($selectedCount)'),
-              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+                        );
+                      },
+                    ),
             ),
-          ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _selectedIds.isEmpty ? null : () => _generateForSelected(autoSend: false),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: Text('Review (${_selectedIds.length})'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: _selectedIds.isEmpty ? null : () => _generateForSelected(autoSend: true),
+                    icon: const Icon(Icons.bolt_rounded, size: 18),
+                    label: Text('Auto-Reply (${_selectedIds.length})'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            Expanded(
+              child: _loading
+                  ? const UniversalSkeleton(type: SkeletonType.chat)
+                  : _error != null
+                      ? ErrorView(error: _error!, onRetry: () => _generateForSelected(autoSend: false))
+                      : _suggestions.isEmpty
+                          ? EmptyView(
+                              icon: Icons.mark_chat_read_rounded,
+                              title: 'Nothing waiting for a reply',
+                              message: 'None of the selected conversations need a reply.',
+                              actionLabel: 'Back',
+                              onAction: () => setState(() => _inReviewStep = false),
+                            )
+                          : ListView.separated(
+                              itemCount: _suggestions.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 12),
+                              itemBuilder: (_, i) {
+                                final item = _suggestions[i];
+                                return Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.surface,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: item.selected ? AppTheme.primary.withValues(alpha: 0.4) : AppTheme.borderSubtle,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Checkbox(
+                                            value: item.selected,
+                                            activeColor: AppTheme.primary,
+                                            onChanged: (v) => setState(() => item.selected = v ?? false),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              '@${item.participantHandle}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.primary.withValues(alpha: 0.1),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: Text(item.tone, style: TextStyle(fontSize: 10, color: AppTheme.primary)),
+                                          ),
+                                        ],
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 48, right: 8, bottom: 8),
+                                        child: Text(
+                                          'Inquiry: "${item.lastCustomerMessage}"',
+                                          style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: AppTheme.textSecondary),
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 48),
+                                        child: TextFormField(
+                                          initialValue: item.suggestedReply,
+                                          maxLines: 2,
+                                          onChanged: (v) => item.suggestedReply = v,
+                                          style: const TextStyle(fontSize: 12),
+                                          decoration: fieldDecoration('Draft AI Reply'),
+                                        ),
+                                      ),
+                                      if ((item.dispatchError ?? item.blockedReason) != null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 48, top: 4),
+                                          child: Text(
+                                            item.dispatchError ?? 'Cannot send: ${item.blockedReason}',
+                                            style: TextStyle(fontSize: 11, color: AppTheme.error),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                OutlinedButton(
+                  onPressed: _dispatching ? null : () => setState(() => _inReviewStep = false),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Back'),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: (_dispatching || _suggestions.isEmpty || selectedDraftCount == 0) ? null : _dispatch,
+                    icon: _dispatching
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                        : const Icon(Icons.send_rounded),
+                    label: Text(_dispatching ? 'Sending...' : 'Approve & send ($selectedDraftCount)'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      minimumSize: const Size.fromHeight(48),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

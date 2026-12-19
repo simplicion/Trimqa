@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/inbox.dart';
@@ -66,7 +67,7 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
     final saved = await AppBottomSheet.show<String>(
       context: context,
       title: 'Instructions for @${a.username ?? a.accountName}',
-      icon: Icon(Icons.psychology_rounded, color: AppTheme.primary, size: 24),
+      icon: const BrandLogoIcon(size: 24, padding: 3, borderRadius: 7),
       actions: [
         OutlinedButton(
           style: OutlinedButton.styleFrom(

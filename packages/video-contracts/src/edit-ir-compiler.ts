@@ -18,6 +18,7 @@ import { applyCaptionOverrides } from "./caption-style-v2";
 import { applyTemplateToCaptions, flatStyleFromSpec, ownedFieldsOfCaption, refreshCaptionProvenance } from "./caption-template-apply";
 import { MediaAssetDescriptor } from "./project.schema";
 import { applyUpdateOp } from "./update-ops";
+import { getProTemplate2D, buildTemplateShowcaseScenes } from "./pro-templates";
 
 /** What the compiler may need to know about the media (Phase 2 update tools). */
 export interface CompileOptions {
@@ -426,6 +427,49 @@ export class EditIRCompiler {
               });
             }
             appliedOperations.push(`Added a ${op.templateId} motion-graphic card at ${op.timelineStartSec.toFixed(1)}s: "${big}"`);
+            break;
+          }
+          case "addScene2D": {
+            const totalMs = Math.max(500, Math.round(RationalTimeMath.toSeconds(updated.meta.totalDuration) * 1000));
+            const s = Math.max(0, op.scene.startMs);
+            const e = Math.min(totalMs, op.scene.endMs);
+            if (s >= totalMs || e <= s + 50) {
+              rejectedOperations.push(`addScene2D: scene '${op.scene.id}' time window [${op.scene.startMs}, ${op.scene.endMs}]ms is empty or past end (${totalMs}ms)`);
+              break;
+            }
+            const nextScene = { ...op.scene, startMs: s, endMs: e };
+            const existing = updated.tracks.scenes2d ?? [];
+            const filtered = (op.replaceSameId ?? true) ? existing.filter((x) => x.id !== nextScene.id) : existing;
+            updated.tracks.scenes2d = [...filtered, nextScene].sort((a, b) => a.startMs - b.startMs);
+            appliedOperations.push(`Added 2D motion scene '${nextScene.id}' (${(s / 1000).toFixed(1)}s-${(e / 1000).toFixed(1)}s)`);
+            break;
+          }
+          case "applyProTemplate": {
+            const tpl = getProTemplate2D(op.templateId);
+            const totalMs = Math.max(4000, Math.round(RationalTimeMath.toSeconds(updated.meta.totalDuration) * 1000));
+            updated.meta.background = tpl.bg;
+            const hasSpeaker = op.hasSpeakerVideo ?? true;
+            const existing = updated.tracks.scenes2d ?? [];
+            if ((op.replaceExistingScenes ?? true) || existing.length === 0) {
+              updated.tracks.scenes2d = buildTemplateShowcaseScenes({
+                templateId: tpl.id,
+                title: op.title ?? updated.meta.title ?? tpl.name,
+                hook: op.hook ?? updated.meta.title ?? tpl.name,
+                metricValue: op.metricValue,
+                metricLabel: op.metricLabel,
+                bullets: op.bullets,
+                ctaText: op.ctaText,
+                hasSpeakerVideo: hasSpeaker,
+                totalDurationMs: totalMs,
+              });
+            } else {
+              updated.tracks.scenes2d = existing.map((sc) => ({
+                ...sc,
+                templateId: tpl.id,
+                backdrop: { ...sc.backdrop, primaryColor: tpl.bg, secondaryColor: tpl.surface, accentColor: tpl.accent },
+              }));
+            }
+            appliedOperations.push(`Applied '${tpl.name}' 2D Pro Template across ${updated.tracks.scenes2d.length} scene(s)`);
             break;
           }
           case "addText": {

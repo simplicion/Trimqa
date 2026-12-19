@@ -378,6 +378,24 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     val pitch = call.argument<Number>("pitch")?.toFloat() ?: 1f
                     background(result) { SpeechSynth.synthesize(context, text, out, lang, rate, pitch) }
                 }
+                "synthesizeAudioPack" -> {
+                    val mood = call.argument<String>("mood") ?: "lofi_rhodes"
+                    val bpm = call.argument<Number>("bpm")?.toInt() ?: 100
+                    val bars = call.argument<Number>("bars")?.toInt() ?: 4
+                    background(result) {
+                        val baseDir = File(context.cacheDir, "audio_synth")
+                        val sfx = AudioSynth.synthesizeSfxPack(File(baseDir, "sfx"))
+                        val musicPath = AudioSynth.synthesizeMusicLoop(File(baseDir, "music_${mood}_$bpm.wav"), mood, bpm, bars)
+                        mapOf("sfx" to sfx, "musicPath" to musicPath)
+                    }
+                }
+                "ensureBaseCanvas" -> {
+                    val width = call.argument<Number>("width")?.toInt() ?: 1080
+                    val height = call.argument<Number>("height")?.toInt() ?: 1920
+                    val colorHex = call.argument<String>("colorHex") ?: "#09090B"
+                    val c = parseColor2D(colorHex) ?: android.graphics.Color.BLACK
+                    background(result) { AudioSynth.ensureBaseCanvasPng(File(context.cacheDir, "base_canvases"), width, height, c) }
+                }
                 "startVoiceRecording" -> {
                     voiceRecorder.start(call.req("outputPath"))
                     result.success(null)

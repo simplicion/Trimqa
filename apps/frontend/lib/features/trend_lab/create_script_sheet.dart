@@ -9,6 +9,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/trend_report.dart';
 import '../projects/project_provider.dart';
+import 'trend_script_screen.dart';
 
 /// Formats each platform accepts (mirrors the server's PLATFORM_RULES).
 const trendFormatSupport = <String, Set<String>>{
@@ -27,7 +28,13 @@ const trendMoods = {
   'emotional': 'Emotional',
 };
 
-void showCreateScriptSheet(BuildContext context, {required String projectId, required String reportId, required TrendCluster cluster}) {
+void showCreateScriptSheet(
+  BuildContext context, {
+  required String projectId,
+  required String reportId,
+  required TrendCluster cluster,
+  bool openScriptInBottomSheet = false,
+}) {
   showModalBottomSheet(
     context: context,
     useRootNavigator: true,
@@ -36,16 +43,28 @@ void showCreateScriptSheet(BuildContext context, {required String projectId, req
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (ctx) => Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-      child: CreateScriptSheet(projectId: projectId, reportId: reportId, cluster: cluster),
+      child: CreateScriptSheet(
+        projectId: projectId,
+        reportId: reportId,
+        cluster: cluster,
+        openScriptInBottomSheet: openScriptInBottomSheet,
+      ),
     ),
   );
 }
 
 class CreateScriptSheet extends ConsumerStatefulWidget {
-  const CreateScriptSheet({super.key, required this.projectId, required this.reportId, required this.cluster});
+  const CreateScriptSheet({
+    super.key,
+    required this.projectId,
+    required this.reportId,
+    required this.cluster,
+    this.openScriptInBottomSheet = false,
+  });
   final String projectId;
   final String reportId;
   final TrendCluster cluster;
+  final bool openScriptInBottomSheet;
 
   @override
   ConsumerState<CreateScriptSheet> createState() => _CreateScriptSheetState();
@@ -128,8 +147,26 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
 
       if (!mounted) return;
       final router = GoRouter.of(context);
+      final hostNav = Navigator.of(context, rootNavigator: true);
       Navigator.of(context).pop();
-      router.push('/trend-lab/scripts/$pieceId?projectId=${widget.projectId}');
+      if (widget.openScriptInBottomSheet && hostNav.mounted) {
+        showModalBottomSheet<void>(
+          context: hostNav.context,
+          useRootNavigator: true,
+          isScrollControlled: true,
+          backgroundColor: AppTheme.surfaceElevated,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+          builder: (ctx) => SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.94,
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              child: TrendScriptScreen(projectId: widget.projectId, pieceId: pieceId),
+            ),
+          ),
+        );
+      } else {
+        router.push('/trend-lab/scripts/$pieceId?projectId=${widget.projectId}');
+      }
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {

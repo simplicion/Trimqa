@@ -12,6 +12,7 @@ import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
+import 'ai_2d_creator_sheet.dart';
 import 'studio_drafts_service.dart';
 import 'teleprompter_setup_sheet.dart';
 import 'video_thumbnails.dart';
@@ -56,10 +57,20 @@ class StudioScreen extends ConsumerWidget {
                     icon: Icons.movie_edit,
                     label: 'Edit a video',
                     hint: 'From your gallery',
-                    onTap: () => context.push('/studio/session${projectId == null ? '' : '?projectId=$projectId'}'),
+                    onTap: () => context.push(
+                      '/studio/session${projectId == null ? '' : '?projectId=$projectId'}',
+                      extra: const {'autoPickGallery': true},
+                    ),
                   ),
                 ),
               ]),
+              SizedBox(height: 10),
+              _Action(
+                icon: Icons.auto_awesome_motion_rounded,
+                label: 'AI 2D Video',
+                hint: 'Free-hand 2D motion, voiceover & 20 Pro Templates',
+                onTap: () => showAi2dCreatorSheet(context, projectId: projectId),
+              ),
 
               // Saved Video Drafts
               if (drafts.isNotEmpty) ...[

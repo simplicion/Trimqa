@@ -1,8 +1,10 @@
 import 'caption_v2.dart';
 import 'media_engine_exception.dart';
 import 'overlay_layer.dart';
+import 'scene_2d.dart';
 
 export 'overlay_layer.dart';
+export 'scene_2d.dart';
 
 /// Dart model of the `mobile-editir/1` timeline returned by `POST /media-editor/ai-direct`
 /// (docs/social-studio-mobile/AI_DIRECTOR_CONTRACT.md §3). All times are integer milliseconds.
@@ -24,7 +26,11 @@ class MobileEditIr {
     this.effects = const [],
     this.itemMeta = const {},
     this.faceBoxes = const [],
+    this.scenes2d = const [],
   });
+
+  /// Free-hand composable 2D motion graphics scenes synchronized to timeline ms.
+  final List<Scene2D> scenes2d;
 
   /// Optional face track on the OUTPUT timeline (`faceBoxes`, captions v2): box centre and size as canvas fractions.
   /// v2 captions with `layout.faceAvoid` move off these boxes (both renderers). Omitted from JSON when empty.
@@ -80,6 +86,7 @@ class MobileEditIr {
         effects: effects,
         itemMeta: itemMeta,
         faceBoxes: faceBoxes,
+        scenes2d: scenes2d,
       );
 
   /// Copy with some parts replaced; every other field (including ones added later) is kept.
@@ -97,6 +104,7 @@ class MobileEditIr {
     List<EditIrEffect>? effects,
     Map<String, EditIrItemMeta>? itemMeta,
     List<FaceSample>? faceBoxes,
+    List<Scene2D>? scenes2d,
   }) =>
       MobileEditIr(
         projectId: projectId,
@@ -112,6 +120,7 @@ class MobileEditIr {
         effects: effects ?? this.effects,
         itemMeta: itemMeta ?? this.itemMeta,
         faceBoxes: faceBoxes ?? this.faceBoxes,
+        scenes2d: scenes2d ?? this.scenes2d,
       );
 
   factory MobileEditIr.fromMap(Map<String, dynamic> map) => MobileEditIr.fromJson(map);
@@ -134,6 +143,7 @@ class MobileEditIr {
       watermark: json['watermark'] == null ? null : EditIrWatermark.fromJson(_obj(json, 'watermark')),
       effects: _list(json, 'effects', EditIrEffect.fromJson),
       faceBoxes: _list(json, 'faceBoxes', FaceSample.fromMap),
+      scenes2d: _list(json, 'scenes2d', Scene2D.fromJson),
       itemMeta: {
         for (final e in ((json['itemMeta'] as Map?) ?? const {}).entries)
           if (e.value is Map) '${e.key}': EditIrItemMeta.fromJson((e.value as Map).cast<String, dynamic>()),
@@ -169,6 +179,7 @@ class MobileEditIr {
         if (watermark != null) 'watermark': watermark!.toJson(),
         if (effects.isNotEmpty) 'effects': effects.map((e) => e.toJson()).toList(),
         if (faceBoxes.isNotEmpty) 'faceBoxes': faceBoxes.map((f) => f.toJson()).toList(),
+        if (scenes2d.isNotEmpty) 'scenes2d': scenes2d.map((s) => s.toJson()).toList(),
         if (_liveItemMeta.isNotEmpty) 'itemMeta': {for (final e in _liveItemMeta.entries) e.key: e.value.toJson()},
       };
 

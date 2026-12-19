@@ -43,6 +43,11 @@ test('3. Google credentials fall back to GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECR
 });
 
 test('4. YouTubeAdapter supports mock fallback and live methods', async () => {
+    const prevMode = process.env.YOUTUBE_PROVIDER_MODE;
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
+    process.env.YOUTUBE_PROVIDER_MODE = 'mock';
+    try {
     const mockPublish = await YouTubeAdapter.publishVideo({
         accessToken: 'mock_token',
         title: 'Test Video',
@@ -66,6 +71,12 @@ test('4. YouTubeAdapter supports mock fallback and live methods', async () => {
 
     const mockCaption = await YouTubeAdapter.uploadCaption('v123', 'en', 'English', new Uint8Array([1, 2, 3]), 'mock_token');
     assert.equal(mockCaption.id, 'mock_caption_id', 'Uploads caption in mock mode');
+    } finally {
+        if (prevMode === undefined) delete process.env.YOUTUBE_PROVIDER_MODE;
+        else process.env.YOUTUBE_PROVIDER_MODE = prevMode;
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+    }
 });
 
 test('5. YouTubePublisher validates titles and descriptions according to platform bounds', () => {

@@ -3,10 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/ai/ai_provider_registry.dart';
+import '../../core/ai/local_litert_engine.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/manager_chat.dart';
+import '../ai/local_ai_onboarding_sheet.dart';
 
 import '../projects/project_provider.dart';
 
@@ -100,8 +103,10 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     final effectiveProjectId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
     try {
       final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-      if (useDirectAi) {
+      final forceDirectLocal = aiSettings.routingMode == AiRoutingMode.localOnly;
+      final useByokFirst = aiSettings.isByokConnected && aiSettings.routingMode != AiRoutingMode.cloudOnly;
+
+      if (forceDirectLocal || useByokFirst) {
         await _replyViaRouter(query, effectiveProjectId);
         return;
       }
@@ -139,14 +144,28 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
       }
     } catch (e) {
       if (mounted) {
-        final rawErr = errorText(e);
+        final isLocalModelErr = e is LocalModelNotActiveException ||
+            '$e'.contains('No active inference model') ||
+            '$e'.contains('installModel');
+        final rawErr = isLocalModelErr
+            ? 'Local AI model is not installed or active yet. You can set up Local AI below or switch to Cloud AI in Settings.'
+            : errorText(e);
         setState(() {
           _thinking = false;
           _messages.add(
             ManagerChatMessage(
               senderType: 'manager',
               content: rawErr,
-              suggestedActions: const [],
+              suggestedActions: isLocalModelErr
+                  ? [
+                      ManagerActionModel(
+                        id: 'setup_local_ai',
+                        label: 'Set up Local AI',
+                        type: 'setup_local_ai',
+                        payload: const {},
+                      ),
+                    ]
+                  : const [],
             ),
           );
         });
@@ -186,6 +205,11 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
 
   Future<void> _handleAction(ManagerActionModel act) async {
     
+
+    if (act.type == 'setup_local_ai') {
+      await showLocalAiSetupSheet(context);
+      return;
+    }
 
     if (act.type == 'quick_reply') {
       final prompt = act.payload['text'] as String? ?? act.label;
@@ -299,18 +323,10 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
               children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [AppTheme.primary, AppTheme.accent],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.psychology_rounded, color: Colors.white, size: 20),
+                const BrandLogoIcon(
+                  size: 36,
+                  padding: 4,
+                  borderRadius: 10,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -466,16 +482,13 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 28,
-                height: 28,
-                margin: const EdgeInsets.only(top: 2),
-                decoration: BoxDecoration(
-                  color: AppTheme.primary.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: BrandLogoIcon(
+                  size: 28,
+                  padding: 3,
+                  borderRadius: 8,
                 ),
-                child: Icon(Icons.psychology_rounded, color: AppTheme.primary, size: 16),
               ),
               const SizedBox(width: 8),
               Expanded(

@@ -23,23 +23,37 @@ export class AiReplyAllService {
      * project's brand profile, classified by intent. Tenant-scoped. No AI provider → 503 AI_NOT_CONFIGURED.
      * Items that cannot be sent right now (platform has no DMs, 24 h window closed) come back with `canSend: false`.
      */
-    static async generateBatchSuggestions(companyId: string, options: { projectId?: string; platform?: string; limit?: number } = {}): Promise<BatchAiReplyItem[]> {
+    static async generateBatchSuggestions(
+        companyId: string,
+        options: { projectId?: string; platform?: string; limit?: number; conversationIds?: string[] } = {},
+    ): Promise<BatchAiReplyItem[]> {
         requireCompanyId(companyId);
         const db = getDb();
         const limit = Math.min(Math.max(1, Number(options.limit) || 20), MAX_BATCH);
         if (options.projectId && !(await db.project.findFirst({ where: { id: options.projectId, companyId }, select: { id: true } }))) {
             throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
         }
-        const where: any = { companyId, isRead: false };
+        const ids = Array.isArray(options.conversationIds)
+            ? options.conversationIds.map((id) => String(id).trim()).filter(Boolean).slice(0, MAX_BATCH)
+            : [];
+        const where: any = { companyId };
+        if (ids.length) {
+            where.id = { in: ids };
+        } else {
+            where.isRead = false;
+        }
         if (options.projectId) where.projectId = options.projectId;
         if (options.platform) where.platform = options.platform;
-        const conversations = await db.socialConversation.findMany({ where, take: limit * 2, orderBy: { lastMessageAt: 'desc' } });
+        const conversations = await db.socialConversation.findMany({ where, take: ids.length ? MAX_BATCH : limit * 2, orderBy: { lastMessageAt: 'desc' } });
 
         const pending: Array<{ c: any; last: any }> = [];
         for (const c of conversations) {
-            const last = await db.socialMessage.findFirst({ where: { conversationId: c.id }, orderBy: { createdAt: 'desc' } });
-            if (last && last.senderType === 'participant') pending.push({ c, last });
-            if (pending.length >= limit) break;
+            const last = ids.length
+                ? await db.socialMessage.findFirst({ where: { conversationId: c.id, senderType: 'participant' }, orderBy: { createdAt: 'desc' } })
+                    || await db.socialMessage.findFirst({ where: { conversationId: c.id }, orderBy: { createdAt: 'desc' } })
+                : await db.socialMessage.findFirst({ where: { conversationId: c.id }, orderBy: { createdAt: 'desc' } });
+            if (last && (ids.length || last.senderType === 'participant')) pending.push({ c, last });
+            if (pending.length >= (ids.length ? MAX_BATCH : limit)) break;
         }
         if (!pending.length) return [];
 

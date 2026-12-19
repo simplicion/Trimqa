@@ -7,6 +7,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
+import '../trend_lab/check_content_sheet.dart';
+import '../trend_lab/content_check_screens.dart';
 import 'cc_widgets.dart';
 
 const _basisLabel = {'views': 'views', 'reach': 'reach', 'engagements': 'likes, comments, shares and saves'};
@@ -212,7 +214,11 @@ class _RadarSectionState extends ConsumerState<RadarSection> {
                 SizedBox(height: 10),
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(minimumSize: Size.fromHeight(44)),
-                  onPressed: () => context.push('/trend-lab/check/result?projectId=${widget.projectId}'),
+                  onPressed: () => showGenericCheckToolSheet(
+                    context,
+                    projectId: widget.projectId,
+                    tool: contentCheckTools.firstWhere((t) => t.id == 'result', orElse: () => contentCheckTools.last),
+                  ),
                   child: Text('Check a post by hand'),
                 ),
               ]),

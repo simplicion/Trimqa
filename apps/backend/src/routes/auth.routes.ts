@@ -403,14 +403,13 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
         }
     }
 
-    // Sync real user and company into Prisma DB
+    // Sync real user and company into Prisma DB and mint durable local Studio session tokens
     if (data.user) {
         try {
             const db = prisma as any;
             const uId = data.user.id || data.user.sub || 'user_' + Date.now();
             const uEmail = data.user.email;
             const uName = data.user.name || data.user.displayName || (uEmail ? uEmail.split('@')[0] : 'User');
-            const coName = data.user.company?.name || `${uName}'s Studio`;
 
             const company = await resolveUserScopedCompany(db, {
                 userId: uId,
@@ -438,6 +437,25 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
                 });
             }
 
+            const studioUser = {
+                id: uId,
+                email: uEmail,
+                name: uName,
+                role: data.user.role || 'creator',
+                companyId: company.id,
+                photoUrl: data.user.avatarUrl || data.user.picture,
+            };
+            const studioTokens = mintTokens(studioUser, company.id);
+            data.sso_access_token = accessToken;
+            data.sso_refresh_token = data.refresh_token;
+            data.access_token = studioTokens.accessToken;
+            data.accessToken = studioTokens.accessToken;
+            data.token = studioTokens.accessToken;
+            data.refresh_token = studioTokens.refreshToken;
+            data.refreshToken = studioTokens.refreshToken;
+            data.expires_in = studioTokens.expiresIn;
+            data.user = studioUser;
+
             data.company = {
                 id: company.id,
                 _id: company.id,
@@ -451,6 +469,126 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
     }
 
     return res.json(data);
+});
+
+// POST /api/auth/sso-exchange (Exchanges a 180 Sovereign Identity direct token into a durable Studio session with refreshToken)
+router.post('/sso-exchange', async (req: Request, res: Response) => {
+    try {
+        const rawToken = String(req.body?.token || req.body?.accessToken || '').trim();
+        if (!rawToken) {
+            return res.status(400).json({ success: false, error: 'SSO token is required' });
+        }
+
+        const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
+        let profile: any = null;
+        let sawTransient = false;
+        let sawRejected = false;
+
+        const identitySecret = process.env.IDENTITY_JWT_SECRET || process.env.IDENTITY_JWT_PUBLIC_KEY;
+        if (identitySecret && identitySecret.trim().length > 0) {
+            try {
+                profile = jwt.verify(rawToken, identitySecret) as any;
+            } catch (err: any) {
+                if (err?.name === 'TokenExpiredError') {
+                    return res.status(401).json({ success: false, code: 'TOKEN_EXPIRED', error: 'SSO token expired' });
+                }
+            }
+        }
+
+        if (!profile) {
+            for (const uiUrl of [`${identityServer}/api/oauth/userinfo`, `${identityServer}/api/v1/auth/userinfo`]) {
+                try {
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 5000);
+                    const uiRes = await fetch(uiUrl, {
+                        headers: { Authorization: `Bearer ${rawToken}` },
+                        signal: controller.signal,
+                    }).finally(() => clearTimeout(timer));
+                    if (uiRes.ok) {
+                        const uiData: any = await uiRes.json();
+                        profile = uiData.user || uiData;
+                        if (profile?.id || profile?.sub || profile?.email) break;
+                    } else if (uiRes.status === 401 || uiRes.status === 403) {
+                        sawRejected = true;
+                    } else if (uiRes.status >= 500 || uiRes.status === 429) {
+                        sawTransient = true;
+                    }
+                } catch {
+                    sawTransient = true;
+                }
+            }
+        }
+
+        if (!profile || (!profile.id && !profile.sub && !profile.email)) {
+            if (sawTransient && !sawRejected) {
+                return res.status(503).json({
+                    success: false,
+                    code: 'IDENTITY_UNAVAILABLE',
+                    error: '180 Identity service temporarily unavailable',
+                });
+            }
+            return res.status(401).json({ success: false, code: 'INVALID_SSO_TOKEN', error: 'Invalid or expired SSO token' });
+        }
+
+        const db = prisma as any;
+        const uId = profile.id || profile.sub || `user_${Date.now()}`;
+        const uEmail = profile.email ? String(profile.email).trim().toLowerCase() : undefined;
+        const uName = profile.name || profile.displayName || (uEmail ? uEmail.split('@')[0] : 'User');
+        const company = await resolveUserScopedCompany(db, {
+            userId: uId,
+            email: uEmail,
+            displayName: uName,
+            explicitCompanyId: profile.company?.id || profile.companyId || profile.tenantId,
+        });
+
+        if (uEmail) {
+            try {
+                await db.user.upsert({
+                    where: { email: uEmail },
+                    update: { name: uName, photoUrl: profile.avatarUrl || profile.picture, companyId: company.id },
+                    create: {
+                        id: uId,
+                        email: uEmail,
+                        name: uName,
+                        photoUrl: profile.avatarUrl || profile.picture,
+                        companyId: company.id,
+                        role: profile.role || 'creator',
+                    },
+                });
+            } catch (_) {}
+        }
+
+        const studioUser = {
+            id: uId,
+            email: uEmail,
+            name: uName,
+            role: profile.role || 'creator',
+            companyId: company.id,
+            photoUrl: profile.avatarUrl || profile.picture,
+        };
+        const tokens = mintTokens(studioUser, company.id);
+
+        return res.json({
+            token: tokens.accessToken,
+            accessToken: tokens.accessToken,
+            access_token: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            refresh_token: tokens.refreshToken,
+            tokenType: 'Bearer',
+            expiresIn: tokens.expiresIn,
+            user: studioUser,
+            company: {
+                id: company.id,
+                _id: company.id,
+                name: company.name,
+                companyName: company.name,
+                slug: company.slug,
+            },
+        });
+    } catch (err: any) {
+        console.error('[auth/sso-exchange] error:', err);
+        return res.status(500).json({ success: false, error: err.message || 'SSO exchange failed' });
+    }
 });
 
 // GET /api/auth/me
@@ -620,29 +758,90 @@ router.post('/refresh', async (req: Request, res: Response) => {
         }
 
         let decoded: any = null;
+        let sawTransientUpstream = false;
+        let sawExplicitUpstreamReject = false;
+
         try {
             decoded = jwt.verify(refreshToken, getJwtRefreshSecret()) as any;
         } catch {
             const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
-            try {
-                const resUi = await fetch(`${identityServer}/api/oauth/userinfo`, {
-                    headers: { Authorization: `Bearer ${refreshToken}` },
-                });
-                if (resUi.ok) {
-                    const ui: any = await resUi.json();
-                    const profile = ui?.user || ui;
-                    if (profile?.id || profile?.sub || profile?.email) {
-                        decoded = {
-                            id: profile.id || profile.sub,
-                            email: profile.email,
-                            companyId: profile.companyId || profile.tenantId,
-                        };
+            const clientId = process.env['180_CLIENT_ID'] || process.env.CLIENT_ID;
+            const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.CLIENT_SECRET;
+
+            // Support refreshing 180 Core OAuth refresh tokens via grant_type=refresh_token
+            for (const tokenEp of [`${identityServer}/api/oauth/token`, `${identityServer}/api/v1/auth/token`, `${identityServer}/oauth/token`]) {
+                try {
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 5000);
+                    const rRes = await fetch(tokenEp, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            grant_type: 'refresh_token',
+                            refresh_token: refreshToken,
+                            ...(clientId ? { client_id: clientId } : {}),
+                            ...(clientSecret ? { client_secret: clientSecret } : {}),
+                        }),
+                        signal: controller.signal,
+                    }).finally(() => clearTimeout(timer));
+
+                    if (rRes.ok) {
+                        const rBody: any = await rRes.json();
+                        const nextAccess = rBody.access_token || rBody.token;
+                        if (nextAccess) {
+                            const uiRes = await fetch(`${identityServer}/api/oauth/userinfo`, {
+                                headers: { Authorization: `Bearer ${nextAccess}` },
+                            }).catch(() => null);
+                            const uiBody: any = uiRes && uiRes.ok ? await uiRes.json() : {};
+                            const profile = uiBody?.user || uiBody || {};
+                            decoded = {
+                                id: profile.id || profile.sub || rBody.user?.id || 'user_sso',
+                                email: profile.email || rBody.user?.email,
+                                name: profile.name || rBody.user?.name,
+                                companyId: profile.companyId || profile.tenantId || rBody.user?.companyId,
+                            };
+                            break;
+                        }
+                    } else if (rRes.status === 400 || rRes.status === 401 || rRes.status === 403) {
+                        sawExplicitUpstreamReject = true;
+                    } else if (rRes.status >= 500 || rRes.status === 429) {
+                        sawTransientUpstream = true;
                     }
+                } catch {
+                    sawTransientUpstream = true;
                 }
-            } catch (_) {}
+            }
+
+            // Fallback: check if caller passed a valid 180 Core token directly
+            if (!decoded && !sawExplicitUpstreamReject) {
+                try {
+                    const resUi = await fetch(`${identityServer}/api/oauth/userinfo`, {
+                        headers: { Authorization: `Bearer ${refreshToken}` },
+                    });
+                    if (resUi.ok) {
+                        const ui: any = await resUi.json();
+                        const profile = ui?.user || ui;
+                        if (profile?.id || profile?.sub || profile?.email) {
+                            decoded = {
+                                id: profile.id || profile.sub,
+                                email: profile.email,
+                                name: profile.name,
+                                companyId: profile.companyId || profile.tenantId,
+                            };
+                        }
+                    } else if (resUi.status >= 500 || resUi.status === 429) {
+                        sawTransientUpstream = true;
+                    }
+                } catch {
+                    sawTransientUpstream = true;
+                }
+            }
         }
 
         if (!decoded) {
+            if (sawTransientUpstream && !sawExplicitUpstreamReject) {
+                return res.status(503).json({ success: false, code: 'IDENTITY_UNAVAILABLE', error: 'Identity server temporarily unreachable' });
+            }
             return res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
         }
 
@@ -661,12 +860,12 @@ router.post('/refresh', async (req: Request, res: Response) => {
             company = await resolveUserScopedCompany(db, {
                 userId: user?.id || decoded.id,
                 email: user?.email || decoded.email,
-                displayName: user?.name,
+                displayName: user?.name || decoded.name,
                 explicitCompanyId: user?.companyId || decoded.companyId,
             });
         } catch (_) {}
 
-        const tokens = mintTokens(user || { id: decoded.id, email: decoded.email }, company?.id);
+        const tokens = mintTokens(user || { id: decoded.id, email: decoded.email, name: decoded.name }, company?.id);
 
         return res.json({
             token: tokens.accessToken,

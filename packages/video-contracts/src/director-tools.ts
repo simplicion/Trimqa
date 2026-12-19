@@ -59,6 +59,8 @@ import {
   AddCaptionOpSchema,
   EmphasizeWordOpSchema,
   ApplyCaptionTemplateOpSchema,
+  AddScene2DOpSchema,
+  ApplyProTemplateOpSchema,
 } from "./creative-plan.schema";
 
 /**
@@ -213,6 +215,8 @@ export const DIRECTOR_TOOL_SPECS: DirectorToolSpec[] = [
     description: "Put a caption template from the catalog on the existing speech captions (text and timing stay). overrides may change only the fields the template lists as editable (others are refused and reported): brand colours go in overrides.colors. emphasis = AI-chosen key words, at most one per caption, meaningful words only (not stop words), each with a role: emphasis, positive (money, wins) or negative (warnings, mistakes). Colours, sizes and positions the creator set by hand are kept. Use when the creator names a caption look or asks for better / different captions.",
   },
   { name: "renderMotionGraphic", schema: RenderMotionGraphicOpSchema, description: "An animated info card drawn as styled titles: the big line (metricValue, or title; tag as a badge) on an accent box, and a detail line (metricLabel / subtitle) under it. Templates: metric-counter (huge yellow metric, pops in), explainer-card (lower third, slides up), saas-callout (blue), quote-reveal (types on, in quotes), split-comparison. Use for spoken metrics ($, %, x), quotes and key takeaways; at most one every ~8s." },
+  { name: "addScene2D", schema: AddScene2DOpSchema, description: "Add a full free-hand composable 2D motion-graphics scene (backdrop gradients/grids, split-screen videoSlot, vector svgPath paths, charts, counters, typewriter bars, checklists, geometric cards with cubic/spring keyframes) rendered deterministically in lockstep with t." },
+  { name: "applyProTemplate", schema: ApplyProTemplateOpSchema, description: "Apply one of the 20 minimalist-to-editorial Pro 2D Templates (e.g., obsidian_minimal, warm_cream_editorial, swiss_mono_print, notion_linen, apple_keynote_clean, stripe_slate_precision, saas_demo_split, kinetic_diagram_flow) across the timeline." },
 ];
 
 export const FINISH_TOOL_NAME = "finish_edit";

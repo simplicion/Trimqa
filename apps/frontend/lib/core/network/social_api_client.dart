@@ -301,6 +301,22 @@ class SocialApi {
   Future<Json> platformAi(String platform, String tool, Json body) async => jMap(
       (await _api.post('$base/platform-team/$platform/$tool', body: body, timeout: AppConfig.aiReceiveTimeout))['data']);
 
+  /// Improves a hook with Before/After scoring on the chosen platform.
+  Future<Json> improveHook(String platform, {required String hook, bool spoken = true, String? projectId}) async => jMap(
+      (await _api.post(
+        '$base/platform-team/$platform/hooks/improve',
+        body: compact({'hook': hook, 'spoken': spoken, 'projectId': projectId}),
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
+  /// Mines a topic, article, research, or launch update (backed by live SearXNG/trend-worker search) for content ideas.
+  Future<Json> discoverIdeas(String platform, {required String input, String? projectId}) async => jMap(
+      (await _api.post(
+        '$base/platform-team/$platform/discover-ideas',
+        body: compact({'input': input, 'projectId': projectId}),
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
   /// Reads fresh per-post numbers from the platform, re-ranks the account's own posts. Provider calls can be slow.
   Future<Json> refreshPostMetrics(String platform, String projectId, {bool force = false}) async => jMap((await _api.post(
           '$base/platform-team/$platform/posts/refresh-metrics',
@@ -799,11 +815,13 @@ class SocialApi {
     String? projectId,
     String? platform,
     int limit = 20,
+    List<String>? conversationIds,
   }) async {
     final r = await _api.post('$base/inbox/ai-reply-all/suggestions', body: compact({
       'projectId': projectId,
       'platform': platform,
       'limit': limit,
+      if (conversationIds != null && conversationIds.isNotEmpty) 'conversationIds': conversationIds,
     }), timeout: AppConfig.aiReceiveTimeout);
     return jList(r['suggestions'], BatchAiReplySuggestion.fromJson);
   }

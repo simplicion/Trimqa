@@ -261,7 +261,7 @@ class _RuleCard extends ConsumerWidget {
           Row(
             children: [
               Icon(
-                rule.actionEnableAiAgent ? Icons.smart_toy_rounded : Icons.bolt_rounded,
+                rule.actionEnableAiAgent ? Icons.auto_awesome_rounded : Icons.bolt_rounded,
                 color: rule.isActive ? AppTheme.primary : AppTheme.textSecondary,
                 size: 20,
               ),
@@ -865,7 +865,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                         const SizedBox(width: 8),
                         _buildPresetButton('dm_bot', 'Global 5-Account DM Bot', Icons.hub_rounded),
                         const SizedBox(width: 8),
-                        _buildPresetButton('support', 'Support Bot', Icons.smart_toy_rounded),
+                        _buildPresetButton('support', 'Support Bot', Icons.support_agent_rounded),
                         const SizedBox(width: 8),
                         _buildPresetButton('promo', 'VIP Promo Code', Icons.local_offer_rounded),
                       ],
@@ -1455,7 +1455,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                   const SizedBox(height: 16),
                   // Section 4: Autonomous AI Agent & Lead Qualification
                   _buildSectionCard(
-                    icon: Icons.psychology_outlined,
+                    icon: Icons.auto_awesome_rounded,
                     title: 'Autonomous AI Lead Qualification',
                     children: [
                       Container(

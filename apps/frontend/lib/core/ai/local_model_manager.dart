@@ -50,7 +50,7 @@ class LocalModelState {
   bool isTierInstalled(LocalModelTier tier) =>
       installed.any((m) => m.spec.tier == tier);
 
-  bool get hasUsableLocalModel => activeInstalled != null && !exportBusy;
+  bool get hasUsableLocalModel => activeInstalled != null && activeInstalled!.isActive && !exportBusy;
 
   LocalModelState copyWith({
     DeviceEligibilityReport? eligibility,
@@ -127,7 +127,19 @@ class LocalModelManager extends ChangeNotifier {
           : savedTierRaw == LocalModelTier.fastCreator.name
               ? LocalModelTier.fastCreator
               : null;
-      final activeTier = pickPreferredInstalledTier(installed, preferred: savedTier);
+      var activeTier = pickPreferredInstalledTier(installed, preferred: savedTier);
+
+      // Auto-activate an installed model if FlutterEdgeAi lost its active pointer on restart.
+      if (installed.isNotEmpty && !installed.any((m) => m.isActive) && activeTier != null) {
+        final toActivate = installed.where((m) => m.spec.tier == activeTier).firstOrNull ?? installed.first;
+        try {
+          await _backend.activate(toActivate.installationId);
+          installed = await _backend.listInstalled();
+          activeTier = pickPreferredInstalledTier(installed, preferred: savedTier);
+        } catch (e) {
+          debugPrint('[LocalModelManager] auto-activate notice: $e');
+        }
+      }
 
       _setState(_state.copyWith(
         eligibility: report,
@@ -302,14 +314,25 @@ class LocalModelManager extends ChangeNotifier {
     if (active == null) {
       throw StateError('No local Gemma 4 model installed.');
     }
-    return _backend.generateText(
-      spec: active.spec,
-      systemPrompt: systemPrompt,
-      userPrompt: userPrompt,
-      jsonSchema: jsonSchema,
-      temperature: temperature,
-      maxOutputTokens: maxOutputTokens,
-    );
+    try {
+      return await _backend.generateText(
+        spec: active.spec,
+        systemPrompt: systemPrompt,
+        userPrompt: userPrompt,
+        jsonSchema: jsonSchema,
+        temperature: temperature,
+        maxOutputTokens: maxOutputTokens,
+      );
+    } on LocalModelNotActiveException {
+      unawaited(refresh());
+      rethrow;
+    } catch (e) {
+      if ('$e'.contains('No active inference model') || '$e'.contains('installModel')) {
+        unawaited(refresh());
+        throw const LocalModelNotActiveException();
+      }
+      rethrow;
+    }
   }
 
   static String _friendlyInstallError(Object e) {

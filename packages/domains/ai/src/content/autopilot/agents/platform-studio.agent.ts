@@ -27,9 +27,9 @@ const DraftSchema = z.object({
     onScreenHook: z.string().trim().max(120).default(''),
     /** YouTube only. */
     title: z.string().trim().max(120).default(''),
-    scriptBeats: z.array(z.string().trim().min(1).max(500)).max(14).default([]),
+    scriptBeats: z.array(z.string().trim().min(1).max(500)).max(60).default([]),
     loopLine: z.string().trim().max(300).default(''),
-    slides: z.array(z.object({ headline: z.string().trim().min(1).max(120), body: z.string().trim().max(400).default('') })).max(14).default([]),
+    slides: z.array(z.object({ headline: z.string().trim().min(1).max(120), body: z.string().trim().max(400).default('') })).max(16).default([]),
     caption: z.string().trim().min(1).max(5000),
     cta: z.string().trim().min(1).max(300),
     hashtags: z.array(z.string().trim().min(2).max(60)).max(10).default([]),
@@ -66,6 +66,12 @@ export async function runPlatformDraftAgent(params: {
     brandContext: string;
     forbiddenWords?: string[];
     targetSeconds?: number;
+    durationMinutes?: number;
+    videoForm?: 'short' | 'long';
+    slideCount?: number;
+    maxTextChars?: number;
+    maxParagraphs?: number;
+    maxLines?: number;
     keywords?: string[];
     meter?: UsageMeter;
 }): Promise<PlatformDraft> {
@@ -77,13 +83,21 @@ export async function runPlatformDraftAgent(params: {
     const format = params.format;
     if (format === 'carousel' && !spec.carousel) throw new AutopilotError('INVALID_INPUT', `${spec.label} has no carousel format`);
     const video = format === 'video';
-    const target = Math.min(spec.video.maxSec, Math.max(10, params.targetSeconds || spec.video.idealSec[0] + 10));
+    const requestedSec = params.durationMinutes && params.durationMinutes >= 1
+        ? Math.min(600, Math.round(params.durationMinutes * 60))
+        : (params.targetSeconds || (params.videoForm === 'long' ? 180 : spec.video.idealSec[0] + 10));
+    const maxSec = params.videoForm === 'long' || (params.durationMinutes && params.durationMinutes > 1) ? 600 : spec.video.maxSec;
+    const target = Math.min(maxSec, Math.max(15, requestedSec));
+    const slideTarget = params.slideCount ? Math.min(15, Math.max(3, Math.round(params.slideCount))) : null;
+    const maxChars = params.maxTextChars ? Math.min(spec.captionMaxChars, Math.max(60, Math.round(params.maxTextChars))) : null;
+    const maxParagraphs = params.maxParagraphs ? Math.min(20, Math.max(1, Math.round(params.maxParagraphs))) : null;
+    const maxLines = params.maxLines ? Math.min(60, Math.max(2, Math.round(params.maxLines))) : null;
 
     const { value } = await runJsonAgent({
         llm: params.llm,
         role: 'platform_draft',
         meter: params.meter,
-        maxTokens: 3200,
+        maxTokens: target > 120 ? 4800 : 3200,
         schema: DraftSchema,
         system: `You are a ${spec.label} content specialist who writes like the creator talks. You write platform-native posts that earn reach, and you never invent facts.`,
         prompt: [
@@ -99,10 +113,10 @@ export async function runPlatformDraftAgent(params: {
             ...spec.playbook.map((r) => `- ${r}`),
             `Signals ${spec.label} rewards: ${spec.rewardedSignals.join(', ')}.`,
             '',
-            `Format: ${format}.`,
-            video ? `- hooks: 3 different spoken hooks (5-11 words, under ${spec.video.hookWindowSec} seconds). scriptBeats: the rest of the script, one sentence or short pair per beat, about ${target} seconds at ${spec.video.wpm} words per minute in total. loopLine: a closing line that echoes the hook. onScreenHook: 6 words or fewer.` : '',
-            format === 'carousel' ? `- hooks: 3 cover headlines. slides: ${spec.carousel!.idealSlides[0]}-${spec.carousel!.idealSlides[1]} slides AFTER the cover, one idea each, the last one a single ask. ${spec.carousel!.note}` : '',
-            format === 'text' ? '- hooks: 3 different opening lines. caption: the full post starting with your best opening line.' : '',
+            `Format: ${format}${video && params.videoForm ? ` (${params.videoForm} form)` : ''}.`,
+            video ? `- hooks: 3 different spoken hooks (5-11 words, under ${spec.video.hookWindowSec} seconds). scriptBeats: the rest of the script, one sentence or short pair per beat, paced to total about ${target} seconds (~${Math.round(target / 60 * 10) / 10} minutes) at ${spec.video.wpm} words per minute. loopLine: a closing line that echoes the hook. onScreenHook: 6 words or fewer.` : '',
+            format === 'carousel' ? `- hooks: 3 cover headlines. slides: EXACTLY ${slideTarget ?? `${spec.carousel!.idealSlides[0]}-${spec.carousel!.idealSlides[1]}`} slides AFTER the cover, one idea each, the last one a single ask. ${spec.carousel!.note}` : '',
+            format === 'text' ? `- hooks: 3 different opening lines. caption: the full post starting with your best opening line.${maxChars ? ` Keep total post under ${maxChars} characters.` : ''}${maxParagraphs ? ` Use at most ${maxParagraphs} short paragraphs.` : ''}${maxLines ? ` Use at most ${maxLines} lines.` : ''}` : '',
             params.platform === 'youtube' ? '- title: under 60 characters, keyword first.' : '',
             `- caption: the ${video || format === 'carousel' ? 'caption/description that goes with it' : 'post'}, no hashtags inside. cta: the one ask. hashtags: at most ${spec.hashtagMax}, niche-specific.`,
             params.keywords?.length ? `Search keywords to work in early: ${params.keywords.join(', ')}` : '',
@@ -225,4 +239,139 @@ export async function runRepurposeAgent(params: {
         });
     }
     return { assets, dropped };
+}
+
+// ---------------------------------------------------------------- hook improver
+
+const HookImproveSchema = z.object({
+    improvedHooks: z.array(z.string().trim().min(3).max(240)).min(2).max(5),
+    whatChanged: z.array(z.string().trim().min(3).max(220)).min(1).max(4),
+});
+
+export interface HookImprovementResult {
+    before: HookEvaluation;
+    after: HookEvaluation;
+    alternatives: HookEvaluation[];
+    whatChanged: string[];
+    delta: number;
+}
+
+export async function runHookImproveAgent(params: {
+    llm: AutopilotLLM;
+    platform: CraftPlatform;
+    hook: string;
+    spoken?: boolean;
+    brandContext?: string;
+    meter?: UsageMeter;
+}): Promise<HookImprovementResult> {
+    const rawHook = (params.hook || '').trim();
+    if (rawHook.length < 3) throw new AutopilotError('INVALID_INPUT', 'Type a hook to improve first');
+    const spec = PLATFORM_CRAFT[params.platform];
+    if (!spec) throw new AutopilotError('INVALID_INPUT', `Unsupported platform: ${params.platform}`);
+    const spoken = params.spoken !== false;
+    const hookOpts = spoken ? {} : { spoken: false, maxWords: spec.openingLineMaxWords };
+    const before = HookScorer.score(rawHook, hookOpts);
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'hook_improver',
+        meter: params.meter,
+        maxTokens: 1200,
+        schema: HookImproveSchema,
+        system: `You rewrite opening hooks for ${spec.label} to maximize scroll-stop curiosity, specificity, stakes, and front-loaded payoff without inventing fake claims.`,
+        prompt: [
+            params.brandContext || '',
+            `Platform: ${spec.label} (${spoken ? 'spoken in under 3s, 5-11 words' : `written opening line, max ${spec.openingLineMaxWords} words`}).`,
+            `Original hook (score ${before.totalScore}/100): "${rawHook}"`,
+            before.recommendations.length ? `Weaknesses detected: ${before.recommendations.join('; ')}` : '',
+            'Proven hook formulas:',
+            formulaCatalogue(),
+            'Write 3 stronger alternatives keeping the same core truth and adding zero invented statistics.',
+            'Return JSON only: {"improvedHooks":["..."],"whatChanged":["..."]}',
+        ].filter(Boolean).join('\n'),
+    });
+
+    const ranked = HookScorer.rank(value.improvedHooks.map(tidy), hookOpts);
+    const after = ranked[0];
+    return {
+        before,
+        after,
+        alternatives: ranked.slice(1),
+        whatChanged: value.whatChanged,
+        delta: after.totalScore - before.totalScore,
+    };
+}
+
+// ---------------------------------------------------------------- discover ideas (repurpose + web search)
+
+export const DISCOVER_FORMATS = ['short_video', 'long_video', 'carousel', 'text'] as const;
+export type DiscoverIdeaFormat = (typeof DISCOVER_FORMATS)[number];
+
+const DiscoverIdeasSchema = z.object({
+    ideas: z.array(z.object({
+        title: z.string().trim().min(3).max(140),
+        angle: z.string().trim().min(5).max(320),
+        hook: z.string().trim().min(3).max(220),
+        summary: z.string().trim().min(5).max(500),
+        recommendedFormats: z.array(z.enum(DISCOVER_FORMATS)).min(1).max(4),
+        sourceQuote: z.string().trim().max(400).default(''),
+        sourceUrl: z.string().trim().max(500).default(''),
+    })).min(2).max(8),
+});
+
+export interface DiscoveredIdea {
+    id: string;
+    title: string;
+    angle: string;
+    hook: string;
+    summary: string;
+    recommendedFormats: DiscoverIdeaFormat[];
+    sourceQuote: string;
+    sourceUrl: string;
+}
+
+export async function runDiscoverIdeasAgent(params: {
+    llm: AutopilotLLM;
+    input: string;
+    webResults?: Array<{ title: string; url: string; snippet: string }>;
+    brandContext?: string;
+    meter?: UsageMeter;
+}): Promise<{ ideas: DiscoveredIdea[] }> {
+    const input = (params.input || '').trim();
+    if (input.length < 8) throw new AutopilotError('INVALID_INPUT', 'Enter a topic, research note, launch update, or source text');
+    const webBlock = (params.webResults || [])
+        .slice(0, 8)
+        .map((r, i) => `[${i + 1}] ${r.title} (${r.url})\n${r.snippet}`)
+        .join('\n\n');
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'discover_ideas',
+        meter: params.meter,
+        maxTokens: 3200,
+        schema: DiscoverIdeasSchema,
+        system: 'You are an editorial strategist who turns news, launches, research, or long-form text into concrete social content ideas across short video, long video, carousel, and text post formats.',
+        prompt: [
+            params.brandContext || '',
+            `INPUT TOPIC / SOURCE:\n${input.slice(0, 20000)}`,
+            webBlock ? `\nLIVE WEB SEARCH CONTEXT:\n${webBlock}` : '',
+            '',
+            'Propose 4 to 6 distinct, high-potential content ideas grounded in the input and web context.',
+            'For each idea provide: title, angle (why it matters now), hook (strong scroll-stopping opener), summary (what to cover), recommendedFormats (subset of short_video, long_video, carousel, text), sourceQuote (if applicable), and sourceUrl (if from web context).',
+            'Return JSON only: {"ideas":[{"title":"","angle":"","hook":"","summary":"","recommendedFormats":["short_video","text"],"sourceQuote":"","sourceUrl":""}]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    return {
+        ideas: value.ideas.map((it, idx) => ({
+            id: `idea_${idx + 1}`,
+            title: tidy(it.title),
+            angle: tidy(it.angle),
+            hook: tidy(it.hook),
+            summary: tidy(it.summary),
+            recommendedFormats: it.recommendedFormats,
+            sourceQuote: it.sourceQuote,
+            sourceUrl: it.sourceUrl,
+        })),
+    };
 }

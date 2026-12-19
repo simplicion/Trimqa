@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
+import 'check_content_sheet.dart';
+import 'draft_post_sheet.dart';
 import 'trend_topic_sheet.dart';
 
 /// Trend Lab entry (home tile): Create from Trends, or Check My Content.
@@ -31,8 +32,14 @@ class TrendLabSheet extends StatelessWidget {
           Row(children: [
             Icon(Icons.local_fire_department_rounded, color: AppTheme.accent),
             const SizedBox(width: 8),
-            Text('Trend Lab', style: Theme.of(context).textTheme.titleLarge),
-            const Spacer(),
+            Expanded(
+              child: Text(
+                'Trend Lab',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
             const AppInfoButton(topicId: 'trend_lab_research'),
           ]),
           const SizedBox(height: 14),
@@ -42,8 +49,9 @@ class TrendLabSheet extends StatelessWidget {
             title: 'Create from Trends',
             topicId: 'trend_lab_research',
             onTap: () {
+              final hostCtx = Navigator.of(context, rootNavigator: true).context;
               Navigator.of(context).pop();
-              showTrendTopicSheet(context, projectId: projectId);
+              showTrendTopicSheet(hostCtx, projectId: projectId);
             },
           ),
           const SizedBox(height: 10),
@@ -53,9 +61,9 @@ class TrendLabSheet extends StatelessWidget {
             title: 'Check My Content',
             topicId: 'trend_lab_checks',
             onTap: () {
-              final router = GoRouter.of(context);
+              final hostCtx = Navigator.of(context, rootNavigator: true).context;
               Navigator.of(context).pop();
-              router.push('/trend-lab/check?projectId=$projectId');
+              showCheckContentSheet(hostCtx, projectId: projectId);
             },
           ),
           const SizedBox(height: 10),
@@ -65,9 +73,9 @@ class TrendLabSheet extends StatelessWidget {
             title: 'Draft from Idea',
             topicId: 'draft_from_idea',
             onTap: () {
-              final router = GoRouter.of(context);
+              final hostCtx = Navigator.of(context, rootNavigator: true).context;
               Navigator.of(context).pop();
-              router.push('/trend-lab/create-more?projectId=$projectId');
+              showDraftOrRepurposeChoiceSheet(hostCtx, projectId: projectId);
             },
           ),
         ]),

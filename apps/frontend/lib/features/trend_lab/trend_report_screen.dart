@@ -14,10 +14,17 @@ import 'trend_lab_providers.dart';
 
 /// Live research progress, then the Trend Report. Every number shown was computed on the server from source data.
 class TrendReportScreen extends ConsumerStatefulWidget {
-  const TrendReportScreen({super.key, required this.projectId, required this.reportId, this.pollInterval});
+  const TrendReportScreen({
+    super.key,
+    required this.projectId,
+    required this.reportId,
+    this.pollInterval,
+    this.inBottomSheet = false,
+  });
   final String projectId;
   final String reportId;
   final Duration? pollInterval;
+  final bool inBottomSheet;
 
   @override
   ConsumerState<TrendReportScreen> createState() => _TrendReportScreenState();
@@ -109,7 +116,13 @@ class _TrendReportScreenState extends ConsumerState<TrendReportScreen> with JobP
                 child: FilledButton.icon(
                   icon: const Icon(Icons.edit_note_rounded),
                   label: const Text('Create script from this'),
-                  onPressed: () => showCreateScriptSheet(context, projectId: widget.projectId, reportId: widget.reportId, cluster: selected),
+                  onPressed: () => showCreateScriptSheet(
+                    context,
+                    projectId: widget.projectId,
+                    reportId: widget.reportId,
+                    cluster: selected,
+                    openScriptInBottomSheet: widget.inBottomSheet,
+                  ),
                 ),
               ),
             ),

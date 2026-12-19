@@ -3,6 +3,7 @@ import { CAPTION_ANIMATIONS } from "./caption-templates";
 import { CaptionStyleV2Schema, CaptionOverridesSchema } from "./caption-style-v2";
 import { TemplateAppliedSchema, UserEditedSchema } from "./caption-provenance";
 import { RationalTimeSchema, TimeRangeSchema, FrameRateSchema } from "./time";
+import { Scene2DSchema } from "./scene2d.schema";
 
 /**
  * 2D Spring Physics Parameters (Derived from Recordly & Remotion dampening math)
@@ -454,6 +455,8 @@ export const EditIRSchema = z.object({
     effectTrack: z.array(EffectEventSchema).optional(),
     captionTrack: z.array(CaptionSegmentSchema),
     audioTracks: z.array(AudioTrackSchema),
+    /** Free-hand composable 2D motion graphic scenes rendered in lockstep with t. */
+    scenes2d: z.array(Scene2DSchema).max(60).optional(),
   }),
 });
 

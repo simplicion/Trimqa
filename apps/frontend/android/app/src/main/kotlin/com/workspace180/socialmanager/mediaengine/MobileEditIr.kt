@@ -281,6 +281,8 @@ data class MobileEditIr(
      * fractions. v2 captions with `layout.faceAvoid` move off these boxes. Absent = no face avoidance.
      */
     val faceBoxes: List<IrFaceBox> = emptyList(),
+    /** Composable free-hand 2D motion graphics scenes (canvas vectors, split-screen, charts, checklists). */
+    val scenes2d: List<IrScene2D> = emptyList(),
     /** What [parse] repaired instead of failing the export (reported with the render's warnings). */
     val parseWarnings: List<String> = emptyList(),
 ) {
@@ -604,6 +606,7 @@ data class MobileEditIr(
                     if (listOf(x, y, w, h).any { it.isNaN() }) null
                     else IrFaceBox(f.optLong("tMs", 0L), x.coerceIn(0.0, 1.0), y.coerceIn(0.0, 1.0), w.coerceIn(0.0, 1.0), h.coerceIn(0.0, 1.0))
                 },
+                scenes2d = IrScene2D.parseList(o.optJSONArray("scenes2d")),
                 watermark = o.optNullableObject("watermark")?.let {
                     IrWatermark(
                         imageUrl = it.optNullableString("imageUrl") ?: "",

@@ -72,7 +72,7 @@ export class StudioLibraryService {
 
         const folderRows = folders.map((f) => ({
             id: id(f?.id, 'folders[].id'),
-            name: str(f?.name, 200) ?? 'Untitled folder',
+            name: (str(f?.name, 15) ?? 'Untitled').slice(0, 15),
             colorValue: BigInt(int(f?.colorValue, 0, 0xffffffff)),
             parentId: optId(f?.parentId, 'folders[].parentId'),
         }));

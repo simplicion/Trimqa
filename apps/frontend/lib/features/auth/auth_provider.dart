@@ -50,7 +50,7 @@ class SessionController extends AsyncNotifier<Session?> {
       final me = await _repo.fetchMe();
       return await _establish(me);
     } on ApiException catch (e) {
-      if (e.isNetwork) {
+      if (e.isNetwork || e.statusCode == 503 || (e.statusCode != null && e.statusCode! >= 500)) {
         final cached = await tokens.cachedProfile;
         if (cached != null) {
           final s = _fromMe(cached, Entitlement.unknown, offline: true);
@@ -58,7 +58,7 @@ class SessionController extends AsyncNotifier<Session?> {
           return s;
         }
         final s = Session(
-          user: SessionUser(id: 'creator_offline', name: 'Creator', email: 'creator@180workspace.com'),
+          user: SessionUser(id: 'creator_offline', name: 'Workspace User', email: ''),
           company: SessionCompany(id: 'offline_workspace', name: 'Studio Workspace'),
           entitlement: Entitlement.unknown,
           offline: true,
@@ -67,6 +67,17 @@ class SessionController extends AsyncNotifier<Session?> {
         return s;
       }
       if (e.kind == ApiErrorKind.unauthorized) {
+        final stillHasRefresh = await tokens.refreshToken;
+        if (stillHasRefresh == null || stillHasRefresh.isEmpty) {
+          await tokens.clearSession();
+          return null;
+        }
+        final cached = await tokens.cachedProfile;
+        if (cached != null) {
+          final s = _fromMe(cached, Entitlement.unknown, offline: true);
+          _publishUser(s);
+          return s;
+        }
         await tokens.clearSession();
         return null;
       }

@@ -26,6 +26,7 @@ import 'director_panel.dart';
 import 'export_sheet.dart';
 import 'native_preview.dart';
 import 'safe_zone_guide.dart';
+import 'scene_2d_painter.dart';
 import 'studio_controller.dart';
 import 'studio_drafts_service.dart';
 import 'studio_timeline.dart';
@@ -58,6 +59,7 @@ class StudioSessionScreen extends ConsumerStatefulWidget {
     this.folderName,
     this.draftId,
     this.draft,
+    this.autoPickGallery = false,
   });
   final String? sourcePath;
 
@@ -72,6 +74,7 @@ class StudioSessionScreen extends ConsumerStatefulWidget {
   final String? folderName;
   final String? draftId;
   final StudioDraft? draft;
+  final bool autoPickGallery;
 
   @override
   ConsumerState<StudioSessionScreen> createState() =>
@@ -158,6 +161,12 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
       _load(widget.sourcePath!);
     } else if (widget.folderId != null) {
       _loadFromFolder(widget.folderId!);
+    } else if (widget.autoPickGallery) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && c.ir == null && !_loading) {
+          _pick();
+        }
+      });
     }
   }
 
@@ -205,7 +214,11 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
     try {
       await c.restoreFromDraft(draft);
       final path = draft.sourcePath;
-      if (path.isNotEmpty) {
+      final isStill = path.toLowerCase().endsWith('.png') ||
+          path.toLowerCase().endsWith('.jpg') ||
+          path.toLowerCase().endsWith('.jpeg') ||
+          path.toLowerCase().endsWith('.webp');
+      if (path.isNotEmpty && !isStill) {
         await _disposePlayers();
         final previewPath = c.previewPathForAsset('primary') ?? path;
         final p = await _createControllerForPath(previewPath);
@@ -659,13 +672,22 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
     try {
       await c.load(path);
       await _disposePlayers();
-      final previewPath = c.previewPathForAsset('primary') ?? path;
-      final p = await _createControllerForPath(previewPath);
-      _slotA = p;
-      _slotAPath = previewPath;
-      _isSlotAPrimary = true;
-      _activeAsset = 'primary';
-      _players['primary'] = p;
+      final lower = path.toLowerCase();
+      final isStill = c.isStillAsset('primary') ||
+          lower.endsWith('.png') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.webp') ||
+          lower.endsWith('.heic');
+      if (!isStill) {
+        final previewPath = c.previewPathForAsset('primary') ?? path;
+        final p = await _createControllerForPath(previewPath);
+        _slotA = p;
+        _slotAPath = previewPath;
+        _isSlotAPrimary = true;
+        _activeAsset = 'primary';
+        _players['primary'] = p;
+      }
     } catch (e) {
       _loadError = e;
     }
@@ -673,8 +695,8 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
   }
 
   Future<void> _pick() async {
-    final f = await ImagePicker().pickVideo(source: ImageSource.gallery);
-    if (f != null) await _load(f.path);
+    final f = await ImagePicker().pickMedia();
+    if (f != null && mounted) await _load(f.path);
   }
 
   Future<void> _prewarmNextSlot(int nextIndex) async {
@@ -1138,40 +1160,65 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
         backgroundColor: AppTheme.background,
         appBar: AppBar(
           backgroundColor: AppTheme.surface,
+          toolbarHeight: 48,
+          titleSpacing: 0,
+          leadingWidth: 42,
           leading: IconButton(
-            icon: Icon(Icons.arrow_back),
+            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
             onPressed: _promptLeaveOrSave,
           ),
-          title: Text('Studio'),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Undo',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                onPressed: c.canUndo
+                    ? () {
+                        _stop();
+                        c.undo();
+                      }
+                    : null,
+                icon: const Icon(Icons.undo_rounded, size: 19),
+              ),
+              IconButton(
+                tooltip: 'Redo',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                onPressed: c.canRedo
+                    ? () {
+                        _stop();
+                        c.redo();
+                      }
+                    : null,
+                icon: const Icon(Icons.redo_rounded, size: 19),
+              ),
+            ],
+          ),
           actions: [
-            IconButton(
-              tooltip: 'Undo',
-              onPressed: c.canUndo
-                  ? () {
-                      _stop();
-                      c.undo();
-                    }
-                  : null,
-              icon: Icon(Icons.undo_rounded),
-            ),
-            IconButton(
-              tooltip: 'Redo',
-              onPressed: c.canRedo
-                  ? () {
-                      _stop();
-                      c.redo();
-                    }
-                  : null,
-              icon: Icon(Icons.redo_rounded),
-            ),
             if (ir != null)
-              TextButton.icon(
-                onPressed: () => _saveDraft(),
-                icon: Icon(Icons.bookmark_border_rounded, size: 18),
-                label: Text('Save Draft'),
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: OutlinedButton.icon(
+                  onPressed: () => _saveDraft(),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                    minimumSize: const Size(0, 32),
+                    side: BorderSide(color: AppTheme.border),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.bookmark_border_rounded, size: 15),
+                  label: const Text('Draft', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
               ),
             Padding(
-              padding: EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.only(right: 10),
               child: FilledButton(
                 onPressed: ir == null
                     ? null
@@ -1179,20 +1226,23 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
                         _stop();
                         showExportSheet(context, c);
                       },
-                child: Text('Export'),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
+                  minimumSize: const Size(0, 32),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                child: const Text('Export', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
               ),
             ),
           ],
         ),
         body: _loading
-            ? LoadingView(label: 'Opening video…')
+            ? LoadingView(label: 'Opening media…')
             : ir == null
             ? _Empty(
                 error: _loadError,
                 onPick: _pick,
-                onRecord: () => context.pushReplacement(
-                  '/camera?projectId=${widget.projectId ?? ''}&postId=${widget.postId ?? ''}',
-                ),
               )
             : Column(
                 children: [
@@ -1272,11 +1322,9 @@ class _Empty extends StatelessWidget {
   const _Empty({
     required this.error,
     required this.onPick,
-    required this.onRecord,
   });
   final Object? error;
   final VoidCallback onPick;
-  final VoidCallback onRecord;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -1292,20 +1340,15 @@ class _Empty extends StatelessWidget {
           Icon(Icons.movie_edit, size: 48, color: AppTheme.textSecondary),
           SizedBox(height: 12),
           Text(
-            'Choose a video to edit',
+            'Choose a video or photo to edit',
             style: Theme.of(context).textTheme.titleLarge,
+            textAlign: TextAlign.center,
           ),
           SizedBox(height: 20),
           FilledButton.icon(
             onPressed: onPick,
-            icon: Icon(Icons.video_library_rounded),
-            label: Text('Choose from gallery'),
-          ),
-          SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: onRecord,
-            icon: Icon(Icons.videocam_rounded),
-            label: Text('Record with teleprompter'),
+            icon: Icon(Icons.photo_library_rounded),
+            label: Text('Open Gallery'),
           ),
         ],
       ),
@@ -1648,6 +1691,20 @@ class _Preview extends StatelessWidget {
                             ),
                           ),
                         ],
+
+                        // Composable 2D Motion Graphics & Backdrops (mirrors Scene2DOverlay.kt)
+                        if (ir.scenes2d.isNotEmpty)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                painter: Scene2DPainter(
+                                  scenes: ir.scenes2d,
+                                  tMs: t,
+                                  canvasWidth: ir.canvas.width,
+                                ),
+                              ),
+                            ),
+                          ),
 
                         // Draggable text / captions on top of the preview canvas
                         for (final cap in captions)

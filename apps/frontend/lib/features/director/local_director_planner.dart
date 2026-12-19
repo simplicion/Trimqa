@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../../core/ai/agent_skill_packs.g.dart';
 import '../../core/ai/ai_inference_router.dart';
 import '../../core/native_engine/edit_ir.dart';
+import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/network/audio_transcription_service.dart';
 import 'ai_director_service.dart';
 
@@ -31,12 +32,21 @@ class LocalDirectorPlanner {
                 'styleCaption',
                 'addZoom',
                 'addText',
+                'addScene2D',
+                'applyProTemplate',
+                'addSfx',
                 'changeSpeed',
                 'applyFilter',
                 'adjustVolume',
                 'trimClip',
               ],
             },
+            'scene': {'type': 'object'},
+            'templateId': {'type': 'string'},
+            'title': {'type': 'string'},
+            'hook': {'type': 'string'},
+            'metricValue': {'type': 'string'},
+            'sfxType': {'type': 'string'},
             'startSec': {'type': 'number'},
             'durationSec': {'type': 'number'},
             'scale': {'type': 'number'},
@@ -96,6 +106,9 @@ Operation rules:
 - applyFilter: preset (NORMAL, CINEMATIC, WARM, COOL, BW, VIVID).
 - adjustVolume: volumeDb (-24..6).
 - trimClip: startTrimSec (>=0), endTrimSec (>=0).
+- applyProTemplate: applies any minimalist Pro 2D template (templateId e.g. obsidian_minimal, warm_cream_editorial, swiss_mono_print, notion_linen, apple_keynote_clean, stripe_slate_precision, saas_demo_split, kinetic_diagram_flow), with optional title, hook, metricValue.
+- addScene2D: free-hand 2D motion scene JSON (`scene`: {id, startMs, endMs, backdrop:{mode,primaryColor,accentColor}, videoSlot:{layout:fullscreen|split_bottom|split_top,splitRatio}, nodes:[{id,type:card|rect|circle|ring|arc|svgPath|line|arrow|text|typewriter|counter|barChart|lineChart|checklist|waveform|pillBadge,x,y,width,height,fill,stroke,text,pathData,fromValue,toValue,items,points,rows,enter:easeOutCubic|easeOutBack|spring}]}). You have FULL creative freedom to compose arbitrary diagrams, charts, custom vector pathData, split panels, and counters!
+- addSfx: procedural sound cue at startSec; sfxType in [pop, click, whoosh, snap, chime].
 
 Return ONLY valid JSON: {"reply":"...","summary":"...","operations":[...]}.
 If the user is asking a question without requesting an edit, return operations: [].
@@ -189,6 +202,9 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
     if (p.contains('volume') || p.contains('loud') || p.contains('audio') || p.contains('quiet')) {
       ops.add('adjustVolume');
     }
+    if (p.contains('2d') || p.contains('animat') || p.contains('chart') || p.contains('diagram') || p.contains('split') || p.contains('card') || p.contains('template') || p.contains('graphic') || p.contains('vector') || p.contains('svg') || p.contains('motion')) {
+      ops.addAll(['addScene2D', 'applyProTemplate', 'addSfx']);
+    }
     if (ops.isEmpty) {
       return [
         'removeSilences',
@@ -196,6 +212,9 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
         'styleCaption',
         'addZoom',
         'addText',
+        'addScene2D',
+        'applyProTemplate',
+        'addSfx',
         'applyFilter',
         'changeSpeed',
         'adjustVolume',
@@ -390,6 +409,90 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
             durationMs: newDur,
           );
           applied.add('Trimmed clip');
+
+        case 'addScene2D':
+          final rawScene = op['scene'];
+          if (rawScene is! Map) {
+            rejected.add('addScene2D: missing scene object');
+            break;
+          }
+          final scene = Scene2D.fromJson(rawScene.cast<String, dynamic>());
+          final clippedEnd = math.min(working.durationMs, scene.endMs);
+          if (scene.startMs >= working.durationMs || clippedEnd <= scene.startMs + 50) {
+            rejected.add('addScene2D: invalid time range');
+            break;
+          }
+          final normalized = Scene2D(
+            id: scene.id,
+            startMs: scene.startMs,
+            endMs: clippedEnd,
+            templateId: scene.templateId,
+            role: scene.role,
+            backdrop: scene.backdrop,
+            videoSlot: scene.videoSlot,
+            nodes: scene.nodes,
+            safeZoneAvoidFace: scene.safeZoneAvoidFace,
+            enter: scene.enter,
+            exit: scene.exit,
+          );
+          final nextScenes = [
+            for (final s in working.scenes2d)
+              if (s.id != normalized.id) s,
+            normalized,
+          ]..sort((a, b) => a.startMs.compareTo(b.startMs));
+          working = working.copyWith(scenes2d: nextScenes);
+          applied.add('Added 2D scene "${normalized.id}"');
+
+        case 'applyProTemplate':
+          final tpl = ProTemplatesCatalog.byId(op['templateId']?.toString());
+          final scenes = ProTemplatesCatalog.buildShowcaseScenes(
+            templateId: tpl.id,
+            title: (op['title']?.toString() ?? '').trim().isNotEmpty
+                ? op['title'].toString().trim()
+                : tpl.name,
+            hook: (op['hook']?.toString() ?? '').trim().isNotEmpty
+                ? op['hook'].toString().trim()
+                : (media.words.take(8).map((w) => w.text).join(' ').isNotEmpty
+                    ? media.words.take(8).map((w) => w.text).join(' ')
+                    : tpl.name),
+            metricValue: op['metricValue']?.toString() ?? '3.4x',
+            hasSpeakerVideo: working.clips.isNotEmpty,
+            totalDurationMs: math.max(8000, working.durationMs),
+          );
+          working = working.copyWith(
+            canvas: EditIrCanvas(
+              aspect: working.canvas.aspect,
+              width: working.canvas.width,
+              height: working.canvas.height,
+              fps: working.canvas.fps,
+              background: tpl.bg,
+            ),
+            scenes2d: scenes,
+          );
+          applied.add('Applied Pro Template "${tpl.name}"');
+
+        case 'addSfx':
+          final sfxType = (op['sfxType']?.toString() ?? 'pop').toLowerCase();
+          final atMs = (((op['startSec'] as num?)?.toDouble() ?? 0) * 1000)
+              .round()
+              .clamp(0, math.max(0, working.durationMs - 100))
+              .toInt();
+          final sfx = EditIrSfx(
+            id: 'sfx_${sfxType}_${DateTime.now().millisecondsSinceEpoch}_$i',
+            timelineStartMs: atMs,
+            source: {'kind': 'asset', 'assetId': 'sfx_$sfxType', 'query': sfxType},
+            volumeDb: -5,
+          );
+          working = working.copyWith(
+            audio: EditIrAudio(
+              originalVolumeDb: working.audio.originalVolumeDb,
+              music: working.audio.music,
+              sfx: [...working.audio.sfx, sfx],
+              voiceovers: working.audio.voiceovers,
+              speechRangesMs: working.audio.speechRangesMs,
+            ),
+          );
+          applied.add('Added $sfxType SFX at ${(atMs / 1000).toStringAsFixed(1)}s');
 
         case 'removeSilences':
           final silences = media.silences ?? const [];

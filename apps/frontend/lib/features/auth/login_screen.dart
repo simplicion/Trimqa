@@ -14,7 +14,9 @@ import 'auth_repository.dart';
 enum _Step { credentials, mfa }
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.autoLaunchSovereignIdentity = true});
+
+  final bool autoLaunchSovereignIdentity;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -25,6 +27,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _mfa = TextEditingController();
   _Step _step = _Step.credentials;
   bool _busy = false;
+  bool _didAutoLaunch = false;
   String? _error;
   String? _notice;
   StreamSubscription? _oauthSub;
@@ -53,6 +56,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         }
       }
     });
+
+    if (widget.autoLaunchSovereignIdentity) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _didAutoLaunch || _busy || _step != _Step.credentials) return;
+        _didAutoLaunch = true;
+        _loginWith180Identity(fullScreen: true);
+      });
+    }
   }
 
   @override
@@ -62,7 +73,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> _loginWith180Identity({bool fullScreen = false}) async {
+  Future<void> _loginWith180Identity({bool fullScreen = true}) async {
     setState(() {
       _busy = true;
       _error = null;
@@ -76,7 +87,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       );
       if (data != null && (data['access_token'] != null || data['id_token'] != null)) {
         final accessToken = (data['access_token'] ?? data['id_token']) as String;
-        final refreshToken = data['refresh_token'] as String?;
+        final refreshToken = (data['refresh_token'] ?? data['refreshToken']) as String?;
         await ref.read(tokenStoreProvider).saveSession(accessToken: accessToken, refreshToken: refreshToken);
         await ref.read(sessionProvider.notifier).retryRestore();
         var session = ref.read(sessionProvider).valueOrNull;
@@ -93,12 +104,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           final userMap = (userInfo is Map)
               ? Map<String, dynamic>.from(userInfo)
               : <String, dynamic>{
-                  'id': 'creator_user',
-                  'name': 'Creator',
-                  'email': 'creator@180workspace.com',
+                  'id': 'authenticated_user',
+                  'name': 'Workspace User',
+                  'email': '',
                 };
           try {
-              final userName = userMap['name'] ?? userMap['displayName'] ?? (userMap['email'] != null ? userMap['email'].toString().split('@')[0] : 'My');
+              final userName = userMap['name'] ?? userMap['displayName'] ?? (userMap['email'] != null && userMap['email'].toString().isNotEmpty ? userMap['email'].toString().split('@')[0] : 'My');
               final meMap = {
                 'user': userMap,
                 'company': data['company'] ?? {
@@ -216,13 +227,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     const SizedBox(height: 36),
 
                     if (_step == _Step.credentials) ...[
-                      // ─── 1-CLICK 180 IDENTITY AUTH BUTTON (SAME AS 180WORKSPACE) ───
+                      // ─── 1-CLICK 180 SOVEREIGN IDENTITY FULL-PAGE LAUNCHER ───
                       Material(
                         color: Colors.transparent,
                         child: InkWell(
                           key: const Key('login.180identity'),
                           borderRadius: BorderRadius.circular(18),
-                          onTap: _busy ? null : () => _loginWith180Identity(fullScreen: false),
+                          onTap: _busy ? null : () => _loginWith180Identity(fullScreen: true),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 200),
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -252,7 +263,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       height: 42,
                                       padding: const EdgeInsets.all(8),
                                       decoration: BoxDecoration(
-                                        color: AppTheme.surface,
+                                        color: Colors.white,
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(color: AppTheme.border),
                                       ),
@@ -281,7 +292,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 // Main Title
                                 Expanded(
                                   child: Text(
-                                    'Continue with 180 Profile',
+                                    'Continue with 180 Sovereign Identity',
                                     style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,
@@ -311,24 +322,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 8),
-
-                      // Full Page in-app window toggle
-                      Center(
-                        child: TextButton.icon(
-                          onPressed: _busy ? null : () => _loginWith180Identity(fullScreen: true),
-                          icon: Icon(Icons.open_in_full_rounded, size: 13, color: AppTheme.textMuted),
-                          label: Text(
-                            'Open in Full Page Window',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: AppTheme.textMuted,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 20),
 
                       // Cryptographic Trust Badge
                       Row(

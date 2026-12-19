@@ -34,6 +34,12 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
     return merged;
   }
 
+  static String normalizeFolderName(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'Folder';
+    return trimmed.length <= 15 ? trimmed : trimmed.substring(0, 15).trimRight();
+  }
+
   Future<VaultFolder> createFolder({
     required String name,
     int colorValue = 0xFF18181B,
@@ -42,7 +48,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
     final current = state.valueOrNull ?? [];
     final newFolder = VaultFolder(
       id: const Uuid().v4(),
-      name: name.trim(),
+      name: normalizeFolderName(name),
       colorValue: colorValue,
       parentId: parentId,
     );
@@ -55,10 +61,11 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
 
   Future<void> renameFolder(String id, String newName, {int? colorValue}) async {
     final current = state.valueOrNull ?? [];
+    final cleanName = normalizeFolderName(newName);
     final updated = current.map((f) {
       if (f.id == id) {
         return f.copyWith(
-          name: newName.trim(),
+          name: cleanName,
           colorValue: colorValue ?? f.colorValue,
         );
       }

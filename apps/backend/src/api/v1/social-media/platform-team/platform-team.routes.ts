@@ -59,6 +59,7 @@ export function createPlatformTeamRouter(getService: () => PlatformTeamService =
     router.get('/overview', handle(({ svc, platform, companyId, req }) => svc.overview(platform, { companyId, projectId: String(req.query.projectId || '') })));
 
     router.post('/hooks/score', handle(({ svc, platform, req }) => svc.scoreHooks(platform, req.body)));
+    router.post('/hooks/improve', handle(({ svc, platform, companyId, req }) => svc.improveHook(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/beat-sheet', handle(({ svc, platform, req }) => svc.beatSheet(platform, req.body)));
     router.post('/copy/lint', handle(({ svc, platform, req }) => svc.lintCopy(platform, req.body)));
     router.post('/thread', handle(({ svc, req }) => svc.thread(req.body)));
@@ -85,6 +86,7 @@ export function createPlatformTeamRouter(getService: () => PlatformTeamService =
 
     router.post('/draft', handle(({ svc, platform, companyId, req }) => svc.draft(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/repurpose', handle(({ svc, platform, companyId, req }) => svc.repurpose(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/discover-ideas', handle(({ svc, platform, companyId, req }) => svc.discoverIdeas(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
 
     return router;
 }

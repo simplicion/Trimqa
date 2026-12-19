@@ -9,6 +9,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models/trend_report.dart';
 import '../projects/project_provider.dart';
 import 'trend_lab_providers.dart';
+import 'trend_report_screen.dart';
 
 /// "Create from Trends": type a topic, start research, land on the live report.
 void showTrendTopicSheet(BuildContext context, {required String projectId}) {
@@ -71,9 +72,21 @@ class _TrendTopicSheetState extends ConsumerState<TrendTopicSheet> {
         }
       }
       if (!mounted) return;
-      final router = GoRouter.of(context);
       Navigator.of(context).pop();
-      router.push('/trend-lab/reports/$id?projectId=${widget.projectId}');
+      showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        backgroundColor: AppTheme.surfaceElevated,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+        builder: (ctx) => SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.94,
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            child: TrendReportScreen(projectId: widget.projectId, reportId: id, inBottomSheet: true),
+          ),
+        ),
+      );
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -96,9 +109,21 @@ class _TrendTopicSheetState extends ConsumerState<TrendTopicSheet> {
   }
 
   void _open(TrendReportSummary r) {
-    final router = GoRouter.of(context);
     Navigator.of(context).pop();
-    router.push('/trend-lab/reports/${r.reportId}?projectId=${widget.projectId}');
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SizedBox(
+        height: MediaQuery.of(ctx).size.height * 0.94,
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          child: TrendReportScreen(projectId: widget.projectId, reportId: r.reportId, inBottomSheet: true),
+        ),
+      ),
+    );
   }
 
   @override

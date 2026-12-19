@@ -10,7 +10,7 @@ import '../../data/models/content_calendar.dart';
 import '../../data/models/trend_report.dart';
 import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
-import '../library/vault_provider.dart';
+import '../library/save_to_folder_sheet.dart';
 import '../planner/calendar_detail_screen.dart' show TrendEvidenceCard;
 import '../studio/teleprompter_setup_sheet.dart';
 import 'trend_lab_providers.dart';
@@ -27,7 +27,7 @@ class TrendScriptScreen extends ConsumerStatefulWidget {
 }
 
 class _TrendScriptScreenState extends ConsumerState<TrendScriptScreen> with JobPoller<TrendScriptScreen, TrendScriptJob> {
-  bool _saving = false;
+  final bool _saving = false;
 
   @override
   Duration? get interval => widget.pollInterval;
@@ -52,28 +52,16 @@ class _TrendScriptScreenState extends ConsumerState<TrendScriptScreen> with JobP
       ? b!.carouselSlides.map((s) => [s.headline, if (s.body != null) s.body!].join('\n')).join('\n\n')
       : p.adCopyFull);
 
-  /// Saves the script as a named Library folder with a script note, so it can be reopened and shot later.
+  /// Saves the script into any selected (or newly created) Library folder via centralized SaveToFolderSheet.
   Future<void> _save(CalendarPiece p, PieceBrief? b) async {
-    final name = await promptText(context, title: 'Save to Library', label: 'Name', initial: p.headline, action: 'Save');
-    if (name == null || name.trim().isEmpty) return;
-    setState(() => _saving = true);
-    try {
-      final folder = await ref.read(vaultFoldersProvider.notifier).createFolder(name: name.trim());
-      await ref.read(vaultItemsProvider.notifier).addItem(
-            folderId: folder.id,
-            name: b?.spokenHook ?? p.headline,
-            type: VaultItemType.note,
-            noteContent: _scriptText(p, b),
-            noteCategory: VaultNoteCategory.script,
-            tags: const ['trend-lab'],
-            pieceId: p.id,
-          );
-      if (mounted) showSuccess(context, 'Saved to Library as "${name.trim()}"');
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    await SaveToFolderSheet.show(
+      context,
+      defaultTitle: b?.spokenHook ?? p.headline,
+      content: _scriptText(p, b),
+      category: VaultNoteCategory.script,
+      tags: const ['trend-lab'],
+      pieceId: p.id,
+    );
   }
 
   @override

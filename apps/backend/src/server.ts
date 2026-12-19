@@ -130,6 +130,12 @@ app.get('/health', (req: Request, res: Response) => {
         status: 'healthy',
         service: '180-social-studio-backend',
         timestamp: new Date().toISOString(),
+        oauth: {
+            googleConfigured: Boolean(
+                (process.env.GOOGLE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID)?.trim() &&
+                (process.env.GOOGLE_CLIENT_SECRET || process.env.YOUTUBE_CLIENT_SECRET)?.trim()
+            ),
+        },
     });
 });
 

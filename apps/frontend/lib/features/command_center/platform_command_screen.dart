@@ -8,6 +8,7 @@ import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../projects/project_provider.dart';
+import '../trend_lab/draft_post_sheet.dart';
 import 'all_channels_overview.dart';
 import 'cc_widgets.dart';
 import 'insights_sections.dart';
@@ -231,7 +232,7 @@ class _MonitorTab extends ConsumerWidget {
               SizedBox(height: 10),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(minimumSize: Size.fromHeight(44)),
-                onPressed: () => context.push('/trend-lab/create-more?projectId=$projectId'),
+                onPressed: () => showDraftOrRepurposeChoiceSheet(context, projectId: projectId),
                 child: Text('Draft a $label post'),
               ),
             ]),

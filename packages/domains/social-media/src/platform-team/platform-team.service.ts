@@ -15,8 +15,9 @@
 import { prisma } from '@workspace/db';
 import {
     AutopilotLLM, DraftFormat, DRAFT_FORMATS, UsageMeter, buildBrandContext, createCompanyAutopilotLLM,
-    runPlatformDraftAgent, runRepurposeAgent,
+    runDiscoverIdeasAgent, runHookImproveAgent, runPlatformDraftAgent, runRepurposeAgent,
 } from '@workspace/ai/content/autopilot';
+import { createTrendWorkerClientFromEnv } from '@workspace/ai/research';
 import { CHECK_KINDS, CheckKind, simulateReaction } from '@workspace/ai/content/check';
 import { auditConnectedProfile } from './connected-profile';
 import { loadOwnPostOutcomes } from './own-performance';
@@ -224,12 +225,72 @@ export class PlatformTeamService {
         const llm = await this.deps.createLLM(companyId);
         const meter = new UsageMeter();
         const draft = await runPlatformDraftAgent({
-            llm, platform, format, idea: str(params.body?.idea, 'idea', 4000), brandContext: brand.promptContext, forbiddenWords: brand.forbiddenWords,
+            llm,
+            platform,
+            format,
+            idea: str(params.body?.idea, 'idea', 4000),
+            brandContext: brand.promptContext,
+            forbiddenWords: brand.forbiddenWords,
             targetSeconds: Number(params.body?.targetSeconds) || undefined,
+            durationMinutes: Number(params.body?.durationMinutes) || undefined,
+            videoForm: params.body?.videoForm === 'long' ? 'long' : params.body?.videoForm === 'short' ? 'short' : undefined,
+            slideCount: Number(params.body?.slideCount) || undefined,
+            maxTextChars: Number(params.body?.maxTextChars) || undefined,
+            maxParagraphs: Number(params.body?.maxParagraphs) || undefined,
+            maxLines: Number(params.body?.maxLines) || undefined,
             keywords: Array.isArray(params.body?.keywords) ? params.body.keywords.filter((k: unknown) => typeof k === 'string').slice(0, 8) : undefined,
             meter,
         });
         return { draft, usage: meter.totals() };
+    }
+
+    async improveHook(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {
+        const companyId = requireCompanyId(params.companyId);
+        const brand = await this.brandFor(params.projectId, companyId);
+        const llm = await this.deps.createLLM(companyId);
+        const meter = new UsageMeter();
+        const result = await runHookImproveAgent({
+            llm,
+            platform,
+            hook: str(params.body?.hook, 'hook', 400),
+            spoken: params.body?.spoken !== false,
+            brandContext: brand.promptContext,
+            meter,
+        });
+        return { ...result, usage: meter.totals() };
+    }
+
+    async discoverIdeas(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {
+        const companyId = requireCompanyId(params.companyId);
+        const input = str(params.body?.input ?? params.body?.text, 'input', 30000);
+        const brand = await this.brandFor(params.projectId, companyId);
+
+        let webResults: Array<{ title: string; url: string; snippet: string }> = [];
+        const worker = createTrendWorkerClientFromEnv();
+        if (worker) {
+            try {
+                const query = input.replace(/\s+/g, ' ').trim().slice(0, 140);
+                const searchRes = await worker.search({ queries: [query], days: 30, maxResults: 6 });
+                webResults = (searchRes?.results || []).map((r) => ({
+                    title: r.title,
+                    url: r.url,
+                    snippet: r.snippet,
+                }));
+            } catch {
+                // Continue gracefully with input text if search worker is unavailable
+            }
+        }
+
+        const llm = await this.deps.createLLM(companyId);
+        const meter = new UsageMeter();
+        const result = await runDiscoverIdeasAgent({
+            llm,
+            input,
+            webResults,
+            brandContext: brand.promptContext,
+            meter,
+        });
+        return { ...result, webSources: webResults, usage: meter.totals() };
     }
 
     async repurpose(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {

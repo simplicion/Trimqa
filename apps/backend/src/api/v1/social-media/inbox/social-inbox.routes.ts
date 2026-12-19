@@ -80,11 +80,12 @@ router.post('/conversations/:id/convert-to-lead', async (req: Request, res: Resp
 router.post('/ai-reply-all/suggestions', async (req: Request, res: Response) => {
     try {
         const companyId = getCompanyId(req);
-        const { projectId, platform, limit } = req.body || {};
+        const { projectId, platform, limit, conversationIds } = req.body || {};
         const suggestions = await AiReplyAllService.generateBatchSuggestions(companyId, {
             projectId,
             platform,
             limit: limit ? parseInt(String(limit), 10) : 20,
+            conversationIds: Array.isArray(conversationIds) ? conversationIds.map(String) : undefined,
         });
         res.json({ success: true, count: suggestions.length, suggestions });
     } catch (error: any) {
@@ -191,11 +192,12 @@ router.post('/sync', async (req: Request, res: Response) => {
     try {
         const companyId = getCompanyId(req);
         const { projectId, platform, includeSample } = req.body || {};
+        const allowSample = process.env.NODE_ENV === 'test' && Boolean(includeSample);
         const result = await SocialInboxService.syncConversations({
             companyId,
             projectId: projectId ? String(projectId) : undefined,
             platform: platform ? String(platform) : undefined,
-            includeSample: Boolean(includeSample),
+            includeSample: allowSample,
         });
         res.json({ success: true, ...result });
     } catch (error: any) {
@@ -205,10 +207,13 @@ router.post('/sync', async (req: Request, res: Response) => {
 
 /**
  * POST /api/v1/social-media/inbox/test-conversation
- * Seeds a test inbound conversation for verifying inbox UI locally
+ * Test-only seed endpoint (disabled in production and normal runtime)
  */
 router.post('/test-conversation', async (req: Request, res: Response) => {
     try {
+        if (process.env.NODE_ENV !== 'test') {
+            return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Sample/test conversation seeding is disabled.' });
+        }
         const companyId = getCompanyId(req);
         const { projectId, socialAccountId } = req.body || {};
         const result = await SocialInboxService.seedTestConversation(

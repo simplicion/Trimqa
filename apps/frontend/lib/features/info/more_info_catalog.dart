@@ -55,7 +55,7 @@ abstract final class MoreInfoCatalog {
         'Checks queue health before publishing windows open.',
         'Surfaces unread DMs and comments needing replies inside each channel sheet.',
       ],
-      icon: Icons.smart_toy_rounded,
+      icon: Icons.auto_awesome_rounded,
       tags: ['agent', '24h', 'autonomous', 'monitoring', 'analytics'],
     ),
     MoreInfoTopic(

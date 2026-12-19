@@ -33,11 +33,10 @@ class AllChannelsOverview extends ConsumerStatefulWidget {
 }
 
 class _AllChannelsOverviewState extends ConsumerState<AllChannelsOverview> {
-  String _range = '30d';
-
   Future<void> _handleRefresh() async {
     HapticFeedback.lightImpact();
-    final key = (widget.project.id, _range);
+    final range = ref.read(analyticsRangeProvider);
+    final key = (widget.project.id, range);
     ref.invalidate(projectAnalyticsProvider(key));
     try {
       await ref.read(projectAnalyticsProvider(key).future);
@@ -46,7 +45,8 @@ class _AllChannelsOverviewState extends ConsumerState<AllChannelsOverview> {
 
   @override
   Widget build(BuildContext context) {
-    final key = (widget.project.id, _range);
+    final range = ref.watch(analyticsRangeProvider);
+    final key = (widget.project.id, range);
     final data = ref.watch(projectAnalyticsProvider(key));
     final m = widget.project.metrics;
     final accounts = widget.project.socialAccounts;
@@ -88,20 +88,6 @@ class _AllChannelsOverviewState extends ConsumerState<AllChannelsOverview> {
             _buildAttentionBanner(context, attentionAccounts),
             const SizedBox(height: 12),
           ],
-
-          // ── Time Range Selector ───────────────────────────────────────────
-          Center(
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: '7d', label: Text('7 Days')),
-                ButtonSegment(value: '30d', label: Text('30 Days')),
-                ButtonSegment(value: '90d', label: Text('90 Days')),
-              ],
-              selected: {_range},
-              onSelectionChanged: (s) => setState(() => _range = s.first),
-            ),
-          ),
-          const SizedBox(height: 16),
 
           if (!data.hasValue && data.isLoading) ...[
             const Padding(
@@ -192,7 +178,7 @@ class _AllChannelsOverviewState extends ConsumerState<AllChannelsOverview> {
                   ],
 
                   // ── SECTION 3: Cross-Channel Pipeline KPIs ──────────────
-                  AppSectionTitleBar(title: 'Publishing Pipeline ($_range)', infoTopicId: 'agent_24h'),
+                  AppSectionTitleBar(title: 'Publishing Pipeline ($range)', infoTopicId: 'agent_24h'),
                   Row(
                     children: [
                       Expanded(

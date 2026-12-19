@@ -19,8 +19,8 @@ class AgentSkillPacks {
   static const List<AgentSkillPack> all = [
     AgentSkillPack(
       id: '2d-animation',
-      rule: 'Choose single animation style route and lock keyframes to spoken word timings.',
-      domains: ['reel', 'director'],
+      rule: 'Use declarative Scene2D primitives (card, circle, arc, line, arrow, svgPath, counter, typewriter, barChart, lineChart, checklist, waveform, group) with spring/cubic keyframes locked to spoken timings.',
+      domains: ['reel', 'director', '2d'],
     ),
     AgentSkillPack(
       id: 'ai-image-generation-systems',
@@ -30,7 +30,7 @@ class AgentSkillPacks {
     AgentSkillPack(
       id: 'ai-video-and-stock-pipeline',
       rule: 'Script-first assembly: map every script beat to matched B-roll, text pop, or kinetic card.',
-      domains: ['reel', 'director'],
+      domains: ['reel', 'director', '2d'],
     ),
     AgentSkillPack(
       id: 'ai-voice-audio-mastery',
@@ -39,8 +39,8 @@ class AgentSkillPacks {
     ),
     AgentSkillPack(
       id: 'arch-diagram',
-      rule: 'Clean high-contrast workflow diagrams with clear inputs, steps, and outputs.',
-      domains: ['carousel', 'educational'],
+      rule: 'Clean high-contrast workflow diagrams using nodes, orthogonal arrows, and animated bezier pathData vectors.',
+      domains: ['carousel', 'educational', '2d'],
     ),
     AgentSkillPack(
       id: 'carousel-storytelling',
@@ -55,12 +55,12 @@ class AgentSkillPacks {
     AgentSkillPack(
       id: 'local-slm-json-prompting',
       rule: 'Anchor generation strictly to Brand Positioning, Industry, Audience, Pillars, and exact JSON schema keys.',
-      domains: ['general', 'reel', 'carousel', 'trend', 'director'],
+      domains: ['general', 'reel', 'carousel', 'trend', 'director', '2d'],
     ),
     AgentSkillPack(
       id: 'mma-animation',
-      rule: 'Anchor kinetic lower-thirds and stat counters directly to emphasized numbers or insights.',
-      domains: ['reel', 'director'],
+      rule: 'Anchor split-screen panels (41% top UI / 59% speaker wave), stacked check rows, and stat counters directly to emphasized words.',
+      domains: ['reel', 'director', '2d'],
     ),
     AgentSkillPack(
       id: 'pitch',
