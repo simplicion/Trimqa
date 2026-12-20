@@ -135,10 +135,6 @@ export class SocialProjectService {
                 post.status === 'scheduled' || (post.scheduledFor && new Date(post.scheduledFor) >= now)
             ).length;
 
-            const pendingApprovalCount = posts.filter((post: any) => 
-                post.status === 'in_review' || post.status === 'pending_review'
-            ).length;
-
             const outstandingTasksCount = tasks.filter((t: any) => 
                 t.status !== 'completed' && t.status !== 'done'
             ).length;
@@ -162,12 +158,11 @@ export class SocialProjectService {
                 brandVoiceProfile: p.brandVoiceProfile,
                 metrics: {
                     scheduledPosts: scheduledCount,
-                    pendingApprovals: pendingApprovalCount,
+                    pendingApprovals: 0,
                     outstandingTasks: outstandingTasksCount,
                     publishedPosts: publishedCount,
                     totalPosts: posts.length
                 },
-                pendingReviewSessions: [],
                 createdAt: p.createdAt,
                 updatedAt: p.updatedAt
             };
@@ -330,7 +325,6 @@ export class SocialProjectService {
         const [
             project,
             postsScheduledThisWeek,
-            postsAwaitingApproval,
             editingTasksInProgress,
             overdueTasks,
             postsPublishedThisMonth,
@@ -348,13 +342,6 @@ export class SocialProjectService {
                     projectId,
                     scheduledFor: { gte: startOfWeek, lte: endOfWeek },
                     status: { in: ['scheduled', 'approved'] }
-                }
-            }),
-            (prisma as any).socialPost.count({
-                where: {
-                    companyId,
-                    projectId,
-                    status: { in: ['in_review', 'pending_review'] }
                 }
             }),
             (prisma as any).task.count({
@@ -416,23 +403,12 @@ export class SocialProjectService {
         // Compile prioritized "Attention Required" items
         const attentionItems: Array<{
             id: string;
-            type: 'approval_required' | 'publishing_failed' | 'overdue_task' | 'unread_inbox' | 'reauth_needed';
+            type: 'publishing_failed' | 'overdue_task' | 'unread_inbox' | 'reauth_needed';
             title: string;
             description: string;
             priority: 'high' | 'medium' | 'critical';
             actionLink: string;
         }> = [];
-
-        if (postsAwaitingApproval > 0) {
-            attentionItems.push({
-                id: 'approval-req',
-                type: 'approval_required',
-                title: `${postsAwaitingApproval} Post${postsAwaitingApproval > 1 ? 's' : ''} Awaiting Approval`,
-                description: 'Client review or editorial approval pending before scheduling.',
-                priority: 'high',
-                actionLink: `/social-projects/${projectId}?tab=approvals`
-            });
-        }
 
         if (publishingFailures > 0) {
             attentionItems.push({
@@ -471,7 +447,7 @@ export class SocialProjectService {
             projectId,
             metrics: {
                 postsScheduledThisWeek,
-                postsAwaitingApproval,
+                postsAwaitingApproval: 0,
                 editingTasksInProgress,
                 overdueTasks,
                 postsPublishedThisMonth,
@@ -498,7 +474,7 @@ export class SocialProjectService {
             throw new Error('Project not found');
         }
 
-        const [posts, tasks, reviews] = await Promise.all([
+        const [posts, tasks] = await Promise.all([
             (prisma as any).socialPost.findMany({
                 where: { companyId, projectId },
                 take: limit,
@@ -511,12 +487,6 @@ export class SocialProjectService {
                 orderBy: { updatedAt: 'desc' },
                 select: { id: true, title: true, status: true, updatedAt: true, createdAt: true }
             }),
-            (prisma as any).clientReviewSession.findMany({
-                where: { companyId, projectId },
-                take: limit,
-                orderBy: { updatedAt: 'desc' },
-                select: { id: true, name: true, status: true, updatedAt: true, createdAt: true }
-            })
         ]);
 
         const events: any[] = [];
@@ -526,7 +496,7 @@ export class SocialProjectService {
                 id: `post-${p.id}-${p.updatedAt.getTime()}`,
                 type: 'post',
                 title: p.title || 'Untitled Post',
-                action: p.status === 'published' ? 'published' : p.status === 'approved' ? 'approved' : 'updated',
+                action: p.status === 'published' ? 'published' : 'updated',
                 description: `Post is now in ${p.status.replace('_', ' ')} (v${p.versionNumber || 1})`,
                 timestamp: p.updatedAt
             });
@@ -540,17 +510,6 @@ export class SocialProjectService {
                 action: t.status === 'completed' ? 'task_completed' : 'task_updated',
                 description: `Task status: ${t.status.replace('_', ' ')}`,
                 timestamp: t.updatedAt
-            });
-        });
-
-        reviews.forEach((r: any) => {
-            events.push({
-                id: `review-${r.id}-${r.updatedAt.getTime()}`,
-                type: 'approval',
-                title: r.name,
-                action: r.status === 'approved' ? 'client_approved' : 'review_session_active',
-                description: `Client review session: ${r.status}`,
-                timestamp: r.updatedAt
             });
         });
 

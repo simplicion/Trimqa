@@ -23,7 +23,6 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   late final _description = TextEditingController(text: widget.project.description ?? '');
   late ProjectStatus _status = widget.project.status == ProjectStatus.unknown ? ProjectStatus.inProgress : widget.project.status;
   late final Set<String> _services = {...widget.project.socialServices};
-  late bool _approval = widget.project.settings.approvalRequired;
   late String _tz = widget.project.settings.defaultTimezone;
   late int _retention = widget.project.settings.storageRetentionDays;
   bool _saving = false;
@@ -38,7 +37,6 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       _services
         ..clear()
         ..addAll(widget.project.socialServices);
-      _approval = widget.project.settings.approvalRequired;
       _tz = widget.project.settings.defaultTimezone;
       _retention = widget.project.settings.storageRetentionDays;
     }
@@ -58,10 +56,9 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     }
     setState(() => _saving = true);
     final settings = ProjectSettings(
-      approvalRequired: _approval,
+      approvalRequired: false,
       defaultTimezone: _tz,
       storageRetentionDays: _retention,
-      defaultReviewerId: widget.project.settings.defaultReviewerId,
     );
     final outcome = await guarded(
       context,
@@ -121,14 +118,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
             onSelected: (on) => setState(() => on ? _services.add(e.key) : _services.remove(e.key)),
           ),
       ]),
-      SectionHeader('Workflow'),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: _approval,
-        onChanged: (v) => setState(() => _approval = v),
-        title: Text('Client approval required'),
-        subtitle: Text('Posts must be approved before they publish'),
-      ),
+      SectionHeader('Schedule & Storage'),
       DropdownButtonFormField<String>(
         isExpanded: true,
         initialValue: _tz,

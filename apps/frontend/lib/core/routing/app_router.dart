@@ -41,8 +41,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
 
       final loc = state.matchedLocation;
-      if (loc.startsWith('/review/')) return null; // public client portal, no login
-      if (loc == '/oauth-callback' || loc.startsWith('/oauth-callback') || loc == '/oauth/callback' || loc.startsWith('/oauth/callback') || loc == '/callback' || loc.startsWith('/callback')) {
+      if (loc == '/oauth-callback' || loc.startsWith('/oauth-callback') || loc.startsWith('/oauth/callback') || loc.startsWith('/callback')) {
         return null; // OAuth callback processing
       }
       final session = ref.read(sessionProvider);

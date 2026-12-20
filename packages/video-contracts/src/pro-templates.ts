@@ -890,13 +890,13 @@ export function buildTemplateShowcaseScenes(params: {
       ],
     },
 
-    // Scene 3: Structured Checklist / Breakdown
+    // Scene 3: Structured Checklist or Animated Flowchart (Diagram templates use flowchart)
     {
       id: `${tpl.id}_checklist`,
       startMs: s2End,
       endMs: s3End,
       templateId: tpl.id,
-      role: "checklist",
+      role: tpl.id === "architect_blueprint" || tpl.id === "kinetic_diagram_flow" ? "diagram" : "checklist",
       backdrop: {
         mode: tpl.backdropMode,
         primaryColor: tpl.bg,
@@ -913,7 +913,7 @@ export function buildTemplateShowcaseScenes(params: {
       nodes: [
         {
           id: "checklist_panel",
-          type: "checklist",
+          type: tpl.id === "architect_blueprint" || tpl.id === "kinetic_diagram_flow" ? "flowchart" : "checklist",
           x: 0.5,
           y: params.hasSpeakerVideo ? 0.58 : 0.48,
           width: 0.88,

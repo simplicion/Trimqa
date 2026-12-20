@@ -8,6 +8,7 @@ import 'package:social_studio_mobile/core/ai/local_model_catalog.dart';
 import 'package:social_studio_mobile/core/ai/local_model_manager.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/core/widgets/brand_logo.dart';
+import 'package:social_studio_mobile/core/widgets/platform_brand_icon.dart';
 import 'package:social_studio_mobile/features/library/save_to_folder_sheet.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
 import 'package:social_studio_mobile/features/manager/manager_copilot_sheet.dart';
@@ -322,5 +323,110 @@ void main() {
     expect(find.byIcon(Icons.redo_rounded), findsOneWidget);
     expect(find.text('Export'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  appTest('V2 Phase 3: Home hides Workspace header/pulse card & shows Milestones + Leads box', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/projects/:id/milestones', {
+        'success': true,
+        'milestones': [
+          {
+            'id': 'ms1',
+            'title': '30 Videos in 30 Days',
+            'targetCount': 30,
+            'currentCount': 6,
+            'unit': 'videos',
+            'cadence': '1 video per day',
+            'isCompleted': false,
+          },
+        ],
+      })
+      ..json('GET', '$sm/engagement/leads', {
+        'success': true,
+        'leads': [
+          {
+            'id': 'l1',
+            'conversationId': 'conv1',
+            'platform': 'instagram',
+            'name': 'Rohan',
+            'handle': 'rohan_dev',
+            'profileUrl': 'https://instagram.com/rohan_dev',
+            'phone': '9876543210',
+            'need': 'Editing workflow',
+            'leadStage': 'qualified',
+          },
+        ],
+      });
+
+    await pumpApp(tester, b);
+    expect(find.text('Workspace'), findsNothing);
+    expect(find.text('30 Videos in 30 Days'), findsOneWidget);
+    expect(find.text('Leads Captured'), findsOneWidget);
+
+    await tapVisible(tester, find.text('Leads Captured'));
+    await settle(tester);
+    expect(find.text('rohan_dev'), findsNothing); // formatted with @
+    expect(find.text('@rohan_dev'), findsOneWidget);
+    expect(find.text('9876543210'), findsOneWidget);
+    expect(find.text('Open Profile'), findsOneWidget);
+  });
+
+  appTest('V2 Phase 3: Analytics omits hardcoded 10K Views, Monthly Capacity 30 & Client Review Velocity', (tester) async {
+    final b = seededBackend();
+    await pumpApp(tester, b, location: '/projects/p1/analytics');
+
+    expect(find.textContaining('10K Views'), findsNothing);
+    expect(find.textContaining('Monthly Content & Script Capacity'), findsNothing);
+    expect(find.textContaining('Client Review Velocity'), findsNothing);
+    expect(find.textContaining('Pending approvals'), findsNothing);
+  });
+
+  appTest('V2 Phase 4: Composer uses 1-row connected channels, Coming Soon Evergreen & no Visibility picker', (tester) async {
+    final b = seededBackend();
+    await pumpApp(tester, b, location: '/posts/new?projectId=p1');
+
+    expect(find.byType(PlatformBrandIcon), findsNWidgets(4));
+    await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Test post launch');
+    await tapVisible(tester, find.text('Instagram'));
+    if (find.text('Save Instagram Settings').evaluate().isNotEmpty) {
+      await tapVisible(tester, find.text('Save Instagram Settings'));
+    }
+
+    await tapVisible(tester, find.text('Next: Schedule & Funnel'));
+    await settle(tester);
+    expect(find.textContaining('Visibility'), findsNothing);
+    expect(find.textContaining('Coming Soon'), findsOneWidget);
+  });
+
+  appTest('V2 Phase 5: Inbox Auto-DM sheet shows master toggle & platform checkboxes; Engagement omits Quick Templates', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/inbox/ai-settings', {
+        'success': true,
+        'accounts': [
+          {'id': 'a1', 'platform': 'instagram', 'accountName': 'Acme IG', 'username': 'acme_ig', 'aiInboxMode': 'qualify', 'dmSupported': true},
+        ],
+      })
+      ..json('GET', '$sm/engagement/stats', {
+        'success': true,
+        'stats': {'totalRules': 2, 'totalAutomations': 2, 'totalDmsSent': 14, 'totalLiked': 8, 'totalLeadsGenerated': 3},
+      })
+      ..json('GET', '$sm/engagement/rules', {'success': true, 'rules': []});
+
+    await pumpApp(tester, b, location: '/inbox');
+    await tester.tap(find.text('Auto-DM'));
+    await settle(tester);
+    expect(find.text('Enable Auto-DM'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsWidgets);
+
+    await pumpApp(tester, b, location: '/projects/p1/engagement');
+    expect(find.text('Automations'), findsOneWidget);
+    expect(find.text('Leads'), findsOneWidget);
+    expect(find.text('Network metrics'), findsNothing);
+
+    await tester.tap(find.text('New Automation'));
+    await settle(tester);
+    expect(find.text('QUICK TEMPLATES'), findsNothing);
+    expect(find.text('Enable AI Multi-Turn Agent'), findsNothing);
+    expect(find.text('Required Follow'), findsOneWidget);
   });
 }

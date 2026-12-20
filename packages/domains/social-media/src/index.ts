@@ -3,7 +3,6 @@ export * from './saved-banks/saved-banks.service';
 export * from './brand-voice.service';
 export * from './social-account.service';
 export * from './social-post.service';
-export * from './client-review.service';
 export * from './social-inbox.service';
 export * from './evergreen-queue.service';
 export * from './social-project.service';

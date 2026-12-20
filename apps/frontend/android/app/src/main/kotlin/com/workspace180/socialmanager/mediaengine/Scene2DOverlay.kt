@@ -729,6 +729,12 @@ class Scene2DOverlay(
             "checklist" -> {
                 drawChecklist(canvas, bw, bh, scalePx, node, localMs, alphaInt)
             }
+            "flowchart" -> {
+                drawFlowchart(canvas, bw, bh, scalePx, node, localMs, alphaInt)
+            }
+            "cubicWave" -> {
+                drawCubicWave(canvas, bw, bh, scalePx, node, progress, alphaInt)
+            }
             "waveform" -> {
                 val n = node.barsCount
                 val gap = bw / (n * 1.8f)
@@ -863,6 +869,74 @@ class Scene2DOverlay(
             textPaint.color = withAlpha(node.textColor ?: Color.WHITE, ra)
             canvas.drawText(row.label, dotX + 34f * scalePx, dotY + 9f * scalePx, textPaint)
             yCursor += rowStep
+        }
+    }
+
+    private fun drawCubicWave(canvas: Canvas, bw: Float, bh: Float, scalePx: Float, node: IrNode2D, progress: Double, alphaInt: Int) {
+        val cycles = 3
+        val segW = bw / cycles
+        val amp = max(4f * scalePx, bh * 0.45f)
+        workPath.reset()
+        workPath.moveTo(-bw / 2f, 0f)
+        for (c in 0 until cycles) {
+            val x0 = -bw / 2f + c * segW
+            workPath.cubicTo(
+                x0 + segW * 0.25f, -amp,
+                x0 + segW * 0.75f, amp,
+                x0 + segW, 0f,
+            )
+        }
+        measure.setPath(workPath, false)
+        val seg = Path()
+        measure.getSegment(0f, measure.length * progress.toFloat(), seg, true)
+        strokePaint.color = withAlpha(node.stroke ?: node.accentColor ?: 0xFF3B82F6.toInt(), alphaInt)
+        strokePaint.strokeWidth = max(3f * scalePx, node.strokeWidthPx * scalePx)
+        strokePaint.pathEffect = null
+        canvas.drawPath(seg, strokePaint)
+    }
+
+    private fun drawFlowchart(canvas: Canvas, bw: Float, bh: Float, scalePx: Float, node: IrNode2D, localMs: Long, alphaInt: Int) {
+        val rows = node.rows
+        if (rows.isEmpty()) return
+        val gapY = 26f * scalePx
+        val pad = 16f * scalePx
+        val boxH = max(44f * scalePx, (bh - pad * 2 - gapY * max(0, rows.size - 1)) / rows.size)
+        val boxW = max(120f * scalePx, bw - pad * 2)
+        val rad = max(10f * scalePx, node.radiusPx * scalePx)
+
+        rows.forEachIndexed { idx, row ->
+            val trigger = row.atMs ?: (idx * 280L)
+            if (localMs < trigger) return@forEachIndexed
+            val anim = Scene2DEasing.eval(((localMs - trigger) / 300.0).coerceIn(0.0, 1.0), "easeOutBack")
+            val ra = (alphaInt * min(1.0, anim * 1.4)).roundToInt()
+            val cy = -bh / 2f + pad + idx * (boxH + gapY) + boxH / 2f
+            rectF.set(-boxW / 2f, cy - boxH / 2f, boxW / 2f, cy + boxH / 2f)
+
+            fillPaint.shader = null
+            fillPaint.color = withAlpha(node.fill ?: 0xFF18181B.toInt(), ra)
+            canvas.drawRoundRect(rectF, rad, rad, fillPaint)
+
+            strokePaint.color = withAlpha(if (row.highlight) (node.accentColor ?: 0xFF10B981.toInt()) else (node.stroke ?: 0xFF34343B.toInt()), ra)
+            strokePaint.strokeWidth = max(2f * scalePx, node.strokeWidthPx * scalePx)
+            strokePaint.pathEffect = null
+            canvas.drawRoundRect(rectF, rad, rad, strokePaint)
+
+            textPaint.typeface = typefaceFor(node.fontFamily, if (row.highlight) 700 else 600)
+            textPaint.textSize = (node.fontSizePx * scalePx).coerceIn(22f * scalePx, 34f * scalePx)
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.color = withAlpha(if (row.highlight) (node.accentColor ?: Color.WHITE) else (node.textColor ?: Color.WHITE), ra)
+            val fm = textPaint.fontMetrics
+            canvas.drawText(row.label, 0f, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+
+            if (idx < rows.size - 1) {
+                val ay0 = cy + boxH / 2f + 2f * scalePx
+                val ay1 = ay0 + gapY - 6f * scalePx
+                strokePaint.color = withAlpha(node.accentColor ?: 0xFF10B981.toInt(), ra)
+                strokePaint.strokeWidth = 3f * scalePx
+                canvas.drawLine(0f, ay0, 0f, ay1, strokePaint)
+                canvas.drawLine(0f, ay1, -7f * scalePx, ay1 - 7f * scalePx, strokePaint)
+                canvas.drawLine(0f, ay1, 7f * scalePx, ay1 - 7f * scalePx, strokePaint)
+            }
         }
     }
 

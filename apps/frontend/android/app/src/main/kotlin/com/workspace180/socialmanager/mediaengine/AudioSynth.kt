@@ -49,6 +49,19 @@ object AudioSynth {
     }
 
     fun synthesizeMusicLoop(outFile: File, mood: String = "lofi_rhodes", bpm: Int = 100, bars: Int = 4): String {
+        val buf = genMusicSamples(mood, bpm, bars)
+        return writeMonoOrStereo(outFile, buf)
+    }
+
+    fun genSfxSamples(type: String): FloatArray = when (type) {
+        "click" -> genClick()
+        "whoosh" -> genWhoosh()
+        "snap" -> genSnap()
+        "chime" -> genChime()
+        else -> genPop()
+    }
+
+    fun genMusicSamples(mood: String = "lofi_rhodes", bpm: Int = 100, bars: Int = 4): FloatArray {
         val beatSec = 60.0 / bpm.coerceIn(70, 140)
         val totalSec = bars * 4.0 * beatSec
         val n = (totalSec * SAMPLE_RATE).roundToInt()
@@ -101,7 +114,7 @@ object AudioSynth {
             }
             buf[i] = (s * 0.85).toFloat().coerceIn(-0.95f, 0.95f)
         }
-        return writeMonoOrStereo(outFile, buf)
+        return buf
     }
 
     private fun genPop(): FloatArray {
@@ -162,8 +175,7 @@ object AudioSynth {
         }
     }
 
-    private fun writeMonoOrStereo(file: File, mono: FloatArray): String {
-        file.parentFile?.mkdirs()
+    fun encodeStereoWav(mono: FloatArray): ByteArray {
         val dataBytes = mono.size * 4 // 16-bit stereo = 4 bytes per frame
         val out = ByteArrayOutputStream(44 + dataBytes)
         fun writeIntLE(v: Int) {
@@ -189,7 +201,12 @@ object AudioSynth {
             writeShortLE(s)
             writeShortLE(s)
         }
-        FileOutputStream(file).use { it.write(out.toByteArray()) }
+        return out.toByteArray()
+    }
+
+    private fun writeMonoOrStereo(file: File, mono: FloatArray): String {
+        file.parentFile?.mkdirs()
+        FileOutputStream(file).use { it.write(encodeStereoWav(mono)) }
         return file.absolutePath
     }
 }

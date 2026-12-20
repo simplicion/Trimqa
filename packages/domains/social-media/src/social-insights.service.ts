@@ -4,7 +4,7 @@ import { AICompanyConfigService, aiProviderService } from '@workspace/ai';
 /**
  * Project analytics and brand-voice content ideas for the Social Studio (web + mobile).
  *
- * Analytics are computed ONLY from this platform's own records (posts, review sessions, inbox conversations) for one
+ * Analytics are computed ONLY from this platform's own records (posts, inbox conversations, engagement rules) for one
  * company + project. Nothing is estimated or invented: audience/engagement numbers from the social networks are not
  * stored here, so they are not reported.
  *
@@ -24,7 +24,6 @@ export const ANALYTICS_RANGES: Record<string, number> = { '7d': 7, '30d': 30, '9
 export interface InsightsDb {
     project: { findFirst: (args: any) => Promise<any> };
     socialPost: { count: (args: any) => Promise<number>; findMany: (args: any) => Promise<any[]> };
-    clientReviewSession: { findMany: (args: any) => Promise<any[]> };
     socialConversation: { count: (args: any) => Promise<number> };
     brandVoiceProfile: { findFirst: (args: any) => Promise<any> };
     socialEngagementRule?: { count: (args: any) => Promise<number> };
@@ -69,9 +68,7 @@ export async function getProjectAnalytics(params: { projectId: string; companyId
         postsScheduledInRange,
         postsScheduledUpcoming,
         postsFailed,
-        postsAwaitingApproval,
         publishedRows,
-        sessions,
         inboxConversations,
         inboxUnread,
         inboxConvertedToLeads,
@@ -83,7 +80,6 @@ export async function getProjectAnalytics(params: { projectId: string; companyId
         db.socialPost.count({ where: { ...scope, status: { in: ['scheduled', 'approved'] }, scheduledFor: { gte: since, lte: now } } }),
         db.socialPost.count({ where: { ...scope, status: { in: ['scheduled', 'approved'] }, scheduledFor: { gt: now } } }),
         db.socialPost.count({ where: { ...scope, status: 'failed', updatedAt: { gte: since, lte: now } } }),
-        db.socialPost.count({ where: { ...scope, status: { in: ['in_review', 'pending_review'] } } }),
         db.socialPost.findMany({
             where: { ...scope, status: 'published', publishedAt: { gte: since, lte: now } },
             select: {
@@ -92,10 +88,6 @@ export async function getProjectAnalytics(params: { projectId: string; companyId
                 socialAccount: { select: { platform: true } },
                 variants: { select: { id: true, platform: true, externalId: true, platformMeta: true } },
             },
-        }),
-        db.clientReviewSession.findMany({
-            where: { ...scope, createdAt: { gte: since, lte: now } },
-            select: { status: true, createdAt: true, updatedAt: true },
         }),
         db.socialConversation.count({ where: { ...scope, lastMessageAt: { gte: since, lte: now } } }),
         db.socialConversation.count({ where: { ...scope, lastMessageAt: { gte: since, lte: now }, isRead: false } }),
@@ -112,7 +104,6 @@ export async function getProjectAnalytics(params: { projectId: string; companyId
         postsScheduledInRange,
         postsScheduledUpcoming,
         postsFailed,
-        postsAwaitingApproval,
         engagementActiveRules: engagementRulesCount,
         engagementInteractionsInRange: engagementInteractionsCount,
     };
@@ -129,20 +120,6 @@ export async function getProjectAnalytics(params: { projectId: string; companyId
         }
     }
     Object.assign(analytics, Object.fromEntries(Object.entries(byPlatform).sort(([a], [b]) => a.localeCompare(b))));
-
-    // Approval turnaround: sessions the client approved; approval time is the session's last update.
-    const approved = sessions.filter((s) => s.status === 'approved');
-    analytics.reviewSessionsSent = sessions.length;
-    analytics.reviewSessionsApproved = approved.length;
-    analytics.reviewSessionsRevisionsRequested = sessions.filter((s) => s.status === 'revisions_requested').length;
-    analytics.reviewSessionsPending = sessions.filter((s) => s.status === 'pending' || s.status === 'partially_approved').length;
-    if (approved.length) {
-        const hours = approved.map((s) => Math.max(0, new Date(s.updatedAt).getTime() - new Date(s.createdAt).getTime()) / 3_600_000);
-        analytics.approvalTurnaroundHoursAvg = round1(hours.reduce((a, b) => a + b, 0) / hours.length);
-        const sorted = [...hours].sort((a, b) => a - b);
-        const mid = Math.floor(sorted.length / 2);
-        analytics.approvalTurnaroundHoursMedian = round1(sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2);
-    }
 
     analytics.inboxConversations = inboxConversations;
     analytics.inboxUnread = inboxUnread;

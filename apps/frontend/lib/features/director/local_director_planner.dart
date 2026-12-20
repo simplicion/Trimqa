@@ -81,10 +81,7 @@ class LocalDirectorPlanner {
         .map((s) =>
             '${(s.startMs / 1000).toStringAsFixed(1)}-${(s.endMs / 1000).toStringAsFixed(1)}s')
         .join(', ');
-    final recentHistory = history
-        .skip(math.max(0, history.length - 4))
-        .map((t) => '${t.role}: ${t.content}')
-        .join('\n');
+    final recentHistory = _buildChunkedHistory(history, prompt);
 
     final skillBlock = AgentSkillPacks.buildPromptBlock(
       format: 'director',
@@ -92,6 +89,7 @@ class LocalDirectorPlanner {
     );
     final systemPrompt = '''
 You are the 180 Social Studio AI Video Director running on-device.
+Do NOT use emojis anywhere in your reply or titles.
 $skillBlock
 Plan clean, creator-ready video edits using ONLY the allowed operations below:
 ${scopedOps.join(', ')}
@@ -576,6 +574,42 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
       ));
     }
     return segments;
+  }
+
+  static String _buildChunkedHistory(List<DirectorTurn> history, String query) {
+    if (history.isEmpty) return '';
+    final recentStart = math.max(0, history.length - 4);
+    final recent = history.skip(recentStart).map((t) => '${t.role}: ${t.content}').toList();
+    if (recentStart == 0) return recent.join('\n');
+
+    final queryTokens = query
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 3)
+        .toSet();
+    final older = history.take(recentStart).toList();
+    final scored = <({int score, String line})>[];
+    for (var i = 0; i < older.length; i++) {
+      final line = '${older[i].role}: ${older[i].content.replaceAll(RegExp(r'\s+'), ' ').trim()}';
+      final clipped = line.length > 220 ? '${line.substring(0, 220)}...' : line;
+      final lineWords = clipped.toLowerCase().split(RegExp(r'\s+')).toSet();
+      final overlap = queryTokens.where(lineWords.contains).length;
+      scored.add((score: overlap * 2 + (i == 0 ? 1 : 0), line: clipped));
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+
+    final olderChosen = <String>[];
+    var budget = 900;
+    for (final s in scored) {
+      if (s.line.length + 1 > budget) continue;
+      olderChosen.add(s.line);
+      budget -= s.line.length + 1;
+    }
+    return [
+      if (olderChosen.isNotEmpty) 'Earlier preferences/context:\n${olderChosen.join('\n')}',
+      ...recent,
+    ].join('\n');
   }
 
   static EditIrFilter _filterPreset(String preset) {

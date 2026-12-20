@@ -13,7 +13,7 @@ void main() {
     await pumpApp(tester, b, location: '/posts/new?projectId=p1');
     final caption = find.widgetWithText(TextField, 'Caption *');
     await tester.enterText(caption, 'First draft');
-    await tapVisible(tester, find.widgetWithText(FilterChip, 'Instagram'));
+    await tapVisible(tester, find.text('Instagram'));
     if (find.text('Save Instagram Settings').evaluate().isNotEmpty) await tapVisible(tester, find.text('Save Instagram Settings'));
     await tester.enterText(caption, 'Final caption');
     await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Next: Schedule & Funnel'));

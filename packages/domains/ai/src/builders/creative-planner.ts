@@ -42,6 +42,7 @@ import {
   conversationFromText,
   parseConversation,
 } from "./director-conversation";
+import { buildDirector2dSystemPrompt } from "./director-2d-prompt";
 
 export interface PlanGenerationParams {
   prompt: string;
@@ -531,6 +532,8 @@ export class CreativePlanner {
       `- Audio: voice first; background music via addBackgroundMusic with duckUnderSpeech=true (about -18 to -22 dB under speech); whooshes and pops sparingly.`,
       `- B-roll: insertBroll with a vivid, specific stockQuery that matches what is being said ('laptop keyboard typing code', 'drone skyline sunset').`,
       `- 9:16: keep faces and captions in the middle safe zone, away from the platform UI at the top and bottom.`,
+      ``,
+      buildDirector2dSystemPrompt({ compact: true }),
       ``
     );
     lines.push(

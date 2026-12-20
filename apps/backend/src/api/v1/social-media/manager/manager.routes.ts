@@ -6,6 +6,7 @@ import {
     AnalyticsSubagent,
     DirectorSubagent,
     VideoIntelligenceService,
+    MilestoneService,
     SocialDomainError,
 } from '@workspace/social-media';
 import { sendRouteError } from '../route-errors';
@@ -163,6 +164,58 @@ router.post('/video-intel', async (req: Request, res: Response) => {
         res.json({ success: true, traits });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
+    }
+});
+
+router.get('/milestones', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+        if (!projectId) return res.status(400).json({ success: false, error: 'projectId is required' });
+        const includeCompleted = req.query.includeCompleted === 'true';
+        const milestones = await MilestoneService.listMilestones(companyId, projectId, { includeCompleted });
+        res.json({ success: true, milestones });
+    } catch (error: any) {
+        sendRouteError(res, error, 'manager.milestones');
+    }
+});
+
+router.post('/milestones', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const { projectId, title, targetCount, currentCount, unit, cadence, dueDate } = req.body || {};
+        if (!projectId) return res.status(400).json({ success: false, error: 'projectId is required' });
+        const milestone = await MilestoneService.createMilestone(companyId, String(projectId), {
+            title,
+            targetCount,
+            currentCount,
+            unit,
+            cadence,
+            dueDate,
+        });
+        res.status(201).json({ success: true, milestone });
+    } catch (error: any) {
+        sendRouteError(res, error, 'manager.milestones.create');
+    }
+});
+
+router.patch('/milestones/:milestoneId', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const milestone = await MilestoneService.updateMilestone(companyId, String(req.params.milestoneId), req.body || {});
+        res.json({ success: true, milestone });
+    } catch (error: any) {
+        sendRouteError(res, error, 'manager.milestones.update');
+    }
+});
+
+router.delete('/milestones/:milestoneId', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const result = await MilestoneService.deleteMilestone(companyId, String(req.params.milestoneId));
+        res.json({ success: true, ...result });
+    } catch (error: any) {
+        sendRouteError(res, error, 'manager.milestones.delete');
     }
 });
 

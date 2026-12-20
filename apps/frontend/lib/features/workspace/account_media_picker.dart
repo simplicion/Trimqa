@@ -84,10 +84,18 @@ class AccountMediaPickerSheet extends ConsumerStatefulWidget {
 
 class _AccountMediaPickerSheetState extends ConsumerState<AccountMediaPickerSheet> {
   final _items = <AccountMediaItem>[];
+  final _searchCtl = TextEditingController();
+  String _search = '';
   String? _cursor;
   bool _loading = true;
   bool _hasMore = true;
   Object? _error;
+
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -135,6 +143,25 @@ class _AccountMediaPickerSheetState extends ConsumerState<AccountMediaPickerShee
             Text('Pick a post from @$handle', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
             Text('The automation runs only on comments under this post.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _searchCtl,
+              onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+              decoration: fieldDecoration(
+                'Search videos & posts',
+                hint: 'Filter by title or caption',
+                prefix: const Icon(Icons.search_rounded, size: 18),
+                suffix: _search.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          _searchCtl.clear();
+                          setState(() => _search = '');
+                        },
+                      )
+                    : null,
+              ),
+            ),
             const SizedBox(height: 12),
             Expanded(child: _body()),
           ]),
@@ -165,6 +192,25 @@ class _AccountMediaPickerSheetState extends ConsumerState<AccountMediaPickerShee
         onAction: () => Navigator.pop(context),
       );
     }
+    final visible = _search.isEmpty
+        ? _items
+        : _items.where((m) {
+            final cap = (m.caption ?? '').toLowerCase();
+            final mt = (m.mediaType ?? '').toLowerCase();
+            return cap.contains(_search) || mt.contains(_search);
+          }).toList();
+    if (visible.isEmpty && _search.isNotEmpty) {
+      return EmptyView(
+        icon: Icons.search_off_rounded,
+        title: 'No matching posts',
+        message: 'No loaded videos or posts match "$_search".',
+        actionLabel: 'Clear search',
+        onAction: () {
+          _searchCtl.clear();
+          setState(() => _search = '');
+        },
+      );
+    }
     return GridView.builder(
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 140,
@@ -172,16 +218,16 @@ class _AccountMediaPickerSheetState extends ConsumerState<AccountMediaPickerShee
         crossAxisSpacing: 8,
         childAspectRatio: 0.7,
       ),
-      itemCount: _items.length + (_hasMore ? 1 : 0),
+      itemCount: visible.length + (_hasMore ? 1 : 0),
       itemBuilder: (context, i) {
-        if (i >= _items.length) {
+        if (i >= visible.length) {
           if (_error != null) {
             return Center(child: IconButton(tooltip: 'Load more', onPressed: _load, icon: const Icon(Icons.refresh_rounded)));
           }
           if (!_loading) WidgetsBinding.instance.addPostFrameCallback((_) => _load());
           return const UniversalSkeleton(type: SkeletonType.detail);
         }
-        final m = _items[i];
+        final m = visible[i];
         return InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: () => Navigator.pop(context, m),

@@ -395,7 +395,16 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
                     for (final c in jStrList(_improved?['whatChanged']))
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
-                        child: Text('✓ $c', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.check_rounded, size: 14, color: AppTheme.success),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(c, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                            ),
+                          ],
+                        ),
                       ),
                     const SizedBox(height: 12),
                     Row(

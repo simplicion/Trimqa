@@ -3,13 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/platform_brand_icon.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
@@ -18,7 +18,6 @@ import '../projects/project_provider.dart';
 import 'finish_publishing_sheet.dart';
 import 'platform_post_preview.dart';
 import 'publish_status.dart';
-import 'thumbnail_designer_sheet.dart';
 import 'post_providers.dart';
 
 Future<void> openExternal(BuildContext context, String url) async {
@@ -29,6 +28,19 @@ Future<void> openExternal(BuildContext context, String url) async {
 }
 
 void _showPostPreview(BuildContext context, SocialPost post) {
+  final captionsMap = <SocialPlatform, String>{};
+  final titlesMap = <SocialPlatform, String>{};
+  final formatsMap = <SocialPlatform, String>{};
+  final handlesMap = <SocialPlatform, String>{};
+  for (final v in post.variants) {
+    if (v.customContent != null && v.customContent!.trim().isNotEmpty) captionsMap[v.platform] = v.customContent!;
+    if (v.platformMeta['title'] != null) titlesMap[v.platform] = v.platformMeta['title'].toString();
+    final fmt = v.platformMeta['format']?.toString() ?? (v.platformMeta['isShort'] == true ? 'short' : null);
+    if (fmt != null) formatsMap[v.platform] = fmt;
+    final h = v.username ?? v.accountName;
+    if (h != null && h.isNotEmpty) handlesMap[v.platform] = h;
+  }
+
   showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -36,24 +48,24 @@ void _showPostPreview(BuildContext context, SocialPost post) {
     backgroundColor: AppTheme.surface,
     builder: (ctx) => DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.85,
+      initialChildSize: 0.88,
       maxChildSize: 0.95,
       builder: (_, scroll) => SingleChildScrollView(
         controller: scroll,
-        padding: EdgeInsets.only(bottom: 32),
+        padding: const EdgeInsets.only(bottom: 32),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 8, 8),
+              padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
               child: Row(
                 children: [
                   Icon(Icons.devices_rounded, color: AppTheme.primary),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text('Platform Preview', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('Preview', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   ),
-                  IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
+                  IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
                 ],
               ),
             ),
@@ -64,8 +76,14 @@ void _showPostPreview(BuildContext context, SocialPost post) {
               mediaUrls: post.mediaUrls.isNotEmpty ? post.mediaUrls : [if (post.finalVideoUrl != null) post.finalVideoUrl!],
               mediaType: post.mediaType,
               selectedPlatform: post.platforms.firstOrNull ?? SocialPlatform.instagram,
+              enabledPlatforms: post.platforms.isNotEmpty ? post.platforms : null,
+              showPlatformSwitcher: false,
               accountName: post.accountName ?? post.projectName,
               firstComment: post.firstComment,
+              platformCaptions: captionsMap,
+              platformTitles: titlesMap,
+              platformFormats: formatsMap,
+              platformHandles: handlesMap,
             ),
           ],
         ),
@@ -122,7 +140,6 @@ class _PostBody extends ConsumerStatefulWidget {
 
 class _PostBodyState extends ConsumerState<_PostBody> {
   String? _busy;
-  double? _progress;
   /// Platforms of a publish request in flight (shown as live rows).
   List<SocialPlatform>? _publishing;
   Timer? _poll;
@@ -498,12 +515,8 @@ class _PostBodyState extends ConsumerState<_PostBody> {
 
           await AppBottomSheet.show<void>(
             context: context,
-            title: readiness.schedulingBlockers.isEmpty && readiness.approvalPending ? 'Waiting for approval' : 'Not ready to publish',
-            icon: Icon(
-              readiness.schedulingBlockers.isEmpty && readiness.approvalPending ? Icons.pending_actions_rounded : Icons.error_outline_rounded,
-              color: readiness.schedulingBlockers.isEmpty && readiness.approvalPending ? AppTheme.warning : AppTheme.error,
-              size: 22,
-            ),
+            title: 'Not ready to publish',
+            icon: Icon(Icons.error_outline_rounded, color: AppTheme.error, size: 22),
             actions: [
               TextButton(
                 style: TextButton.styleFrom(
@@ -517,11 +530,9 @@ class _PostBodyState extends ConsumerState<_PostBody> {
               ),
             ],
             child: Text(
-              readiness.schedulingBlockers.isEmpty && readiness.approvalPending
-                  ? 'This project requires approval before publishing. Send it for review, or ask an approver to approve it.'
-                  : readiness.issues.isEmpty
-                      ? 'The server reported the post is not ready.'
-                      : '• ${readiness.issues.join('\n• ')}',
+              readiness.issues.isEmpty
+                  ? 'The server reported the post is not ready.'
+                  : '• ${readiness.issues.join('\n• ')}',
               style: TextStyle(fontSize: 14, color: AppTheme.textSecondary, height: 1.5),
             ),
           );
@@ -542,12 +553,8 @@ class _PostBodyState extends ConsumerState<_PostBody> {
         if (!mounted) return;
         await AppBottomSheet.show<void>(
           context: context,
-          title: result.simulated ? 'Simulated publish: ${result.status}' : 'Publish: ${result.status}',
-          icon: Icon(
-            result.simulated ? Icons.science_rounded : Icons.check_circle_outline_rounded,
-            color: result.simulated ? AppTheme.warning : AppTheme.success,
-            size: 22,
-          ),
+          title: 'Publish Results',
+          icon: Icon(Icons.check_circle_outline_rounded, color: AppTheme.success, size: 22),
           actions: [
             TextButton(
               style: TextButton.styleFrom(
@@ -557,45 +564,44 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () => Navigator.pop(context),
-              child: const Text('OK', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              child: const Text('Done', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             ),
           ],
           builder: (ctx) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (result.simulated)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    'Sandbox mode: nothing was posted to any platform. Limits were checked as for a real post.',
-                    style: TextStyle(color: AppTheme.warning),
-                  ),
-                ),
               if (result.message.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(result.message, style: TextStyle(fontSize: 14, color: AppTheme.textPrimary)),
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(result.message, style: TextStyle(fontSize: 13.5, color: AppTheme.textPrimary)),
                 ),
               for (final e in result.publishedLinks.entries)
-                result.simulated
-                    ? Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text('✓ ${e.key}: simulated (no live post)', style: TextStyle(color: AppTheme.success)),
-                      )
-                    : Row(children: [
-                        Expanded(child: Text('✓ ${e.key}: posted', style: TextStyle(color: AppTheme.success))),
-                        TextButton.icon(
-                          style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
-                          onPressed: () => openExternal(ctx, e.value),
-                          icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                          label: const Text('Open'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      PlatformBrandIcon(platform: SocialPlatform.parse(e.key), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${SocialPlatform.parse(e.key).label}: Uploaded',
+                          style: TextStyle(color: AppTheme.success, fontWeight: FontWeight.w600),
                         ),
-                      ]),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(minimumSize: const Size(44, 38)),
+                        onPressed: () => openExternal(ctx, e.value),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: const Text('Open'),
+                      ),
+                    ],
+                  ),
+                ),
               for (final e in result.errors.entries)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text('✗ ${e.key}: ${e.value}', style: TextStyle(color: AppTheme.error)),
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text('${e.key}: ${e.value}', style: TextStyle(color: AppTheme.error, fontSize: 13)),
                 ),
             ],
           ),
@@ -606,32 +612,6 @@ class _PostBodyState extends ConsumerState<_PostBody> {
           await _openCentralizedManualPublishSheet();
         }
       });
-
-  Future<void> _uploadDeliverable() async {
-    final file = await ImagePicker().pickVideo(source: ImageSource.gallery);
-    if (file == null || !mounted) return;
-    final notes = await promptText(context, title: 'Notes for the reviewer', label: 'Optional', action: 'Upload', maxLines: 3);
-    if (notes == null || !mounted) return;
-    setState(() {
-      _busy = 'upload';
-      _progress = 0;
-    });
-    final updated = await guarded(
-      context,
-      () => ref.read(socialApiProvider).submitForApproval(p.id, videoPath: file.path, notes: notes, onProgress: (s, t) {
-        if (mounted && t > 0) setState(() => _progress = s / t);
-      }),
-    );
-    if (!mounted) return;
-    setState(() {
-      _busy = null;
-      _progress = null;
-    });
-    if (updated != null) {
-      showInfo(context, 'Uploaded. The post is now ${updated.status.label}.', color: AppTheme.success);
-      _refresh();
-    }
-  }
 
   Future<void> _addFootageLink() async {
     final url = await promptText(context, title: 'Add raw footage link', label: 'Drive, Dropbox, WeTransfer… URL', action: 'Add');
@@ -647,22 +627,6 @@ class _PostBodyState extends ConsumerState<_PostBody> {
     });
   }
 
-  Future<void> _repurpose() async {
-    final d = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().add(Duration(days: 7)),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(Duration(days: 730)),
-      helpText: 'Schedule the copy for',
-    );
-    if (d == null || !mounted) return;
-    await _run('repurpose', () async {
-      final copy = await ref.read(socialApiProvider).repurpose(p.id, newScheduleDate: d);
-      _refresh();
-      if (mounted) context.push('/posts/${copy.id}');
-    });
-  }
-
   Future<void> _retry(SocialPlatform platform) => _run('retry', () async {
         await ref.read(socialApiProvider).retryVariant(p.id, platform.id);
         _refresh();
@@ -673,158 +637,132 @@ class _PostBodyState extends ConsumerState<_PostBody> {
   Widget build(BuildContext context) {
     final errors = p.platformErrors;
     final busy = _busy != null;
-    return ListView(padding: EdgeInsets.fromLTRB(16, 8, 16, 48), children: [
-      SectionCard(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            StatusChip(label: p.status.label, color: p.status.color),
-            if (p.versionNumber > 1) StatusChip(label: 'v${p.versionNumber}', color: AppTheme.textSecondary),
-            if (p.isEvergreen) StatusChip(label: 'Evergreen', color: AppTheme.success, icon: Icons.autorenew_rounded),
-            if (p.mediaType != null) StatusChip(label: p.mediaType!, color: AppTheme.textSecondary),
-            for (final pl in p.platforms) StatusChip(label: pl.label, color: pl.color, icon: pl.icon),
-          ]),
-          SizedBox(height: 10),
-          Text(p.displayTitle, style: Theme.of(context).textTheme.titleLarge),
-          SizedBox(height: 6),
-          Text(
-            [
-              if (p.projectName != null) p.projectName!,
-              if (p.accountName != null) 'from ${p.accountName}',
-              p.scheduledFor == null ? 'Not scheduled' : 'Scheduled ${fmtDateTime(p.scheduledFor)}',
-              if (p.publishedAt != null) 'Published ${fmtDateTime(p.publishedAt)}',
-            ].join(' · '),
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-        ]),
-      ),
-      if (p.scheduledFor != null &&
-          p.scheduledFor!.isAfter(DateTime.now().subtract(const Duration(minutes: 5))) &&
-          (p.status == PostStatus.scheduled || p.status == PostStatus.approved))
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: PublishCountdown(key: ValueKey(p.scheduledFor), scheduledFor: p.scheduledFor!, onDue: _refresh),
-        ),
-      if (_publishing != null)
-        Padding(padding: const EdgeInsets.only(top: 12), child: SectionCard(child: PublishingProgress(platforms: _publishing!)))
-      else if (_inFlight)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Text('The platform is still processing the video; this page updates by itself.',
-              style: TextStyle(color: AppTheme.textSecondary)),
-        ),
-      if (busy && _publishing == null)
-        Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator(value: _progress)),
-      SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        ElevatedButton.icon(
-          onPressed: busy ? null : _publish,
-          icon: Icon(Icons.send_rounded, size: 18),
-          label: Text('Publish'),
-        ),
-        if (p.platforms.any((pl) => pl.isUserAssisted))
-          OutlinedButton.icon(
-            onPressed: busy ? null : _openCentralizedManualPublishSheet,
-            icon: Icon(Icons.open_in_new_rounded, size: 18),
-            label: Text('Manual publish hub'),
-          ),
-        OutlinedButton.icon(
-          onPressed: busy ? null : () => context.push('/studio/session?postId=${p.id}${p.projectId == null ? '' : '&projectId=${p.projectId}'}'),
-          icon: Icon(Icons.auto_awesome_rounded, size: 18),
-          label: Text('Edit in Studio'),
-        ),
-        OutlinedButton.icon(
-          onPressed: busy ? null : _uploadDeliverable,
-          icon: Icon(Icons.upload_rounded, size: 18),
-          label: Text('Upload final video'),
-        ),
-        OutlinedButton.icon(
-          onPressed: busy ? null : _repurpose,
-          icon: Icon(Icons.copy_all_rounded, size: 18),
-          label: Text('Repurpose'),
-        ),
-      ]),
-      if (p.revisionNotes?.isNotEmpty ?? false) ...[
-        SectionHeader('Revision notes'),
-        SectionCard(borderColor: AppTheme.warning.withValues(alpha: 0.5), child: Text(p.revisionNotes!)),
-      ],
-      if (errors.isNotEmpty) ...[
-        SectionHeader('Publishing errors'),
-        SectionCard(
-          borderColor: AppTheme.error.withValues(alpha: 0.5),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (final e in errors.entries)
-              Padding(
-                padding: EdgeInsets.only(bottom: 6),
-                child: Row(children: [
-                  Expanded(child: Text('${e.key}: ${e.value}', style: TextStyle(color: AppTheme.error))),
-                  if (SocialPlatform.parse(e.key) != SocialPlatform.unknown)
-                    TextButton(onPressed: busy ? null : () => _retry(SocialPlatform.parse(e.key)), child: Text('Retry')),
+    final hasMedia = p.finalVideoUrl != null || p.thumbnailUrl != null || p.mediaUrls.isNotEmpty;
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            children: [
+              SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        StatusChip(label: p.status.label, color: p.status.color),
+                        if (p.mediaType != null) StatusChip(label: p.mediaType!, color: AppTheme.textSecondary),
+                        for (final pl in p.platforms) StatusChip(label: pl.label, color: pl.color, icon: pl.icon),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(p.displayTitle, style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 6),
+                    Text(
+                      [
+                        if (p.projectName != null) p.projectName!,
+                        if (p.accountName != null) 'from ${p.accountName}',
+                        p.scheduledFor == null ? 'Not scheduled' : 'Scheduled ${fmtDateTime(p.scheduledFor)}',
+                        if (p.publishedAt != null) 'Published ${fmtDateTime(p.publishedAt)}',
+                      ].join(' · '),
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+              ),
+              if (p.scheduledFor != null &&
+                  p.scheduledFor!.isAfter(DateTime.now().subtract(const Duration(minutes: 5))) &&
+                  p.status == PostStatus.scheduled)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: PublishCountdown(key: ValueKey(p.scheduledFor), scheduledFor: p.scheduledFor!, onDue: _refresh),
+                ),
+              if (_publishing != null)
+                Padding(padding: const EdgeInsets.only(top: 12), child: SectionCard(child: PublishingProgress(platforms: _publishing!)))
+              else if (_inFlight)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text('The platform is still processing the video; this page updates by itself.',
+                      style: TextStyle(color: AppTheme.textSecondary)),
+                ),
+              if (errors.isNotEmpty) ...[
+                SectionHeader('Publishing errors'),
+                SectionCard(
+                  borderColor: AppTheme.error.withValues(alpha: 0.5),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (final e in errors.entries)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(children: [
+                          Expanded(child: Text('${e.key}: ${e.value}', style: TextStyle(color: AppTheme.error))),
+                          if (SocialPlatform.parse(e.key) != SocialPlatform.unknown)
+                            TextButton(onPressed: busy ? null : () => _retry(SocialPlatform.parse(e.key)), child: const Text('Retry')),
+                        ]),
+                      ),
+                  ]),
+                ),
+              ],
+              if (hasMedia) ...[
+                SectionHeader('Media · Tap to Preview'),
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _showPostPreview(context, p),
+                  child: SectionCard(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (p.thumbnailUrl != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Image.network(p.thumbnailUrl!, cacheWidth: 1080, height: 190, width: double.infinity, fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                                const CircleAvatar(
+                                  radius: 24,
+                                  backgroundColor: Colors.black54,
+                                  child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Container(
+                            height: 110,
+                            decoration: BoxDecoration(color: AppTheme.surfaceElevated, borderRadius: BorderRadius.circular(10)),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(p.mediaType == 'video' ? Icons.play_circle_fill_rounded : Icons.photo_library_rounded, color: AppTheme.primary, size: 28),
+                                const SizedBox(width: 8),
+                                const Text('Tap to open live preview', style: TextStyle(fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              SectionHeader('Caption'),
+              SectionCard(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (p.hook != null && p.hook!.isNotEmpty) ...[
+                    Text(p.hook!, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.primary)),
+                    const SizedBox(height: 6),
+                  ],
+                  SelectableText(p.content),
+                  if (p.firstComment != null) ...[
+                    const SizedBox(height: 6),
+                    Text('First comment: ${p.firstComment}', style: Theme.of(context).textTheme.bodyMedium),
+                  ],
                 ]),
               ),
-          ]),
-        ),
-      ],
-      if (p.finalVideoUrl != null || p.thumbnailUrl != null || p.mediaUrls.isNotEmpty) ...[
-        SectionHeader('Media'),
-        if (p.thumbnailUrl != null)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Image.network(p.thumbnailUrl!, cacheWidth: 1080, height: 200, fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => SizedBox.shrink()),
-          ),
-        // AI thumbnail team: a designed cover from the best real frame of the video (YouTube / Reels / Pinterest).
-        if (p.finalVideoUrl ?? p.mediaUrls.where((u) => u.toLowerCase().contains('.mp4')).firstOrNull case final video?)
-          Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: SizedBox(
-              height: 44,
-              child: OutlinedButton.icon(
-                icon: Icon(Icons.auto_awesome_rounded),
-                label: Text(p.thumbnailUrl == null ? 'Design thumbnail with AI' : 'Redesign thumbnail with AI'),
-                onPressed: () async {
-                  final url = await showThumbnailDesigner(context, p, video);
-                  if (url != null) {
-                    ref.refreshPost(p.id, projectId: p.projectId);
-                  }
-                },
-              ),
-            ),
-          ),
-        if (p.finalVideoUrl != null)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.movie_rounded, color: AppTheme.success),
-            title: Text('Final video'),
-            subtitle: Text(p.finalVideoUrl!, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => openExternal(context, p.finalVideoUrl!),
-          ),
-        for (final url in p.mediaUrls)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.attachment_rounded),
-            title: Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => openExternal(context, url),
-          ),
-      ],
-      SectionHeader('Caption'),
-      SectionCard(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (p.hook != null) ...[
-            Text('HOOK', style: Theme.of(context).textTheme.labelSmall),
-            Text(p.hook!, style: TextStyle(fontWeight: FontWeight.w700)),
-            SizedBox(height: 10),
-          ],
-          SelectableText(p.content),
-          if (p.objective != null) ...[
-            SizedBox(height: 10),
-            Text('Objective: ${p.objective}', style: Theme.of(context).textTheme.bodyMedium),
-          ],
-          if (p.firstComment != null) ...[
-            SizedBox(height: 6),
-            Text('First comment: ${p.firstComment}', style: Theme.of(context).textTheme.bodyMedium),
-          ],
-        ]),
-      ),
       if (p.variants.isNotEmpty) ...[
         SectionHeader('Per-platform'),
         for (final v in p.variants)
@@ -940,49 +878,62 @@ class _PostBodyState extends ConsumerState<_PostBody> {
       ],
       SectionHeader('Raw footage',
           trailing: TextButton.icon(
-              onPressed: busy ? null : _addFootageLink, icon: Icon(Icons.add_link_rounded, size: 16), label: Text('Add link'))),
+              onPressed: busy ? null : _addFootageLink, icon: const Icon(Icons.add_link_rounded, size: 16), label: const Text('Add link'))),
       if (p.rawMediaUrls.isEmpty && p.externalStorageLinks.isEmpty)
-        SectionCard(child: Text('No footage yet. Shoot in Studio, or add a cloud link.'))
+        SectionCard(child: Text('No footage yet.', style: TextStyle(color: AppTheme.textSecondary)))
       else ...[
         for (final url in p.rawMediaUrls)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.video_file_rounded),
+            leading: const Icon(Icons.video_file_rounded),
             title: Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
             onTap: () => openExternal(context, url),
           ),
         for (final l in p.externalStorageLinks)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.cloud_rounded),
+            leading: const Icon(Icons.cloud_rounded),
             title: Text(l.label ?? l.provider ?? 'Link'),
             subtitle: Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
             onTap: () => openExternal(context, l.url),
           ),
       ],
-      SectionHeader('Review comments (${p.unresolvedComments} open)'),
-      if (p.reviewComments.isEmpty)
-        SectionCard(child: Text('No comments yet.'))
-      else
-        for (final c in p.reviewComments)
-          Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: SectionCard(
-              padding: EdgeInsets.all(12),
-              borderColor: c.resolved ? null : AppTheme.warning.withValues(alpha: 0.4),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(
-                    child: Text('${c.authorName ?? c.authorType ?? 'Reviewer'} · ${timeAgo(c.createdAt)}',
-                        style: Theme.of(context).textTheme.labelSmall),
+            ],
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : () => context.pop(),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                    label: const Text('Back'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                   ),
-                  if (c.resolved) StatusChip(label: 'Resolved', color: AppTheme.success),
-                ]),
-                SizedBox(height: 4),
-                Text(c.text),
-              ]),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: busy ? null : _publish,
+                    icon: const Icon(Icons.send_rounded, size: 18),
+                    label: const Text('Publish'),
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                  ),
+                ),
+              ],
             ),
           ),
-    ]);
+        ),
+      ],
+    );
   }
 }

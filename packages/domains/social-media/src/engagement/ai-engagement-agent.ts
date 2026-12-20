@@ -68,7 +68,7 @@ Ask at most ONE qualifying question per reply, the most important missing one.`;
 
 export class AiEngagementAgent {
     static readonly EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
-    static readonly PHONE_REGEX = /(\+?[0-9]{1,3}[-.\s]?)?(\(?[0-9]{3}\)?[-.\s]?)[0-9]{3}[-.\s]?[0-9]{4}/;
+    static readonly PHONE_REGEX = /(\+?[0-9]{1,3}[-.\s]?)?(\(?[0-9]{3,4}\)?[-.\s]?)[0-9]{3,4}[-.\s]?[0-9]{3,4}/;
     /** Explicit requests for a person. Deterministic, checked before any AI call. */
     public static readonly HUMAN_ESCALATION_KEYWORDS = [
         'talk to a human', 'speak to a human', 'real human', 'a human please', 'talk to a person', 'talk to someone', 'speak to someone',
@@ -139,7 +139,7 @@ export class AiEngagementAgent {
             const prompt = `You are the ${conversation.platform} DM assistant for the brand below. Reply to the person's last message.
 ${UNTRUSTED_DATA_POLICY}
 ${brand.context ? `BRAND:\n${brand.context}\n` : ''}GOAL: ${goal}
-${qualify ? `${QUALIFY_CRITERIA}\n` : ''}${extra.length ? `INSTRUCTIONS FROM THE BRAND: ${extra.join(' ')}\n` : ''}${brand.forbiddenWords.length ? `NEVER use these words: ${brand.forbiddenWords.join(', ')}\n` : ''}${outcome.leadConverted ? 'The person just shared contact details; thank them and say the team will follow up.\n' : ''}Rules: at most 3 short sentences, no invented prices, links, discounts or promises. If the person is angry, asks for something you cannot answer, or wants a person, set "escalate": true.
+${qualify ? `${QUALIFY_CRITERIA}\n` : ''}${extra.length ? `INSTRUCTIONS FROM THE BRAND: ${extra.join(' ')}\n` : ''}${brand.forbiddenWords.length ? `NEVER use these words: ${brand.forbiddenWords.join(', ')}\n` : ''}${outcome.leadConverted ? 'The person just shared contact details; thank them and say the team will follow up.\n' : ''}Rules: at most 3 short sentences, ZERO emojis anywhere in the reply, no invented prices, links, discounts or promises. If the person shares a contact email/phone or asks about offers/buying, extract them. If the person is angry, asks for something you cannot answer, or wants a person, set "escalate": true.
 ${fenceUntrusted('comment', transcript || `USER: ${incomingText}`, { label: 'conversation', maxChars: 6000 }).block}
 Return ONLY JSON: {"reply": "...", "intent": "lead|question|support|praise|complaint|spam|other", "escalate": false${qualify ? ', "qualification": {"need": null, "budget": null, "timeline": null, "authority": null, "fit": "good|unclear|poor", "score": 0, "stage": "new|engaged|qualified|disqualified|handoff", "reason": "..."}' : ''}}`;
 
@@ -174,10 +174,24 @@ Return ONLY JSON: {"reply": "...", "intent": "lead|question|support|praise|compl
             outcome.replied = true;
             outcome.replyText = reply;
 
-            const q = qualify ? parseLeadQualification(parsed?.qualification) : null;
-            if (q) {
-                outcome.qualification = q;
-                await this.recordQualification(conversation, q);
+            const parsedQual = parseLeadQualification(parsed?.qualification);
+            const fallbackLeadQual: LeadQualification | null =
+                parsedQual ??
+                (parsed?.intent === 'lead'
+                    ? {
+                          need: String(incomingText || '').trim().slice(0, 200) || null,
+                          budget: null,
+                          timeline: null,
+                          authority: null,
+                          fit: 'good',
+                          score: 65,
+                          stage: 'engaged',
+                          reason: 'Expressed commercial or product interest in DM',
+                      }
+                    : null);
+            if (fallbackLeadQual && (qualify || parsed?.intent === 'lead')) {
+                outcome.qualification = fallbackLeadQual;
+                await this.recordQualification(conversation, fallbackLeadQual);
             }
         } catch (err: any) {
             outcome.errorCode = err?.code || 'SEND_FAILED';

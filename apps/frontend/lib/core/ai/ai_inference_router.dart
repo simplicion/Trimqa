@@ -222,4 +222,13 @@ class AiInferenceRouter {
     }
     throw const FormatException('Model output did not contain a valid JSON object.');
   }
+
+  /// Non-throwing wrapper over [decodeJsonObject] for optional JSON detection.
+  static Map<String, dynamic>? decodeJsonObjectOrNull(String raw) {
+    try {
+      return decodeJsonObject(raw);
+    } catch (_) {
+      return null;
+    }
+  }
 }

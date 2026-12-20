@@ -136,11 +136,12 @@ test('a thread a human took over is never answered, whatever the account mode', 
     assert.equal(prompts.length, 0);
 });
 
-test('bulk switch turns on every Instagram account of the company only; LinkedIn cannot be switched on', async () => {
+test('bulk switch turns on every Instagram account of the company only; unsupported platforms reject', async () => {
     const r = await AiInboxService.setModeBulk('co-1', { mode: 'reply', platform: 'instagram' });
     assert.equal(r.updated, 2);
     assert.equal(db.socialAccount.rows.find((a: any) => a.id === 'acc-x').aiInboxMode, 'off');
-    await assert.rejects(AiInboxService.setAccountMode('co-1', 'acc-li', { mode: 'reply' }), (e: any) => e.code === 'AI_INBOX_UNSUPPORTED');
+    await db.socialAccount.create({ data: { id: 'acc-tt', companyId: 'co-1', platform: 'tiktok', platformAccountId: 'tt-1', accountName: 'Acme TikTok', isActive: true } });
+    await assert.rejects(AiInboxService.setAccountMode('co-1', 'acc-tt', { mode: 'reply' }), (e: any) => e.code === 'AI_INBOX_UNSUPPORTED');
     await assert.rejects(AiInboxService.setAccountMode('co-1', 'acc-x', { mode: 'reply' }), (e: any) => e.statusCode === 404);
     await assert.rejects(AiInboxService.setAccountMode('co-1', 'acc-ig', { mode: 'always' }), (e: any) => e.statusCode === 400);
 });

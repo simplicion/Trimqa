@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/auth/one_eighty_sso_service.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/util/json.dart';
@@ -160,5 +161,6 @@ class SessionController extends AsyncNotifier<Session?> {
     await _repo.logout();
     ref.read(currentUserIdProvider.notifier).state = null;
     state = AsyncData(null);
+    unawaited(OneEightySsoService().logout().catchError((_) {}));
   }
 }

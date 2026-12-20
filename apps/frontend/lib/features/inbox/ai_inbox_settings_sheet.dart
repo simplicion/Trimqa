@@ -5,6 +5,7 @@ import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/inbox.dart';
 import '../../data/models/platform.dart';
@@ -16,15 +17,22 @@ final aiInboxSettingsProvider = FutureProvider.autoDispose.family<List<AiInboxAc
 const _modes = [
   ('off', 'Off', 'You answer every message yourself.'),
   ('reply', 'Reply', 'The AI answers every DM in your brand voice.'),
-  ('qualify', 'Qualify leads', 'The AI answers, asks one qualifying question at a time and hands hot leads to you.'),
+  ('qualify', 'Qualify leads', 'The AI answers, asks one qualifying question and captures contact info.'),
 ];
 
-/// Opens the AI auto-reply settings: one switch per account plus "all Instagram accounts".
+const _autoDmPlatforms = [
+  SocialPlatform.instagram,
+  SocialPlatform.facebook,
+  SocialPlatform.linkedin,
+];
+
+/// Opens the Auto-DM configuration bottom sheet (master toggle + platform checkboxes + Save).
 Future<void> showAiInboxSettings(BuildContext context, {String? projectId}) => showModalBottomSheet<void>(
       context: context,
-    useRootNavigator: true,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (_) => AiInboxSettingsSheet(projectId: projectId),
     );
 
@@ -38,6 +46,58 @@ class AiInboxSettingsSheet extends ConsumerStatefulWidget {
 
 class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
   final _busy = <String>{};
+  bool _initialized = false;
+  bool _masterEnabled = false;
+  final _selectedPlatforms = <String>{};
+  bool _saving = false;
+
+  void _syncFromAccounts(List<AiInboxAccount> accounts) {
+    if (_initialized) return;
+    _initialized = true;
+    final activePlatforms = accounts
+        .where((a) => a.mode != 'off')
+        .map((a) => a.platform.id)
+        .toSet();
+    _masterEnabled = activePlatforms.isNotEmpty;
+    if (activePlatforms.isNotEmpty) {
+      _selectedPlatforms.addAll(activePlatforms);
+    } else {
+      for (final p in _autoDmPlatforms) {
+        if (accounts.any((a) => a.platform == p)) {
+          _selectedPlatforms.add(p.id);
+        }
+      }
+    }
+  }
+
+  Future<void> _saveAutoDm(List<AiInboxAccount> accounts) async {
+    setState(() => _saving = true);
+    final api = ref.read(socialApiProvider);
+    final ok = await guarded(context, () async {
+      for (final p in _autoDmPlatforms) {
+        final shouldEnable = _masterEnabled && _selectedPlatforms.contains(p.id);
+        await api.setAiInboxModeBulk(
+          shouldEnable ? 'qualify' : 'off',
+          platform: p.id,
+          projectId: widget.projectId,
+        );
+      }
+      return true;
+    });
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (ok == true) {
+      ref.invalidate(aiInboxSettingsProvider(widget.projectId));
+      showInfo(
+        context,
+        _masterEnabled
+            ? 'Auto-DM enabled for ${_selectedPlatforms.length} platform(s).'
+            : 'Auto-DM turned off.',
+        color: AppTheme.success,
+      );
+      Navigator.pop(context);
+    }
+  }
 
   Future<void> _setMode(AiInboxAccount a, String mode) async {
     setState(() => _busy.add(a.id));
@@ -48,18 +108,6 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
     if (!mounted) return;
     setState(() => _busy.remove(a.id));
     if (ok == true) ref.invalidate(aiInboxSettingsProvider(widget.projectId));
-  }
-
-  Future<void> _setAll(String mode) async {
-    setState(() => _busy.add('*'));
-    final n = await guarded(context, () => ref.read(socialApiProvider).setAiInboxModeBulk(mode, platform: 'instagram', projectId: widget.projectId));
-    if (!mounted) return;
-    setState(() => _busy.remove('*'));
-    if (n != null) {
-      showInfo(context, mode == 'off' ? 'AI auto-reply turned off on $n Instagram account(s).' : 'AI auto-reply is on for $n Instagram account(s).',
-          color: AppTheme.success);
-      ref.invalidate(aiInboxSettingsProvider(widget.projectId));
-    }
   }
 
   Future<void> _editInstructions(AiInboxAccount a) async {
@@ -94,8 +142,10 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
         minLines: 4,
         maxLines: 8,
         maxLength: 2000,
-        decoration: fieldDecoration('What should the AI know?',
-            hint: 'Our offer, prices you are happy to share, who is a good fit (e.g. budget above \$1,000, launching within 60 days), booking link.'),
+        decoration: fieldDecoration(
+          'What should the AI know?',
+          hint: 'Your offer, pricing details, qualification questions, and booking link.',
+        ),
       ),
     );
     ctl.dispose();
@@ -112,59 +162,173 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
     final settings = ref.watch(aiInboxSettingsProvider(widget.projectId));
     return SafeArea(
       child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.85,
+        height: MediaQuery.sizeOf(context).height * 0.78,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('AI auto-reply', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 4),
-            Text('Answers Instagram and Facebook DMs. A conversation you take over is never answered by the AI.',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-            const SizedBox(height: 12),
-            Expanded(
-              child: AsyncBody<List<AiInboxAccount>>(
-                value: settings,
-                skeleton: SkeletonType.form,
-                onRetry: () => ref.invalidate(aiInboxSettingsProvider(widget.projectId)),
-                isEmpty: (l) => l.isEmpty,
-                empty: EmptyView(
-                  icon: Icons.link_off_rounded,
-                  title: 'No connected accounts',
-                  message: 'Connect an Instagram or Facebook account to let the AI answer DMs.',
-                  actionLabel: 'Close',
-                  onAction: () => Navigator.pop(context),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
                 ),
-                builder: (accounts) {
-                  final ig = accounts.where((a) => a.platform == SocialPlatform.instagram && a.dmSupported).toList();
-                  return ListView(children: [
-                    if (ig.length > 1) ...[
-                      SectionCard(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('All ${ig.length} Instagram accounts', style: const TextStyle(fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 8),
-                          Wrap(spacing: 8, runSpacing: 8, children: [
-                            for (final m in _modes)
-                              OutlinedButton(
-                                style: OutlinedButton.styleFrom(minimumSize: const Size(44, 44)),
-                                onPressed: _busy.contains('*') ? null : () => _setAll(m.$1),
-                                child: Text(m.$2),
-                              ),
-                          ]),
-                        ]),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    for (final a in accounts) _AccountRow(
-                      account: a,
-                      busy: _busy.contains(a.id),
-                      onMode: (m) => _setMode(a, m),
-                      onInstructions: () => _editInstructions(a),
-                    ),
-                  ]);
-                },
               ),
-            ),
-          ]),
+              Row(
+                children: [
+                  const BrandLogoIcon(size: 32, padding: 4, borderRadius: 9),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Auto-DM', style: Theme.of(context).textTheme.titleLarge),
+                        Text(
+                          'Reply to random inbound direct messages automatically and capture leads.',
+                          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: AsyncBody<List<AiInboxAccount>>(
+                  value: settings,
+                  skeleton: SkeletonType.form,
+                  onRetry: () => ref.invalidate(aiInboxSettingsProvider(widget.projectId)),
+                  isEmpty: (l) => l.isEmpty,
+                  empty: EmptyView(
+                    icon: Icons.link_off_rounded,
+                    title: 'No connected accounts',
+                    message: 'Connect an Instagram, Facebook, or LinkedIn account to enable Auto-DM.',
+                    actionLabel: 'Close',
+                    onAction: () => Navigator.pop(context),
+                  ),
+                  builder: (accounts) {
+                    _syncFromAccounts(accounts);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: ListView(
+                            children: [
+                              Material(
+                                color: AppTheme.surfaceElevated,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  side: BorderSide(
+                                    color: _masterEnabled ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.border,
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: SwitchListTile.adaptive(
+                                  value: _masterEnabled,
+                                  activeTrackColor: AppTheme.primary,
+                                  title: const Text('Enable Auto-DM', style: TextStyle(fontWeight: FontWeight.w700)),
+                                  subtitle: Text(
+                                    _masterEnabled
+                                        ? 'AI replies to inbound DMs on selected platforms'
+                                        : 'Auto-DM is paused across inbox',
+                                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                                  ),
+                                  onChanged: (v) => setState(() => _masterEnabled = v),
+                                ),
+                              ),
+                              if (_masterEnabled) ...[
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Select platforms for Auto-DM',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Material(
+                                  color: AppTheme.surfaceElevated,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    side: BorderSide(color: AppTheme.border),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Column(
+                                    children: [
+                                      for (final p in _autoDmPlatforms)
+                                        CheckboxListTile(
+                                          value: _selectedPlatforms.contains(p.id),
+                                          activeColor: AppTheme.primary,
+                                          secondary: PlatformBrandIcon(platform: p, size: 22),
+                                          title: Text(p.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                          subtitle: Text(
+                                            accounts.where((a) => a.platform == p).isEmpty
+                                                ? 'No ${p.label} account connected'
+                                                : '${accounts.where((a) => a.platform == p).length} connected account(s)',
+                                            style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                                          ),
+                                          onChanged: (checked) {
+                                            setState(() {
+                                              if (checked == true) {
+                                                _selectedPlatforms.add(p.id);
+                                              } else {
+                                                _selectedPlatforms.remove(p.id);
+                                              }
+                                            });
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 14),
+                              ExpansionTile(
+                                title: const Text(
+                                  'Per-account modes & instructions',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                                children: [
+                                  for (final a in accounts)
+                                    _AccountRow(
+                                      account: a,
+                                      busy: _busy.contains(a.id),
+                                      onMode: (m) => _setMode(a, m),
+                                      onInstructions: () => _editInstructions(a),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 48,
+                          child: FilledButton.icon(
+                            onPressed: _saving ? null : () => _saveAutoDm(accounts),
+                            icon: _saving
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.check_rounded, size: 18),
+                            label: Text(_saving ? 'Saving...' : 'Save Auto-DM'),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -187,20 +351,43 @@ class _AccountRow extends StatelessWidget {
       child: SectionCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Icon(a.platform.icon, color: a.platform.color, size: 18),
+            PlatformBrandIcon(platform: a.platform, size: 18),
             const SizedBox(width: 8),
-            Expanded(child: Text('@${a.username ?? a.accountName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-            if (a.dmSupported) IconButton(tooltip: 'AI instructions', onPressed: onInstructions, icon: const Icon(Icons.edit_note_rounded)),
+            Expanded(
+              child: Text(
+                '@${a.username ?? a.accountName}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (a.dmSupported)
+              IconButton(
+                tooltip: 'AI instructions',
+                onPressed: onInstructions,
+                icon: const Icon(Icons.edit_note_rounded),
+              ),
           ]),
           if (!a.dmSupported)
-            Text('${a.platform.label} DMs do not reach 180 Workspace, so the AI cannot answer them.',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary))
+            Text(
+              '${a.platform.label} DMs are not supported.',
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            )
           else ...[
             if (a.reauthRequired)
-              Text('Reconnect this account first: the AI cannot reply with an expired login.', style: TextStyle(fontSize: 12, color: AppTheme.error)),
+              Text(
+                'Reconnect this account first: the AI cannot reply with an expired login.',
+                style: TextStyle(fontSize: 12, color: AppTheme.error),
+              ),
             const SizedBox(height: 6),
             SegmentedButton<String>(
-              segments: [for (final m in _modes) ButtonSegment(value: m.$1, label: Text(m.$2, maxLines: 1, overflow: TextOverflow.ellipsis))],
+              segments: [
+                for (final m in _modes)
+                  ButtonSegment(
+                    value: m.$1,
+                    label: Text(m.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
               selected: {a.mode},
               showSelectedIcon: false,
               onSelectionChanged: busy ? null : (s) => onMode(s.first),

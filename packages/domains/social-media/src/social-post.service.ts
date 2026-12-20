@@ -1,5 +1,5 @@
 import { prisma, requestContext } from '@workspace/db';
-import { PublishDispatcher, isPostApproved, projectRequiresApproval } from './publishing/publish-dispatcher';
+import { PublishDispatcher } from './publishing/publish-dispatcher';
 import { getDb } from './publishing/http';
 import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, pieceScope, requireCompanyId } from './tenant-scope';
 import { BrandSafetyAuditor, BrandSafetyAuditResult } from './brand-safety-auditor';
@@ -37,8 +37,6 @@ export interface CreateSocialPostDTO {
     metadata?: Record<string, any>;
     isEvergreen?: boolean;
 }
-
-const APPROVAL_PENDING_ISSUE = 'Project workflow requires client/editorial approval before publishing.';
 
 export class SocialPostService {
     static async createPost(data: CreateSocialPostDTO, userId?: string) {
@@ -188,23 +186,15 @@ export class SocialPostService {
         const existingVariants: any[] = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
         const incomingVariants = Array.isArray(data.variants) ? data.variants : undefined;
 
-        // Re-approval: a substantive change to an approved version (status approved, or approvedVersion current, e.g.
-        // approved and then scheduled) bumps the version, so the old approval no longer covers the new content.
         let versionBumped = false;
         let newVersion = existing.versionNumber || 1;
-        if (isPostApproved(existing) && hasSubstantiveChange(existing, updatePayload, existingVariants, incomingVariants)) {
+        if (hasSubstantiveChange(existing, updatePayload, existingVariants, incomingVariants)) {
             newVersion += 1;
             updatePayload.versionNumber = newVersion;
             versionBumped = true;
-            const project = existing.projectId ? await db.project.findFirst({ where: { id: existing.projectId, companyId } }) : null;
-            if (projectRequiresApproval(project)) updatePayload.status = 'in_review';
-            else if (existing.status === 'approved') {
-                // No approval needed here: drop the stale "approved" label without unscheduling the post.
+            if (existing.status === 'approved' || existing.status === 'in_review') {
                 updatePayload.status = (updatePayload.scheduledFor ?? existing.scheduledFor) ? 'scheduled' : 'draft';
             }
-        } else if (isPostApproved(existing) && existing.approvedVersion == null) {
-            // Pin the approval to this version so a status change (e.g. approved → scheduled) keeps it.
-            updatePayload.approvedVersion = existing.versionNumber || 1;
         }
 
         if (incomingVariants) await this.syncVariants(id, { ...existing, ...updatePayload }, existingVariants, incomingVariants, companyId);
@@ -216,7 +206,6 @@ export class SocialPostService {
             action: versionBumped ? 'version_bumped' : 'updated',
             userId,
             status: updatePayload.status || existing.status,
-            ...(versionBumped ? { note: 'Approved content changed; it needs approval again.' } : {}),
             timestamp: new Date().toISOString()
         };
         updatePayload.history = [...currentHistory, newHistoryEntry];
@@ -224,7 +213,7 @@ export class SocialPostService {
         await db.socialPost.updateMany({ where: { id, companyId }, data: updatePayload });
         const updated = await db.socialPost.findFirst({ where: { id, companyId } });
         const variants = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
-        return { ...updated, variants, reapprovalRequired: versionBumped && updatePayload.status === 'in_review' };
+        return { ...updated, variants, reapprovalRequired: false };
     }
 
     /**
@@ -334,12 +323,7 @@ export class SocialPostService {
             issues.push('Video posts require a rendered deliverable URL.');
         }
 
-        // 3. Approval requirement check
-        if (projectRequiresApproval(post.project) && !isPostApproved(post)) {
-            issues.push(APPROVAL_PENDING_ISSUE);
-        }
-
-        // 4. Social account check
+        // 3. Social account check
         if (!post.socialAccountId && (!post.variants || post.variants.length === 0)) {
             issues.push('No target social account or platform variant selected.');
         }
@@ -477,9 +461,9 @@ export class SocialPostService {
 
         return {
             isReady: issues.length === 0,
-            /** Problems that make scheduling pointless (it would fail at publish time). Approval and collisions are not among them. */
-            schedulingBlockers: issues.filter((i) => i !== APPROVAL_PENDING_ISSUE && !i.startsWith('Schedule Collision:')),
-            approvalPending: issues.includes(APPROVAL_PENDING_ISSUE),
+            /** Problems that make scheduling pointless (it would fail at publish time). */
+            schedulingBlockers: issues.filter((i) => !i.startsWith('Schedule Collision:')),
+            approvalPending: false,
             warnings,
             issues,
             violations: {

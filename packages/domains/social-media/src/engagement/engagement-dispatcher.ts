@@ -6,8 +6,64 @@ import { SocialTokenVault } from '../publishing/token-vault';
 import { InboundEngagementEvent, EngagementExecutionResult } from './types';
 import { EngagementMatcher } from './engagement-matcher';
 import { VAULT_ACCOUNT_SELECT } from '../tenant-scope';
+import { generateWithTimeout, findForbiddenWords, loadBrandForReplies, requireEngagementLlm } from './engagement-ai';
 
 export class EngagementDispatcher {
+    private static async loadPostContext(rule: any, event: InboundEngagementEvent): Promise<{ title: string; caption: string }> {
+        const fromRule = rule?.socialPost;
+        let title = typeof fromRule?.title === 'string' ? fromRule.title.trim() : '';
+        let caption = typeof fromRule?.content === 'string' ? fromRule.content.trim() : '';
+        const postId = rule?.postId || event.postId;
+        if ((!title || !caption) && postId) {
+            try {
+                const post = await getDb().socialPost.findFirst({
+                    where: { id: postId, companyId: event.companyId },
+                    select: { title: true, content: true },
+                });
+                if (post) {
+                    if (!title && typeof post.title === 'string') title = post.title.trim();
+                    if (!caption && typeof post.content === 'string') caption = post.content.trim();
+                }
+            } catch {
+                // ignore if socialPost unavailable in partial fake db
+            }
+        }
+        return { title, caption };
+    }
+
+    private static async generateAiContextualMessage(
+        kind: 'public_reply' | 'dm',
+        rule: any,
+        event: InboundEngagementEvent,
+    ): Promise<string | null> {
+        let llm;
+        try {
+            llm = await requireEngagementLlm(event.companyId);
+        } catch {
+            return null;
+        }
+        const brand = await loadBrandForReplies(rule.projectId || event.projectId, event.companyId);
+        const postCtx = await this.loadPostContext(rule, event);
+        const sender = event.senderName || (event.senderHandle ? `@${event.senderHandle.replace(/^@/, '')}` : 'there');
+        const link = rule.actionDmDeliverableUrl ? String(rule.actionDmDeliverableUrl).trim() : '';
+
+        const prompt =
+            kind === 'public_reply'
+                ? `Write a natural, helpful public comment reply on ${event.platform} to @${(event.senderHandle || 'user').replace(/^@/, '')}.
+${brand.context ? `BRAND:\n${brand.context}\n` : ''}${postCtx.title ? `VIDEO/POST TITLE: ${postCtx.title}\n` : ''}${postCtx.caption ? `VIDEO/POST CAPTION: ${postCtx.caption.slice(0, 600)}\n` : ''}USER COMMENT: "${String(event.text || '').slice(0, 400)}"
+Rules: 1-2 short sentences, zero emojis, direct and warm${brand.forbiddenWords.length ? `, never use: ${brand.forbiddenWords.join(', ')}` : ''}. Return ONLY the plain reply text.`
+                : `Write a concise, helpful ${event.platform} Direct Message to ${sender} following their interaction.
+${brand.context ? `BRAND:\n${brand.context}\n` : ''}${postCtx.title ? `VIDEO/POST TITLE: ${postCtx.title}\n` : ''}${postCtx.caption ? `VIDEO/POST CAPTION: ${postCtx.caption.slice(0, 600)}\n` : ''}THEIR MESSAGE/COMMENT: "${String(event.text || '').slice(0, 400)}"
+${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 short sentences, zero emojis, no invented offers${brand.forbiddenWords.length ? `, never use: ${brand.forbiddenWords.join(', ')}` : ''}. Return ONLY the plain DM text.`;
+
+        try {
+            const raw = (await generateWithTimeout(llm, prompt, 250)).trim().replace(/^["']|["']$/g, '');
+            if (!raw || findForbiddenWords(raw, brand.forbiddenWords).length > 0) return null;
+            return raw;
+        } catch {
+            return null;
+        }
+    }
     /**
      * Replaces variable tokens in templates:
      * {name} -> recipient's display name or handle
@@ -247,12 +303,19 @@ export class EngagementDispatcher {
                 if (p.action === 'like') {
                     if (await run('like', () => likeComment(event.platform, account, event.commentId!, token))) outcome.commentLiked = true;
                 } else if (p.action === 'reply') {
-                    const text = this.pickRotatingPublicReply(rule.actionPublicReplies, event.senderHandle, {
-                        event,
-                        deliverableUrl: rule.actionDmDeliverableUrl,
-                        platform: event.platform,
-                    });
-                    if (await run('reply', () => replyToComment(event.platform, account, event.commentId!, text, token, event.mediaId))) outcome.publicReplySent = text;
+                    const hasManualReply = Array.isArray(rule.actionPublicReplies) && rule.actionPublicReplies.some((r: any) => typeof r === 'string' && r.trim().length > 0);
+                    const text = hasManualReply
+                        ? this.pickRotatingPublicReply(rule.actionPublicReplies, event.senderHandle, {
+                              event,
+                              deliverableUrl: rule.actionDmDeliverableUrl,
+                              platform: event.platform,
+                          })
+                        : (await this.generateAiContextualMessage('public_reply', rule, event)) || '';
+                    if (!text) {
+                        outcome.actions!.push({ action: 'reply', status: 'skipped', reason: 'no_ai_or_reply_template' });
+                    } else if (await run('reply', () => replyToComment(event.platform, account, event.commentId!, text, token, event.mediaId))) {
+                        outcome.publicReplySent = text;
+                    }
                 } else {
                     const isFollowGated = Boolean(rule.requireFollow);
                     let isFollowing: boolean | null = null;
@@ -279,10 +342,10 @@ export class EngagementDispatcher {
                         if (existingPending) {
                             outcome.actions!.push({ action: 'dm', status: 'skipped', reason: 'already_sent_follow_gate_prompt' });
                         } else {
-                            const defaultBefore = "Hey {name}! 👋 To unlock your reward link, please follow {creator_handle} first: {profile_link}\nOnce followed, reply 'DONE' or click below to receive your link instantly! 🎁";
+                            const defaultBefore = "Hey {name}! To unlock your reward link, please follow {creator_handle} first: {profile_link}\nOnce followed, reply 'DONE' or tap below to receive your link instantly.";
                             const template = rule.actionDmBeforeFollowTemplate || defaultBefore;
                             const text = this.interpolateTemplate(template, event, undefined, account);
-                            const quickReplies = [{ title: "I've Followed! ✅", payload: 'CONFIRM_FOLLOW' }];
+                            const quickReplies = [{ title: "I've Followed", payload: 'CONFIRM_FOLLOW' }];
                             const ok = await run('dm', () =>
                                 event.eventType === 'dm'
                                     ? sendDirectMessage(event.platform, account, event.senderId, text, token, quickReplies)
@@ -298,15 +361,22 @@ export class EngagementDispatcher {
                         const template = (isFollowGated && rule.actionDmAfterFollowTemplate)
                             ? rule.actionDmAfterFollowTemplate
                             : rule.actionDmTemplate;
-                        const text = this.interpolateTemplate(template, event, rule.actionDmDeliverableUrl, account);
-                        const ok = await run('dm', () =>
-                            event.eventType === 'dm'
-                                ? sendDirectMessage(event.platform, account, event.senderId, text, token)
-                                : sendPrivateReply(event.platform, account, event.commentId!, event.senderId, text, token)
-                        );
-                        if (ok) {
-                            outcome.dmSent = text;
-                            if (isFollowGated) outcome.followStatus = 'verified';
+                        const text =
+                            template && String(template).trim().length > 0
+                                ? this.interpolateTemplate(template, event, rule.actionDmDeliverableUrl, account)
+                                : (await this.generateAiContextualMessage('dm', rule, event)) || '';
+                        if (!text) {
+                            outcome.actions!.push({ action: 'dm', status: 'skipped', reason: 'no_ai_or_dm_template' });
+                        } else {
+                            const ok = await run('dm', () =>
+                                event.eventType === 'dm'
+                                    ? sendDirectMessage(event.platform, account, event.senderId, text, token)
+                                    : sendPrivateReply(event.platform, account, event.commentId!, event.senderId, text, token)
+                            );
+                            if (ok) {
+                                outcome.dmSent = text;
+                                if (isFollowGated) outcome.followStatus = 'verified';
+                            }
                         }
                     }
                 }
@@ -409,7 +479,11 @@ export class EngagementDispatcher {
 
         if (isFollowing === true || (isFollowing === null && isConfirmationText) || isFollowing === null) {
             const rewardTemplate = rule.actionDmAfterFollowTemplate || rule.actionDmTemplate;
-            const rewardText = this.interpolateTemplate(rewardTemplate, event, rule.actionDmDeliverableUrl, account);
+            const rewardText =
+                rewardTemplate && String(rewardTemplate).trim().length > 0
+                    ? this.interpolateTemplate(rewardTemplate, event, rule.actionDmDeliverableUrl, account)
+                    : (await this.generateAiContextualMessage('dm', rule, event)) || '';
+            if (!rewardText) return false;
 
             try {
                 await sendDirectMessage(account.platform, account, event.senderId, rewardText, token);
@@ -465,10 +539,10 @@ export class EngagementDispatcher {
             // User explicitly not following yet
             const creatorRaw = (account.username || account.accountName || '').replace(/^@/, '');
             const profileLink = event.platform === 'instagram' ? `https://instagram.com/${creatorRaw}` : '';
-            const remindText = `Almost there! We noticed you haven't followed @${creatorRaw} yet. Please tap here to follow: ${profileLink} and reply 'DONE' once followed to unlock your access! 🎁`;
+            const remindText = `Almost there! We noticed you have not followed @${creatorRaw} yet. Please tap here to follow: ${profileLink} and reply 'DONE' once followed to unlock your access.`;
             try {
                 await sendDirectMessage(account.platform, account, event.senderId, remindText, token, [
-                    { title: "I've Followed! ✅", payload: 'CONFIRM_FOLLOW' },
+                    { title: "I've Followed", payload: 'CONFIRM_FOLLOW' },
                 ]);
             } catch {}
             return true;

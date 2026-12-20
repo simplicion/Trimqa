@@ -154,9 +154,9 @@ void main() {
     final inboxBadge = find.descendant(of: navBar, matching: find.text('26'));
     expect(inboxBadge, findsOneWidget);
 
-    // Verify '3' badge on Planner destination for pending approvals
+    // Planner has no client-approval badge once approval workflow is removed
     final plannerBadge = find.descendant(of: navBar, matching: find.text('3'));
-    expect(plannerBadge, findsOneWidget);
+    expect(plannerBadge, findsNothing);
 
     // Tapping the Inbox destination with badge navigates to Inbox
     b.json('GET', '$sm/inbox/conversations', {'success': true, 'conversations': []});

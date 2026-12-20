@@ -147,11 +147,11 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
 
       if (!mounted) return;
       final router = GoRouter.of(context);
-      final hostNav = Navigator.of(context, rootNavigator: true);
+      final hostCtx = Navigator.of(context, rootNavigator: true).context;
       Navigator.of(context).pop();
-      if (widget.openScriptInBottomSheet && hostNav.mounted) {
+      if (widget.openScriptInBottomSheet) {
         showModalBottomSheet<void>(
-          context: hostNav.context,
+          context: hostCtx,
           useRootNavigator: true,
           isScrollControlled: true,
           backgroundColor: AppTheme.surfaceElevated,

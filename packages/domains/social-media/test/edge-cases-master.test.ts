@@ -16,7 +16,6 @@ import {
     SocialProjectService,
     EditingTaskService,
     SocialPostService,
-    ClientReviewService
 } from '../src';
 import { prisma, requestContext } from '@workspace/db';
 

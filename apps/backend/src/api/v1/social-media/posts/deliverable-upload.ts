@@ -181,7 +181,7 @@ export async function submitForApproval(req: Request, res: Response) {
                 finalVideoUrl,
                 ...(thumbnailUrl ? { thumbnailUrl } : {}),
                 mediaType: 'video',
-                status: 'in_review',
+                status: post.scheduledFor ? 'scheduled' : 'draft',
                 ...(notes !== undefined ? { revisionNotes: notes } : {}),
                 // A new cut of an already-approved post is a new version that needs approval again.
                 ...(wasApproved ? { versionNumber: (post.versionNumber || 1) + 1 } : {}),

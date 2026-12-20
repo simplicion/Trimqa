@@ -32,13 +32,13 @@ void main() {
         'errors': {},
       });
     await pumpApp(tester, b, location: '/posts/post1');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Publish'));
+    await tester.tap(find.text('Publish').last);
     await settle(tester);
     await tester.tap(find.text('Auto-Publish (1-Click)'));
     await settle(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Publish'));
     await settle(tester);
-    expect(find.text('✓ instagram: posted'), findsOneWidget);
+    expect(find.text('Instagram: Uploaded'), findsOneWidget);
     expect(find.widgetWithText(TextButton, 'Open'), findsOneWidget);
   });
 }

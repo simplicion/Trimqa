@@ -112,18 +112,28 @@ final unreadInboxCountProvider = Provider<int>((ref) {
   return dashboard?.metric('unreadInboxCount') ?? 0;
 });
 
-/// Reactive pending review & approvals count for the active project.
-final pendingApprovalsCountProvider = Provider<int>((ref) {
-  final project = ref.watch(activeProjectProvider).valueOrNull;
-  if (project == null) return 0;
-  final dashboard = ref.watch(projectDashboardProvider(project.id)).valueOrNull;
-  return dashboard?.metric('postsAwaitingApproval') ?? 0;
-});
-
 /// Total number of high/medium attention items requiring action for the active project.
 final actionRequiredCountProvider = Provider<int>((ref) {
   final project = ref.watch(activeProjectProvider).valueOrNull;
   if (project == null) return 0;
   final dashboard = ref.watch(projectDashboardProvider(project.id)).valueOrNull;
   return dashboard?.attentionItems.length ?? 0;
+});
+
+/// Active AI-managed milestones (max 3) for a project.
+final projectMilestonesProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, projectId) async {
+  try {
+    return await ref.watch(socialApiProvider).listMilestones(projectId);
+  } catch (_) {
+    return const [];
+  }
+});
+
+/// Captured social leads for a project (used by Home Leads card and LeadsScreen).
+final projectLeadsProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, projectId) async {
+  try {
+    return await ref.watch(socialApiProvider).listLeads(projectId: projectId);
+  } catch (_) {
+    return const [];
+  }
 });

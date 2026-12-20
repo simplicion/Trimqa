@@ -46,17 +46,14 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     final shell = widget.shell;
     final unreadInbox = ref.watch(unreadInboxCountProvider);
-    final pendingApprovals = ref.watch(pendingApprovalsCountProvider);
 
     int getBadgeCount(String label) {
       if (label == 'Inbox') return unreadInbox;
-      if (label == 'Planner') return pendingApprovals;
       return 0;
     }
 
     Color getBadgeColor(String label) {
       if (label == 'Inbox') return AppTheme.error;
-      if (label == 'Planner') return AppTheme.warning;
       return AppTheme.primary;
     }
 

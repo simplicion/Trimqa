@@ -121,7 +121,6 @@ class _ProjectCard extends ConsumerWidget {
           if (project.socialAccounts.isEmpty) Text('No channels', style: Theme.of(context).textTheme.labelSmall),
           Spacer(),
           _Count(Icons.event_rounded, m.scheduledPosts, 'scheduled'),
-          _Count(Icons.hourglass_top_rounded, m.pendingApprovals, 'pending review'),
           _Count(Icons.assignment_rounded, m.outstandingTasks, 'tasks'),
         ]),
       ]),

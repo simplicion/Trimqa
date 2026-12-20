@@ -87,6 +87,7 @@ export const LeafNode2DSchema = BaseNode2DSchema.extend({
     "barChart",
     "lineChart",
     "checklist",
+    "flowchart",
     "waveform",
     "pillBadge",
   ]),

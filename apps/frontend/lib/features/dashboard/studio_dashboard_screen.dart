@@ -48,7 +48,6 @@ class ProjectSection {
 
 /// Standard workspace app bar: project switcher, sync badge, account profile & channels sheet.
 PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<Widget> actions = const []}) {
-  final pendingApprovals = ref.watch(pendingApprovalsCountProvider);
   return AppBar(
     centerTitle: false,
     titleSpacing: 16,
@@ -59,15 +58,8 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
     actions: [
       ...actions,
       IconButton(
-        icon: pendingApprovals > 0
-            ? Badge.count(
-                count: pendingApprovals,
-                backgroundColor: AppTheme.warning,
-                textColor: Colors.white,
-                child: Icon(Icons.send_rounded, color: AppTheme.accent),
-              )
-            : Icon(Icons.send_rounded, color: AppTheme.accent),
-        tooltip: pendingApprovals > 0 ? 'Publishing ($pendingApprovals pending)' : 'Publishing',
+        icon: Icon(Icons.send_rounded, color: AppTheme.accent),
+        tooltip: 'Publishing',
         visualDensity: VisualDensity.compact,
         onPressed: () {
           final p = ref.read(activeProjectProvider).valueOrNull;
@@ -547,12 +539,11 @@ class _Overview extends ConsumerWidget {
     return RefreshIndicator(
       onRefresh: () async => ref.refreshProjectData(project.id),
       child: ListView(
-        padding: EdgeInsets.fromLTRB(16, 8, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         children: [
-          SectionHeader('Workspace'),
-          // Horizontally scrollable so new tools fit without shrinking the tiles; Trend Lab opens its sheet.
+          // Horizontally scrollable workspace tools (zero top spacer or redundant Workspace label).
           SizedBox(
-            height: 84,
+            height: 82,
             child: ListView(
               key: const Key('workspace-tiles'),
               scrollDirection: Axis.horizontal,
@@ -722,8 +713,12 @@ class _Overview extends ConsumerWidget {
                   ),
                   const SizedBox(height: 10),
 
-                  // 3. 180 Manager AI · Social Growth Pulse
-                  _buildAiSocialPulseCard(context, project, d),
+                  // 3. AI-Managed Milestones Box (Max 3 Active, directly below Cadence strip)
+                  _buildMilestonesBox(context, ref, project),
+                  const SizedBox(height: 10),
+
+                  // 4. Leads Capture Card -> Dedicated Leads Screen
+                  _buildLeadsCard(context, ref, project),
                   const SizedBox(height: 10),
 
                   // 5. Upcoming Content Section (with Next Drop spotlight)
@@ -793,24 +788,13 @@ class _Overview extends ConsumerWidget {
     );
   }
 
-  Widget _buildAiSocialPulseCard(BuildContext context, Project project, ProjectDashboard d) {
-    final scheduledWeek = d.metric('postsScheduledThisWeek');
-    final postedMonth = d.metric('postsPublishedThisMonth');
-    final accounts = project.socialAccounts;
-
-    final bool hasChannels = accounts.isNotEmpty;
-    final isConsistent = scheduledWeek > 0 || postedMonth > 0;
-    final statusBadge = !hasChannels
-        ? 'No channels'
-        : isConsistent
-            ? 'Active'
-            : 'Idle';
-
+  Widget _buildMilestonesBox(BuildContext context, WidgetRef ref, Project project) {
+    final milestones = ref.watch(projectMilestonesProvider(project.id)).valueOrNull ?? const [];
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: AppDecorations.card(
         color: AppTheme.surfaceElevated,
-        borderColor: AppTheme.primary.withValues(alpha: 0.3),
+        borderColor: AppTheme.borderSubtle,
         radius: AppRadius.md,
       ),
       child: Column(
@@ -818,33 +802,151 @@ class _Overview extends ConsumerWidget {
         children: [
           Row(
             children: [
-              const BrandLogoIcon(size: 28, padding: 3, borderRadius: 8),
+              Icon(Icons.flag_rounded, size: 17, color: AppTheme.accent),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  '180 Manager AI',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'Milestones',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '${milestones.length}/3',
+                      style: TextStyle(fontSize: 11, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+                    ),
+                  ],
                 ),
               ),
-              const AppInfoButton(topicId: 'home_overview'),
-              const SizedBox(width: 6),
-              AppStatPill(
-                label: statusBadge,
-                color: !hasChannels
-                    ? AppTheme.warning
-                    : isConsistent
-                        ? AppTheme.success
-                        : AppTheme.accentBlue,
+              const SizedBox(width: 4),
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => show180ManagerCopilot(context, projectId: project.id),
+                child: Text(
+                  milestones.isEmpty ? 'Set via AI' : 'Manage',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            hasChannels
-                ? '${accounts.length} channel(s) · $postedMonth published · $scheduledWeek queued this week'
-                : 'Tap Ask AI or connect a channel to start publishing.',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          if (milestones.isEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'No active milestones. Command 180 Manager AI to set up to 3 goals (e.g. "30 videos in a month, 1 video per day").',
+              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.35),
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            for (final m in milestones.take(3)) ...[
+              Builder(builder: (_) {
+                final title = '${m['title'] ?? 'Milestone'}';
+                final current = (m['currentCount'] as num?)?.toInt() ?? 0;
+                final target = ((m['targetCount'] as num?)?.toInt() ?? 1).clamp(1, 999999);
+                final unit = '${m['unit'] ?? 'videos'}';
+                final cadence = m['cadence'] as String?;
+                final pct = (current / target).clamp(0.0, 1.0);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '$current / $target $unit',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                          ),
+                        ],
+                      ),
+                      if (cadence != null && cadence.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(cadence, style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                      ],
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: pct,
+                          minHeight: 5,
+                          backgroundColor: AppTheme.surface,
+                          valueColor: AlwaysStoppedAnimation<Color>(pct >= 1.0 ? AppTheme.success : AppTheme.primary),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLeadsCard(BuildContext context, WidgetRef ref, Project project) {
+    final leads = ref.watch(projectLeadsProvider(project.id)).valueOrNull ?? const [];
+    final latest = leads.firstOrNull;
+    return SectionCard(
+      padding: const EdgeInsets.all(14),
+      onTap: () => context.push('/projects/${project.id}/leads'),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: AppDecorations.iconBadge(AppTheme.success, radius: 10),
+            child: Icon(Icons.person_pin_rounded, color: AppTheme.success, size: 20),
           ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Leads Captured',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  latest == null
+                      ? 'Tap to view customer contact leads & inquiries'
+                      : 'Latest: ${latest['handle'] ?? latest['name'] ?? 'Lead'} · ${latest['email'] ?? latest['phone'] ?? latest['need'] ?? 'View details'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: AppDecorations.statusBanner(AppTheme.success, radius: 999),
+            child: Text(
+              '${leads.length}',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.success),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
         ],
       ),
     );

@@ -18,7 +18,6 @@ import {
     reviewLinkState,
     SCHEDULE_PAST_GRACE_MS,
 } from '../src/post-guards';
-import { ClientReviewService } from '../src/client-review.service';
 import { SocialPostService } from '../src/social-post.service';
 import { SocialAccountService, accountTokenHealth } from '../src/social-account.service';
 import { PublishDispatcher } from '../src/publishing/publish-dispatcher';
@@ -100,15 +99,14 @@ test('reviewLinkState and accountTokenHealth', () => {
 
 // ── posts: update / re-approval / variants ───────────────────────────────────
 
-test('updatePost: editing an approved-then-scheduled post re-enters approval when the project requires it', async () => {
+test('updatePost: editing a scheduled post keeps schedule and clears stale approval requirement', async () => {
     const db = makeDb();
-    await db.project.create({ data: { id: 'proj-1', companyId: 'co-1', socialSettings: { approvalRequired: true } } });
+    await db.project.create({ data: { id: 'proj-1', companyId: 'co-1', socialSettings: { approvalRequired: false } } });
     await db.socialPost.create({
         data: { id: 'p1', companyId: 'co-1', projectId: 'proj-1', content: 'v1 copy', status: 'scheduled', versionNumber: 1, approvedVersion: 1, scheduledFor: new Date(Date.now() + DAY) },
     });
     await db.socialPostVariant.create({ data: { id: 'v-ig', postId: 'p1', platform: 'instagram', customContent: 'v1 copy' } });
 
-    // Schedule-only change keeps the approval.
     await asCompany('co-1', () => SocialPostService.updatePost('p1', { scheduledFor: new Date(Date.now() + 2 * DAY) }, 'u-1'));
     let row = await db.socialPost.findFirst({ where: { id: 'p1' } });
     assert.equal(row.status, 'scheduled');
@@ -117,11 +115,8 @@ test('updatePost: editing an approved-then-scheduled post re-enters approval whe
     const updated: any = await asCompany('co-1', () => SocialPostService.updatePost('p1', { content: 'v2 copy' }, 'u-1'));
     row = await db.socialPost.findFirst({ where: { id: 'p1' } });
     assert.equal(row.versionNumber, 2);
-    assert.equal(row.status, 'in_review');
-    assert.equal(updated.reapprovalRequired, true);
-    assert.equal(row.history.at(-1).action, 'version_bumped');
-    // The dispatcher now refuses to publish the unapproved version.
-    await assert.rejects(PublishDispatcher.publishPost('p1', { companyId: 'co-1', trigger: 'manual' } as any), code('APPROVAL_REQUIRED'));
+    assert.equal(row.status, 'scheduled');
+    assert.equal(updated.reapprovalRequired, false);
 });
 
 test('updatePost: mass assignment, past schedule, published posts and cross-tenant ids are refused', async () => {
@@ -158,80 +153,6 @@ test('updatePost: variants sent on update are applied, published variants are le
     assert.equal(by.threads.customContent, 'th');
     assert.equal(by.x, undefined, 'pending variant dropped from the list is removed');
     assert.equal(by.youtube.customContent, 'live', 'published variant is never rewritten');
-});
-
-// ── client review links ──────────────────────────────────────────────────────
-
-async function seedReview(db: any, overrides: Record<string, any> = {}) {
-    await db.client.create({ data: { id: 'cl-1', companyId: 'co-1', name: 'Client' } });
-    await db.clientReviewSession.create({
-        data: {
-            id: 's-1', companyId: 'co-1', clientId: 'cl-1', token: 'tok-1', name: 'Oct',
-            startDate: new Date(Date.now() - DAY), endDate: new Date(Date.now() + 30 * DAY), expiresAt: new Date(Date.now() + 7 * DAY), status: 'pending',
-            ...overrides,
-        },
-    });
-    const at = new Date(Date.now() + 2 * DAY);
-    await db.socialPost.create({ data: { id: 'rp-1', companyId: 'co-1', clientId: 'cl-1', content: 'a', status: 'in_review', versionNumber: 3, scheduledFor: at } });
-    await db.socialPost.create({ data: { id: 'rp-pub', companyId: 'co-1', clientId: 'cl-1', content: 'b', status: 'published', scheduledFor: at } });
-    await db.socialPost.create({ data: { id: 'rp-fail', companyId: 'co-1', clientId: 'cl-1', content: 'c', status: 'failed', scheduledFor: at } });
-    await db.socialPost.create({ data: { id: 'other-co', companyId: 'co-2', clientId: 'cl-9', content: 'd', status: 'in_review', scheduledFor: at } });
-}
-
-test('review links: expired and revoked links cannot view, comment or approve (410)', async () => {
-    const db = makeDb();
-    await seedReview(db, { expiresAt: new Date(Date.now() - 1000) });
-    await assert.rejects(ClientReviewService.getReviewSessionByToken('tok-1'), (e: any) => e.code === 'REVIEW_LINK_EXPIRED' && e.statusCode === 410);
-    await assert.rejects(ClientReviewService.batchApproveSession('tok-1'), code('REVIEW_LINK_EXPIRED'));
-    await assert.rejects(ClientReviewService.addPostComment('tok-1', 'rp-1', 'hi'), code('REVIEW_LINK_EXPIRED'));
-    assert.equal((await db.socialPost.findFirst({ where: { id: 'rp-1' } })).status, 'in_review');
-
-    await db.clientReviewSession.updateMany({ where: { id: 's-1' }, data: { expiresAt: new Date(Date.now() + DAY) } });
-    await assert.rejects(asCompany('co-2', () => ClientReviewService.revokeSession('s-1')), code('NOT_FOUND'));
-    await asCompany('co-1', () => ClientReviewService.revokeSession('s-1', 'u-1'));
-    await assert.rejects(ClientReviewService.getReviewSessionByToken('tok-1'), code('REVIEW_LINK_REVOKED'));
-    await assert.rejects(ClientReviewService.getReviewSessionByToken('nope'), code('REVIEW_LINK_INVALID'));
-    const listed = await asCompany('co-1', () => ClientReviewService.listSessions({}));
-    assert.equal(listed[0].linkState, 'revoked');
-});
-
-test('review comments: only posts inside the session, always authored as the client, logged in history', async () => {
-    const db = makeDb();
-    await seedReview(db);
-    await assert.rejects(ClientReviewService.addPostComment('tok-1', 'other-co', 'sneaky'), code('NOT_FOUND'));
-    await assert.rejects(ClientReviewService.addPostComment('tok-1', 'rp-1', '   '), code('VALIDATION_FAILED'));
-    const c = await ClientReviewService.addPostComment('tok-1', 'rp-1', 'Change the hook', 'Dana');
-    assert.equal(c.authorType, 'client');
-    assert.equal((await db.clientReviewSession.findFirst({ where: { id: 's-1' } })).status, 'revisions_requested');
-    assert.equal((await db.socialPost.findFirst({ where: { id: 'rp-1' } })).history.at(-1).action, 'client_comment');
-});
-
-test('batch approve: skips published/failed posts, pins the approved version, refuses stale views', async () => {
-    const db = makeDb();
-    await seedReview(db);
-    await assert.rejects(ClientReviewService.batchApproveSession('tok-1', undefined, { 'rp-1': 2 }), code('REVIEW_STALE'));
-
-    const r = await ClientReviewService.batchApproveSession('tok-1', 'ok', { 'rp-1': 3 });
-    assert.equal(r.approvedCount, 1);
-    const p = await db.socialPost.findFirst({ where: { id: 'rp-1' } });
-    assert.equal(p.status, 'approved');
-    assert.equal(p.approvedVersion, 3);
-    assert.equal(p.history.at(-1).action, 'approved');
-    assert.equal((await db.socialPost.findFirst({ where: { id: 'rp-pub' } })).status, 'published');
-    assert.equal((await db.socialPost.findFirst({ where: { id: 'rp-fail' } })).status, 'failed');
-    assert.equal((await db.socialPost.findFirst({ where: { id: 'other-co' } })).status, 'in_review');
-});
-
-test('createReviewSession: client must belong to the caller, lifetime is capped, postIds are tenant-scoped', async () => {
-    const db = makeDb();
-    await db.client.create({ data: { id: 'cl-1', companyId: 'co-1', name: 'Mine' } });
-    await db.client.create({ data: { id: 'cl-x', companyId: 'co-2', name: 'Theirs' } });
-    await db.socialPost.create({ data: { id: 'foreign', companyId: 'co-2', content: 'x', status: 'draft' } });
-    const base = { name: 'n', startDate: new Date().toISOString(), endDate: new Date(Date.now() + DAY).toISOString() };
-    await assert.rejects(asCompany('co-1', () => ClientReviewService.createReviewSession({ ...base, clientId: 'cl-x' })), code('NOT_FOUND'));
-    const s: any = await asCompany('co-1', () => ClientReviewService.createReviewSession({ ...base, clientId: 'cl-1', expiresInDays: 10_000, postIds: ['foreign'] }));
-    assert.ok(new Date(s.expiresAt).getTime() <= Date.now() + 90 * DAY + 1000);
-    assert.equal((await db.socialPost.findFirst({ where: { id: 'foreign' } })).status, 'draft');
 });
 
 // ── accounts & failure visibility ────────────────────────────────────────────
@@ -273,13 +194,13 @@ test('scheduler final failure notifies the author with the provider error; manua
 
 // ── platform rules & no fake success ─────────────────────────────────────────
 
-test('platform rules: Pinterest needs a board, YouTube needs a title; legacy helpers never fake a publish without a token', async () => {
+test('platform rules: Instagram needs media, YouTube needs a title; legacy helpers never fake a publish without a token', async () => {
     const { getPublisher } = await import('../src/adapters/registry');
     const { MetaAdapter } = await import('../src/adapters/meta.adapter');
     const { LinkedInAdapter } = await import('../src/adapters/linkedin.adapter');
     const base = { postId: 'p', variantId: 'v', account: { id: 'a', platformAccountId: 'pa', metadata: {} }, thumbnailUrl: undefined } as any;
-    const pin = getPublisher('pinterest').validate({ ...base, platform: 'pinterest', format: 'image', caption: 'c', media: [{ kind: 'image', url: 'https://x/y.jpg' }], platformMeta: {} });
-    assert.ok(pin.some((i) => /board/i.test(i)));
+    const ig = getPublisher('instagram').validate({ ...base, platform: 'instagram', format: 'image', caption: 'c', media: [], platformMeta: {} });
+    assert.ok(ig.some((i) => /image|media|video|photo/i.test(i)));
     const yt = getPublisher('youtube').validate({ ...base, platform: 'youtube', format: 'video', caption: '', media: [{ kind: 'video', url: 'https://x/y.mp4' }], platformMeta: {} });
     assert.ok(yt.some((i) => /need a title/i.test(i)));
     await assert.rejects(MetaAdapter.publishInstagramMedia({ accessToken: '', igUserId: 'ig', caption: 'c', videoUrl: 'https://x/y.mp4' } as any), code('REAUTH_REQUIRED'));

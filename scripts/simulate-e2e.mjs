@@ -34,6 +34,10 @@ const suites = [
         cmd: 'npx tsx --test --test-force-exit packages/video-engine-runtime/src/tests/*.test.ts',
     },
     {
+        name: '20 Pro 2D Template Videos QA & ffprobe Stream Verification',
+        cmd: 'npx tsx scripts/render-20-template-videos.mjs --verify-only',
+    },
+    {
         name: 'Social Media Core Domain Suites (Planner, Radar, Creative, Tenant Isolation, Platform Services)',
         cmd: 'npx tsx --test --test-force-exit packages/domains/social-media/test/business-planner-readiness.test.ts packages/domains/social-media/test/check-my-content.test.ts packages/domains/social-media/test/creative.test.ts packages/domains/social-media/test/engagement.test.ts packages/domains/social-media/test/manager.test.ts packages/domains/social-media/test/platform-metrics-radar.test.ts packages/domains/social-media/test/platform-team.test.ts packages/domains/social-media/test/social-os.test.ts packages/domains/social-media/test/studio-library.test.ts packages/domains/social-media/test/tenant-isolation.test.ts packages/domains/social-media/test/thumbnail.test.ts',
     },

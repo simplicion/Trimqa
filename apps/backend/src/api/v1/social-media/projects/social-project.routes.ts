@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import * as SocialMediaModule from '@workspace/social-media';
-import { getProjectAnalytics, fetchLivePlatformMetrics, SocialInsightsError } from '@workspace/social-media';
+import { getProjectAnalytics, fetchLivePlatformMetrics, SocialInsightsError, MilestoneService, EngagementRuleService } from '@workspace/social-media';
 import { brandLogoHandler, brandLogoMultipart, defaultBrandLogoDeps } from './brand-logo-upload';
 import { sendRouteError } from '../route-errors';
 
@@ -197,6 +197,72 @@ router.delete('/:id', async (req: Request, res: Response) => {
         res.json({ success: true, result });
     } catch (error: any) {
         res.status(400).json({ success: false, error: error.message });
+    }
+});
+
+// Project Milestones (AI-managed, max 3 active)
+router.get('/:id/milestones', async (req: Request, res: Response) => {
+    try {
+        const companyId = companyOf(req);
+        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const includeCompleted = req.query.includeCompleted === 'true';
+        const milestones = await MilestoneService.listMilestones(companyId, String(req.params.id), { includeCompleted });
+        res.json({ success: true, milestones });
+    } catch (error: any) {
+        sendRouteError(res, error, 'projects.milestones');
+    }
+});
+
+router.post('/:id/milestones', async (req: Request, res: Response) => {
+    try {
+        const companyId = companyOf(req);
+        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const milestone = await MilestoneService.createMilestone(companyId, String(req.params.id), req.body || {});
+        res.status(201).json({ success: true, milestone });
+    } catch (error: any) {
+        sendRouteError(res, error, 'projects.milestones.create');
+    }
+});
+
+router.patch('/:id/milestones/:milestoneId', async (req: Request, res: Response) => {
+    try {
+        const companyId = companyOf(req);
+        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const milestone = await MilestoneService.updateMilestone(companyId, String(req.params.milestoneId), req.body || {});
+        res.json({ success: true, milestone });
+    } catch (error: any) {
+        sendRouteError(res, error, 'projects.milestones.update');
+    }
+});
+
+router.delete('/:id/milestones/:milestoneId', async (req: Request, res: Response) => {
+    try {
+        const companyId = companyOf(req);
+        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const result = await MilestoneService.deleteMilestone(companyId, String(req.params.milestoneId));
+        res.json({ success: true, ...result });
+    } catch (error: any) {
+        sendRouteError(res, error, 'projects.milestones.delete');
+    }
+});
+
+// Project captured leads (search, date range, platform, post/reel filter)
+router.get('/:id/leads', async (req: Request, res: Response) => {
+    try {
+        const companyId = companyOf(req);
+        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const leads = await EngagementRuleService.getLeads(companyId, {
+            projectId: String(req.params.id),
+            search: req.query.search as string | undefined,
+            platform: req.query.platform as string | undefined,
+            postId: req.query.postId as string | undefined,
+            platformMediaId: req.query.platformMediaId as string | undefined,
+            from: req.query.from as string | undefined,
+            to: req.query.to as string | undefined,
+        });
+        res.json({ success: true, leads });
+    } catch (error: any) {
+        sendRouteError(res, error, 'projects.leads');
     }
 });
 

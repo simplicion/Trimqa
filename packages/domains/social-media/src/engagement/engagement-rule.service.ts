@@ -71,7 +71,9 @@ export class EngagementRuleService {
         requireCompanyId(companyId);
         if (!dto || typeof dto.name !== 'string' || !dto.name.trim()) throw invalid('name is required');
         if (!dto.triggerType) throw invalid('triggerType is required');
-        if (typeof dto.actionDmTemplate !== 'string') throw invalid('actionDmTemplate is required');
+        if (dto.actionDmTemplate !== undefined && typeof dto.actionDmTemplate !== 'string') {
+            throw invalid('actionDmTemplate must be a string');
+        }
         validateRuleShape(dto);
         validateTarget(dto);
         await this.assertReferencesOwned(companyId, dto);
@@ -94,7 +96,7 @@ export class EngagementRuleService {
                 actionAutoLike: dto.actionAutoLike ?? true,
                 actionPublicReplies: dto.actionPublicReplies || [],
                 actionSendDm: dto.actionSendDm ?? true,
-                actionDmTemplate: dto.actionDmTemplate.trim(),
+                actionDmTemplate: (dto.actionDmTemplate ?? '').trim(),
                 actionDmDeliverableUrl: dto.actionDmDeliverableUrl ?? null,
                 actionDmButtons: dto.actionDmButtons ?? [],
                 requireFollow: dto.requireFollow ?? false,
@@ -236,6 +238,7 @@ export class EngagementRuleService {
      */
     static async getEngagementStats(companyId: string, projectId?: string): Promise<{
         totalRules: number;
+        totalAutomations: number;
         activeRules: number;
         totalTriggered: number;
         totalDmsSent: number;
@@ -263,16 +266,186 @@ export class EngagementRuleService {
         const totalDmsSent = rules.reduce((acc: number, r: any) => acc + (r.statsDmsSentCount || 0), 0);
         const totalLiked = rules.reduce((acc: number, r: any) => acc + (r.statsCommentsLiked || 0), 0);
 
-        // Leads are conversations actually converted into CRM leads (not automation runs).
-        const logs = await db.socialConversation.count({ where: { companyId, ...(projectId ? { projectId } : {}), convertedLeadId: { not: null } } });
+        // Leads are conversations converted into CRM leads or qualified by the AI DM agent.
+        const convRows = await db.socialConversation.findMany({
+            where: { companyId, ...(projectId ? { projectId } : {}) },
+            select: { convertedLeadId: true, leadStage: true },
+        });
+        const totalLeadsGenerated = convRows.filter(
+            (c: any) => c.convertedLeadId != null || ['engaged', 'qualified', 'handoff'].includes(String(c.leadStage || '')),
+        ).length;
 
         return {
             totalRules,
+            totalAutomations: totalRules,
             activeRules,
             totalTriggered,
             totalDmsSent,
             totalLiked,
-            totalLeadsGenerated: logs,
+            totalLeadsGenerated,
         };
+    }
+
+    /**
+     * Lists captured social leads (CRM-converted or AI-qualified conversations) with search, date range,
+     * platform, and source post/reel filters.
+     */
+    static async getLeads(
+        companyId: string,
+        filters?: {
+            projectId?: string;
+            search?: string;
+            platform?: string;
+            postId?: string;
+            platformMediaId?: string;
+            from?: string;
+            to?: string;
+        },
+    ): Promise<any[]> {
+        requireCompanyId(companyId);
+        const db = getDb();
+        const convWhere: any = { companyId };
+        if (filters?.projectId) convWhere.projectId = filters.projectId;
+        if (filters?.platform) convWhere.platform = String(filters.platform).toLowerCase();
+
+        const conversations = await db.socialConversation.findMany({
+            where: convWhere,
+            orderBy: { lastMessageAt: 'desc' },
+            include: {
+                socialAccount: { select: { id: true, accountName: true, username: true, platform: true } },
+            },
+        });
+
+        const leadConvs = conversations.filter(
+            (c: any) =>
+                c.convertedLeadId != null ||
+                ['engaged', 'qualified', 'handoff'].includes(String(c.leadStage || '')),
+        );
+
+        const convertedIds = leadConvs.map((c: any) => c.convertedLeadId).filter(Boolean);
+        const crmLeads =
+            convertedIds.length > 0
+                ? await db.lead.findMany({ where: { id: { in: convertedIds }, companyId } })
+                : [];
+        const crmById = new Map<string, any>(crmLeads.map((l: any) => [l.id, l]));
+
+        // Map recipientId -> interaction logs so postId / platformMediaId filters work cleanly.
+        const recipientIds = leadConvs.map((c: any) => c.platformThreadId).filter(Boolean);
+        const logs =
+            recipientIds.length > 0
+                ? await db.socialInteractionLog.findMany({
+                      where: { companyId, recipientId: { in: recipientIds } },
+                      orderBy: { createdAt: 'desc' },
+                      take: 250,
+                  })
+                : [];
+
+        const ruleIds = Array.from(new Set(logs.map((l: any) => l.ruleId).filter(Boolean)));
+        const rules =
+            ruleIds.length > 0
+                ? await db.socialEngagementRule.findMany({
+                      where: { id: { in: ruleIds }, companyId },
+                      select: { id: true, name: true, postId: true, platformMediaId: true, platformMediaPermalink: true },
+                  })
+                : [];
+        const ruleById = new Map<string, any>(rules.map((r: any) => [r.id, r]));
+
+        const logsByRecipient = new Map<string, any[]>();
+        for (const l of logs) {
+            const arr = logsByRecipient.get(l.recipientId) || [];
+            arr.push(l);
+            logsByRecipient.set(l.recipientId, arr);
+        }
+
+        const buildProfileUrl = (platform: string, handle: string): string => {
+            const clean = String(handle || '').replace(/^@/, '').trim();
+            if (!clean) return '';
+            switch (String(platform || '').toLowerCase()) {
+                case 'instagram':
+                    return `https://instagram.com/${clean}`;
+                case 'facebook':
+                    return `https://facebook.com/${clean}`;
+                case 'linkedin':
+                    return `https://linkedin.com/in/${clean}`;
+                case 'youtube':
+                    return `https://youtube.com/@${clean}`;
+                default:
+                    return `https://instagram.com/${clean}`;
+            }
+        };
+
+        const searchQ = filters?.search ? String(filters.search).trim().toLowerCase() : '';
+        const fromMs = filters?.from ? Date.parse(String(filters.from)) : NaN;
+        const toMs = filters?.to ? Date.parse(String(filters.to)) : NaN;
+
+        const out: any[] = [];
+        for (const conv of leadConvs) {
+            const crm = conv.convertedLeadId ? crmById.get(conv.convertedLeadId) : null;
+            const qual = (conv.leadQualification as any) || {};
+            const rLogs = logsByRecipient.get(conv.platformThreadId) || [];
+            const matchingRules = rLogs.map((l) => ruleById.get(l.ruleId)).filter(Boolean);
+            const firstLog = rLogs[0];
+            const sourceMediaId = firstLog?.platformMediaId || matchingRules[0]?.platformMediaId || null;
+            const sourcePostId = matchingRules[0]?.postId || null;
+
+            if (filters?.platformMediaId && sourceMediaId !== filters.platformMediaId) continue;
+            if (filters?.postId && sourcePostId !== filters.postId) continue;
+
+            const capturedAt = conv.leadQualifiedAt || conv.lastMessageAt || conv.createdAt;
+            const capturedMs = capturedAt ? new Date(capturedAt).getTime() : 0;
+            if (Number.isFinite(fromMs) && capturedMs < fromMs) continue;
+            if (Number.isFinite(toMs) && capturedMs > toMs + 86_400_000) continue;
+
+            const email = crm?.email || qual.email || null;
+            const phone = crm?.phone || qual.phone || null;
+            const notes = crm?.notes || qual.reason || null;
+            const need = qual.need || null;
+            const handle = conv.participantHandle || 'user';
+            const name = crm?.name || conv.participantName || `@${handle}`;
+
+            if (searchQ) {
+                const haystack = [
+                    name,
+                    handle,
+                    email,
+                    phone,
+                    need,
+                    notes,
+                    conv.lastMessageSnippet,
+                    conv.platform,
+                ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                if (!haystack.includes(searchQ)) continue;
+            }
+
+            out.push({
+                id: crm?.id || conv.id,
+                leadId: crm?.id || null,
+                conversationId: conv.id,
+                projectId: conv.projectId || null,
+                platform: conv.platform,
+                name,
+                handle,
+                profileUrl: buildProfileUrl(conv.platform, handle),
+                avatarUrl: conv.participantAvatar || null,
+                email,
+                phone,
+                need,
+                budget: qual.budget || null,
+                timeline: qual.timeline || null,
+                notes,
+                leadScore: conv.leadScore ?? crm?.leadScore ?? null,
+                leadStage: conv.leadStage || crm?.status || 'new',
+                lastMessageSnippet: conv.lastMessageSnippet || null,
+                sourcePostId,
+                sourceMediaId,
+                sourceRuleName: matchingRules[0]?.name || null,
+                capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null,
+            });
+        }
+
+        return out;
     }
 }

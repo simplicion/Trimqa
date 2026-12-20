@@ -23,6 +23,7 @@ import '../studio/studio_drafts_service.dart';
 import '../studio/studio_screen.dart';
 import '../studio/studio_session_screen.dart';
 import '../workspace/analytics_tab.dart';
+import '../workspace/leads_screen.dart';
 import '../workspace/oauth_callback_screen.dart';
 import '../workspace/project_workspace_screen.dart';
 import '../manager/manager_copilot_sheet.dart';
@@ -129,6 +130,14 @@ List<RouteBase> extraRoutes() => [
       ),
       GoRoute(path: '/projects', builder: (_, _) => ProjectsListScreen()),
       GoRoute(path: '/projects/new', builder: (_, _) => CreateProjectScreen()),
+      GoRoute(
+        path: '/leads',
+        builder: (_, s) => LeadsScreen(projectId: _q(s, 'projectId')),
+      ),
+      GoRoute(
+        path: '/projects/:id/leads',
+        builder: (_, s) => LeadsScreen(projectId: s.pathParameters['id']!),
+      ),
       GoRoute(
         path: '/projects/:id/:tab',
         redirect: (_, s) => s.pathParameters['tab'] == 'media' ? '/library' : null,

@@ -1,7 +1,9 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/ai/ai_inference_router.dart';
 import '../../core/ai/ai_provider_registry.dart';
 import '../../core/ai/local_litert_engine.dart';
 import '../../core/providers.dart';
@@ -68,6 +70,32 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
         ],
       ),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreLatestConversation(pId));
+  }
+
+  Future<void> _restoreLatestConversation(String? projectId) async {
+    if (!mounted) return;
+    try {
+      final convs = await ref.read(socialApiProvider).listManagerConversations(projectId: projectId);
+      if (!mounted || convs.isEmpty) return;
+      final latestId = '${convs.first['id'] ?? ''}';
+      if (latestId.isEmpty) return;
+      final rows = await ref.read(socialApiProvider).getManagerMessages(latestId);
+      if (!mounted || rows.isEmpty) return;
+      setState(() {
+        _conversationId = latestId;
+        _messages
+          ..clear()
+          ..addAll(rows.map((m) => ManagerChatMessage(
+                senderType: '${m['senderType'] ?? 'manager'}',
+                content: '${m['content'] ?? ''}',
+                intent: m['intent'] as String?,
+              )));
+      });
+      _scrollToBottom();
+    } catch (_) {
+      // Keep welcome message gracefully if offline or conversation API unavailable
+    }
   }
 
   @override
@@ -119,6 +147,9 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
             );
 
         if (mounted) {
+          if (effectiveProjectId != null) {
+            ref.invalidate(projectMilestonesProvider(effectiveProjectId));
+          }
           setState(() {
             _thinking = false;
             if (res.conversationId.isNotEmpty) _conversationId = res.conversationId;
@@ -174,26 +205,87 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     }
   }
 
+  String _buildChunkedMemory(String query) {
+    final history = _messages.where((m) => m.senderType == 'user' || m.senderType == 'manager').toList();
+    if (history.length <= 1) return '';
+    final recentStart = math.max(0, history.length - 6);
+    final recent = history.skip(recentStart).map((m) => '${m.senderType.toUpperCase()}: ${m.content}').join('\n');
+    if (recentStart == 0) return recent;
+
+    final qTokens = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.length >= 3).toSet();
+    final older = history.take(recentStart).toList();
+    final scored = <({int score, String line})>[];
+    for (final m in older) {
+      final line = '${m.senderType.toUpperCase()}: ${m.content.replaceAll(RegExp(r'\s+'), ' ').trim()}';
+      final clipped = line.length > 220 ? '${line.substring(0, 220)}...' : line;
+      final overlap = qTokens.where((t) => clipped.toLowerCase().contains(t)).length;
+      scored.add((score: overlap, line: clipped));
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    final topOlder = scored.take(4).map((e) => e.line).join('\n');
+    return [if (topOlder.isNotEmpty) 'EARLIER MEMORY:\n$topOlder', 'RECENT:\n$recent'].join('\n\n');
+  }
+
   Future<void> _replyViaRouter(String query, String? projectId) async {
     final project = projectId != null
         ? ref.read(allProjectsProvider).valueOrNull?.where((p) => p.id == projectId).firstOrNull
         : null;
     final projectName = project?.name ?? 'Active Project';
     final channels = project?.socialAccounts.map((a) => a.platform.label).join(', ') ?? 'none linked';
+    final milestones = projectId != null ? (ref.read(projectMilestonesProvider(projectId)).valueOrNull ?? const []) : const [];
+    final memoryBlock = _buildChunkedMemory(query);
+
     final routed = await ref.read(aiInferenceRouterProvider).complete(
           systemPrompt:
-              'You are 180 Manager, an expert social media strategist for "$projectName" (channels: $channels). Give concrete, actionable advice concisely.',
+              'You are 180 Manager, an expert social media strategist for "$projectName" (channels: $channels). '
+              'Do NOT use emojis anywhere. '
+              'Active milestones (max 3): ${milestones.map((m) => '${m['title']} (${m['currentCount']}/${m['targetCount']} ${m['unit']})').join('; ')}. '
+              '${memoryBlock.isNotEmpty ? '\n\nCONVERSATION MEMORY:\n$memoryBlock' : ''}\n\n'
+              'If the user asks to create/delete/complete a milestone, include one JSON line at the very end: '
+              'MILESTONE_CMD:{"op":"create"|"delete"|"update","title":"...","targetCount":30,"unit":"videos","cadence":"1 video per day","milestoneId":"..."}. '
+              'Max 3 active milestones allowed; if 3 already exist, tell the user to finish or delete one first.',
           userPrompt: query,
           temperature: 0.7,
-          maxOutputTokens: 800,
+          maxOutputTokens: 900,
         );
+    var replyText = AiInferenceRouter.decodeJsonObjectOrNull(routed.text)?['reply']?.toString() ?? routed.text;
+    final cmdMatch = RegExp(r'MILESTONE_CMD:(\{[^\n]+\})').firstMatch(replyText);
+    if (cmdMatch != null && projectId != null) {
+      replyText = replyText.replaceFirst(cmdMatch.group(0)!, '').trim();
+      final cmd = AiInferenceRouter.decodeJsonObjectOrNull(cmdMatch.group(1)!);
+      if (cmd != null) {
+        try {
+          final api = ref.read(socialApiProvider);
+          final op = '${cmd['op'] ?? ''}';
+          if (op == 'create' && cmd['title'] != null) {
+            final created = await api.createMilestone(
+              projectId,
+              title: '${cmd['title']}',
+              targetCount: (cmd['targetCount'] as num?)?.toInt() ?? 30,
+              unit: '${cmd['unit'] ?? 'videos'}',
+              cadence: cmd['cadence'] as String?,
+            );
+            replyText = '$replyText\n\nMilestone added: **${created['title']}** (${created['targetCount']} ${created['unit']}).';
+          } else if (op == 'delete' && cmd['milestoneId'] != null) {
+            await api.deleteMilestone(projectId, '${cmd['milestoneId']}');
+            replyText = '$replyText\n\nMilestone removed.';
+          } else if (op == 'update' && cmd['milestoneId'] != null) {
+            await api.updateMilestone(projectId, '${cmd['milestoneId']}', completed: cmd['completed'] as bool?);
+          }
+          ref.invalidate(projectMilestonesProvider(projectId));
+        } catch (e) {
+          replyText = '$replyText\n\nNote: ${errorText(e)}';
+        }
+      }
+    }
+
     if (!mounted) return;
     setState(() {
       _thinking = false;
       _messages.add(
         ManagerChatMessage(
           senderType: 'manager',
-          content: routed.text,
+          content: replyText,
           engineLabel: routed.engineLabel,
           usedFallback: routed.usedFallback,
           suggestedActions: const [],
@@ -267,6 +359,8 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     setState(() => _thinking = false);
 
     if (res != null) {
+      final pId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
+      if (pId != null) ref.invalidate(projectMilestonesProvider(pId));
       // Report what the server actually stored (e.g. the director rules), not a generic success line.
       final result = res['result'] is Map ? res['result'] as Map : const {};
       final applied = (result['rulesApplied'] as List?)?.map((e) => '$e').toList() ?? const <String>[];

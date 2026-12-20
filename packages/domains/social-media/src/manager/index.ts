@@ -4,4 +4,6 @@ export * from './inbox-subagent';
 export * from './analytics-subagent';
 export * from './director-subagent';
 export * from './video-intelligence.service';
+export * from './milestone.service';
+export * from './manager-memory-chunker';
 export * from './manager-orchestrator.service';

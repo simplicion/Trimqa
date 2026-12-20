@@ -6,14 +6,25 @@ import { CalendarSubagent, PivotRegenerate } from './calendar-subagent';
 import { InboxSubagent } from './inbox-subagent';
 import { DirectorSubagent } from './director-subagent';
 import { VideoIntelligenceService } from './video-intelligence.service';
+import { MilestoneService } from './milestone.service';
+import { compactConversationSummary, retrieveRelevantMemoryChunks, summarizeHistoricalPerformance } from './manager-memory-chunker';
 import { requireCompanyId, SocialDomainError, notFound } from '../tenant-scope';
 import { requireEngagementLlm, generateWithTimeout, parseLlmJson, loadBrandForReplies } from '../engagement/engagement-ai';
 
 const INTENTS: ManagerUserIntent[] = ['analytics', 'calendar_update', 'inbox_hunt', 'director_rule', 'video_intel', 'general_query'];
 const AGENTS: DelegatedAgentType[] = ['analytics', 'calendar', 'inbox', 'director', 'video_intel'];
-const ACTION_TYPES: ManagerAction['type'][] = ['update_calendar', 'open_inbox_conversation', 'apply_director_rule', 'analyze_video', 'quick_reply'];
+const ACTION_TYPES: ManagerAction['type'][] = [
+    'update_calendar',
+    'open_inbox_conversation',
+    'apply_director_rule',
+    'analyze_video',
+    'quick_reply',
+    'create_milestone',
+    'update_milestone',
+    'delete_milestone',
+];
 const MAX_MESSAGE = 4000;
-const HISTORY_TURNS = 12;
+const HISTORY_TURNS = 16;
 
 type Section<T> = { ok: true; data: T } | { ok: false; unavailable: string };
 const section = async <T>(p: Promise<T>): Promise<Section<T>> => {
@@ -47,6 +58,26 @@ export function sanitizeManagerActions(raw: unknown, ctx: { projectId: string | 
                     ? { projectId: ctx.projectId, fromDay: Number(p.fromDay) || undefined, format: sanitizeInlineUntrusted(p.format, 80) }
                     : { projectId: ctx.projectId, rule: sanitizeInlineUntrusted(p.rule, 300) };
             if (type === 'apply_director_rule' && !payload.rule) continue;
+        } else if (type === 'create_milestone') {
+            if (!ctx.projectId) continue;
+            const title = sanitizeInlineUntrusted(p.title, 120);
+            if (!title) continue;
+            payload = {
+                projectId: ctx.projectId,
+                title,
+                targetCount: Math.max(1, Number(p.targetCount) || 30),
+                unit: sanitizeInlineUntrusted(p.unit, 32) || 'videos',
+                cadence: sanitizeInlineUntrusted(p.cadence, 80) || null,
+            };
+        } else if (type === 'update_milestone' || type === 'delete_milestone') {
+            if (!ctx.projectId) continue;
+            const milestoneId = String(p.milestoneId || '').trim();
+            if (!milestoneId) continue;
+            payload = {
+                projectId: ctx.projectId,
+                milestoneId,
+                ...(type === 'update_milestone' ? { completed: p.completed === true, title: sanitizeInlineUntrusted(p.title, 120) || undefined, targetCount: p.targetCount ? Number(p.targetCount) : undefined } : {}),
+            };
         } else {
             payload = { text: sanitizeInlineUntrusted(p.text, 300) };
         }
@@ -99,15 +130,15 @@ export class ManagerOrchestratorService {
         const db = getDb() as any;
 
         // Conversation: server-owned and tenant-scoped. A foreign or unknown id is a 404, never a shared session.
-        let conversation: { id: string; projectId: string | null };
+        let conversation: { id: string; projectId: string | null; summary?: string | null };
         if (input.conversationId) {
-            conversation = await db.managerConversation.findFirst({ where: { id: String(input.conversationId), companyId }, select: { id: true, projectId: true } });
+            conversation = await db.managerConversation.findFirst({ where: { id: String(input.conversationId), companyId }, select: { id: true, projectId: true, summary: true } });
             if (!conversation) throw notFound('Conversation');
         } else {
             const projectId = await this.requireProject(companyId, input.projectId);
             conversation = await db.managerConversation.create({
                 data: { companyId, projectId, title: text.replace(/\s+/g, ' ').slice(0, 60) },
-                select: { id: true, projectId: true },
+                select: { id: true, projectId: true, summary: true },
             });
         }
         const projectId = conversation.projectId || (await this.requireProject(companyId, input.projectId));
@@ -115,14 +146,30 @@ export class ManagerOrchestratorService {
         // The AI is resolved first so a missing provider fails fast, before any context is loaded.
         const llm = await requireEngagementLlm(companyId);
 
-        const [analytics, calendar, inbox, director, videoIntel, brand, history] = await Promise.all([
+        const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000);
+        const [analytics, calendar, inbox, director, videoIntel, brand, history, crossSessionTurns, milestones, historicalPosts] = await Promise.all([
             section(AnalyticsSubagent.getCrossAccountSummary(companyId, projectId || undefined)),
             projectId ? section(CalendarSubagent.getCalendarStatus(companyId, projectId)) : Promise.resolve(null),
             section(InboxSubagent.findOpportunities(companyId, { projectId: projectId || undefined, limit: 5 })),
             projectId ? section(DirectorSubagent.getDirectorPreferences(companyId, projectId)) : Promise.resolve(null),
             section(VideoIntelligenceService.getVideoIntelSummary(companyId, projectId || undefined)),
             projectId ? loadBrandForReplies(projectId, companyId).catch(() => null) : Promise.resolve(null),
-            db.managerMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'desc' }, take: HISTORY_TURNS }),
+            db.managerMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'desc' }, take: 40 }),
+            db.managerMessage.findMany({
+                where: { conversation: { companyId, ...(projectId ? { projectId } : {}) } },
+                orderBy: { createdAt: 'desc' },
+                take: 120,
+                select: { senderType: true, content: true, createdAt: true, conversationId: true },
+            }).catch(() => []),
+            projectId ? section(MilestoneService.listMilestones(companyId, projectId, { includeCompleted: false })) : Promise.resolve(null),
+            db.socialPost?.findMany
+                ? section(db.socialPost.findMany({
+                      where: { companyId, ...(projectId ? { projectId } : {}), status: 'published', publishedAt: { gte: ninetyDaysAgo } },
+                      orderBy: { publishedAt: 'desc' },
+                      take: 60,
+                      include: { variants: true, socialAccount: { select: { platform: true } } },
+                  }))
+                : Promise.resolve(null),
         ]);
 
         const opportunities = inbox.ok ? inbox.data : [];
@@ -131,10 +178,16 @@ export class ManagerOrchestratorService {
             ? opportunities.map((o) => ({ conversationId: o.conversationId, platform: o.platform, handle: sanitizeInlineUntrusted(o.participantHandle, 60), type: o.opportunityType }))
             : view(inbox);
         const dmBodies = opportunities.map((o) => fenceUntrusted('comment', o.lastMessage, { label: `dm ${o.conversationId}`, maxChars: 500 }).block).join('\n');
-        const transcript = history
-            .reverse()
+
+        const chronologicalHistory = [...history].reverse();
+        const recentHistory = chronologicalHistory.slice(-HISTORY_TURNS);
+        const transcript = recentHistory
             .map((m: any) => `${m.senderType === 'user' ? 'USER' : 'MANAGER'}: ${String(m.content || '').slice(0, 800)}`)
             .join('\n');
+
+        const combinedMemoryPool = [...crossSessionTurns].reverse();
+        const relevantMemoryChunks = retrieveRelevantMemoryChunks(combinedMemoryPool, text, { recentCount: 8, maxChars: 2200 });
+        const topVideos = historicalPosts && historicalPosts.ok ? summarizeHistoricalPerformance(historicalPosts.data, 10) : [];
 
         const prompt = `You are the 180 Manager, the user's AI social media manager inside 180 Workspace.
 ${UNTRUSTED_DATA_POLICY}
@@ -146,18 +199,22 @@ RULES:
 - If an account has no published posts or videos tracked yet, inform the user clearly that no posts have been published or tracked yet in this project.
 - "metrics.source" tells you if a number is live or stored; mention it when you quote numbers.
 - You cannot change anything yourself. To change the calendar or editing rules, propose an action the user must confirm.
+- You can create, update, or delete project milestones directly using 'milestoneCommand' (max 3 active milestones per project). If the user asks to create a 4th active milestone, tell them they already have 3 active milestones and must complete or delete one first.
+- Use HISTORICAL_TOP_VIDEOS_90D (up to 90 days) and RELEVANT_PAST_MEMORY (prior conversations, even days ago) whenever answering about past months, best videos, or earlier chats.
 - Only reference inbox conversationIds that appear in INBOX.
 - Do NOT use emojis anywhere in your response. Keep all answers clean, professional, and emoji-free.
 
 WORKSPACE DATA (${new Date().toISOString().slice(0, 10)}):
 BRAND: ${brand?.context ? brand.context.slice(0, 1500) : 'not loaded'}
 ANALYTICS: ${JSON.stringify(view(analytics))}
+ACTIVE_MILESTONES (MAX 3): ${JSON.stringify(view(milestones))}
+HISTORICAL_TOP_VIDEOS_90D: ${JSON.stringify(topVideos)}
 VIDEO_INTEL_AND_POSTS: ${JSON.stringify(view(videoIntel))}
 CALENDAR: ${JSON.stringify(view(calendar))}
 INBOX: ${JSON.stringify(inboxView)}
 ${dmBodies}
 DIRECTOR_PREFERENCES: ${JSON.stringify(view(director))}
-
+${conversation.summary ? `CONVERSATION_SUMMARY:\n${conversation.summary}\n` : ''}${relevantMemoryChunks ? `RELEVANT_PAST_MEMORY:\n${relevantMemoryChunks}\n` : ''}
 CONVERSATION SO FAR:
 ${transcript || '(new conversation)'}
 
@@ -165,14 +222,15 @@ ${fenceUntrusted('other', text, { label: 'user message', maxChars: MAX_MESSAGE }
 
 Return ONLY JSON:
 {"reply":"markdown answer","intent":"${INTENTS.join('|')}","delegatedAgents":[${AGENTS.map((a) => `"${a}"`).join(',')}],
+ "milestoneCommand":null | {"op":"create"|"update"|"delete","milestoneId":"optional","title":"...","targetCount":30,"unit":"videos","cadence":"1 video per day","completed":false},
  "suggestedActions":[{"label":"short label","type":"${ACTION_TYPES.join('|')}","payload":{}}]}
-Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay","format"}, apply_director_rule {"rule"}.`;
+Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay","format"}, apply_director_rule {"rule"}, create_milestone {"title","targetCount","unit","cadence"}, update_milestone {"milestoneId","completed"}, delete_milestone {"milestoneId"}.`;
 
         const parsed = parseLlmJson(await generateWithTimeout(llm, prompt, 900));
         if (!parsed || typeof parsed.reply !== 'string' || !parsed.reply.trim()) {
             throw new SocialDomainError('AI_INVALID_OUTPUT', 502, 'The AI returned an unreadable answer. Try again.');
         }
-        const reply = parsed.reply.trim().slice(0, 8000);
+        let reply = parsed.reply.trim().slice(0, 8000);
         const intent: ManagerUserIntent = INTENTS.includes(parsed.intent) ? parsed.intent : 'general_query';
         const delegatedAgents: DelegatedAgentType[] = Array.isArray(parsed.delegatedAgents)
             ? Array.from(new Set(parsed.delegatedAgents.filter((a: any) => AGENTS.includes(a))))
@@ -181,6 +239,33 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
             projectId,
             conversationIds: new Set(opportunities.map((o) => o.conversationId)),
         });
+
+        // Auto-apply explicit milestone command if requested by the user & projectId is active
+        if (projectId && parsed.milestoneCommand && typeof parsed.milestoneCommand === 'object') {
+            const cmd = parsed.milestoneCommand;
+            try {
+                if (cmd.op === 'create' && cmd.title) {
+                    const createdM = await MilestoneService.createMilestone(companyId, projectId, {
+                        title: String(cmd.title),
+                        targetCount: Number(cmd.targetCount) || 30,
+                        unit: String(cmd.unit || 'videos'),
+                        cadence: cmd.cadence ? String(cmd.cadence) : null,
+                    });
+                    reply = `${reply}\n\nMilestone added: **${createdM.title}** (${createdM.targetCount} ${createdM.unit}).`.slice(0, 8000);
+                } else if (cmd.op === 'delete' && cmd.milestoneId) {
+                    await MilestoneService.deleteMilestone(companyId, String(cmd.milestoneId));
+                    reply = `${reply}\n\nMilestone removed.`.slice(0, 8000);
+                } else if (cmd.op === 'update' && cmd.milestoneId) {
+                    await MilestoneService.updateMilestone(companyId, String(cmd.milestoneId), {
+                        title: cmd.title ? String(cmd.title) : undefined,
+                        targetCount: cmd.targetCount ? Number(cmd.targetCount) : undefined,
+                        completed: cmd.completed !== undefined ? Boolean(cmd.completed) : undefined,
+                    });
+                }
+            } catch (err: any) {
+                reply = `${reply}\n\nNote: ${String(err?.message || err)}`.slice(0, 8000);
+            }
+        }
 
         await db.managerMessage.create({ data: { conversationId: conversation.id, senderType: 'user', content: text } });
         const saved = await db.managerMessage.create({
@@ -193,7 +278,14 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
                 delegatedAgent: delegatedAgents.join(',') || null,
             },
         });
-        await db.managerConversation.updateMany({ where: { id: conversation.id, companyId }, data: { updatedAt: new Date() } });
+        const nextSummary =
+            chronologicalHistory.length > HISTORY_TURNS
+                ? compactConversationSummary(chronologicalHistory.slice(0, chronologicalHistory.length - HISTORY_TURNS), conversation.summary)
+                : conversation.summary || null;
+        await db.managerConversation.updateMany({
+            where: { id: conversation.id, companyId },
+            data: { updatedAt: new Date(), ...(nextSummary ? { summary: nextSummary } : {}) },
+        });
 
         return { reply, intent, delegatedAgents, suggestedActions, conversationId: conversation.id, messageId: saved?.id };
     }
@@ -219,6 +311,22 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
         if (action?.type === 'apply_director_rule') {
             const projectId = await this.requireProject(companyId, payload.projectId);
             return DirectorSubagent.applyEditingRule(companyId, projectId || '', String(payload.rule || ''));
+        }
+        if (action?.type === 'create_milestone') {
+            const projectId = await this.requireProject(companyId, payload.projectId);
+            if (!projectId) throw new SocialDomainError('VALIDATION_FAILED', 400, 'projectId is required');
+            return MilestoneService.createMilestone(companyId, projectId, {
+                title: String(payload.title || ''),
+                targetCount: Number(payload.targetCount) || 30,
+                unit: String(payload.unit || 'videos'),
+                cadence: payload.cadence ? String(payload.cadence) : null,
+            });
+        }
+        if (action?.type === 'update_milestone') {
+            return MilestoneService.updateMilestone(companyId, String(payload.milestoneId || ''), payload);
+        }
+        if (action?.type === 'delete_milestone') {
+            return MilestoneService.deleteMilestone(companyId, String(payload.milestoneId || ''));
         }
         throw new SocialDomainError('UNSUPPORTED_ACTION', 400, `Action "${String(action?.type)}" runs in the app, not on the server.`);
     }

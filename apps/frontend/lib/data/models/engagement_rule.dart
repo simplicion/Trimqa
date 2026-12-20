@@ -127,6 +127,7 @@ class EngagementRule {
 class EngagementStats {
   EngagementStats({
     this.totalRules = 0,
+    this.totalAutomations = 0,
     this.activeRules = 0,
     this.totalTriggered = 0,
     this.totalDmsSent = 0,
@@ -135,20 +136,25 @@ class EngagementStats {
   });
 
   final int totalRules;
+  final int totalAutomations;
   final int activeRules;
   final int totalTriggered;
   final int totalDmsSent;
   final int totalLiked;
   final int totalLeadsGenerated;
 
-  factory EngagementStats.fromJson(Json j) => EngagementStats(
-        totalRules: jInt(j['totalRules']) ?? 0,
-        activeRules: jInt(j['activeRules']) ?? 0,
-        totalTriggered: jInt(j['totalTriggered']) ?? 0,
-        totalDmsSent: jInt(j['totalDmsSent']) ?? 0,
-        totalLiked: jInt(j['totalLiked']) ?? 0,
-        totalLeadsGenerated: jInt(j['totalLeadsGenerated']) ?? 0,
-      );
+  factory EngagementStats.fromJson(Json j) {
+    final rules = jInt(j['totalRules']) ?? 0;
+    return EngagementStats(
+      totalRules: rules,
+      totalAutomations: jInt(j['totalAutomations']) ?? rules,
+      activeRules: jInt(j['activeRules']) ?? 0,
+      totalTriggered: jInt(j['totalTriggered']) ?? 0,
+      totalDmsSent: jInt(j['totalDmsSent']) ?? 0,
+      totalLiked: jInt(j['totalLiked']) ?? 0,
+      totalLeadsGenerated: jInt(j['totalLeadsGenerated']) ?? 0,
+    );
+  }
 }
 
 class BatchAiReplySuggestion {

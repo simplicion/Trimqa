@@ -25,6 +25,7 @@ abstract final class MoreInfoCatalog {
     'All',
     'Home & Analytics',
     'Trend Lab',
+    'Engagement',
     'Studio & Camera',
     'Library',
     'Competitors',
@@ -203,6 +204,32 @@ abstract final class MoreInfoCatalog {
       ],
       icon: Icons.memory_rounded,
       tags: ['gemma', 'local ai', 'byok', 'billing', 'slider'],
+    ),
+    MoreInfoTopic(
+      id: 'engagement_target_content',
+      category: 'Engagement',
+      title: 'Target Account & Content Picker',
+      summary:
+          'Select one connected Instagram, Facebook, or LinkedIn account per automation rule, then apply it either to all posts or a specific searched Reel/Video.',
+      bullets: [
+        'Use the search field to locate uploaded videos or posts by title or caption.',
+        'Pick Existing Post lets you select already-published media directly from that account.',
+      ],
+      icon: Icons.video_collection_outlined,
+      tags: ['engagement', 'account', 'reel', 'search', 'target'],
+    ),
+    MoreInfoTopic(
+      id: 'engagement_triggers',
+      category: 'Engagement',
+      title: 'Comments vs Inbound DMs & AI Replies',
+      summary:
+          'Leave Trigger Keyword blank to respond on any comment or inbound DM automatically. Leave reply or DM templates blank to let AI craft responses from your video title and caption.',
+      bullets: [
+        'Toggle Inbound DMs Mode on to reply automatically to direct messages instead of comments.',
+        'Enable Required Follow to send an unlock prompt first and deliver your reward link after they follow.',
+      ],
+      icon: Icons.tune_rounded,
+      tags: ['keywords', 'comments', 'dm', 'follow gate', 'ai reply'],
     ),
   ];
 

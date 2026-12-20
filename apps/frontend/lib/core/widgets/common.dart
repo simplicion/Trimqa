@@ -151,7 +151,7 @@ bool _canGoHome(BuildContext context) {
   if (GoRouter.maybeOf(context) == null) return false;
   try {
     final loc = GoRouterState.of(context).matchedLocation;
-    return loc != '/home' && loc != '/splash' && loc != '/login' && !loc.startsWith('/review/');
+    return loc != '/home' && loc != '/splash' && loc != '/login';
   } catch (_) {
     return false;
   }

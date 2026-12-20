@@ -203,6 +203,8 @@ FakeBackend seededBackend() {
     ],
   });
   b.json('GET', '$sm/projects/:id/activity', {'success': true, 'activity': []});
+  b.json('GET', '$sm/projects/:id/milestones', {'success': true, 'milestones': []});
+  b.json('GET', '$sm/engagement/leads', {'success': true, 'leads': []});
   b.json('GET', '$sm/posts', {'success': true, 'posts': [postJson()]});
   b.json('GET', '$sm/posts/:id', {'success': true, 'post': postJson()});
   b.json('GET', '$sm/projects/:id/brand-consciousness', {'success': true, 'brand': brandConsciousnessJson()});

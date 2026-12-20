@@ -167,7 +167,7 @@ void main() {
     final body = b.last('PUT', '$sm/projects/p1')!.json;
     expect(body['name'], 'Acme Relaunch');
     expect(body['status'], 'in_progress');
-    expect(body['socialSettings'], {'approvalRequired': true, 'defaultTimezone': 'UTC', 'storageRetentionDays': 30});
+    expect(body['socialSettings'], {'approvalRequired': false, 'defaultTimezone': 'UTC', 'storageRetentionDays': 30});
     expect(find.text('Settings saved'), findsOneWidget);
   });
 

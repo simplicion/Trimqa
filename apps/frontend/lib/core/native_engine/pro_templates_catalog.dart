@@ -812,7 +812,7 @@ abstract final class ProTemplatesCatalog {
         startMs: s2End,
         endMs: s3End,
         templateId: tpl.id,
-        role: 'checklist',
+        role: (tpl.id == 'architect_blueprint' || tpl.id == 'kinetic_diagram_flow') ? 'diagram' : 'checklist',
         backdrop: Backdrop2D(
           mode: tpl.backdropMode,
           primaryColor: tpl.bg,
@@ -828,7 +828,7 @@ abstract final class ProTemplatesCatalog {
         nodes: [
           Node2D(
             id: 'checklist_panel',
-            type: 'checklist',
+            type: (tpl.id == 'architect_blueprint' || tpl.id == 'kinetic_diagram_flow') ? 'flowchart' : 'checklist',
             x: 0.5,
             y: hasSpeakerVideo ? 0.58 : 0.48,
             width: 0.88,

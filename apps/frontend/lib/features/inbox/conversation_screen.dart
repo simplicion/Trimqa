@@ -106,7 +106,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
       () => ref.read(socialApiProvider).takeoverConversation(c.id),
     );
     if (res != null && mounted) {
-      showInfo(context, '👤 Human Takeover active. AI agent will not respond.', color: AppTheme.warning);
+      showInfo(context, 'Human Takeover active. AI agent will not respond.', color: AppTheme.warning);
       ref.invalidate(conversationProvider(widget.conversationId));
       ref.invalidate(conversationsProvider);
     }

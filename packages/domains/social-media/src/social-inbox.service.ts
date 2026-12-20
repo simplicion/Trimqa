@@ -135,7 +135,16 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
         if (conversation.convertedLeadId) {
             const existing = await db.lead.findFirst({ where: { id: conversation.convertedLeadId, companyId } });
-            if (existing) return { success: true, created: false, message: 'Conversation is already a CRM lead', lead: existing };
+            if (existing) {
+                const updates: any = {};
+                if (contact.email && !existing.email) updates.email = contact.email;
+                if (contact.phone && !existing.phone) updates.phone = contact.phone;
+                const updated =
+                    Object.keys(updates).length > 0
+                        ? await db.lead.update({ where: { id: existing.id }, data: updates })
+                        : existing;
+                return { success: true, created: false, message: 'Conversation is already a CRM lead', lead: updated };
+            }
         }
 
         const lead = await db.lead.create({

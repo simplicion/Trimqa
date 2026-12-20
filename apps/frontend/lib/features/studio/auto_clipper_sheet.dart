@@ -672,10 +672,10 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
               underline: const SizedBox.shrink(),
               style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600),
               items: const [
-                DropdownMenuItem(value: 'bold-yellow', child: Text('🔥 Punchy Bold Yellow')),
-                DropdownMenuItem(value: 'clean-modern', child: Text('📰 Clean Modern')),
-                DropdownMenuItem(value: 'minimal', child: Text('✨ Minimalist Glass')),
-                DropdownMenuItem(value: 'none', child: Text('🚫 No Subtitles')),
+                DropdownMenuItem(value: 'bold-yellow', child: Text('Punchy Bold Yellow')),
+                DropdownMenuItem(value: 'clean-modern', child: Text('Clean Modern')),
+                DropdownMenuItem(value: 'minimal', child: Text('Minimalist Glass')),
+                DropdownMenuItem(value: 'none', child: Text('No Subtitles')),
               ],
               onChanged: (v) {
                 if (v != null) setState(() => _subtitleStyle = v);
@@ -698,11 +698,11 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
               underline: const SizedBox.shrink(),
               style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600),
               items: const [
-                DropdownMenuItem(value: 'upbeat', child: Text('🎵 Upbeat Energy')),
-                DropdownMenuItem(value: 'lo-fi', child: Text('☕ Lofi Chill')),
-                DropdownMenuItem(value: 'cinematic', child: Text('🎬 Cinematic Drama')),
-                DropdownMenuItem(value: 'ambient', child: Text('🌿 Ambient Soft')),
-                DropdownMenuItem(value: 'none', child: Text('🚫 No Music')),
+                DropdownMenuItem(value: 'upbeat', child: Text('Upbeat Energy')),
+                DropdownMenuItem(value: 'lo-fi', child: Text('Lofi Chill')),
+                DropdownMenuItem(value: 'cinematic', child: Text('Cinematic Drama')),
+                DropdownMenuItem(value: 'ambient', child: Text('Ambient Soft')),
+                DropdownMenuItem(value: 'none', child: Text('No Music')),
               ],
               onChanged: (v) {
                 if (v != null) setState(() => _musicMood = v);

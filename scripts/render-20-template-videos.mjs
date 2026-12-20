@@ -11,7 +11,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,12 @@ const FFMPEG_BIN =
   (fs.existsSync("C:\\Users\\saavi\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffmpeg.exe")
     ? "C:\\Users\\saavi\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffmpeg.exe"
     : "ffmpeg");
+
+const FFPROBE_BIN =
+  process.env.FFPROBE_PATH ||
+  (fs.existsSync("C:\\Users\\saavi\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffprobe.exe")
+    ? "C:\\Users\\saavi\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffprobe.exe"
+    : "ffprobe");
 
 const W = 1080;
 const H = 1920;
@@ -1062,6 +1068,81 @@ function drawNode(ctx, node, sceneRelMs, sceneDurMs, tpl) {
       }
       break;
     }
+
+    case "cubicWave": {
+      const cycles = 3;
+      const segW = bw / cycles;
+      const amp = Math.max(4, bh * 0.45);
+      ctx.beginPath();
+      ctx.moveTo(-bw / 2, 0);
+      for (let c = 0; c < cycles; c++) {
+        const x0 = -bw / 2 + c * segW;
+        ctx.bezierCurveTo(x0 + segW * 0.25, -amp, x0 + segW * 0.75, amp, x0 + segW, 0);
+      }
+      ctx.setLineDash([bw * 1.6 * Math.max(0.02, pose.progress), bw * 3]);
+      ctx.strokeStyle = rgbaStr(node.stroke || node.accentColor || tpl.accent, 1);
+      ctx.lineWidth = Math.max(3, node.strokeWidthPx ?? 5);
+      ctx.lineCap = "round";
+      ctx.stroke();
+      ctx.setLineDash([]);
+      break;
+    }
+
+    case "flowchart": {
+      const rows = node.rows ?? [];
+      if (rows.length > 0) {
+        const gapY = 34;
+        const pad = 20;
+        const boxH = Math.max(54, (bh - pad * 2 - gapY * Math.max(0, rows.length - 1)) / rows.length);
+        const boxW = Math.max(160, bw - pad * 2);
+        const rad = Math.max(12, node.radiusPx ?? 16);
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const appear = evalEasing2D(Math.max(0, Math.min(1, (localMs - (row.atMs ?? i * 320)) / 320)), "easeOutBack");
+          if (appear <= 0.01) continue;
+          const cy = -bh / 2 + pad + i * (boxH + gapY) + boxH / 2;
+          ctx.save();
+          ctx.globalAlpha *= Math.min(1, appear * 1.35);
+          ctx.fillStyle = rgbaStr(node.fill || tpl.surface, 1);
+          ctx.beginPath();
+          ctx.roundRect(-boxW / 2, cy - boxH / 2, boxW, boxH, rad);
+          ctx.fill();
+          ctx.strokeStyle = rgbaStr(row.highlight ? node.accentColor || tpl.accent : node.stroke || tpl.surfaceBorder, 1);
+          ctx.lineWidth = row.highlight ? 3 : 2;
+          ctx.stroke();
+
+          ctx.fillStyle = rgbaStr(row.highlight ? node.accentColor || tpl.accent : node.textColor || tpl.ink, 1);
+          ctx.font = fontSpec(row.highlight ? 700 : 600, Math.min(30, node.fontSizePx ?? 28), node.fontFamily || tpl.fontBody);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(row.label, 0, cy);
+
+          if (i < rows.length - 1) {
+            const ay0 = cy + boxH / 2 + 4;
+            const ay1 = ay0 + gapY - 8;
+            ctx.strokeStyle = rgbaStr(node.accentColor || tpl.accent, 1);
+            ctx.lineWidth = 3.5;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(0, ay0);
+            ctx.lineTo(0, ay1);
+            ctx.lineTo(-8, ay1 - 8);
+            ctx.moveTo(0, ay1);
+            ctx.lineTo(8, ay1 - 8);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+      break;
+    }
+
+    case "group": {
+      for (const kid of node.children ?? []) {
+        drawNode(ctx, kid, sceneRelMs, sceneDurMs, tpl);
+      }
+      break;
+    }
   }
 
   ctx.restore();
@@ -1322,10 +1403,55 @@ async function buildContactSheet(sampleBuffers, sheetPath) {
     .toFile(sheetPath);
 }
 
+function assertSceneLayoutQA(scenes, tpl, ctx, captions) {
+  assert.ok(contrastRatio(tpl.bg, tpl.ink) >= 4.5, `Low text contrast on ${tpl.id}`);
+  assert.ok(contrastRatio(tpl.surface, tpl.ink) >= 4.5, `Low surface contrast on ${tpl.id}`);
+  assert.ok(contrastRatio(tpl.captionPillBg, tpl.captionText) >= 3.5, `Low caption pill contrast on ${tpl.id}`);
+
+  for (const sc of scenes) {
+    assert.ok(sc.endMs > sc.startMs, `Scene ${sc.id} has non-positive duration`);
+    for (const node of sc.nodes) {
+      const bw = node.width * W;
+      assert.ok(node.x - node.width / 2 >= -0.02 && node.x + node.width / 2 <= 1.02, `Horizontal out-of-bounds ${node.id} in ${tpl.id}`);
+      assert.ok(node.y - node.height / 2 >= 0.02 && node.y + node.height / 2 <= 0.88, `Safe-zone violation ${node.id} in ${tpl.id}`);
+      if (node.type === "text" && node.text) {
+        ctx.font = fontSpec(node.fontWeight ?? 800, node.fontSizePx ?? 52, node.fontFamily || tpl.fontDisplay);
+        const lines = wrapTextLines(ctx, node.text, bw);
+        assert.ok(lines.length <= 4, `Text node ${node.id} wraps to ${lines.length} lines in ${tpl.id}`);
+      }
+    }
+  }
+  ctx.font = fontSpec(700, 40, tpl.fontBody);
+  for (const c of captions) {
+    const wrapped = wrapTextLines(ctx, c, 840);
+    assert.ok(wrapped.length <= 3, `Caption line too long (${wrapped.length} lines) in ${tpl.id}: ${c}`);
+  }
+}
+
+function verifyMp4Streams(mp4Path) {
+  const raw = execFileSync(FFPROBE_BIN, [
+    "-v",
+    "error",
+    "-show_entries",
+    "stream=codec_type,codec_name,width,height,sample_rate,channels:format=duration",
+    "-of",
+    "json",
+    mp4Path,
+  ]);
+  const info = JSON.parse(raw.toString("utf8"));
+  const v = (info.streams || []).find((s) => s.codec_type === "video");
+  const a = (info.streams || []).find((s) => s.codec_type === "audio");
+  assert.ok(v && v.codec_name === "h264" && v.width === W && v.height === H, `Invalid video stream in ${mp4Path}`);
+  assert.ok(a && a.codec_name === "aac" && Number(a.sample_rate) === 48000 && Number(a.channels) === 2, `Invalid audio stream in ${mp4Path}`);
+  const dur = Number.parseFloat(info.format?.duration || "0");
+  assert.ok(dur >= 11.5, `Unexpected short duration ${dur}s in ${mp4Path}`);
+}
+
 async function main() {
   registerFonts();
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
+  const verifyOnly = process.argv.includes("--verify-only");
   const filterArg = process.argv.find((a) => a.startsWith("--filter="));
   const filterSet = filterArg
     ? new Set(
@@ -1344,7 +1470,12 @@ async function main() {
     ({ tpl }) => !filterSet || filterSet.has(tpl.id)
   );
 
-  const summary = [];
+  const manifestPath = path.join(OUT_DIR, "manifest.json");
+  const existingManifest = fs.existsSync(manifestPath)
+    ? new Map(JSON.parse(fs.readFileSync(manifestPath, "utf8")).map((e) => [e.id, e]))
+    : new Map();
+  const summaryMap = new Map(existingManifest);
+
   for (const { tpl, index } of selected) {
     const script = TEMPLATE_SCRIPTS[tpl.id];
     assert.ok(script, `Missing script config for ${tpl.id}`);
@@ -1365,6 +1496,7 @@ async function main() {
     for (const sc of scenes) {
       Scene2DSchema.parse(sc);
     }
+    assertSceneLayoutQA(scenes, tpl, ctx, script.captions);
 
     const numStr = String(index).padStart(2, "0");
     const mp4Name = `${numStr}_${tpl.id}.mp4`;
@@ -1373,54 +1505,57 @@ async function main() {
     const wavPath = path.join(OUT_DIR, `tmp_${tpl.id}.wav`);
     const sheetPath = path.join(OUT_DIR, sheetName);
 
-    generateTemplateWav(wavPath, tpl);
+    if (!verifyOnly || !fs.existsSync(mp4Path) || !fs.existsSync(sheetPath)) {
+      generateTemplateWav(wavPath, tpl);
 
-    // Pick 16 evenly spaced frames across scenes for the 4x4 contact sheet
-    const sheetFrameIndices = new Set(
-      Array.from({ length: 16 }, (_, k) => Math.min(TOTAL_FRAMES - 1, Math.round((k + 0.35) * (TOTAL_FRAMES / 16))))
-    );
-    const capturedSamples = [];
+      // Pick 16 evenly spaced frames across scenes for the 4x4 contact sheet
+      const sheetFrameIndices = new Set(
+        Array.from({ length: 16 }, (_, k) => Math.min(TOTAL_FRAMES - 1, Math.round((k + 0.35) * (TOTAL_FRAMES / 16))))
+      );
+      const capturedSamples = [];
 
-    await runFfmpegEncode({
-      mp4Path,
-      wavPath,
-      canvas,
-      renderFrame: (f) => {
-        const tMs = (f / FPS) * 1000;
-        const active = scenes.find((s) => tMs >= s.startMs && tMs < s.endMs) || scenes[scenes.length - 1];
-        const sceneRelMs = tMs - active.startMs;
-        const sceneDurMs = Math.max(1, active.endMs - active.startMs);
+      await runFfmpegEncode({
+        mp4Path,
+        wavPath,
+        canvas,
+        renderFrame: (f) => {
+          const tMs = (f / FPS) * 1000;
+          const active = scenes.find((s) => tMs >= s.startMs && tMs < s.endMs) || scenes[scenes.length - 1];
+          const sceneRelMs = tMs - active.startMs;
+          const sceneDurMs = Math.max(1, active.endMs - active.startMs);
 
-        ctx.clearRect(0, 0, W, H);
-        drawBackdrop(ctx, active, tpl);
-        if (hasSpeakerSplit) {
-          drawSplitViewportPanel(ctx, active, tpl, tMs);
-        }
+          ctx.clearRect(0, 0, W, H);
+          drawBackdrop(ctx, active, tpl);
+          if (hasSpeakerSplit) {
+            drawSplitViewportPanel(ctx, active, tpl, tMs);
+          }
 
-        // Smooth scene transition envelope
-        const fadeDur = Math.min(160, active.enter?.durationMs ?? 160);
-        const fadeAlpha = fadeDur > 0 ? Math.min(1, sceneRelMs / fadeDur) : 1;
-        ctx.save();
-        ctx.globalAlpha = fadeAlpha;
-        for (const node of active.nodes) {
-          drawNode(ctx, node, sceneRelMs, sceneDurMs, tpl);
-        }
-        ctx.restore();
+          // Smooth scene transition envelope
+          const fadeDur = Math.min(160, active.enter?.durationMs ?? 160);
+          const fadeAlpha = fadeDur > 0 ? Math.min(1, sceneRelMs / fadeDur) : 1;
+          ctx.save();
+          ctx.globalAlpha = fadeAlpha;
+          for (const node of active.nodes) {
+            drawNode(ctx, node, sceneRelMs, sceneDurMs, tpl);
+          }
+          ctx.restore();
 
-        drawCaptionPill(ctx, script.captions, tpl, tMs, active);
+          drawCaptionPill(ctx, script.captions, tpl, tMs, active);
 
-        if (sheetFrameIndices.has(f)) {
-          capturedSamples.push(Buffer.from(canvas.data()));
-        }
-      },
-    });
+          if (sheetFrameIndices.has(f)) {
+            capturedSamples.push(Buffer.from(canvas.data()));
+          }
+        },
+      });
 
-    await buildContactSheet(capturedSamples, sheetPath);
-    if (fs.existsSync(wavPath)) fs.unlinkSync(wavPath);
+      await buildContactSheet(capturedSamples, sheetPath);
+      if (fs.existsSync(wavPath)) fs.unlinkSync(wavPath);
+    }
+    verifyMp4Streams(mp4Path);
 
     const bytes = fs.statSync(mp4Path).size;
-    console.log(`[${numStr}/20] Rendered ${mp4Name} (${(bytes / 1024).toFixed(0)} KB) + ${sheetName}`);
-    summary.push({
+    console.log(`[${numStr}/20] Verified ${mp4Name} (${(bytes / 1024).toFixed(0)} KB) + ${sheetName}`);
+    summaryMap.set(tpl.id, {
       index,
       id: tpl.id,
       name: tpl.name,
@@ -1432,8 +1567,9 @@ async function main() {
     });
   }
 
-  fs.writeFileSync(path.join(OUT_DIR, "manifest.json"), JSON.stringify(summary, null, 2));
-  console.log(`\nCompleted ${summary.length} Pro 2D Template videos -> ${OUT_DIR}`);
+  const orderedSummary = PRO_2D_TEMPLATES.map((t) => summaryMap.get(t.id)).filter(Boolean);
+  fs.writeFileSync(manifestPath, JSON.stringify(orderedSummary, null, 2));
+  console.log(`\nCompleted/verified ${orderedSummary.length} Pro 2D Template videos -> ${OUT_DIR}`);
 }
 
 main().catch((err) => {

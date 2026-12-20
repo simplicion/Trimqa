@@ -108,7 +108,7 @@ router.patch('/rules/:id/toggle', async (req: Request, res: Response) => {
 
 /**
  * GET /api/v1/social-media/engagement/stats
- * Aggregate engagement telemetry: rules count, triggers, DMs sent, comments liked
+ * Aggregate engagement telemetry: rules count, triggers, DMs sent, comments liked, leads
  */
 router.get('/stats', async (req: Request, res: Response) => {
     try {
@@ -118,6 +118,28 @@ router.get('/stats', async (req: Request, res: Response) => {
             req.query.projectId as string | undefined
         );
         res.json({ success: true, stats });
+    } catch (error: any) {
+        sendRouteError(res, error, 'engagement');
+    }
+});
+
+/**
+ * GET /api/v1/social-media/engagement/leads
+ * Captured leads with search, date range, platform, and reel/post filters
+ */
+router.get('/leads', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const leads = await EngagementRuleService.getLeads(companyId, {
+            projectId: req.query.projectId as string | undefined,
+            search: req.query.search as string | undefined,
+            platform: req.query.platform as string | undefined,
+            postId: req.query.postId as string | undefined,
+            platformMediaId: req.query.platformMediaId as string | undefined,
+            from: req.query.from as string | undefined,
+            to: req.query.to as string | undefined,
+        });
+        res.json({ success: true, leads });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
     }

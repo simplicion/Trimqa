@@ -38,8 +38,8 @@ void main() {
         });
       await pumpApp(tester, b, location: '/analytics');
       expect(find.text('Analytics'), findsOneWidget);
-      expect(find.text('Monthly Content & Script Capacity'), findsOneWidget);
-      expect(find.text('18 scripts remaining for this month\'s target'), findsOneWidget);
+      expect(find.text('PUBLISHING BY CHANNEL'), findsOneWidget);
+      expect(find.text('Monthly Content & Script Capacity'), findsNothing);
       expect(find.textContaining('24-Hour AI Agent Intelligence Pulse'), findsNothing);
       expect(find.text('Failed / Blocked'), findsNothing);
     });

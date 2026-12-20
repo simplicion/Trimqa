@@ -20,7 +20,7 @@ export type DelegatedAgentType =
 export interface ManagerAction {
     id: string;
     label: string;
-    type: 'update_calendar' | 'open_inbox_conversation' | 'apply_director_rule' | 'analyze_video' | 'quick_reply';
+    type: 'update_calendar' | 'open_inbox_conversation' | 'apply_director_rule' | 'analyze_video' | 'quick_reply' | 'create_milestone' | 'update_milestone' | 'delete_milestone';
     payload: Record<string, any>;
     icon?: string;
 }

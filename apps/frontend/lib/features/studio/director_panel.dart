@@ -27,7 +27,13 @@ class _DirectorPanelState extends State<DirectorPanel> {
 
   StudioController get c => widget.controller;
 
-  static const _starters = ['Edit this video', 'Cut the pauses', 'Add captions', 'Make it a punchy reel'];
+  static const _starters = [
+    'Edit this video',
+    'Cut the pauses',
+    'Add 2D motion graphics & chart',
+    'Apply Obsidian Minimal template',
+    'Make it a punchy reel',
+  ];
 
   @override
   void initState() {

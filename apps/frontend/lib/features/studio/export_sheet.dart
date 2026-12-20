@@ -114,7 +114,7 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
     ref.refreshPost(post.id, projectId: post.projectId);
     showInfo(
       context,
-      'Sent for review. The post is now ${post.status.label}.',
+      'Video attached to post. Ready to publish.',
       color: AppTheme.success,
     );
     Navigator.pop(context);

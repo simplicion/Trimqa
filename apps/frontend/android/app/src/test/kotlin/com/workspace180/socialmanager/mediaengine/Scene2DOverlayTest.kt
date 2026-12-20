@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class Scene2DOverlayTest {
     private fun sampleNode() = IrNode2D(
@@ -99,5 +100,33 @@ class Scene2DOverlayTest {
         assertTrue(noopTransform.isNoOp(1080, 1920))
         val splitTransform = SplitScreenVideoTransform(listOf(scene))
         assertFalse(splitTransform.isNoOp(1080, 1920))
+    }
+
+    @Test
+    fun audioSynthGeneratesValid48kHzStereoWavAndBoundedPcm() {
+        for (sfxType in listOf("pop", "click", "whoosh", "snap", "chime")) {
+            val pcm = AudioSynth.genSfxSamples(sfxType)
+            assertTrue("$sfxType should produce PCM samples", pcm.size > 1000)
+            assertTrue("$sfxType peak must be finite and non-zero", pcm.maxOf { abs(it) } > 0.05f)
+            assertTrue("$sfxType must not clip beyond [-1,1]", pcm.all { it in -1.0f..1.0f })
+
+            val wav = AudioSynth.encodeStereoWav(pcm)
+            assertEquals(44 + pcm.size * 4, wav.size)
+            assertEquals("RIFF", String(wav.copyOfRange(0, 4)))
+            assertEquals("WAVE", String(wav.copyOfRange(8, 12)))
+            assertEquals("data", String(wav.copyOfRange(36, 40)))
+            // Sample rate = 48000 (little endian at bytes 24..27)
+            val sr = (wav[24].toInt() and 0xFF) or
+                ((wav[25].toInt() and 0xFF) shl 8) or
+                ((wav[26].toInt() and 0xFF) shl 16) or
+                ((wav[27].toInt() and 0xFF) shl 24)
+            assertEquals(48000, sr)
+        }
+
+        for (mood in listOf("lofi_rhodes", "minimal_pulse", "ambient_pulse")) {
+            val music = AudioSynth.genMusicSamples(mood = mood, bpm = 100, bars = 2)
+            assertTrue("$mood should generate multi-second PCM buffer", music.size > 48000 * 4)
+            assertTrue("$mood must stay within [-0.95, 0.95]", music.all { it in -0.95f..0.95f })
+        }
     }
 }

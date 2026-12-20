@@ -7,11 +7,15 @@ import authRoutes from '../../../routes/auth.routes';
 import inboxRoutes from './inbox/social-inbox.routes';
 import {
     AiReplyAllService,
+    EngagementRuleService,
+    MilestoneService,
     PlatformTeamService,
     StudioLibraryService,
     getLinkedInProviderMode,
     getYouTubeProviderMode,
 } from '@workspace/social-media';
+import * as SocialMediaPkg from '@workspace/social-media';
+import { compactConversationSummary, retrieveRelevantMemoryChunks, summarizeHistoricalPerformance } from '../../../../../../packages/domains/social-media/src/manager/manager-memory-chunker';
 
 async function withServer(app: express.Express, fn: (baseUrl: string) => Promise<void>) {
     const server = await new Promise<any>((resolve) => {
@@ -264,4 +268,185 @@ test('Phase 6: PlatformTeamService improveHook & discoverIdeas return real struc
     });
     assert.equal(disc.ideas.length, 2);
     assert.ok(disc.ideas[0].recommendedFormats.includes('short_video'));
+});
+
+test('V2 Phase 1: ClientReviewService removed from @workspace/social-media exports', () => {
+    assert.equal((SocialMediaPkg as any).ClientReviewService, undefined);
+});
+
+test('V2 Phase 3: MilestoneService enforces max 3 active milestones & auto-counts progress', async () => {
+    const origDb = {
+        project: (prisma as any).project,
+        milestone: (prisma as any).milestone,
+        socialPost: (prisma as any).socialPost,
+    };
+    const rows: any[] = [
+        { id: 'm1', companyId: 'co_1', projectId: 'p1', title: 'M1', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
+        { id: 'm2', companyId: 'co_1', projectId: 'p1', title: 'M2', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
+        { id: 'm3', companyId: 'co_1', projectId: 'p1', title: 'M3', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
+    ];
+    (prisma as any).project = {
+        findFirst: async () => ({ id: 'p1', companyId: 'co_1' }),
+    };
+    (prisma as any).milestone = {
+        findMany: async ({ where }: any) => rows.filter((r) => r.companyId === where.companyId && r.projectId === where.projectId && (where.completed === undefined || r.completed === where.completed)),
+        count: async ({ where }: any) => rows.filter((r) => r.companyId === where.companyId && r.projectId === where.projectId && (where.completed === undefined || r.completed === where.completed)).length,
+        create: async ({ data }: any) => {
+            const item = { id: `m_${rows.length + 1}`, ...data, createdAt: new Date() };
+            rows.push(item);
+            return item;
+        },
+        findFirst: async ({ where }: any) => rows.find((r) => r.id === where.id && r.companyId === where.companyId) || null,
+        delete: async ({ where }: any) => {
+            const idx = rows.findIndex((r) => r.id === where.id);
+            if (idx >= 0) rows.splice(idx, 1);
+        },
+    };
+    (prisma as any).socialPost = {
+        count: async () => 4,
+    };
+
+    try {
+        // 4th active milestone rejected with MILESTONE_LIMIT_REACHED
+        await assert.rejects(
+            MilestoneService.createMilestone('co_1', 'p1', { title: '30 Videos in a Month', targetCount: 30, unit: 'videos' }),
+            (e: any) => e?.code === 'MILESTONE_LIMIT_REACHED' && e?.statusCode === 409,
+        );
+
+        // Deleting one allows creating a new milestone
+        await MilestoneService.deleteMilestone('co_1', 'm3');
+        const created = await MilestoneService.createMilestone('co_1', 'p1', {
+            title: '30 Videos in a Month',
+            targetCount: 30,
+            unit: 'videos',
+            cadence: '1 video per day',
+        });
+        assert.equal(created.title, '30 Videos in a Month');
+        assert.equal(created.targetCount, 30);
+
+        const listed = await MilestoneService.listMilestones('co_1', 'p1');
+        assert.equal(listed.length, 3);
+        assert.equal(listed[0].currentCount, 4);
+    } finally {
+        (prisma as any).project = origDb.project;
+        (prisma as any).milestone = origDb.milestone;
+        (prisma as any).socialPost = origDb.socialPost;
+    }
+});
+
+test('V2 Phase 3: Manager memory chunker retrieves 5-day-old topics & summarizes 90-day top videos', () => {
+    const turns = [
+        { senderType: 'user', content: 'Last month our retention hook video about AI captions performed well' },
+        { senderType: 'ai_manager', content: 'Yes, AI Captions workflow hit 45000 views.' },
+        ...Array.from({ length: 12 }, (_, i) => ({ senderType: 'user', content: `Unrelated daily check ${i}` })),
+    ];
+    const retrieved = retrieveRelevantMemoryChunks(turns, 'What did we discuss about AI captions video last month?', { recentCount: 4, maxChars: 1200 });
+    assert.ok(retrieved.includes('AI captions'));
+
+    const summary = compactConversationSummary(turns, 'Old summary note');
+    assert.ok(summary.includes('USER:'));
+
+    const top = summarizeHistoricalPerformance(
+        [
+            {
+                id: 'v1',
+                title: 'Low Post',
+                publishedAt: new Date().toISOString(),
+                variants: [{ platform: 'instagram', platformMeta: { metrics: { views: 200 } } }],
+            },
+            {
+                id: 'v2',
+                title: 'Top Video 90D',
+                publishedAt: new Date().toISOString(),
+                variants: [{ platform: 'youtube', platformMeta: { metrics: { views: 92000, likes: 4100 } } }],
+            },
+        ],
+        5,
+    );
+    assert.equal(top[0].title, 'Top Video 90D');
+    assert.equal(top[0].views, 92000);
+});
+
+test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomations & getLeads supports search/platform/post filter', async () => {
+    const origDb = {
+        socialEngagementRule: (prisma as any).socialEngagementRule,
+        socialConversation: (prisma as any).socialConversation,
+        lead: (prisma as any).lead,
+        socialInteractionLog: (prisma as any).socialInteractionLog,
+    };
+
+    (prisma as any).socialEngagementRule = {
+        findMany: async () => [
+            { id: 'r1', name: 'Reel Funnel', postId: 'post_1', platformMediaId: 'm_1', status: 'active', statsTriggeredCount: 12, statsDmsSentCount: 9, statsCommentsLiked: 11 },
+            { id: 'r2', name: 'Paused Funnel', postId: 'post_2', platformMediaId: 'm_2', status: 'paused', statsTriggeredCount: 3, statsDmsSentCount: 1, statsCommentsLiked: 2 },
+        ],
+    };
+    (prisma as any).socialConversation = {
+        findMany: async () => [
+            {
+                id: 'conv_1',
+                companyId: 'co_1',
+                projectId: 'p1',
+                platform: 'instagram',
+                platformThreadId: 'ig_user_1',
+                participantName: 'Rohan Sharma',
+                participantHandle: 'rohan_creates',
+                lastMessageSnippet: 'Here is my number 9876543210 for demo',
+                lastMessageAt: new Date('2026-12-18T10:00:00Z'),
+                convertedLeadId: 'lead_1',
+                leadScore: 88,
+                leadStage: 'qualified',
+                leadQualification: { need: 'Video Editing', phone: '9876543210' },
+                leadQualifiedAt: new Date('2026-12-18T10:00:00Z'),
+            },
+            {
+                id: 'conv_2',
+                companyId: 'co_1',
+                projectId: 'p1',
+                platform: 'linkedin',
+                platformThreadId: 'li_user_2',
+                participantName: 'Maya Nair',
+                participantHandle: 'maya-nair',
+                lastMessageSnippet: 'Interested in agency plan',
+                lastMessageAt: new Date('2026-12-15T10:00:00Z'),
+                convertedLeadId: null,
+                leadScore: 60,
+                leadStage: 'engaged',
+                leadQualification: { need: 'Agency Growth', email: 'maya@agency.io' },
+                leadQualifiedAt: new Date('2026-12-15T10:00:00Z'),
+            },
+        ],
+    };
+    (prisma as any).lead = {
+        findMany: async () => [
+            { id: 'lead_1', name: 'Rohan Sharma', email: 'rohan@studio.in', phone: '9876543210', notes: 'Asked for video package', leadScore: 88, status: 'new' },
+        ],
+    };
+    (prisma as any).socialInteractionLog = {
+        findMany: async () => [
+            { ruleId: 'r1', recipientId: 'ig_user_1', platformMediaId: 'm_1' },
+        ],
+    };
+
+    try {
+        const stats = await EngagementRuleService.getEngagementStats('co_1', 'p1');
+        assert.equal(stats.totalAutomations, 2);
+        assert.equal(stats.totalDmsSent, 10);
+        assert.equal(stats.totalLiked, 13);
+        assert.equal(stats.totalLeadsGenerated, 2);
+
+        const searched = await EngagementRuleService.getLeads('co_1', { projectId: 'p1', search: '9876543210' });
+        assert.equal(searched.length, 1);
+        assert.equal(searched[0].handle, 'rohan_creates');
+        assert.equal(searched[0].profileUrl, 'https://instagram.com/rohan_creates');
+
+        const byPost = await EngagementRuleService.getLeads('co_1', { projectId: 'p1', postId: 'post_1' });
+        assert.equal(byPost.length, 1);
+        assert.equal(byPost[0].name, 'Rohan Sharma');
+    } finally {
+        (prisma as any).socialEngagementRule = origDb.socialEngagementRule;
+        (prisma as any).socialConversation = origDb.socialConversation;
+        (prisma as any).lead = origDb.lead;
+        (prisma as any).socialInteractionLog = origDb.socialInteractionLog;
+    }
 });

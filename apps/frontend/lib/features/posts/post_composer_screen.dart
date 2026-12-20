@@ -8,6 +8,7 @@ import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/platform_brand_icon.dart';
 import '../../data/models/engagement_rule.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
@@ -121,8 +122,8 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   late final _hook = TextEditingController(text: _p?.hook ?? jStr(widget.prefill['hook']) ?? '');
   late final _firstComment = TextEditingController(text: _p?.firstComment ?? '');
   late DateTime? _scheduledFor = _p?.scheduledFor ?? widget.date;
-  late bool _evergreen = _p?.isEvergreen ?? false;
-  late String _visibility = _p?.metadata['visibility']?.toString() ?? 'public';
+  static const bool _evergreen = false;
+  static const String _visibility = 'public';
 
   late final Set<SocialPlatform> _platforms = {
     ...?_p?.platforms,
@@ -188,9 +189,25 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
 
   String get _mediaType => _detectedMediaType;
 
+  bool get _hasAnyVideo => _mediaUrls.any(_isVideoUrl) || (_mediaUrls.isEmpty && _detectedMediaType == 'video');
+  bool get _isImageOnly => _mediaUrls.isNotEmpty && !_mediaUrls.any(_isVideoUrl);
+
+  bool _isFormatSupportedForMedia(SocialPlatform platform, String formatId) {
+    if (_isImageOnly) {
+      return switch (platform) {
+        SocialPlatform.youtube => formatId == 'community',
+        SocialPlatform.instagram => formatId == 'post' || formatId == 'story',
+        SocialPlatform.facebook => formatId == 'post',
+        SocialPlatform.linkedin => true,
+        _ => true,
+      };
+    }
+    return true;
+  }
+
   String _effectiveFormatFor(SocialPlatform platform) {
     final configured = _platformFormat[platform];
-    if (configured != null) return configured;
+    if (configured != null && _isFormatSupportedForMedia(platform, configured)) return configured;
     final m = _detectedMediaType;
     switch (platform) {
       case SocialPlatform.youtube:
@@ -461,6 +478,14 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   }
 
   void _openPlatformCustomization(SocialPlatform platform) {
+    final availableAccounts = (widget.project?.socialAccounts ?? [])
+        .where((a) => a.platform == platform && a.isActive)
+        .toList();
+    if (availableAccounts.isEmpty) {
+      _promptConnectPlatform(platform);
+      return;
+    }
+
     final captionCtrl = _variantText.putIfAbsent(platform, TextEditingController.new);
     // Refresh an untouched copy so the sheet shows the current main caption/title.
     if (_ownText(captionCtrl, _copiedCaption[platform], _content.text.trim()) == null && _content.text.trim().isNotEmpty) {
@@ -473,16 +498,13 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       _copiedTitle[platform] = titleCtrl.text;
     }
 
-    final availableAccounts = (widget.project?.socialAccounts ?? [])
-        .where((a) => a.platform == platform && a.isActive)
-        .toList();
     final currentAccId = _selectedAccount[platform] ??
         availableAccounts.where((a) => a.isDefault).firstOrNull?.id ??
         availableAccounts.firstOrNull?.id;
 
     showModalBottomSheet<void>(
       context: context,
-    useRootNavigator: true,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: AppTheme.surfaceElevated,
       shape: const RoundedRectangleBorder(
@@ -496,6 +518,8 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
         customTitleController: titleCtrl,
         selectedFormat: _effectiveFormatFor(platform),
         detectedMediaType: _detectedMediaType,
+        isImageOnly: _isImageOnly,
+        hasAnyVideo: _hasAnyVideo,
         mediaCount: _mediaUrls.length,
         availableAccounts: availableAccounts,
         selectedAccountId: currentAccId,
@@ -521,10 +545,57 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
     );
   }
 
+  Future<void> _promptConnectPlatform(SocialPlatform platform) async {
+    final project = widget.project;
+    final goConnect = await AppBottomSheet.show<bool>(
+      context: context,
+      title: 'Connect ${platform.label} first',
+      icon: PlatformBrandIcon(platform: platform, size: 22),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 10),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text('Connect ${platform.label}'),
+        ),
+      ],
+      child: Text(
+        'No ${platform.label} account is connected to this workspace yet. Connect your ${platform.label} account to select and publish to it.',
+        style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.45),
+      ),
+    );
+    if (goConnect == true && mounted && project != null) {
+      context.push('/projects/${project.id}/accounts');
+    }
+  }
+
   void _showPreview() {
+    final accounts = widget.project?.socialAccounts ?? const <SocialAccount>[];
+    final captionsMap = <SocialPlatform, String>{};
+    final titlesMap = <SocialPlatform, String>{};
+    final formatsMap = <SocialPlatform, String>{};
+    final handlesMap = <SocialPlatform, String>{};
+
+    for (final p in SocialPlatform.connectable) {
+      final ownCap = _ownText(_variantText[p], _copiedCaption[p], _content.text.trim());
+      if (ownCap != null) captionsMap[p] = ownCap;
+      final ownTit = _ownText(_variantTitle[p], _copiedTitle[p], _title.text.trim());
+      if (ownTit != null) titlesMap[p] = ownTit;
+      formatsMap[p] = _effectiveFormatFor(p);
+      final acc = accounts.where((a) => a.id == _selectedAccount[p]).firstOrNull ??
+          accounts.where((a) => a.platform == p && a.isDefault).firstOrNull ??
+          accounts.where((a) => a.platform == p).firstOrNull;
+      if (acc != null) {
+        handlesMap[p] = (acc.username != null && acc.username!.isNotEmpty) ? acc.username! : acc.accountName;
+      }
+    }
+
     showModalBottomSheet<void>(
       context: context,
-    useRootNavigator: true,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: AppTheme.surface,
       builder: (ctx) => DraggableScrollableSheet(
@@ -556,7 +627,11 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                 mediaUrls: _mediaUrls,
                 mediaType: _mediaType,
                 selectedPlatform: _platforms.isNotEmpty ? _platforms.first : SocialPlatform.instagram,
-                accountName: widget.project?.name ?? '180creator',
+                accountName: widget.project?.name ?? 'Your Account',
+                platformCaptions: captionsMap,
+                platformTitles: titlesMap,
+                platformFormats: formatsMap,
+                platformHandles: handlesMap,
               ),
             ],
           ),
@@ -572,10 +647,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
     }
     if (_platforms.isEmpty) {
       showError(context, 'Please select at least one social channel to publish to.');
-      return;
-    }
-    if (_enableEngagement && _engagementDmTemplate.text.trim().isEmpty) {
-      showError(context, 'Write the direct message the funnel sends (put your link inside it), or turn the funnel off.');
       return;
     }
 
@@ -927,33 +998,42 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                 ),
                 const SizedBox(height: 12),
 
-                // Channels Grid
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                // Channels Single Row (connected check + official brand icons)
+                Row(
                   children: [
                     for (final p in SocialPlatform.connectable)
-                      _ChannelTile(
-                        platform: p,
-                        isSelected: _platforms.contains(p),
-                        account: accounts.where((a) => a.id == _selectedAccount[p]).firstOrNull ??
-                            accounts.where((a) => a.platform == p && a.isDefault).firstOrNull ??
-                            accounts.where((a) => a.platform == p).firstOrNull,
-                        hasCustomOverride: _ownText(_variantText[p], _copiedCaption[p], _content.text.trim()) != null ||
-                            _ownText(_variantTitle[p], _copiedTitle[p], _title.text.trim()) != null,
-                        formatLabel: _platforms.contains(p) ? _formatDisplayName(p, _effectiveFormatFor(p)) : null,
-                        onToggle: () {
-                          if (_platforms.contains(p)) {
-                            setState(() {
-                              _platforms.remove(p);
-                              _platformFormat.remove(p);
-                            });
-                          } else {
-                            setState(() => _platforms.add(p));
-                            _openPlatformCustomization(p);
-                          }
-                        },
-                        onCustomize: () => _openPlatformCustomization(p),
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: p == SocialPlatform.connectable.last ? 0 : 6),
+                          child: _ChannelTile(
+                            platform: p,
+                            isSelected: _platforms.contains(p),
+                            isConnected: accounts.any((a) => a.platform == p && a.isActive),
+                            account: accounts.where((a) => a.id == _selectedAccount[p]).firstOrNull ??
+                                accounts.where((a) => a.platform == p && a.isDefault).firstOrNull ??
+                                accounts.where((a) => a.platform == p).firstOrNull,
+                            hasCustomOverride: _ownText(_variantText[p], _copiedCaption[p], _content.text.trim()) != null ||
+                                _ownText(_variantTitle[p], _copiedTitle[p], _title.text.trim()) != null,
+                            formatLabel: _platforms.contains(p) ? _formatDisplayName(p, _effectiveFormatFor(p)) : null,
+                            onToggle: () {
+                              final hasConnected = accounts.any((a) => a.platform == p && a.isActive);
+                              if (!hasConnected) {
+                                _promptConnectPlatform(p);
+                                return;
+                              }
+                              if (_platforms.contains(p)) {
+                                setState(() {
+                                  _platforms.remove(p);
+                                  _platformFormat.remove(p);
+                                });
+                              } else {
+                                setState(() => _platforms.add(p));
+                                _openPlatformCustomization(p);
+                              }
+                            },
+                            onCustomize: () => _openPlatformCustomization(p),
+                          ),
+                        ),
                       ),
                   ],
                 ),
@@ -1043,28 +1123,31 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                     ),
                   ),
 
-                const SizedBox(height: 16),
-
-                // Post Visibility (YouTube / Video platforms)
-                SectionHeader('Visibility & Privacy'),
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'public', label: Text('Public'), icon: Icon(Icons.public_rounded)),
-                    ButtonSegment(value: 'unlisted', label: Text('Unlisted'), icon: Icon(Icons.lock_clock_rounded)),
-                    ButtonSegment(value: 'private', label: Text('Private'), icon: Icon(Icons.lock_outline_rounded)),
-                  ],
-                  selected: {_visibility},
-                  onSelectionChanged: (s) => setState(() => _visibility = s.first),
+                const SizedBox(height: 12),
+                Text(
+                  'Immediate uploads publish as Public. Scheduled posts are automatically published by the 180 Scheduler at your selected time.',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.35),
                 ),
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  value: _evergreen,
-                  onChanged: (v) => setState(() => _evergreen = v),
-                  title: const Text('Evergreen Re-post Queue'),
-                  subtitle: const Text('Allow AI Smart Scheduler to re-post this content periodically'),
+                  value: false,
+                  onChanged: null,
+                  title: Row(
+                    children: [
+                      const Flexible(
+                        child: Text(
+                          'Evergreen Re-post Queue',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      StatusChip(label: 'Coming Soon', color: AppTheme.accent),
+                    ],
+                  ),
+                  subtitle: const Text('Periodic AI re-posting is coming soon.'),
                 ),
 
                 const SizedBox(height: 20),
@@ -1120,8 +1203,8 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                           minLines: 2,
                           maxLines: 4,
                           decoration: fieldDecoration(
-                            'Direct message *',
-                            hint: 'Hey {name}! Here is the guide: https://your-site.com/guide',
+                            'Direct message (optional)',
+                            hint: 'Leave blank to let AI reply & DM automatically using this post context',
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -1260,6 +1343,7 @@ class _ChannelTile extends StatelessWidget {
   const _ChannelTile({
     required this.platform,
     required this.isSelected,
+    this.isConnected = true,
     this.account,
     required this.hasCustomOverride,
     this.formatLabel,
@@ -1269,6 +1353,7 @@ class _ChannelTile extends StatelessWidget {
 
   final SocialPlatform platform;
   final bool isSelected;
+  final bool isConnected;
   final dynamic account;
   final bool hasCustomOverride;
   final String? formatLabel;
@@ -1277,39 +1362,131 @@ class _ChannelTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FilterChip(
-      avatar: Icon(platform.icon, size: 16, color: isSelected ? Colors.white : platform.color),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Text(
-              formatLabel != null
-                  ? '${platform.label} • $formatLabel${isSelected && account?.username != null ? ' (@${account.username})' : ''}'
-                  : (isSelected && account?.username != null ? '${platform.label} (@${account.username})' : platform.label),
-              overflow: TextOverflow.ellipsis,
+    final borderColor = !isConnected
+        ? AppTheme.borderSubtle.withValues(alpha: 0.6)
+        : isSelected
+            ? platform.color
+            : AppTheme.borderSubtle;
+    final bgColor = !isConnected
+        ? AppTheme.surface.withValues(alpha: 0.45)
+        : isSelected
+            ? platform.color.withValues(alpha: 0.16)
+            : AppTheme.surfaceElevated;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onToggle,
+        onLongPress: isConnected && isSelected ? onCustomize : null,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: borderColor,
+              width: isSelected ? 1.5 : 1,
             ),
           ),
-          if (hasCustomOverride) ...[
-            const SizedBox(width: 4),
-            Container(
-              width: 6,
-              height: 6,
-              decoration: const BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle),
-            ),
-          ],
-          if (isSelected) ...[
-            const SizedBox(width: 4),
-            InkWell(
-              onTap: onCustomize,
-              child: const Icon(Icons.tune_rounded, size: 14, color: Colors.white70),
-            ),
-          ],
-        ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Opacity(
+                    opacity: isConnected ? 1.0 : 0.42,
+                    child: PlatformBrandIcon(platform: platform, size: 22),
+                  ),
+                  if (!isConnected)
+                    Positioned(
+                      right: -5,
+                      top: -4,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppTheme.borderSubtle),
+                        ),
+                        child: Icon(Icons.link_off_rounded, size: 9, color: AppTheme.textMuted),
+                      ),
+                    )
+                  else if (isSelected)
+                    Positioned(
+                      right: -5,
+                      top: -4,
+                      child: InkWell(
+                        onTap: onCustomize,
+                        child: Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            color: platform.color,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.tune_rounded, size: 9, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text(
+                platform.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: !isConnected
+                      ? AppTheme.textMuted
+                      : (isSelected ? Colors.white : AppTheme.textSecondary),
+                ),
+              ),
+              if (isSelected && formatLabel != null) ...[
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (hasCustomOverride) ...[
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF10B981),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 3),
+                    ],
+                    Flexible(
+                      child: Text(
+                        formatLabel!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: platform.color,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (!isConnected) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'Connect',
+                  maxLines: 1,
+                  style: TextStyle(fontSize: 8.5, color: AppTheme.textMuted),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
-      selected: isSelected,
-      selectedColor: platform.color,
-      onSelected: (_) => onToggle(),
     );
   }
 }
@@ -1337,19 +1514,19 @@ List<_FormatOption> _getPlatformFormatOptions(SocialPlatform platform) {
       return const [
         _FormatOption(
           id: 'short',
-          label: '⚡ Short',
+          label: 'Short',
           icon: Icons.bolt_rounded,
           description: 'Vertical 9:16 video under 3m. Auto-tags #shorts.',
         ),
         _FormatOption(
           id: 'video',
-          label: '📹 Video',
+          label: 'Video',
           icon: Icons.videocam_rounded,
           description: 'Standard landscape (16:9) or regular YouTube video.',
         ),
         _FormatOption(
           id: 'community',
-          label: '💬 Community',
+          label: 'Community',
           icon: Icons.forum_rounded,
           description: 'Text or image announcement for subscribers.',
         ),
@@ -1358,19 +1535,19 @@ List<_FormatOption> _getPlatformFormatOptions(SocialPlatform platform) {
       return const [
         _FormatOption(
           id: 'reel',
-          label: '⚡ Reel',
+          label: 'Reel',
           icon: Icons.movie_filter_rounded,
           description: 'Vertical 9:16 video for Reels feed & Explore recommendations.',
         ),
         _FormatOption(
           id: 'post',
-          label: '📸 Carousel / Post',
+          label: 'Post / Carousel',
           icon: Icons.view_carousel_rounded,
           description: 'Feed post with photo(s) or mixed photo & video carousel.',
         ),
         _FormatOption(
           id: 'story',
-          label: '📖 Story',
+          label: 'Story',
           icon: Icons.auto_stories_rounded,
           description: '24-hour vertical photo or video story.',
         ),
@@ -1379,13 +1556,13 @@ List<_FormatOption> _getPlatformFormatOptions(SocialPlatform platform) {
       return const [
         _FormatOption(
           id: 'reel',
-          label: '⚡ Reel',
+          label: 'Reel',
           icon: Icons.movie_filter_rounded,
           description: 'Vertical short video (3s–90s) for Facebook Reels.',
         ),
         _FormatOption(
           id: 'post',
-          label: '📝 Page Post',
+          label: 'Page Post',
           icon: Icons.feed_rounded,
           description: 'Standard Page post, photo album, or long video.',
         ),
@@ -1394,7 +1571,7 @@ List<_FormatOption> _getPlatformFormatOptions(SocialPlatform platform) {
       return const [
         _FormatOption(
           id: 'post',
-          label: '💼 LinkedIn Post',
+          label: 'LinkedIn Post',
           icon: Icons.article_rounded,
           description: 'Universal post: text, single image, multi-image, or video.',
         ),
@@ -1402,6 +1579,21 @@ List<_FormatOption> _getPlatformFormatOptions(SocialPlatform platform) {
     default:
       return const [];
   }
+}
+
+bool _isFormatSupportedForMedia(
+  String formatId, {
+  required bool isImageOnly,
+  required bool hasAnyVideo,
+  required SocialPlatform platform,
+}) {
+  if (isImageOnly && (formatId == 'short' || formatId == 'video' || formatId == 'reel')) {
+    return false;
+  }
+  if (hasAnyVideo && platform == SocialPlatform.youtube && formatId == 'community') {
+    return false;
+  }
+  return true;
 }
 
 class _PlatformSpec {
@@ -1541,6 +1733,8 @@ class _PlatformCustomizationSheet extends StatefulWidget {
     required this.selectedFormat,
     required this.detectedMediaType,
     required this.mediaCount,
+    this.isImageOnly = false,
+    this.hasAnyVideo = false,
     required this.onFormatChanged,
     required this.onSaved,
     required this.onRemoved,
@@ -1557,6 +1751,8 @@ class _PlatformCustomizationSheet extends StatefulWidget {
   final String selectedFormat;
   final String detectedMediaType;
   final int mediaCount;
+  final bool isImageOnly;
+  final bool hasAnyVideo;
   final ValueChanged<String> onFormatChanged;
   final VoidCallback onSaved;
   final VoidCallback onRemoved;
@@ -1639,14 +1835,32 @@ class _PlatformCustomizationSheetState extends State<_PlatformCustomizationSheet
             Row(
               children: [
                 Container(
-                  width: 38,
-                  height: 38,
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: platform.color.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: platform.color.withValues(alpha: 0.35)),
+                    gradient: platform == SocialPlatform.instagram
+                        ? const LinearGradient(
+                            colors: [
+                              Color(0xFFF58529),
+                              Color(0xFFDD2A7B),
+                              Color(0xFF8134AF),
+                              Color(0xFF515BD4),
+                            ],
+                            begin: Alignment.bottomLeft,
+                            end: Alignment.topRight,
+                          )
+                        : null,
+                    color: platform == SocialPlatform.instagram
+                        ? null
+                        : platform.color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(11),
+                    border: platform == SocialPlatform.instagram
+                        ? null
+                        : Border.all(color: platform.color.withValues(alpha: 0.35)),
                   ),
-                  child: Icon(platform.icon, color: platform.color, size: 20),
+                  child: Center(
+                    child: PlatformBrandIcon(platform: platform, size: 22),
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -1763,9 +1977,9 @@ class _PlatformCustomizationSheetState extends State<_PlatformCustomizationSheet
 
             // Publishing Format Selector (if platform has multiple format options)
             if (formatOptions.isNotEmpty) ...[
-              Text(
+              const Text(
                 'Publishing Format',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
               Row(
@@ -1774,137 +1988,90 @@ class _PlatformCustomizationSheetState extends State<_PlatformCustomizationSheet
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: InkWell(
-                          onTap: () {
-                            setState(() {
-                              _currentFormat = opt.id;
-                              _hasManuallyChangedFormat = true;
-                            });
-                          },
-                          borderRadius: BorderRadius.circular(10),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-                            decoration: BoxDecoration(
-                              color: _currentFormat == opt.id
-                                  ? platform.color.withValues(alpha: 0.22)
-                                  : AppTheme.surface,
+                        child: Builder(
+                          builder: (context) {
+                            final supported = _isFormatSupportedForMedia(
+                              opt.id,
+                              isImageOnly: widget.isImageOnly,
+                              hasAnyVideo: widget.hasAnyVideo,
+                              platform: platform,
+                            );
+                            final isCurrent = _currentFormat == opt.id;
+                            final activeColor = platform == SocialPlatform.instagram
+                                ? const Color(0xFFDD2A7B)
+                                : platform.color;
+                            return InkWell(
+                              onTap: supported
+                                  ? () {
+                                      setState(() {
+                                        _currentFormat = opt.id;
+                                        _hasManuallyChangedFormat = true;
+                                      });
+                                    }
+                                  : () {
+                                      showError(
+                                        context,
+                                        widget.isImageOnly
+                                            ? '${opt.label} requires a video file.'
+                                            : '${opt.label} supports text or images only.',
+                                      );
+                                    },
                               borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: _currentFormat == opt.id
-                                    ? platform.color
-                                    : AppTheme.borderSubtle,
-                                width: _currentFormat == opt.id ? 1.5 : 1,
-                              ),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  opt.icon,
-                                  size: 18,
-                                  color: _currentFormat == opt.id ? platform.color : AppTheme.textSecondary,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  opt.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: _currentFormat == opt.id ? FontWeight.bold : FontWeight.w500,
-                                    color: _currentFormat == opt.id ? Colors.white : AppTheme.textSecondary,
+                              child: Opacity(
+                                opacity: supported ? 1.0 : 0.4,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                                  decoration: BoxDecoration(
+                                    color: isCurrent
+                                        ? activeColor.withValues(alpha: 0.22)
+                                        : AppTheme.surface,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isCurrent ? activeColor : AppTheme.borderSubtle,
+                                      width: isCurrent ? 1.5 : 1,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        opt.icon,
+                                        size: 18,
+                                        color: isCurrent ? activeColor : AppTheme.textSecondary,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        opt.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
+                                          color: isCurrent ? Colors.white : AppTheme.textSecondary,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ),
                 ],
               ),
-              if ((_currentFormat == 'reel' || _currentFormat == 'short' || _currentFormat == 'video') &&
-                  widget.detectedMediaType != 'video' &&
-                  widget.detectedMediaType != 'carousel') ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warning.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.3)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.warning_amber_rounded, size: 16, color: AppTheme.warning),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${platform.label} format expects a video file. Attach a video in Step 1 or switch to photo/community format.',
-                          style: TextStyle(fontSize: 11, color: AppTheme.warning),
-                        ),
-                      ),
-                    ],
-                  ),
+              if (widget.isImageOnly && formatOptions.any((o) => o.id == 'reel' || o.id == 'short' || o.id == 'video')) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Video-only formats are disabled because an image is attached.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
                 ),
               ],
               const SizedBox(height: 14),
             ],
-
-            // Platform Requirements & Specs Card
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: platform.color.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: platform.color.withValues(alpha: 0.22)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.info_outline_rounded, size: 15, color: platform.color),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '${spec.name} Requirements & Specs',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: platform.color,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      _RequirementPill(icon: Icons.aspect_ratio_rounded, text: spec.aspectRatios),
-                      _RequirementPill(
-                        icon: Icons.text_fields_rounded,
-                        text: 'Max ${spec.maxChars.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')} chars',
-                      ),
-                      for (final f in spec.features)
-                        _RequirementPill(icon: Icons.check_circle_outline_rounded, text: f),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    spec.guidelines,
-                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.35),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
 
             // Optional Title Override
             if (hasTitle) ...[
@@ -1976,12 +2143,67 @@ class _PlatformCustomizationSheetState extends State<_PlatformCustomizationSheet
                         : null,
               ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 18),
+
+            // Official Instagram Handle Badge in Instagram Customization
+            if (platform == SocialPlatform.instagram) ...[
+              Builder(
+                builder: (context) {
+                  final activeAcc = widget.availableAccounts
+                          .where((a) => a.id == _currentAccountId)
+                          .firstOrNull ??
+                      widget.availableAccounts.firstOrNull;
+                  final handle = activeAcc?.username ?? activeAcc?.accountName;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      gradient: const LinearGradient(
+                        colors: [
+                          Color(0x26F58529),
+                          Color(0x26DD2A7B),
+                          Color(0x268134AF),
+                          Color(0x26515BD4),
+                        ],
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                      ),
+                      border: Border.all(
+                        color: const Color(0xFFDD2A7B).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        PlatformBrandIcon(platform: SocialPlatform.instagram, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            handle != null && handle.isNotEmpty
+                                ? 'Posting as @${handle.replaceFirst('@', '')}'
+                                : 'Instagram Official Publishing',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
 
             // Actions
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                backgroundColor: platform.color,
+                backgroundColor: platform == SocialPlatform.instagram
+                    ? const Color(0xFFDD2A7B)
+                    : platform.color,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -2009,40 +2231,6 @@ class _PlatformCustomizationSheetState extends State<_PlatformCustomizationSheet
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _RequirementPill extends StatelessWidget {
-  const _RequirementPill({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 220),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Colors.white12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 11, color: Colors.white70),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10, color: Colors.white70, fontWeight: FontWeight.w500),
-            ),
-          ),
-        ],
       ),
     );
   }

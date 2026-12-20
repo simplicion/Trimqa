@@ -522,7 +522,7 @@ class _DayPieceCard extends StatelessWidget {
             SizedBox(width: 6),
             Expanded(
               child: Text(
-                '🧠 ${piece.psychologicalJob ?? brief?.psychologicalJob}',
+                '${piece.psychologicalJob ?? brief?.psychologicalJob}',
                 overflow: TextOverflow.ellipsis,
                 maxLines: 1,
                 style: TextStyle(fontSize: 11, color: AppTheme.primary, fontWeight: FontWeight.w600),
@@ -1072,9 +1072,9 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               ]),
               SizedBox(height: 8),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                if (psychJob != null) StatusChip(label: '🧠 $psychJob', color: AppTheme.accent),
-                if (designSys != null) StatusChip(label: '🎨 $designSys', color: AppTheme.accentBlue),
-                if (deliverable != null) StatusChip(label: '🎯 $deliverable', color: AppTheme.success),
+                if (psychJob != null) StatusChip(label: psychJob, color: AppTheme.accent),
+                if (designSys != null) StatusChip(label: designSys, color: AppTheme.accentBlue),
+                if (deliverable != null) StatusChip(label: deliverable, color: AppTheme.success),
               ]),
               if (visDirection != null && visDirection.isNotEmpty) ...[
                 SizedBox(height: 8),
@@ -1243,7 +1243,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               }
             },
             icon: Icon(Icons.movie_creation_rounded, size: 18),
-            label: Text('🎬 Edit in 180 Media Studio'),
+            label: Text('Edit in 180 Media Studio'),
           ),
         ],
         if (_isCarousel && projectId != null) ...[

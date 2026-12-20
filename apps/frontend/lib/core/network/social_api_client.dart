@@ -13,7 +13,6 @@ import '../../data/models/manager_chat.dart';
 import '../../data/models/trend_report.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
-import '../../data/models/review.dart';
 import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
 import '../../data/models/task.dart';
@@ -711,45 +710,6 @@ class SocialApi {
     return jList(r['clients'] ?? r['data'], ClientRef.fromJson);
   }
 
-  // ── Reviews ────────────────────────────────────────────────────────────────
-
-  Future<ReviewSession> createReviewSession({
-    required String clientId,
-    String? projectId,
-    required String name,
-    required DateTime startDate,
-    required DateTime endDate,
-    List<String>? postIds,
-    int expiresInDays = 14,
-  }) async {
-    final r = await _api.post('$base/reviews/sessions', body: compact({
-      'clientId': clientId,
-      'projectId': projectId,
-      'name': name,
-      'startDate': isoOrNull(startDate),
-      'endDate': isoOrNull(endDate),
-      'postIds': postIds,
-      'expiresInDays': expiresInDays,
-    }));
-    return ReviewSession.fromJson(jMap(r['session']));
-  }
-
-  Future<PublicReview> publicReview(String token) async =>
-      PublicReview.fromJson(await _api.get('$base/reviews/public/$token', auth: false));
-
-  Future<ReviewComment> publicComment(String token, {required String postId, required String text, String? authorName}) async {
-    final r = await _api.post('$base/reviews/public/$token/comments',
-        auth: false,
-        body: compact({'postId': postId, 'commentText': text, 'authorName': authorName, 'authorType': 'client'}));
-    return ReviewComment.fromJson(jMap(r['comment']));
-  }
-
-  /// [seenVersions] ({postId: versionNumber}) lets the server refuse with REVIEW_STALE if a post changed after the
-  /// client opened the page, so nobody approves content they haven't seen.
-  Future<Json> approveBatch(String token, {String? clientNotes, Map<String, int>? seenVersions}) =>
-      _api.post('$base/reviews/public/$token/approve-batch',
-          auth: false, body: compact({'clientNotes': clientNotes, 'seenVersions': seenVersions}));
-
   // ── Inbox ──────────────────────────────────────────────────────────────────
 
   Future<List<Conversation>> listConversations({String? projectId, String? platform, bool? isRead, String? search}) async {
@@ -956,6 +916,16 @@ class SocialApi {
   Future<Map<String, dynamic>> executeManagerAction(Map<String, dynamic> action) async {
     final r = await _api.post('$base/manager/actions/execute', body: {'action': action});
     return jMap(r);
+  }
+
+  Future<List<Map<String, dynamic>>> listManagerConversations({String? projectId}) async {
+    final r = await _api.get('$base/manager/conversations', query: compact({'projectId': projectId}));
+    return jList(r['conversations'], (m) => m);
+  }
+
+  Future<List<Map<String, dynamic>>> getManagerMessages(String conversationId) async {
+    final r = await _api.get('$base/manager/conversations/$conversationId/messages');
+    return jList(r['messages'], (m) => m);
   }
 
   Future<Map<String, dynamic>> getManagerCalendarStatus(String projectId) async {
@@ -1169,5 +1139,82 @@ class SocialApi {
   /// Verifies a 180 Pay checkout session with the backend after checkout completion.
   Future<Map<String, dynamic>> verifyBillingSession(String sessionId) async {
     return await _api.get('$base/billing/sessions/${Uri.encodeComponent(sessionId)}/status');
+  }
+
+  // ── Project Milestones (AI-managed, max 3 active) ──────────────────────────
+
+  Future<List<Json>> listMilestones(String projectId, {bool includeCompleted = false}) async {
+    final r = await _api.get('$base/projects/$projectId/milestones', query: includeCompleted ? {'includeCompleted': 'true'} : null);
+    return jList(r['milestones'], (m) => m);
+  }
+
+  Future<Json> createMilestone(
+    String projectId, {
+    required String title,
+    int targetCount = 30,
+    String unit = 'videos',
+    String? cadence,
+    String? dueDate,
+  }) async {
+    final r = await _api.post(
+      '$base/projects/$projectId/milestones',
+      body: compact({
+        'title': title,
+        'targetCount': targetCount,
+        'unit': unit,
+        'cadence': cadence,
+        'dueDate': dueDate,
+      }),
+    );
+    return jMap(r['milestone']);
+  }
+
+  Future<Json> updateMilestone(
+    String projectId,
+    String milestoneId, {
+    String? title,
+    int? targetCount,
+    int? currentCount,
+    bool? completed,
+  }) async {
+    final r = await _api.patch(
+      '$base/projects/$projectId/milestones/$milestoneId',
+      body: compact({
+        'title': title,
+        'targetCount': targetCount,
+        'currentCount': currentCount,
+        'completed': completed,
+      }),
+    );
+    return jMap(r['milestone']);
+  }
+
+  Future<void> deleteMilestone(String projectId, String milestoneId) =>
+      _api.delete('$base/projects/$projectId/milestones/$milestoneId');
+
+  // ── Captured Leads (Inbox & Comment-to-DM Funnel) ──────────────────────────
+
+  Future<List<Json>> listLeads({
+    String? projectId,
+    String? search,
+    String? platform,
+    String? postId,
+    String? platformMediaId,
+    String? from,
+    String? to,
+  }) async {
+    final r = await _api.get(
+      '$base/engagement/leads',
+      query: compact({
+        'projectId': projectId,
+        'search': search,
+        'platform': platform,
+        'postId': postId,
+        'platformMediaId': platformMediaId,
+        'from': from,
+        'to': to,
+      }),
+    );
+    return jList(r['leads'], (m) => m);
   }
 }

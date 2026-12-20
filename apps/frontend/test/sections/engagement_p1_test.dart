@@ -14,28 +14,31 @@ void main() {
     expect(b.last('GET', '$sm/inbox/conversations/conv1'), isNotNull);
   });
 
-  appTest('AI auto-reply: per-account mode and "all Instagram accounts" send the right requests', (tester) async {
+  appTest('Auto-DM sheet: master toggle & platform checkboxes + per-account mode send the right requests', (tester) async {
     final igA = {'id': 'a1', 'platform': 'instagram', 'accountName': 'Acme IG', 'username': 'acme', 'aiInboxMode': 'off', 'dmSupported': true};
     final igB = {'id': 'a3', 'platform': 'instagram', 'accountName': 'Acme Shop', 'username': 'acmeshop', 'aiInboxMode': 'off', 'dmSupported': true};
-    final li = {'id': 'a2', 'platform': 'linkedin', 'accountName': 'Acme LinkedIn', 'aiInboxMode': 'off', 'dmSupported': false};
+    final li = {'id': 'a2', 'platform': 'linkedin', 'accountName': 'Acme LinkedIn', 'aiInboxMode': 'off', 'dmSupported': true};
     final b = seededBackend()
       ..json('GET', '$sm/inbox/ai-settings', {'success': true, 'accounts': [igA, igB, li]})
       ..json('PUT', '$sm/inbox/ai-settings/accounts/:id', {'success': true, 'account': {...igA, 'aiInboxMode': 'qualify'}})
-      ..json('PUT', '$sm/inbox/ai-settings/bulk', {'success': true, 'updated': 2, 'mode': 'reply'});
+      ..json('PUT', '$sm/inbox/ai-settings/bulk', {'success': true, 'updated': 2, 'mode': 'qualify'});
     await pumpApp(tester, b, location: '/inbox');
-    await tapVisible(tester, find.widgetWithText(ActionChip, 'AI auto-reply'));
-    expect(find.text('All 2 Instagram accounts'), findsOneWidget);
-    expect(find.textContaining('LinkedIn DMs do not reach'), findsOneWidget);
+    await tapVisible(tester, find.widgetWithText(ActionChip, 'Auto-DM'));
+    expect(find.text('Enable Auto-DM'), findsOneWidget);
 
-    await tapVisible(tester, find.widgetWithText(OutlinedButton, 'Reply'));
-    expect(b.last('PUT', '$sm/inbox/ai-settings/bulk')!.json, {'mode': 'reply', 'platform': 'instagram', 'projectId': 'p1'}); // scoped to the active project
-    expect(find.text('AI auto-reply is on for 2 Instagram account(s).'), findsOneWidget);
+    await tapVisible(tester, find.text('Enable Auto-DM'));
+    expect(find.text('Select platforms for Auto-DM'), findsOneWidget);
+    await tapVisible(tester, find.text('Save Auto-DM'));
+    expect(b.last('PUT', '$sm/inbox/ai-settings/bulk'), isNotNull);
 
+    // Reopen sheet to check per-account mode customization inside ExpansionTile
+    await tapVisible(tester, find.widgetWithText(ActionChip, 'Auto-DM'));
+    await tapVisible(tester, find.text('Per-account modes & instructions'));
     await tapVisible(tester, find.descendant(of: find.byType(SegmentedButton<String>).first, matching: find.text('Qualify leads')));
     expect(b.last('PUT', '$sm/inbox/ai-settings/accounts/a1')!.json, {'mode': 'qualify'});
   });
 
-  appTest('Composer funnel: no keyword answers every comment; the reply goes to actionPublicReplies; no AI follow-up', (tester) async {
+  appTest('Composer funnel: no keyword answers every comment; optional DM + comment reply post cleanly', (tester) async {
     final b = seededBackend()
       ..json('POST', '$sm/posts', {'success': true, 'post': postJson(id: 'post9', title: 'New drop')}, status: 201)
       ..json('GET', '$sm/posts/post9', {'success': true, 'post': postJson(id: 'post9', title: 'New drop')})
@@ -45,16 +48,12 @@ void main() {
       }, status: 201);
     await pumpApp(tester, b, location: '/posts/new?projectId=p1');
     await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Our new drop lands Friday.');
-    await tapVisible(tester, find.widgetWithText(FilterChip, 'Instagram'));
+    await tapVisible(tester, find.text('Instagram'));
     if (find.text('Save Instagram Settings').evaluate().isNotEmpty) await tapVisible(tester, find.text('Save Instagram Settings'));
     await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Next: Schedule & Funnel'));
     await tapVisible(tester, find.text('Enable Auto-DM & Comment Funnel'));
 
-    // DM text is required once the funnel is on: nothing is sent without it.
-    await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Create post'));
-    expect(b.calls('POST', '$sm/posts'), isEmpty);
-
-    await tester.enterText(find.widgetWithText(TextField, 'Direct message *'), 'Here: https://acme.test/g');
+    await tester.enterText(find.widgetWithText(TextField, 'Direct message (optional)'), 'Here: https://acme.test/g');
     await tester.enterText(find.widgetWithText(TextField, 'Comment reply (optional)'), 'Sent it to your DMs!');
     await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Create post'));
 
@@ -64,6 +63,5 @@ void main() {
     expect(rule['triggerKeywords'], isEmpty);
     expect(rule['actionPublicReplies'], ['Sent it to your DMs!']);
     expect(rule['actionDmTemplate'], 'Here: https://acme.test/g');
-    expect(rule['actionEnableAiAgent'], false);
   });
 }

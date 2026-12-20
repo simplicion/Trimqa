@@ -384,8 +384,8 @@ export class EditIRCompiler {
             break;
           }
           case "renderMotionGraphic": {
-            // A motion-graphic card is drawn as styled, animated titles (the renderers draw text, pills and motion):
-            // the big line (a metric, or the title), and the detail line under it. Never reported as done otherwise.
+            // A motion-graphic card is rendered both as styled caption/title tracks AND as a
+            // native SceneGraph2D vector panel (card + accent bar + metric counter/cubicWave).
             const total = RationalTimeMath.toSeconds(updated.meta.totalDuration);
             if (op.timelineStartSec >= total - 0.3) {
               rejectedOperations.push(`renderMotionGraphic: ${op.timelineStartSec.toFixed(1)}s is past the end of the video`);
@@ -395,6 +395,12 @@ export class EditIRCompiler {
             const accent = op.accentColor ?? (op.templateId === "metric-counter" ? "#FFE600" : op.templateId === "saas-callout" ? "#3B82F6" : "#111111CC");
             // Positions are -1..1 offsets from centre (addText).
             const at = { lower_third: { x: 0, y: 0.45 }, center: { x: 0, y: 0 }, top_right: { x: 0.45, y: -0.6 }, bottom_left: { x: -0.45, y: 0.55 } }[op.position];
+            const normPos = {
+              lower_third: { x: 0.5, y: 0.72 },
+              center: { x: 0.5, y: 0.48 },
+              top_right: { x: 0.72, y: 0.22 },
+              bottom_left: { x: 0.28, y: 0.75 },
+            }[op.position];
             const motion = op.templateId === "quote-reveal" ? { type: "typewriter" as const, durationMs: 700 } : op.templateId === "metric-counter" ? { type: "pop" as const, durationMs: 300 } : { type: "slide_up" as const, durationMs: 350 };
             const big = op.metricValue ? `${op.metricValue}` : op.title;
             const detail = op.metricValue ? [op.metricLabel ?? op.title, op.subtitle].filter(Boolean).join(" · ") : op.subtitle;
@@ -425,6 +431,63 @@ export class EditIRCompiler {
                 enter: { type: "fade", durationMs: 300 },
                 exit: { type: "fade", durationMs: 250 },
               });
+            }
+            // Emit rich composable SceneGraph2D backing card synchronized to the same window
+            const sMs = Math.max(0, Math.round(op.timelineStartSec * 1000));
+            const eMs = Math.min(Math.round(total * 1000), sMs + Math.round(dur * 1000));
+            if (eMs > sMs + 100) {
+              const existingScenes = updated.tracks.scenes2d ?? [];
+              updated.tracks.scenes2d = [
+                ...existingScenes,
+                {
+                  id: `mg_${sMs}_${existingScenes.length}`,
+                  startMs: sMs,
+                  endMs: eMs,
+                  templateId: op.templateId,
+                  role: op.metricValue ? "data_chart" : "explainer",
+                  backdrop: { mode: "transparent", primaryColor: "#09090B" },
+                  nodes: [
+                    {
+                      id: `mg_card_${sMs}`,
+                      type: "card",
+                      x: normPos.x,
+                      y: normPos.y,
+                      width: 0.78,
+                      height: 0.18,
+                      scaleX: 1,
+                      scaleY: 1,
+                      rotationDeg: 0,
+                      opacity: 0.92,
+                      startMs: 0,
+                      enter: "spring",
+                      enterDurationMs: 360,
+                      enterOffsetY: 0.03,
+                      fill: "#121215",
+                      stroke: accent.length <= 7 ? accent : "#3B82F6",
+                      strokeWidthPx: 2,
+                      radiusPx: 18,
+                    },
+                    {
+                      id: `mg_wave_${sMs}`,
+                      type: "cubicWave",
+                      x: normPos.x,
+                      y: Math.min(0.88, normPos.y + 0.065),
+                      width: 0.64,
+                      height: 0.025,
+                      scaleX: 1,
+                      scaleY: 1,
+                      rotationDeg: 0,
+                      opacity: 0.85,
+                      startMs: 80,
+                      enter: "easeOutCubic",
+                      enterDurationMs: 520,
+                      enterOffsetY: 0,
+                      stroke: accent.length <= 7 ? accent : "#3B82F6",
+                      strokeWidthPx: 4,
+                    },
+                  ],
+                },
+              ];
             }
             appliedOperations.push(`Added a ${op.templateId} motion-graphic card at ${op.timelineStartSec.toFixed(1)}s: "${big}"`);
             break;

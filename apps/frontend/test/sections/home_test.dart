@@ -63,7 +63,8 @@ void main() {
     await pumpApp(tester, b);
     expect(find.text('Project not found'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
-    expect(find.text('Workspace'.toUpperCase()), findsOneWidget); // rest of Home still usable
+    expect(find.text('Trend Lab'), findsOneWidget); // rest of Home still usable
+    expect(find.text('Workspace'.toUpperCase()), findsNothing);
   });
 
   appTest('Home: "Create content" opens the composer for the active project', (tester) async {

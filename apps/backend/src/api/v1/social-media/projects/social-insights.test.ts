@@ -81,7 +81,7 @@ function dataset() {
   };
 }
 
-test('analytics: 7d range counts only this project and tenant, by platform, turnaround, inbox', async () => {
+test('analytics: 7d range counts only this project and tenant, by platform, inbox (client approval removed)', async () => {
   const { db, calls } = fakeDb(dataset());
   const a = await getProjectAnalytics({ projectId: 'p1', companyId: 'co-1', range: '7d', now: NOW }, db as any);
   assert.equal(a.range, '7d');
@@ -93,14 +93,9 @@ test('analytics: 7d range counts only this project and tenant, by platform, turn
   assert.equal(a.postsScheduledInRange, 1);
   assert.equal(a.postsScheduledUpcoming, 1);
   assert.equal(a.postsFailed, 1);
-  assert.equal(a.postsAwaitingApproval, 1);
+  assert.equal(a.postsAwaitingApproval, undefined);
+  assert.equal(a.reviewSessionsSent, undefined);
   assert.equal(a.postsCreated, 2);
-  assert.equal(a.reviewSessionsSent, 4);
-  assert.equal(a.reviewSessionsApproved, 2);
-  assert.equal(a.reviewSessionsRevisionsRequested, 1);
-  assert.equal(a.reviewSessionsPending, 1);
-  assert.equal(a.approvalTurnaroundHoursAvg, 20);
-  assert.equal(a.approvalTurnaroundHoursMedian, 20);
   assert.equal(a.inboxConversations, 2);
   assert.equal(a.inboxUnread, 1);
   assert.equal(a.inboxConvertedToLeads, 1);
@@ -118,13 +113,13 @@ test('analytics: 30d widens the window; variants give the platform when no accou
   assert.equal(a.published_tiktok, 1, 'a post counts once per platform');
 });
 
-test('analytics: no approved sessions -> no invented turnaround number', async () => {
+test('analytics: client approval turnaround & review session fields removed', async () => {
   const data = dataset();
   data.sessions = [];
   const { db } = fakeDb(data);
   const a = await getProjectAnalytics({ projectId: 'p1', companyId: 'co-1', range: '7d', now: NOW }, db as any);
-  assert.equal(a.approvalTurnaroundHoursAvg, undefined);
-  assert.equal(a.reviewSessionsApproved, 0);
+  assert.equal((a as any).approvalTurnaroundHoursAvg, undefined);
+  assert.equal((a as any).reviewSessionsApproved, undefined);
 });
 
 test('analytics: unknown or other-tenant project -> 404; bad range -> 400', async () => {

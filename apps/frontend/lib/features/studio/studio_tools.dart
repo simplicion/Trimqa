@@ -3000,7 +3000,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
             fontSizePx: chosenFontSize,
           );
           return keywords ? TimelineOps.enhanceCaptions(out) : out;
-        }, done: '✨ Auto-generated viral captions added!');
+        }, done: 'Auto-generated viral captions added!');
       } else if (c.transcriptState == TranscriptState.failed) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -3410,7 +3410,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                         ? (running
                               ? 'Transcribing & syncing…'
                               : 'Generating viral captions…')
-                        : '✨ Auto-Generate Captions Now',
+                        : 'Auto-Generate Captions Now',
                   ),
                 ),
               ],

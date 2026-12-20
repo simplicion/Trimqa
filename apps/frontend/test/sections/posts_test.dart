@@ -10,7 +10,7 @@ import '../support/fixtures.dart';
 
 Future<void> _fillComposer(WidgetTester tester) async {
   await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Our new drop lands Friday.');
-  await tapVisible(tester, find.widgetWithText(FilterChip, 'Instagram'));
+  await tapVisible(tester, find.text('Instagram'));
   if (find.text('Save Instagram Settings').evaluate().isNotEmpty) {
     await tapVisible(tester, find.text('Save Instagram Settings'));
   }
@@ -146,7 +146,7 @@ void main() {
         'errors': {'linkedin': 'Token expired'},
       });
     await pumpApp(tester, b, location: '/posts/post1');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Publish'));
+    await tester.tap(find.text('Publish').last);
     await settle(tester);
     await tester.tap(find.text('Auto-Publish (1-Click)'));
     await settle(tester);
@@ -154,15 +154,15 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Publish'));
     await settle(tester);
     expect(b.calls('POST', '$sm/posts/post1/publish'), hasLength(1));
-    expect(find.text('Publish: partially_published'), findsOneWidget);
-    expect(find.text('✗ linkedin: Token expired'), findsOneWidget);
+    expect(find.text('Publish Results'), findsOneWidget);
+    expect(find.text('linkedin: Token expired'), findsOneWidget);
   });
 
   appTest('Post detail: not-ready posts never reach the publish endpoint', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/posts/:id/validate-publish', {'success': true, 'isReady': false, 'issues': ['No media attached']});
     await pumpApp(tester, b, location: '/posts/post1');
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Publish'));
+    await tester.tap(find.text('Publish').last);
     await settle(tester);
     await tester.tap(find.text('Auto-Publish (1-Click)'));
     await settle(tester);

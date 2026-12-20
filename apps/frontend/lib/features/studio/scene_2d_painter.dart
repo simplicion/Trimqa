@@ -333,6 +333,12 @@ class Scene2DPainter extends CustomPainter {
       case 'checklist':
         _paintChecklist(canvas, bw, bh, scalePx, node, localMs, alpha, fillCol, strokeCol, accentCol, textCol);
         break;
+      case 'flowchart':
+        _paintFlowchart(canvas, bw, bh, scalePx, node, localMs, alpha, fillCol, strokeCol, accentCol, textCol);
+        break;
+      case 'cubicWave':
+        _paintCubicWave(canvas, bw, bh, scalePx, node, pose.progress, strokeCol ?? accentCol);
+        break;
       case 'waveform':
         _paintWaveform(canvas, bw, bh, scalePx, node, localMs, pose.progress, accentCol);
         break;
@@ -542,6 +548,91 @@ class Scene2DPainter extends CustomPainter {
       )..layout(maxWidth: math.max(20, bw - pad * 2 - 48 * scalePx));
       rp.paint(canvas, Offset(dotX + 30 * scalePx, dotY - rp.height / 2));
       yCursor += rowStep;
+    }
+  }
+
+  void _paintCubicWave(Canvas canvas, double bw, double bh, double scalePx, Node2D node, double progress, Color strokeCol) {
+    const cycles = 3;
+    final segW = bw / cycles;
+    final amp = math.max(4 * scalePx, bh * 0.45);
+    final path = Path()..moveTo(-bw / 2, 0);
+    for (var c = 0; c < cycles; c++) {
+      final x0 = -bw / 2 + c * segW;
+      path.cubicTo(x0 + segW * 0.25, -amp, x0 + segW * 0.75, amp, x0 + segW, 0);
+    }
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.max(3 * scalePx, node.strokeWidthPx * scalePx)
+      ..color = strokeCol;
+    for (final metric in path.computeMetrics()) {
+      canvas.drawPath(metric.extractPath(0, metric.length * progress), paint);
+    }
+  }
+
+  void _paintFlowchart(
+    Canvas canvas,
+    double bw,
+    double bh,
+    double scalePx,
+    Node2D node,
+    int localMs,
+    double alpha,
+    Color? fillCol,
+    Color? strokeCol,
+    Color accentCol,
+    Color textCol,
+  ) {
+    final rows = node.rows;
+    if (rows.isEmpty) return;
+    final gapY = 24 * scalePx;
+    final pad = 14 * scalePx;
+    final boxH = math.max(42 * scalePx, (bh - pad * 2 - gapY * math.max(0, rows.length - 1)) / rows.length);
+    final boxW = math.max(100 * scalePx, bw - pad * 2);
+    final rad = math.max(10 * scalePx, node.radiusPx * scalePx);
+
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final trigger = row.atMs ?? (i * 280);
+      if (localMs < trigger) continue;
+      final anim = evalEasing2D(((localMs - trigger) / 300.0).clamp(0.0, 1.0), 'easeOutBack');
+      final ra = (alpha * math.min(1.0, anim * 1.4)).clamp(0.0, 1.0);
+      final cy = -bh / 2 + pad + i * (boxH + gapY) + boxH / 2;
+      final rr = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(0, cy), width: boxW, height: boxH), Radius.circular(rad));
+      canvas.drawRRect(rr, Paint()..color = (fillCol ?? const Color(0xFF18181B)).withValues(alpha: ra));
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(2 * scalePx, node.strokeWidthPx * scalePx)
+          ..color = (row.highlight ? accentCol : (strokeCol ?? const Color(0xFF34343B))).withValues(alpha: ra),
+      );
+      final tp = TextPainter(
+        text: TextSpan(
+          text: row.label,
+          style: TextStyle(
+            color: (row.highlight ? accentCol : textCol).withValues(alpha: ra),
+            fontSize: (node.fontSizePx * scalePx).clamp(20 * scalePx, 32 * scalePx),
+            fontWeight: row.highlight ? FontWeight.w700 : FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout(maxWidth: math.max(20, boxW - 24 * scalePx));
+      tp.paint(canvas, Offset(-tp.width / 2, cy - tp.height / 2));
+
+      if (i < rows.length - 1) {
+        final ay0 = cy + boxH / 2 + 2 * scalePx;
+        final ay1 = ay0 + gapY - 6 * scalePx;
+        final arrowPaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 3 * scalePx
+          ..color = accentCol.withValues(alpha: ra);
+        canvas.drawLine(Offset(0, ay0), Offset(0, ay1), arrowPaint);
+        canvas.drawLine(Offset(0, ay1), Offset(-6 * scalePx, ay1 - 6 * scalePx), arrowPaint);
+        canvas.drawLine(Offset(0, ay1), Offset(6 * scalePx, ay1 - 6 * scalePx), arrowPaint);
+      }
     }
   }
 
