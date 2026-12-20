@@ -18,48 +18,18 @@ import '../studio/video_thumbnails.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
 
-class LibraryScreen extends ConsumerWidget {
+class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
-  void _openFolderInStudio(BuildContext context, WidgetRef ref, VaultFolder folder) {
-    final allItems = ref.read(vaultItemsProvider).valueOrNull ?? [];
-    final folderItems = allItems.where((i) => i.folderId == folder.id).toList();
+  @override
+  ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
+}
 
-    final videoClips = folderItems.where((i) => i.type == VaultItemType.video).toList();
-    final scriptNotes = folderItems.where((i) => i.type == VaultItemType.note).toList();
-
-    final script = scriptNotes.isNotEmpty ? scriptNotes.first.noteContent : null;
-    final hook = scriptNotes.isNotEmpty ? scriptNotes.first.name : null;
-    final activeProjectId = ref.read(activeProjectProvider).valueOrNull?.id;
-
-    if (videoClips.isEmpty) {
-      showTeleprompterSetupSheet(
-        context,
-        projectId: activeProjectId,
-        initialFolder: folder,
-        prefillHook: hook,
-        prefillScript: script,
-      );
-      return;
-    }
-
-    // Clips synced from another phone have no file here; only local takes can be edited.
-    if (!videoClips.any((c) => c.localPath?.isNotEmpty ?? false)) {
-      showError(context, 'These clips were recorded on another device. Open this folder on that phone to edit them.');
-      return;
-    }
-
-    // Studio loads every clip of the folder, in take order (folderId), not just the first one.
-    context.push(
-      '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
-      extra: {
-        'hook': hook,
-        'script': script,
-        'folderId': folder.id,
-        'folderName': folder.name,
-      },
-    );
-  }
+class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  bool _selectingFolders = false;
+  final Set<String> _selectedFolderIds = <String>{};
+  bool _selectingItems = false;
+  final Set<String> _selectedItemIds = <String>{};
 
   void _shootWithFolderTeleprompter(BuildContext context, WidgetRef ref, VaultFolder folder) {
     final activeProjectId = ref.read(activeProjectProvider).valueOrNull?.id;
@@ -68,6 +38,7 @@ class LibraryScreen extends ConsumerWidget {
     final scriptNotes = folderItems.where((i) => i.type == VaultItemType.note).toList();
     final script = scriptNotes.isNotEmpty ? scriptNotes.first.noteContent : null;
     final hook = scriptNotes.isNotEmpty ? scriptNotes.first.name : null;
+    final existingScriptId = scriptNotes.isNotEmpty ? scriptNotes.first.id : null;
 
     showTeleprompterSetupSheet(
       context,
@@ -75,6 +46,7 @@ class LibraryScreen extends ConsumerWidget {
       initialFolder: folder,
       prefillHook: hook,
       prefillScript: script,
+      existingScriptId: existingScriptId,
     );
   }
 
@@ -87,14 +59,6 @@ class LibraryScreen extends ConsumerWidget {
         extra: {
           'sourcePath': item.localPath,
           'hook': item.name,
-        },
-      );
-    } else if (item.type == VaultItemType.note) {
-      context.push(
-        '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
-        extra: {
-          'hook': item.name,
-          'script': item.noteContent,
         },
       );
     }
@@ -113,6 +77,7 @@ class LibraryScreen extends ConsumerWidget {
       initialFolder: currentFolder,
       prefillHook: item.name,
       prefillScript: item.noteContent,
+      existingScriptId: item.id,
     );
   }
 
@@ -278,19 +243,6 @@ class LibraryScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  foregroundColor: Colors.white,
-                ),
-                icon: const Icon(Icons.movie_creation_rounded, size: 18),
-                label: const Text('Open & Sequence in Video Studio'),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _openItemInStudio(context, ref, item);
-                },
-              ),
             ],
           ),
         ),
@@ -308,15 +260,6 @@ class LibraryScreen extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-            leading: Icon(Icons.movie_creation_rounded, color: AppTheme.success),
-            title: const Text('Edit in Studio'),
-            onTap: () {
-              Navigator.pop(ctx);
-              _openFolderInStudio(context, ref, folder);
-            },
-          ),
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
             leading: Icon(Icons.videocam_rounded, color: AppTheme.primary),
@@ -338,6 +281,15 @@ class LibraryScreen extends ConsumerWidget {
           ),
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+            leading: Icon(Icons.video_library_rounded, color: AppTheme.success),
+            title: const Text('Add Video'),
+            onTap: () {
+              Navigator.pop(ctx);
+              importVideosToLibrary(context, ref, folderId: folder.id);
+            },
+          ),
+          ListTile(
+            shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
             leading: Icon(Icons.edit_rounded, color: AppTheme.textPrimary),
             title: const Text('Rename Folder'),
             onTap: () {
@@ -354,7 +306,7 @@ class LibraryScreen extends ConsumerWidget {
               final ok = await confirm(
                 context,
                 title: 'Delete folder "${folder.name}"?',
-                message: 'This removes the folder and keeps its files in Library.',
+                message: 'This removes the folder and any files inside it.',
                 action: 'Delete',
                 destructive: true,
               );
@@ -412,7 +364,7 @@ class LibraryScreen extends ConsumerWidget {
                 _showNoteModal(context, ref, item);
               },
             ),
-          if (isVideo || isNote)
+          if (isVideo)
             ListTile(
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
               leading: Icon(Icons.movie_creation_rounded, color: AppTheme.success),
@@ -516,14 +468,53 @@ class LibraryScreen extends ConsumerWidget {
           },
           onHoldItem: (item) => _showFileActionsSheet(context, ref, item),
           onShootFolder: (f) => _shootWithFolderTeleprompter(context, ref, f),
-          onOpenFolderInStudio: (f) => _openFolderInStudio(context, ref, f),
         ),
       ),
     );
   }
 
+  Future<void> _deleteSelectedFolders(List<VaultFolder> folders) async {
+    final ids = _selectedFolderIds.intersection({for (final f in folders) f.id});
+    if (ids.isEmpty) return;
+    final ok = await confirm(
+      context,
+      title: 'Delete ${ids.length} folder${ids.length == 1 ? '' : 's'}?',
+      message: 'Selected folders and the files inside them will be deleted.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await ref.read(vaultFoldersProvider.notifier).deleteFolders(ids);
+    if (!mounted) return;
+    setState(() {
+      _selectedFolderIds.clear();
+      _selectingFolders = false;
+    });
+    showSuccess(context, 'Deleted ${ids.length} folder${ids.length == 1 ? '' : 's'}');
+  }
+
+  Future<void> _deleteSelectedItems(List<VaultItem> items) async {
+    final ids = _selectedItemIds.intersection({for (final i in items) i.id});
+    if (ids.isEmpty) return;
+    final ok = await confirm(
+      context,
+      title: 'Delete ${ids.length} item${ids.length == 1 ? '' : 's'}?',
+      message: 'Selected files and scripts will be permanently removed from your Library.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await ref.read(vaultItemsProvider.notifier).deleteItems(ids);
+    if (!mounted) return;
+    setState(() {
+      _selectedItemIds.clear();
+      _selectingItems = false;
+    });
+    showSuccess(context, 'Deleted ${ids.length} item${ids.length == 1 ? '' : 's'}');
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final activeFolderId = ref.watch(activeFolderIdProvider);
     final folders = ref.watch(currentViewFoldersProvider);
     final items = ref.watch(filteredVaultItemsProvider);
@@ -636,13 +627,56 @@ class LibraryScreen extends ConsumerWidget {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, 4),
-                  child: AppSectionTitleBar(
-                    title: 'Folders',
-                    infoTopicId: 'library_workspace',
-                    trailing: Text(
-                      '${folders.length}',
-                      style: AppTextStyles.caption(AppTheme.textMuted),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AppSectionTitleBar(
+                        title: 'Folders',
+                        infoTopicId: 'library_workspace',
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${folders.length}',
+                              style: AppTextStyles.caption(AppTheme.textMuted),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              key: const Key('library.folders.selectBtn'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                minimumSize: const Size(0, 28),
+                              ),
+                              onPressed: () => setState(() {
+                                _selectingFolders = !_selectingFolders;
+                                if (!_selectingFolders) _selectedFolderIds.clear();
+                              }),
+                              child: Text(_selectingFolders ? 'Done' : 'Select'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_selectingFolders)
+                        _BulkSelectionBar(
+                          selectAllKey: const Key('library.folders.selectAllBtn'),
+                          deleteKey: const Key('library.folders.deleteSelectedBtn'),
+                          selectedCount: _selectedFolderIds.intersection({for (final f in folders) f.id}).length,
+                          totalCount: folders.length,
+                          onToggleSelectAll: () {
+                            final visibleIds = {for (final f in folders) f.id};
+                            final allSelected = visibleIds.every(_selectedFolderIds.contains);
+                            setState(() {
+                              if (allSelected) {
+                                _selectedFolderIds.removeAll(visibleIds);
+                              } else {
+                                _selectedFolderIds.addAll(visibleIds);
+                              }
+                            });
+                          },
+                          onDelete: () => _deleteSelectedFolders(folders),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -653,13 +687,28 @@ class LibraryScreen extends ConsumerWidget {
                     (ctx, i) {
                       final folder = folders[i];
                       final folderItemCount = allItems.where((it) => it.folderId == folder.id).length;
+                      final isSelected = _selectedFolderIds.contains(folder.id);
 
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: _FolderCard(
                           folder: folder,
                           itemCount: folderItemCount,
-                          onTap: () => _openFolderFullScreen(context, ref, folder),
+                          selecting: _selectingFolders,
+                          selected: isSelected,
+                          onTap: () {
+                            if (_selectingFolders) {
+                              setState(() {
+                                if (isSelected) {
+                                  _selectedFolderIds.remove(folder.id);
+                                } else {
+                                  _selectedFolderIds.add(folder.id);
+                                }
+                              });
+                            } else {
+                              _openFolderFullScreen(context, ref, folder);
+                            }
+                          },
                           onLongPress: () => _showFolderActionsSheet(context, ref, folder),
                         ),
                       );
@@ -675,12 +724,57 @@ class LibraryScreen extends ConsumerWidget {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.md, AppSpacing.md, 4),
-                  child: AppSectionTitleBar(
-                    title: 'Files & Scripts',
-                    trailing: Text(
-                      '${items.length}',
-                      style: AppTextStyles.caption(AppTheme.textMuted),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AppSectionTitleBar(
+                        title: 'Files & Scripts',
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${items.length}',
+                              style: AppTextStyles.caption(AppTheme.textMuted),
+                            ),
+                            if (items.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              TextButton(
+                                key: const Key('library.items.selectBtn'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  minimumSize: const Size(0, 28),
+                                ),
+                                onPressed: () => setState(() {
+                                  _selectingItems = !_selectingItems;
+                                  if (!_selectingItems) _selectedItemIds.clear();
+                                }),
+                                child: Text(_selectingItems ? 'Done' : 'Select'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (_selectingItems && items.isNotEmpty)
+                        _BulkSelectionBar(
+                          selectAllKey: const Key('library.items.selectAllBtn'),
+                          deleteKey: const Key('library.items.deleteSelectedBtn'),
+                          selectedCount: _selectedItemIds.intersection({for (final it in items) it.id}).length,
+                          totalCount: items.length,
+                          onToggleSelectAll: () {
+                            final visibleIds = {for (final it in items) it.id};
+                            final allSelected = visibleIds.every(_selectedItemIds.contains);
+                            setState(() {
+                              if (allSelected) {
+                                _selectedItemIds.removeAll(visibleIds);
+                              } else {
+                                _selectedItemIds.addAll(visibleIds);
+                              }
+                            });
+                          },
+                          onDelete: () => _deleteSelectedItems(items),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -717,40 +811,29 @@ class LibraryScreen extends ConsumerWidget {
                   delegate: SliverChildBuilderDelegate(
                     (ctx, i) {
                       final item = items[i];
+                      final isSelected = _selectedItemIds.contains(item.id);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: _VaultItemTile(
                           item: item,
-                          onTap: () => _showFileActionsSheet(context, ref, item),
-                          onLongPress: () => _showFileActionsSheet(context, ref, item),
-                          onOpenInStudio: () => _openItemInStudio(context, ref, item),
-                          onTeleprompter: item.type == VaultItemType.note
-                              ? () => _shootWithTeleprompter(context, ref, item)
-                              : null,
-                          onOpenExternal: item.type == VaultItemType.video && (item.localPath?.isNotEmpty ?? false)
-                              ? () => DeviceMediaHandoffService.openVideoInExternalApp(
-                                    item.localPath!,
-                                    preferInstagramEdits: true,
-                                    title: item.name,
-                                  )
-                              : null,
-                          onMove: () => _showMoveDialog(context, ref, item),
-                          onEdit: item.type == VaultItemType.note
-                              ? () => showCreateNoteDialog(context, ref, existing: item)
-                              : null,
-                          onDelete: () async {
-                            final ok = await confirm(
-                              context,
-                              title: 'Delete "${item.name}"?',
-                              message: 'This removes the item from your Library.',
-                              action: 'Delete',
-                              destructive: true,
-                            );
-                            if (ok && context.mounted) {
-                              await ref.read(vaultItemsProvider.notifier).deleteItem(item.id);
-                              if (context.mounted) showSuccess(context, 'Deleted');
+                          selecting: _selectingItems,
+                          selected: isSelected,
+                          onTap: () {
+                            if (_selectingItems) {
+                              setState(() {
+                                if (isSelected) {
+                                  _selectedItemIds.remove(item.id);
+                                } else {
+                                  _selectedItemIds.add(item.id);
+                                }
+                              });
+                            } else if (item.type == VaultItemType.note) {
+                              _showNoteModal(context, ref, item);
+                            } else {
+                              _showFileActionsSheet(context, ref, item);
                             }
                           },
+                          onLongPress: () => _showFileActionsSheet(context, ref, item),
                         ),
                       );
                     },
@@ -765,28 +848,113 @@ class LibraryScreen extends ConsumerWidget {
   }
 }
 
+class _BulkSelectionBar extends StatelessWidget {
+  const _BulkSelectionBar({
+    required this.selectedCount,
+    required this.totalCount,
+    required this.onToggleSelectAll,
+    required this.onDelete,
+    this.selectAllKey,
+    this.deleteKey,
+  });
+
+  final int selectedCount;
+  final int totalCount;
+  final VoidCallback onToggleSelectAll;
+  final VoidCallback onDelete;
+  final Key? selectAllKey;
+  final Key? deleteKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final allSelected = totalCount > 0 && selectedCount == totalCount;
+    return Container(
+      margin: const EdgeInsets.only(top: 6, bottom: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Row(
+        children: [
+          Text(
+            '$selectedCount selected',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+          ),
+          const Spacer(),
+          TextButton(
+            key: selectAllKey,
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            onPressed: onToggleSelectAll,
+            child: Text(allSelected ? 'Clear all' : 'Select all'),
+          ),
+          const SizedBox(width: 4),
+          TextButton.icon(
+            key: deleteKey,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              foregroundColor: AppTheme.error,
+            ),
+            onPressed: selectedCount == 0 ? null : onDelete,
+            icon: const Icon(Icons.delete_outline_rounded, size: 16),
+            label: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Full-screen folder browser hiding shell chrome & bottom navigation.
-class _FullScreenFolderView extends ConsumerWidget {
+class _FullScreenFolderView extends ConsumerStatefulWidget {
   const _FullScreenFolderView({
     required this.folderId,
     required this.onOpenItem,
     required this.onHoldItem,
     required this.onShootFolder,
-    required this.onOpenFolderInStudio,
   });
 
   final String folderId;
   final void Function(VaultItem item) onOpenItem;
   final void Function(VaultItem item) onHoldItem;
   final void Function(VaultFolder folder) onShootFolder;
-  final void Function(VaultFolder folder) onOpenFolderInStudio;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_FullScreenFolderView> createState() => _FullScreenFolderViewState();
+}
+
+class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
+  bool _selecting = false;
+  final Set<String> _selectedIds = <String>{};
+
+  Future<void> _deleteSelected(List<VaultItem> items) async {
+    final ids = _selectedIds.intersection({for (final it in items) it.id});
+    if (ids.isEmpty) return;
+    final ok = await confirm(
+      context,
+      title: 'Delete ${ids.length} item${ids.length == 1 ? '' : 's'}?',
+      message: 'Selected files will be permanently removed from this folder.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await ref.read(vaultItemsProvider.notifier).deleteItems(ids);
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _selecting = false;
+    });
+    showSuccess(context, 'Deleted ${ids.length} item${ids.length == 1 ? '' : 's'}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final allFolders = ref.watch(vaultFoldersProvider).valueOrNull ?? [];
-    final folder = allFolders.where((f) => f.id == folderId).firstOrNull;
+    final folder = allFolders.where((f) => f.id == widget.folderId).firstOrNull;
     final allItems = ref.watch(vaultItemsProvider).valueOrNull ?? [];
-    final items = allItems.where((i) => i.folderId == folderId).toList();
+    final items = allItems.where((i) => i.folderId == widget.folderId).toList();
+    final selectedVisibleCount = _selectedIds.intersection({for (final it in items) it.id}).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -797,18 +965,15 @@ class _FullScreenFolderView extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (folder != null) ...[
-            IconButton(
-              tooltip: 'Shoot with Teleprompter',
-              icon: Icon(Icons.videocam_rounded, color: AppTheme.primary),
-              onPressed: () => onShootFolder(folder),
+          if (items.isNotEmpty)
+            TextButton(
+              key: const Key('library.folder.selectBtn'),
+              onPressed: () => setState(() {
+                _selecting = !_selecting;
+                if (!_selecting) _selectedIds.clear();
+              }),
+              child: Text(_selecting ? 'Done' : 'Select'),
             ),
-            IconButton(
-              tooltip: 'Edit in Studio',
-              icon: Icon(Icons.movie_creation_rounded, color: AppTheme.success),
-              onPressed: () => onOpenFolderInStudio(folder),
-            ),
-          ],
         ],
       ),
       body: items.isEmpty
@@ -818,35 +983,64 @@ class _FullScreenFolderView extends ConsumerWidget {
                 title: 'Folder is empty',
                 message: 'Shoot takes or add notes into this folder.',
                 actionLabel: folder != null ? 'Shoot with Teleprompter' : null,
-                onAction: folder != null ? () => onShootFolder(folder) : null,
+                onAction: folder != null ? () => widget.onShootFolder(folder) : null,
               ),
             )
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xxl),
-              itemCount: items.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (_, i) {
-                final item = items[i];
-                final isNote = item.type == VaultItemType.note;
-                final isVideo = item.type == VaultItemType.video;
-                return _VaultItemTile(
-                  item: item,
-                  onTap: () => onOpenItem(item),
-                  onLongPress: () => onHoldItem(item),
-                  onOpenInStudio: () => onHoldItem(item),
-                  onTeleprompter: isNote ? () => onHoldItem(item) : null,
-                  onOpenExternal: isVideo && (item.localPath?.isNotEmpty ?? false)
-                      ? () => DeviceMediaHandoffService.openVideoInExternalApp(
-                            item.localPath!,
-                            preferInstagramEdits: true,
-                            title: item.name,
-                          )
-                      : null,
-                  onMove: () => onHoldItem(item),
-                  onEdit: isNote ? () => onHoldItem(item) : null,
-                  onDelete: () => onHoldItem(item),
-                );
-              },
+          : Column(
+              children: [
+                if (_selecting)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(AppSpacing.md, 4, AppSpacing.md, 4),
+                    child: _BulkSelectionBar(
+                      selectAllKey: const Key('library.folder.selectAllBtn'),
+                      deleteKey: const Key('library.folder.deleteSelectedBtn'),
+                      selectedCount: selectedVisibleCount,
+                      totalCount: items.length,
+                      onToggleSelectAll: () {
+                        final visibleIds = {for (final it in items) it.id};
+                        final allSelected = visibleIds.every(_selectedIds.contains);
+                        setState(() {
+                          if (allSelected) {
+                            _selectedIds.removeAll(visibleIds);
+                          } else {
+                            _selectedIds.addAll(visibleIds);
+                          }
+                        });
+                      },
+                      onDelete: () => _deleteSelected(items),
+                    ),
+                  ),
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xxl),
+                    itemCount: items.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, i) {
+                      final item = items[i];
+                      final isSelected = _selectedIds.contains(item.id);
+                      return _VaultItemTile(
+                        item: item,
+                        selecting: _selecting,
+                        selected: isSelected,
+                        onTap: () {
+                          if (_selecting) {
+                            setState(() {
+                              if (isSelected) {
+                                _selectedIds.remove(item.id);
+                              } else {
+                                _selectedIds.add(item.id);
+                              }
+                            });
+                          } else {
+                            widget.onOpenItem(item);
+                          }
+                        },
+                        onLongPress: () => widget.onHoldItem(item),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
     );
   }
@@ -899,12 +1093,16 @@ class _FolderCard extends StatelessWidget {
     required this.itemCount,
     required this.onTap,
     required this.onLongPress,
+    this.selecting = false,
+    this.selected = false,
   });
 
   final VaultFolder folder;
   final int itemCount;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+  final bool selecting;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -920,6 +1118,14 @@ class _FolderCard extends StatelessWidget {
         decoration: AppDecorations.monochromeFolderTile(),
         child: Row(
           children: [
+            if (selecting) ...[
+              Icon(
+                selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                color: selected ? AppTheme.primary : AppTheme.textMuted,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+            ],
             Container(
               width: 40,
               height: 40,
@@ -975,29 +1181,32 @@ class _VaultItemTile extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.onLongPress,
-    required this.onOpenInStudio,
-    this.onTeleprompter,
-    this.onOpenExternal,
-    required this.onMove,
-    this.onEdit,
-    required this.onDelete,
+    this.selecting = false,
+    this.selected = false,
   });
 
   final VaultItem item;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
-  final VoidCallback onOpenInStudio;
-  final VoidCallback? onTeleprompter;
-  final VoidCallback? onOpenExternal;
-  final VoidCallback onMove;
-  final VoidCallback? onEdit;
-  final VoidCallback onDelete;
+  final bool selecting;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final isNote = item.type == VaultItemType.note;
     final isVideo = item.type == VaultItemType.video;
     final isImage = item.type == VaultItemType.image;
+    final fileTypeLabel = isVideo
+        ? 'Video'
+        : isImage
+            ? 'Image'
+            : isNote
+                ? item.noteCategory.label
+                : 'Document';
+    final dateLabel = DateFormat('MMM d, yyyy').format(item.updatedAt);
+    final sizeLabel = item.fileSizeBytes > 0
+        ? item.formattedSize
+        : (isNote ? '${(item.noteContent?.length ?? 0)} chars' : '0 B');
 
     return GestureDetector(
       onLongPress: onLongPress,
@@ -1009,11 +1218,19 @@ class _VaultItemTile extends StatelessWidget {
           children: [
             Row(
               children: [
+                if (selecting) ...[
+                  Icon(
+                    selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                    color: selected ? AppTheme.primary : AppTheme.textMuted,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                ],
                 // Media Thumbnail (Video frame / Image preview) or Script/Doc Icon
                 _VaultMediaLeading(item: item),
                 const SizedBox(width: 12),
 
-                // Title & Meta Info
+                // File Name, File Size, Last Updated Date & File Type
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1024,46 +1241,16 @@ class _VaultItemTile extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
-                        isVideo
-                            ? '${item.formattedSize} · Video'
-                            : isImage
-                                ? '${item.formattedSize} · Image'
-                                : isNote
-                                    ? item.noteCategory.label
-                                    : item.formattedSize,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(fontSize: 10),
+                        '$sizeLabel · $dateLabel · $fileTypeLabel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(fontSize: 11, color: AppTheme.textMuted),
                       ),
                     ],
                   ),
                 ),
-
-                if (isNote)
-                  IconButton(
-                    tooltip: 'Copy',
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    onPressed: () async {
-                      if (item.noteContent != null && item.noteContent!.isNotEmpty) {
-                        await Clipboard.setData(ClipboardData(text: item.noteContent!));
-                        if (context.mounted) showSuccess(context, 'Copied to clipboard');
-                      }
-                    },
-                  ),
-
-                if (onOpenExternal != null)
-                  IconButton(
-                    tooltip: 'Open in Instagram Edits',
-                    icon: Icon(Icons.open_in_new_rounded, size: 18, color: AppTheme.accent),
-                    onPressed: onOpenExternal,
-                  ),
-
-                if (isVideo || isNote)
-                  IconButton(
-                    tooltip: 'Edit in Studio',
-                    icon: Icon(Icons.movie_creation_outlined, size: 18, color: AppTheme.success),
-                    onPressed: onOpenInStudio,
-                  ),
               ],
             ),
             if (isNote && item.noteContent != null && item.noteContent!.isNotEmpty) ...[

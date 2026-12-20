@@ -218,7 +218,6 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
               name: desiredName,
               noteContent: desiredBody,
               folderId: nextFolderId,
-              updatedAt: DateTime.now(),
             ));
           }
         } else {
