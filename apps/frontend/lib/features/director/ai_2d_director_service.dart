@@ -280,6 +280,9 @@ class Ai2dDirectorService {
     final aspect = width > height
         ? '16:9'
         : (width == height ? '1:1' : '9:16');
+    final normDims = _aspectDimensions(aspect);
+    final canvasW = width >= 1080 ? (width.isOdd ? width - 1 : width) : normDims.width;
+    final canvasH = height >= 1080 ? (height.isOdd ? height - 1 : height) : normDims.height;
     final durSec = (durationMs / 1000.0).round().clamp(6, 180);
 
     onProgress?.call('Directing 2D overlays, split-screens & SFX...', 0.5);
@@ -337,8 +340,8 @@ class Ai2dDirectorService {
       projectId: projectId ?? 'ai_2d',
       canvas: EditIrCanvas(
         aspect: aspect,
-        width: width.isOdd ? width - 1 : width,
-        height: height.isOdd ? height - 1 : height,
+        width: canvasW,
+        height: canvasH,
         fps: fps,
         background: tpl.bg,
       ),

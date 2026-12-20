@@ -439,6 +439,7 @@ class Scene2DOverlay(
         val slot = sc.videoSlot
         val isSplitBottom = slot?.layout == "split_bottom"
         val isSplitTop = slot?.layout == "split_top"
+        val saved = canvas.save()
         if (isSplitBottom && slot != null) canvas.clipRect(0f, 0f, w, h * slot.splitRatio.toFloat())
         if (isSplitTop && slot != null) canvas.clipRect(0f, h * slot.splitRatio.toFloat(), w, h)
 
@@ -499,7 +500,7 @@ class Scene2DOverlay(
                 }
             }
         }
-        canvas.restore()
+        canvas.restoreToCount(saved)
     }
 
     private fun drawSplitWave(canvas: Canvas, w: Float, h: Float, sc: IrScene2D, scalePx: Float) {

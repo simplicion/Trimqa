@@ -603,13 +603,16 @@ export function buildTemplateShowcaseScenes(params: {
   bullets?: string[];
   ctaText?: string;
   hasSpeakerVideo?: boolean;
+  overlayZone?: "top" | "bottom";
   totalDurationMs?: number;
 }): Scene2D[] {
   const tpl = getProTemplate2D(params.templateId);
   const total = Math.max(8000, params.totalDurationMs ?? 16000);
-  const s1End = Math.round(total * 0.24);
+  const s1End = Math.round(total * (params.hasSpeakerVideo ? 0.22 : 0.24));
   const s2End = Math.round(total * 0.56);
-  const s3End = Math.round(total * 0.84);
+  const outroDur = total >= 30000 ? 2400 : Math.min(4200, Math.round(total * 0.14));
+  const s3End = params.hasSpeakerVideo ? total - outroDur : Math.round(total * 0.84);
+  const overlayTop = (params.overlayZone ?? "top") === "top";
   const metricVal = params.metricValue ?? "3.4x";
   const metricLbl = params.metricLabel ?? "Retention Lift";
   const bullets = (params.bullets && params.bullets.length >= 3
@@ -625,7 +628,7 @@ export function buildTemplateShowcaseScenes(params: {
   const splitVideoSlot = params.hasSpeakerVideo
     ? ({
         layout: "split_bottom" as const,
-        splitRatio: 0.43,
+        splitRatio: 0.44,
         dividerColor: tpl.accent,
         dividerWave: true,
         borderRadiusPx: tpl.cardRadiusPx,
@@ -665,9 +668,9 @@ export function buildTemplateShowcaseScenes(params: {
           id: "hook_badge",
           type: "pillBadge",
           x: 0.5,
-          y: params.hasSpeakerVideo ? 0.54 : 0.27,
+          y: params.hasSpeakerVideo ? (overlayTop ? 0.12 : 0.51) : 0.27,
           width: 0.56,
-          height: 0.052,
+          height: 0.048,
           scaleX: 1,
           scaleY: 1,
           rotationDeg: 0,
@@ -690,7 +693,7 @@ export function buildTemplateShowcaseScenes(params: {
           id: "hook_title_card",
           type: "card",
           x: 0.5,
-          y: params.hasSpeakerVideo ? 0.64 : 0.44,
+          y: params.hasSpeakerVideo ? (overlayTop ? 0.24 : 0.63) : 0.44,
           width: 0.86,
           height: params.hasSpeakerVideo ? 0.145 : 0.22,
           scaleX: 1,
@@ -712,9 +715,9 @@ export function buildTemplateShowcaseScenes(params: {
           id: "hook_title_text",
           type: "text",
           x: 0.5,
-          y: params.hasSpeakerVideo ? 0.64 : 0.44,
+          y: params.hasSpeakerVideo ? (overlayTop ? 0.24 : 0.63) : 0.44,
           width: 0.78,
-          height: params.hasSpeakerVideo ? 0.125 : 0.19,
+          height: params.hasSpeakerVideo ? 0.12 : 0.19,
           scaleX: 1,
           scaleY: 1,
           rotationDeg: 0,
@@ -727,7 +730,7 @@ export function buildTemplateShowcaseScenes(params: {
           textColor: tpl.ink,
           fontFamily: tpl.fontDisplay,
           fontWeight: 800,
-          fontSizePx: params.hasSpeakerVideo ? 46 : 58,
+          fontSizePx: params.hasSpeakerVideo ? 42 : 58,
           align: "center",
         },
         ...(!params.hasSpeakerVideo
@@ -803,9 +806,9 @@ export function buildTemplateShowcaseScenes(params: {
           id: "data_card",
           type: "card",
           x: 0.5,
-          y: params.hasSpeakerVideo ? 0.22 : 0.44,
+          y: params.hasSpeakerVideo ? 0.215 : 0.44,
           width: 0.88,
-          height: params.hasSpeakerVideo ? 0.34 : 0.52,
+          height: params.hasSpeakerVideo ? 0.36 : 0.52,
           scaleX: 1,
           scaleY: 1,
           rotationDeg: 0,
@@ -825,9 +828,9 @@ export function buildTemplateShowcaseScenes(params: {
           id: "data_metric_counter",
           type: "counter",
           x: 0.5,
-          y: params.hasSpeakerVideo ? 0.13 : 0.27,
+          y: params.hasSpeakerVideo ? 0.12 : 0.27,
           width: 0.78,
-          height: 0.09,
+          height: 0.085,
           scaleX: 1,
           scaleY: 1,
           rotationDeg: 0,
@@ -857,15 +860,15 @@ export function buildTemplateShowcaseScenes(params: {
           subtext: metricLbl.toUpperCase(),
           fontFamily: tpl.fontDisplay,
           fontWeight: 900,
-          fontSizePx: 88,
+          fontSizePx: params.hasSpeakerVideo ? 78 : 88,
         },
         {
           id: "data_chart_bars",
           type: "barChart",
           x: 0.5,
-          y: params.hasSpeakerVideo ? 0.29 : 0.52,
+          y: params.hasSpeakerVideo ? 0.305 : 0.52,
           width: 0.78,
-          height: params.hasSpeakerVideo ? 0.16 : 0.28,
+          height: params.hasSpeakerVideo ? 0.15 : 0.28,
           scaleX: 1,
           scaleY: 1,
           rotationDeg: 0,
@@ -898,7 +901,7 @@ export function buildTemplateShowcaseScenes(params: {
       templateId: tpl.id,
       role: tpl.id === "architect_blueprint" || tpl.id === "kinetic_diagram_flow" ? "diagram" : "checklist",
       backdrop: {
-        mode: tpl.backdropMode,
+        mode: params.hasSpeakerVideo ? "transparent" : tpl.backdropMode,
         primaryColor: tpl.bg,
         secondaryColor: tpl.surface,
         accentColor: tpl.accent,
@@ -915,9 +918,9 @@ export function buildTemplateShowcaseScenes(params: {
           id: "checklist_panel",
           type: tpl.id === "architect_blueprint" || tpl.id === "kinetic_diagram_flow" ? "flowchart" : "checklist",
           x: 0.5,
-          y: params.hasSpeakerVideo ? 0.58 : 0.48,
+          y: params.hasSpeakerVideo ? (overlayTop ? 0.23 : 0.61) : 0.48,
           width: 0.88,
-          height: params.hasSpeakerVideo ? 0.30 : 0.44,
+          height: params.hasSpeakerVideo ? 0.255 : 0.44,
           scaleX: 1,
           scaleY: 1,
           rotationDeg: 0,
@@ -938,7 +941,7 @@ export function buildTemplateShowcaseScenes(params: {
           rows: bullets.map((b, idx) => ({
             label: b,
             checked: true,
-            atMs: 240 + idx * 520,
+            atMs: 120 + idx * 240,
             highlight: idx === bullets.length - 1,
           })),
         },
@@ -976,9 +979,9 @@ export function buildTemplateShowcaseScenes(params: {
           scaleY: 1,
           rotationDeg: 0,
           opacity: 1,
-          startMs: 80,
+          startMs: 0,
           enter: tpl.defaultEasing,
-          enterDurationMs: 380,
+          enterDurationMs: 240,
           enterOffsetY: 0.03,
           fill: tpl.surface,
           stroke: tpl.surfaceBorder,
@@ -998,9 +1001,9 @@ export function buildTemplateShowcaseScenes(params: {
           scaleY: 1,
           rotationDeg: 0,
           opacity: 1,
-          startMs: 140,
+          startMs: 40,
           enter: tpl.defaultEasing,
-          enterDurationMs: 340,
+          enterDurationMs: 220,
           enterOffsetY: 0.02,
           text: params.title,
           textColor: tpl.ink,
@@ -1020,9 +1023,9 @@ export function buildTemplateShowcaseScenes(params: {
           scaleY: 1,
           rotationDeg: 0,
           opacity: 1,
-          startMs: 320,
+          startMs: 120,
           enter: "linear",
-          enterDurationMs: 950,
+          enterDurationMs: 650,
           enterOffsetY: 0,
           fill: tpl.bg,
           stroke: tpl.accent,

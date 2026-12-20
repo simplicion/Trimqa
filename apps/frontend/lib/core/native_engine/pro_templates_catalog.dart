@@ -590,13 +590,16 @@ abstract final class ProTemplatesCatalog {
     ],
     String ctaText = '180 SOCIAL STUDIO',
     bool hasSpeakerVideo = false,
+    String overlayZone = 'top',
     int totalDurationMs = 16000,
   }) {
     final tpl = byId(templateId);
     final total = totalDurationMs < 8000 ? 8000 : totalDurationMs;
-    final s1End = (total * 0.24).round();
+    final s1End = (total * (hasSpeakerVideo ? 0.22 : 0.24)).round();
     final s2End = (total * 0.56).round();
-    final s3End = (total * 0.84).round();
+    final outroDur = total >= 30000 ? 2400 : ((total * 0.14).round() < 4200 ? (total * 0.14).round() : 4200);
+    final s3End = hasSpeakerVideo ? total - outroDur : (total * 0.84).round();
+    final overlayTop = overlayZone == 'top';
     final parsedMatch = RegExp(r'[-+]?\d+(?:\.\d+)?').firstMatch(metricValue);
     final parsedNum = parsedMatch != null ? (double.tryParse(parsedMatch.group(0)!) ?? 3.4) : 3.4;
     final parsedPrefix = parsedMatch != null ? metricValue.substring(0, parsedMatch.start) : '';
@@ -608,7 +611,7 @@ abstract final class ProTemplatesCatalog {
     final splitSlot = hasSpeakerVideo
         ? VideoSlot2D(
             layout: 'split_bottom',
-            splitRatio: 0.43,
+            splitRatio: 0.44,
             dividerColor: tpl.accent,
             dividerWave: true,
             borderRadiusPx: tpl.cardRadiusPx,
@@ -640,9 +643,9 @@ abstract final class ProTemplatesCatalog {
             id: 'hook_badge',
             type: 'pillBadge',
             x: 0.5,
-            y: hasSpeakerVideo ? 0.54 : 0.27,
+            y: hasSpeakerVideo ? (overlayTop ? 0.12 : 0.51) : 0.27,
             width: 0.56,
-            height: 0.052,
+            height: 0.048,
             startMs: 80,
             enter: tpl.defaultEasing,
             enterDurationMs: 320,
@@ -660,7 +663,7 @@ abstract final class ProTemplatesCatalog {
             id: 'hook_title_card',
             type: 'card',
             x: 0.5,
-            y: hasSpeakerVideo ? 0.64 : 0.44,
+            y: hasSpeakerVideo ? (overlayTop ? 0.24 : 0.63) : 0.44,
             width: 0.86,
             height: hasSpeakerVideo ? 0.145 : 0.22,
             startMs: 160,
@@ -678,9 +681,9 @@ abstract final class ProTemplatesCatalog {
             id: 'hook_title_text',
             type: 'text',
             x: 0.5,
-            y: hasSpeakerVideo ? 0.64 : 0.44,
+            y: hasSpeakerVideo ? (overlayTop ? 0.24 : 0.63) : 0.44,
             width: 0.78,
-            height: hasSpeakerVideo ? 0.125 : 0.19,
+            height: hasSpeakerVideo ? 0.12 : 0.19,
             startMs: 220,
             enter: tpl.defaultEasing,
             enterDurationMs: 360,
@@ -689,7 +692,7 @@ abstract final class ProTemplatesCatalog {
             textColor: tpl.ink,
             fontFamily: tpl.fontDisplay,
             fontWeight: 800,
-            fontSizePx: hasSpeakerVideo ? 46 : 58,
+            fontSizePx: hasSpeakerVideo ? 42 : 58,
           ),
           if (!hasSpeakerVideo) ...[
             Node2D(
@@ -748,9 +751,9 @@ abstract final class ProTemplatesCatalog {
             id: 'data_card',
             type: 'card',
             x: 0.5,
-            y: hasSpeakerVideo ? 0.22 : 0.44,
+            y: hasSpeakerVideo ? 0.215 : 0.44,
             width: 0.88,
-            height: hasSpeakerVideo ? 0.34 : 0.52,
+            height: hasSpeakerVideo ? 0.36 : 0.52,
             startMs: 60,
             enter: tpl.defaultEasing,
             enterDurationMs: 360,
@@ -765,9 +768,9 @@ abstract final class ProTemplatesCatalog {
             id: 'data_metric_counter',
             type: 'counter',
             x: 0.5,
-            y: hasSpeakerVideo ? 0.13 : 0.27,
+            y: hasSpeakerVideo ? 0.12 : 0.27,
             width: 0.78,
-            height: 0.09,
+            height: 0.085,
             startMs: 140,
             enter: 'easeOutCubic',
             enterDurationMs: 900,
@@ -780,15 +783,15 @@ abstract final class ProTemplatesCatalog {
             subtext: metricLabel.toUpperCase(),
             fontFamily: tpl.fontDisplay,
             fontWeight: 900,
-            fontSizePx: 88,
+            fontSizePx: hasSpeakerVideo ? 78 : 88,
           ),
           Node2D(
             id: 'data_chart_bars',
             type: 'barChart',
             x: 0.5,
-            y: hasSpeakerVideo ? 0.29 : 0.52,
+            y: hasSpeakerVideo ? 0.305 : 0.52,
             width: 0.78,
-            height: hasSpeakerVideo ? 0.16 : 0.28,
+            height: hasSpeakerVideo ? 0.15 : 0.28,
             startMs: 260,
             enter: tpl.defaultEasing,
             enterDurationMs: 700,
@@ -814,7 +817,7 @@ abstract final class ProTemplatesCatalog {
         templateId: tpl.id,
         role: (tpl.id == 'architect_blueprint' || tpl.id == 'kinetic_diagram_flow') ? 'diagram' : 'checklist',
         backdrop: Backdrop2D(
-          mode: tpl.backdropMode,
+          mode: hasSpeakerVideo ? 'transparent' : tpl.backdropMode,
           primaryColor: tpl.bg,
           secondaryColor: tpl.surface,
           accentColor: tpl.accent,
@@ -830,9 +833,9 @@ abstract final class ProTemplatesCatalog {
             id: 'checklist_panel',
             type: (tpl.id == 'architect_blueprint' || tpl.id == 'kinetic_diagram_flow') ? 'flowchart' : 'checklist',
             x: 0.5,
-            y: hasSpeakerVideo ? 0.58 : 0.48,
+            y: hasSpeakerVideo ? (overlayTop ? 0.23 : 0.61) : 0.48,
             width: 0.88,
-            height: hasSpeakerVideo ? 0.30 : 0.44,
+            height: hasSpeakerVideo ? 0.255 : 0.44,
             startMs: 80,
             enter: tpl.defaultEasing,
             enterDurationMs: 420,
@@ -849,7 +852,7 @@ abstract final class ProTemplatesCatalog {
               for (var i = 0; i < bullets.length && i < 3; i++)
                 ChecklistRow2D(
                   label: bullets[i],
-                  atMs: 240 + i * 520,
+                  atMs: 120 + i * 240,
                   highlight: i == bullets.length - 1 || i == 2,
                 ),
             ],
@@ -881,9 +884,9 @@ abstract final class ProTemplatesCatalog {
             y: 0.44,
             width: 0.84,
             height: 0.26,
-            startMs: 80,
+            startMs: 0,
             enter: tpl.defaultEasing,
-            enterDurationMs: 380,
+            enterDurationMs: 240,
             fill: tpl.surface,
             stroke: tpl.surfaceBorder,
             strokeWidthPx: tpl.borderWidthPx,
@@ -898,9 +901,9 @@ abstract final class ProTemplatesCatalog {
             y: 0.39,
             width: 0.74,
             height: 0.1,
-            startMs: 140,
+            startMs: 40,
             enter: tpl.defaultEasing,
-            enterDurationMs: 340,
+            enterDurationMs: 220,
             text: title,
             textColor: tpl.ink,
             fontFamily: tpl.fontDisplay,
@@ -914,9 +917,9 @@ abstract final class ProTemplatesCatalog {
             y: 0.5,
             width: 0.68,
             height: 0.065,
-            startMs: 320,
+            startMs: 120,
             enter: 'linear',
-            enterDurationMs: 950,
+            enterDurationMs: 650,
             enterOffsetY: 0,
             fill: tpl.bg,
             stroke: tpl.accent,
