@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/ai/ai_inference_router.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -329,7 +330,26 @@ class _ReplyDraftSheetState extends ConsumerState<_ReplyDraftSheet> {
   late Future<Json> _drafts = _load();
   bool _sending = false;
 
-  Future<Json> _load() => ref.read(socialApiProvider).draftReplies(widget.platform, widget.projectId, widget.conversationId);
+  Future<Json> _load() async {
+    final router = ref.read(aiInferenceRouterProvider);
+    await ref.read(localModelManagerProvider).ensureReady();
+    if (router.shouldUseDirectLocalOrByok) {
+      try {
+        final routed = await router.complete(
+          systemPrompt:
+              'Draft 3 concise, helpful reply options in plain English (no emojis) for a ${widget.platform} message from @${widget.author}. '
+              'Return JSON object: {"nextStep":"Short guidance","suggestions":[{"tone":"friendly|direct|qualify","text":"..."}]}',
+          userPrompt: widget.message,
+          expectJson: true,
+          temperature: 0.6,
+          maxOutputTokens: 500,
+        );
+        final decoded = AiInferenceRouter.decodeJsonObject(routed.text);
+        if (decoded['suggestions'] is List) return decoded;
+      } catch (_) {}
+    }
+    return ref.read(socialApiProvider).draftReplies(widget.platform, widget.projectId, widget.conversationId);
+  }
 
   Future<void> _send(String text) async {
     final ok = await confirm(context, title: 'Send this reply?', message: 'It will be sent to @${widget.author} on ${platformLabel(widget.platform)}.\n\n$text', action: 'Send');

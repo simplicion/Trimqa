@@ -195,8 +195,7 @@ export class SocialProjectService {
                     take: 100,
                     orderBy: { scheduledFor: 'asc' },
                     include: {
-                        variants: true,
-                        reviewComments: true
+                        variants: true
                     }
                 },
                 tasks: {
@@ -253,9 +252,7 @@ export class SocialProjectService {
                 socialServices: ['content_calendar', 'short_form_video', 'publishing'],
                 socialSettings: {
                     ...(data.settings || {}),
-                    approvalRequired: false,
-                    defaultTimezone: data.settings?.defaultTimezone || 'UTC',
-                    storageRetentionDays: 30
+                    approvalRequired: false
                 }
             }
         });
@@ -328,6 +325,7 @@ export class SocialProjectService {
             editingTasksInProgress,
             overdueTasks,
             postsPublishedThisMonth,
+            postsDraftCount,
             publishingFailures,
             unreadInboxCount,
             upcomingPosts
@@ -373,6 +371,13 @@ export class SocialProjectService {
                 where: {
                     companyId,
                     projectId,
+                    status: 'draft'
+                }
+            }),
+            (prisma as any).socialPost.count({
+                where: {
+                    companyId,
+                    projectId,
                     status: 'failed'
                 }
             }),
@@ -380,7 +385,11 @@ export class SocialProjectService {
                 where: {
                     companyId,
                     projectId,
-                    isRead: false
+                    isRead: false,
+                    NOT: [
+                        { platformThreadId: { startsWith: 'comment:' } },
+                        { platformThreadId: { startsWith: 'tag:' } },
+                    ],
                 }
             }),
             (prisma as any).socialPost.findMany({
@@ -436,8 +445,8 @@ export class SocialProjectService {
             attentionItems.push({
                 id: 'unread-convs',
                 type: 'unread_inbox',
-                title: `${unreadInboxCount} Unread Social Inquiries`,
-                description: 'Comments or messages awaiting community team response.',
+                title: `${unreadInboxCount} Unread Inquiries`,
+                description: '',
                 priority: 'medium',
                 actionLink: `/social-projects/${projectId}?tab=inbox`
             });
@@ -451,6 +460,7 @@ export class SocialProjectService {
                 editingTasksInProgress,
                 overdueTasks,
                 postsPublishedThisMonth,
+                postsDraftCount,
                 publishingFailures,
                 unreadInboxCount
             },
@@ -518,7 +528,7 @@ export class SocialProjectService {
     }
 
     /**
-     * Updates project settings & workflow policies
+     * Renames a project or updates allowed project settings (assets persist until explicitly deleted).
      */
     static async updateProjectSettings(projectId: string, payload: any, explicitCompanyId?: string) {
         const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
@@ -527,17 +537,11 @@ export class SocialProjectService {
         const existing = await (prisma as any).project.findUnique({ where: { id: projectId } });
         if (!existing || existing.companyId !== companyId || existing.projectType !== 'social_media') throw new Error('Project not found');
 
+        const nextName = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : existing.name;
         const updated = await (prisma as any).project.update({
             where: { id: projectId },
             data: {
-                name: payload.name || existing.name,
-                description: payload.description !== undefined ? payload.description : existing.description,
-                status: payload.status || existing.status,
-                socialServices: payload.socialServices || existing.socialServices,
-                socialSettings: {
-                    ...(typeof existing.socialSettings === 'object' ? existing.socialSettings : {}),
-                    ...(payload.socialSettings || {})
-                }
+                name: nextName,
             }
         });
 

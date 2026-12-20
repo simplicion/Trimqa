@@ -11,6 +11,7 @@ import 'package:social_studio_mobile/core/ai/local_model_catalog.dart';
 import 'package:social_studio_mobile/core/ai/local_model_manager.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/core/native_engine/pro_templates_catalog.dart';
+import 'package:social_studio_mobile/core/network/audio_transcription_service.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/features/director/ai_2d_director_service.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
@@ -90,6 +91,20 @@ AiInferenceRouter _testRouter({String? reply}) {
     byokClient: CloudByokClient(),
     localModels: mgr,
   );
+}
+
+class _FakeTranscriber extends Fake implements AudioTranscriptionService {
+  _FakeTranscriber({this.transcript, this.fail = false});
+  final Transcript? transcript;
+  final bool fail;
+  int calls = 0;
+
+  @override
+  Future<Transcript> transcribe(String audioPath, {String language = 'auto', dynamic cancelToken}) async {
+    calls++;
+    if (fail) throw Exception('network offline');
+    return transcript!;
+  }
 }
 
 void main() {
@@ -217,6 +232,51 @@ void main() {
     expect(draft.ir.scenes2d.length, 6);
     expect(draft.ir.scenes2d.every((s) => s.videoSlot == null), isTrue);
     expect(draft.ir.captions.length, 2);
+  });
+
+  test('Ai2dDirectorService createFull2dFromVideoVoice auto-transcribes when segments omitted and falls back when offline', () async {
+    final router = _testRouter(
+      reply: '{"title":"Meta Fix","hook":"Stop burning ad spend","narrationLines":["Audit your ad hook","Simplify the landing visual"],"storyBeats":[]}',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    final onlineTranscriber = _FakeTranscriber(
+      transcript: Transcript(
+        language: 'en',
+        durationMs: 12000,
+        text: 'Stop wasting budget on rejected creatives today',
+        words: [
+          TranscriptWord(text: 'Stop', startMs: 700, endMs: 1100),
+          TranscriptWord(text: 'wasting', startMs: 1150, endMs: 1650),
+          TranscriptWord(text: 'budget', startMs: 1700, endMs: 2200),
+          TranscriptWord(text: 'on', startMs: 2250, endMs: 2500),
+          TranscriptWord(text: 'rejected', startMs: 2550, endMs: 3100),
+          TranscriptWord(text: 'creatives', startMs: 6500, endMs: 7200),
+          TranscriptWord(text: 'today', startMs: 7250, endMs: 7900),
+        ],
+      ),
+    );
+    final svcOnline = Ai2dDirectorService(router, transcriber: onlineTranscriber);
+    final draftOnline = await svcOnline.createFull2dFromVideoVoice(
+      sourcePath: '/tmp/sample_voice.mov',
+      templateId: 'obsidian_minimal',
+      durationMsOverride: 12000,
+      silencesOverride: const [[0, 600]],
+    );
+    expect(onlineTranscriber.calls, 1);
+    expect(draftOnline.ir.captions.length, 2);
+    expect(draftOnline.ir.captions.first.text, 'Stop wasting budget on rejected');
+
+    final offlineTranscriber = _FakeTranscriber(fail: true);
+    final svcOffline = Ai2dDirectorService(router, transcriber: offlineTranscriber);
+    final draftOffline = await svcOffline.createFull2dFromVideoVoice(
+      sourcePath: '/tmp/sample_voice.mov',
+      templateId: 'obsidian_minimal',
+      durationMsOverride: 12000,
+      silencesOverride: const [[0, 600]],
+    );
+    expect(offlineTranscriber.calls, 1);
+    expect(draftOffline.ir.captions, isNotEmpty);
   });
 
   test('AiInferenceRouter.decodeJsonObject recovers truncated JSON storyBeats from SLM token limits', () {

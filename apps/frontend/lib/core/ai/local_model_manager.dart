@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_edge_ai/flutter_edge_ai.dart' show CancelToken, DownloadCancelledException;
+import 'package:permission_handler/permission_handler.dart';
 
+import '../native_engine/media_engine_service.dart';
 import '../storage/key_value_store.dart';
 import 'device_capability_service.dart';
 import 'local_litert_engine.dart';
@@ -204,6 +207,21 @@ class LocalModelManager extends ChangeNotifier {
       clearError: true,
     ));
 
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final notif = await Permission.notification.status;
+        if (!notif.isGranted) {
+          await Permission.notification.request();
+        }
+      } catch (_) {}
+      unawaited(MediaEngineService.showTaskProgressNotification(
+        title: 'Downloading ${spec.modelLabel}',
+        text: '${spec.title} (${spec.downloadSizeLabel}) · 0%',
+        progressPercent: 0,
+      ));
+    }
+
+    var lastNotifiedPct = 0;
     try {
       await _backend.install(
         spec,
@@ -215,6 +233,18 @@ class LocalModelManager extends ChangeNotifier {
             _setState(_state.copyWith(
               downloadPercent: clamped,
             ));
+            if (!kIsWeb &&
+                Platform.isAndroid &&
+                (clamped >= lastNotifiedPct + 2 || clamped >= 97)) {
+              lastNotifiedPct = clamped;
+              unawaited(MediaEngineService.showTaskProgressNotification(
+                title: 'Downloading ${spec.modelLabel}',
+                text: clamped >= 97
+                    ? 'Verifying ${spec.modelLabel} on device...'
+                    : '${spec.title} (${spec.downloadSizeLabel}) · $clamped%',
+                progressPercent: clamped,
+              ));
+            }
           }
         },
       );
@@ -236,6 +266,11 @@ class LocalModelManager extends ChangeNotifier {
         downloadPercent: 100,
         clearError: true,
       ));
+      unawaited(MediaEngineService.notifyTaskCompleteNotification(
+        title: '${spec.modelLabel} Ready',
+        text: '${spec.title} is installed and active for offline AI.',
+        isError: false,
+      ));
     } on DownloadCancelledException {
       _cancelToken = null;
       _setState(_state.copyWith(
@@ -245,12 +280,23 @@ class LocalModelManager extends ChangeNotifier {
         clearDownloadingTier: true,
         downloadPercent: 0,
       ));
+      unawaited(MediaEngineService.notifyTaskCompleteNotification(
+        title: '${spec.modelLabel} Download Paused',
+        text: 'Partial download saved. Resume anytime from Settings.',
+        isError: false,
+      ));
     } catch (e) {
       _cancelToken = null;
+      final friendly = _friendlyInstallError(e);
       _setState(_state.copyWith(
         installState: LocalModelInstallState.error,
         clearDownloadingTier: true,
-        errorMessage: _friendlyInstallError(e),
+        errorMessage: friendly,
+      ));
+      unawaited(MediaEngineService.notifyTaskCompleteNotification(
+        title: '${spec.modelLabel} Download Failed',
+        text: friendly,
+        isError: true,
       ));
     }
   }

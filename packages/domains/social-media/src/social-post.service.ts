@@ -116,7 +116,6 @@ export class SocialPostService {
             where: { id },
             include: {
                 variants: { include: { socialAccount: { select: SAFE_ACCOUNT_SELECT } } },
-                reviewComments: { orderBy: { createdAt: 'asc' } },
                 project: true,
                 client: true,
                 socialAccount: { select: SAFE_ACCOUNT_SELECT },
@@ -155,7 +154,6 @@ export class SocialPostService {
                 project: { select: { id: true, name: true } },
                 client: { select: { id: true, name: true } },
                 socialAccount: { select: { id: true, platform: true, accountName: true, username: true } },
-                reviewComments: { select: { id: true, resolved: true, authorType: true } }
             }
         });
 

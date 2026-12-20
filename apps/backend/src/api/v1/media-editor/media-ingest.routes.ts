@@ -36,6 +36,7 @@ export async function ingestUploadHandler(req: Request, res: Response) {
 }
 import { Request, Response } from "express";
 import { YtDlpService, AutoClipperService, ProductionRenderQueue } from "@workspace/video-engine-runtime";
+import { sendPushToUser } from "../../../services/push/fcm.service";
 import path from "path";
 import fs from "fs";
 
@@ -210,23 +211,47 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
       return res.status(200).json({ success: true, result });
     }
 
+    const callerUser = (req as any).user;
     // High-concurrency zero-latency job dispatch
     const ticket = queue.enqueue(
       "auto-clip",
       async (updateProgress) => {
         updateProgress(10);
-        const res = await AutoClipperService.autoClip(targetSource, {
-          maxShorts,
-          targetShortDurationSec,
-          aspectRatio,
-          subtitleStyle,
-          backgroundMusic,
-          includeMotionGraphics,
-          language,
-          baseUrl,
-        });
-        updateProgress(100);
-        return res;
+        try {
+          const result = await AutoClipperService.autoClip(targetSource, {
+            maxShorts,
+            targetShortDurationSec,
+            aspectRatio,
+            subtitleStyle,
+            backgroundMusic,
+            includeMotionGraphics,
+            language,
+            baseUrl,
+          });
+          updateProgress(100);
+          if (callerUser?.id && callerUser?.companyId) {
+            const count = Array.isArray((result as any)?.shorts) ? (result as any).shorts.length : 0;
+            void sendPushToUser({
+              companyId: String(callerUser.companyId),
+              userId: String(callerUser.id),
+              title: "Auto Keeper Complete",
+              body: count > 0 ? `${count} clip(s) ready in Library.` : "Your Auto Keeper job finished.",
+              data: { kind: "auto_keeper" },
+            }).catch(() => {});
+          }
+          return result;
+        } catch (jobErr: any) {
+          if (callerUser?.id && callerUser?.companyId) {
+            void sendPushToUser({
+              companyId: String(callerUser.companyId),
+              userId: String(callerUser.id),
+              title: "Auto Keeper Failed",
+              body: sanitizeMediaError(jobErr),
+              data: { kind: "auto_keeper_error" },
+            }).catch(() => {});
+          }
+          throw jobErr;
+        }
       },
       { data: { url: targetSource, maxShorts, aspectRatio, subtitleStyle, backgroundMusic } }
     );

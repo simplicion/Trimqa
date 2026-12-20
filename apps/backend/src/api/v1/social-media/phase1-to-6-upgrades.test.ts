@@ -4,12 +4,19 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@workspace/db';
 import authRoutes from '../../../routes/auth.routes';
+import { protect } from '../../../middleware/auth';
+import desktopRoutes from '../desktop/desktop.routes';
+import { __clearActiveSessionsForTest, setActiveSession } from '../../../services/session/active-session.service';
 import inboxRoutes from './inbox/social-inbox.routes';
 import {
     AiReplyAllService,
     EngagementRuleService,
     MilestoneService,
     PlatformTeamService,
+    PlatformVideosService,
+    PublishDispatcher,
+    SocialInboxService,
+    SocialProjectService,
     StudioLibraryService,
     getLinkedInProviderMode,
     getYouTubeProviderMode,
@@ -449,4 +456,210 @@ test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomati
         (prisma as any).lead = origDb.lead;
         (prisma as any).socialInteractionLog = origDb.socialInteractionLog;
     }
+});
+
+test('V3: SocialInboxService.listConversations filters out comments and tags (DMs only)', async () => {
+    const origFindMany = (prisma as any).socialConversation?.findMany;
+    let capturedWhere: any = null;
+    (prisma as any).socialConversation = {
+        findMany: async (args: any) => {
+            capturedWhere = args?.where;
+            return [
+                { id: 'dm_1', platform: 'instagram', platformThreadId: 'ig_dm_99', participantName: 'DM User' },
+            ];
+        },
+    };
+    try {
+        const res = await SocialInboxService.listConversations({ companyId: 'co_1', projectId: 'p1' });
+        assert.equal(res.length, 1);
+        assert.ok(Array.isArray(capturedWhere?.NOT));
+        assert.ok(capturedWhere.NOT.some((c: any) => c.platformThreadId?.startsWith === 'comment:'));
+        assert.ok(capturedWhere.NOT.some((c: any) => c.platformThreadId?.startsWith === 'tag:'));
+    } finally {
+        if ((prisma as any).socialConversation) {
+            (prisma as any).socialConversation.findMany = origFindMany;
+        }
+    }
+});
+
+test('V3: PublishDispatcher blocks republishing same video on already-published platform', async () => {
+    const origPost = (prisma as any).socialPost;
+    const origVariant = (prisma as any).socialPostVariant;
+    const origProject = (prisma as any).project;
+    (prisma as any).project = {
+        findFirst: async () => ({ id: 'p1', companyId: 'co_1', socialSettings: {} }),
+    };
+    (prisma as any).socialPost = {
+        findFirst: async () => ({
+            id: 'post_new',
+            companyId: 'co_1',
+            projectId: 'p1',
+            status: 'draft',
+            finalVideoUrl: 'https://cdn.example.com/same.mp4',
+            mediaUrls: ['https://cdn.example.com/same.mp4'],
+            variants: [{ id: 'v_ig', platform: 'instagram', publishStatus: 'pending', customContent: 'hi', platformMeta: {} }],
+        }),
+        findMany: async () => [
+            {
+                id: 'post_old',
+                finalVideoUrl: 'https://cdn.example.com/same.mp4',
+                mediaUrls: ['https://cdn.example.com/same.mp4'],
+                variants: [{ platform: 'instagram', publishStatus: 'published' }],
+            },
+        ],
+        update: async () => ({}),
+    };
+    (prisma as any).socialPostVariant = {
+        findMany: async () => [{ id: 'v_ig', platform: 'instagram', publishStatus: 'pending', customContent: 'hi', platformMeta: {} }],
+    };
+    try {
+        await assert.rejects(
+            () => PublishDispatcher.publishPost('post_new', { companyId: 'co_1', trigger: 'manual' }),
+            (err: any) => err?.code === 'ALREADY_PUBLISHED_ON_PLATFORM',
+        );
+    } finally {
+        (prisma as any).socialPost = origPost;
+        (prisma as any).socialPostVariant = origVariant;
+        (prisma as any).project = origProject;
+    }
+});
+
+test('V3: PlatformVideosService aggregates Home platform summaries & video hub counts', async () => {
+    const origDb = {
+        project: (prisma as any).project,
+        socialAccount: (prisma as any).socialAccount,
+        socialPost: (prisma as any).socialPost,
+        task: (prisma as any).task,
+        socialEngagementRule: (prisma as any).socialEngagementRule,
+        socialInteractionLog: (prisma as any).socialInteractionLog,
+    };
+    (prisma as any).project = {
+        findFirst: async () => ({ id: 'p1', name: 'Demo' }),
+    };
+    (prisma as any).socialAccount = {
+        findMany: async () => [],
+    };
+    (prisma as any).socialPost = {
+        count: async (args: any) => (args?.where?.status === 'published' ? 2 : 5),
+        findMany: async () => [
+            {
+                id: 'p_ig_1',
+                title: 'Viral Reel',
+                content: 'Watch until the end',
+                mediaType: 'video',
+                thumbnailUrl: 'https://img.test/thumb.jpg',
+                finalVideoUrl: 'https://cdn.test/v.mp4',
+                mediaUrls: ['https://cdn.test/v.mp4'],
+                publishedAt: new Date('2026-12-18T10:00:00Z'),
+                createdAt: new Date('2026-12-18T09:00:00Z'),
+                variants: [
+                    {
+                        id: 'v1',
+                        platform: 'instagram',
+                        externalId: 'ig_m1',
+                        platformMeta: { metrics: { views: 5900, likes: 320, comments: 24 } },
+                    },
+                ],
+            },
+        ],
+    };
+    (prisma as any).task = { count: async () => 1 };
+    (prisma as any).socialEngagementRule = { findMany: async () => [] };
+    (prisma as any).socialInteractionLog = { findMany: async () => [] };
+    try {
+        const list = await PlatformVideosService.listPlatformVideos('instagram', { companyId: 'co_1', projectId: 'p1' });
+        assert.equal(list.totalPosts, 5);
+        assert.equal(list.publishedCount, 2);
+        assert.equal(list.totalViews, 5900);
+        assert.equal(list.totalVideosUploaded, 1);
+        assert.equal(list.latestVideo?.title, 'Viral Reel');
+
+        const summaries = await PlatformVideosService.getHomePlatformSummaries({ companyId: 'co_1', projectId: 'p1' });
+        assert.deepEqual(
+            summaries.map((s) => s.platform),
+            ['facebook', 'instagram', 'linkedin', 'youtube'],
+        );
+    } finally {
+        (prisma as any).project = origDb.project;
+        (prisma as any).socialAccount = origDb.socialAccount;
+        (prisma as any).socialPost = origDb.socialPost;
+        (prisma as any).task = origDb.task;
+        (prisma as any).socialEngagementRule = origDb.socialEngagementRule;
+        (prisma as any).socialInteractionLog = origDb.socialInteractionLog;
+    }
+});
+
+test('V4: Single active session per User ID rejects superseded JWT with 401 SESSION_REPLACED', async () => {
+    __clearActiveSessionsForTest();
+    const secret = process.env.JWT_SECRET || '180_social_studio_jwt_secret_dev';
+    const token1 = jwt.sign({ id: 'u_single_1', companyId: 'co_1', email: 'u@test.dev', sid: 'sid_1' }, secret, { expiresIn: '1h' });
+    const token2 = jwt.sign({ id: 'u_single_1', companyId: 'co_1', email: 'u@test.dev', sid: 'sid_2' }, secret, { expiresIn: '1h' });
+
+    await setActiveSession('u_single_1', 'sid_1');
+
+    const app = express();
+    app.get('/ping', protect, (_req, res) => res.json({ ok: true }));
+
+    await withServer(app, async (base) => {
+        const res1 = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
+        assert.equal(res1.status, 200);
+
+        // New login supersedes sid_1 with sid_2
+        await setActiveSession('u_single_1', 'sid_2');
+
+        const resOld = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
+        assert.equal(resOld.status, 401);
+        const oldBody: any = await resOld.json();
+        assert.equal(oldBody.code, 'SESSION_REPLACED');
+
+        const resNew = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token2}` } });
+        assert.equal(resNew.status, 200);
+    });
+});
+
+test('V4: SocialProjectService.updateProjectSettings renames project only and desktop push routes validate cleanly', async () => {
+    const origProject = (prisma as any).project;
+    let updatedData: any = null;
+    (prisma as any).project = {
+        findUnique: async () => ({
+            id: 'p_ren_1',
+            companyId: 'co_1',
+            projectType: 'social_media',
+            name: 'Old Project Name',
+            status: 'in_progress',
+        }),
+        update: async ({ data }: any) => {
+            updatedData = data;
+            return { id: 'p_ren_1', name: data.name };
+        },
+    };
+    try {
+        const updated = await SocialProjectService.updateProjectSettings(
+            'p_ren_1',
+            { name: 'Renamed Studio', status: 'paused', storageRetentionDays: 30 },
+            'co_1',
+        );
+        assert.equal(updated.name, 'Renamed Studio');
+        assert.deepEqual(updatedData, { name: 'Renamed Studio' });
+    } finally {
+        (prisma as any).project = origProject;
+    }
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/desktop', (req: any, _res, next) => {
+        req.user = { id: 'u_push_1', companyId: 'co_1' };
+        next();
+    }, desktopRoutes);
+
+    await withServer(app, async (base) => {
+        const st = await (await fetch(`${base}/api/desktop/push/status`)).json() as any;
+        assert.equal(st.success, true);
+        assert.equal(st.enabled, true);
+
+        const tRes = await fetch(`${base}/api/desktop/push/test`, { method: 'POST' });
+        assert.equal(tRes.status, 400);
+        const tBody: any = await tRes.json();
+        assert.equal(tBody.error, 'NO_REGISTERED_DEVICE');
+    });
 });

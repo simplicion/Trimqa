@@ -204,4 +204,74 @@ void main() {
     expect(localResp.hasCustomAiBadge, isTrue);
     expect(localResp.isFallback, isFalse);
   });
+
+  test('LocalModelCatalog sizes match R2 .generic bundles and downloadAndActivate completes cleanly', () async {
+    expect(LocalModelCatalog.fastCreator.sizeBytes, greaterThan(2 * 1000 * 1000 * 1000));
+    expect(LocalModelCatalog.proDirector.sizeBytes, greaterThan(3 * 1000 * 1000 * 1000));
+    expect(LocalModelCatalog.fastCreator.variantId.contains('gpu'), isFalse);
+
+    const gb = 1024 * 1024 * 1024;
+    final store = InMemoryKeyValueStore();
+    var installedCalled = false;
+    final backend = _FakeDownloadBackend(onInstall: () => installedCalled = true);
+    final mgr = LocalModelManager(
+      capabilityService: DeviceCapabilityService(
+        fetcher: () async => const DeviceCapabilities(
+          platform: 'android',
+          totalRamBytes: 16 * gb,
+          availRamBytes: 8 * gb,
+          freeDiskBytes: 25 * gb,
+          totalDiskBytes: 128 * gb,
+          lowMemory: false,
+          abis: ['arm64-v8a'],
+          deviceModel: 'Pixel Pro 16GB',
+        ),
+      ),
+      backend: backend,
+      store: store,
+    );
+
+    final progressSeen = <int>[];
+    mgr.addListener(() {
+      if (mgr.state.installState == LocalModelInstallState.downloading) {
+        progressSeen.add(mgr.state.downloadPercent);
+      }
+    });
+
+    await mgr.downloadAndActivate(LocalModelTier.fastCreator);
+    expect(installedCalled, isTrue);
+    expect(progressSeen, containsAllInOrder([10, 50, 99]));
+    expect(mgr.state.installState, LocalModelInstallState.ready);
+    expect(mgr.state.hasUsableLocalModel, isTrue);
+  });
+}
+
+class _FakeDownloadBackend extends _NoopLocalBackend {
+  _FakeDownloadBackend({this.onInstall});
+  final VoidCallback? onInstall;
+  final List<InstalledLocalModel> _items = [];
+
+  @override
+  Future<void> install(
+    LocalModelSpec spec, {
+    required void Function(int percent) onProgress,
+    cancelToken,
+  }) async {
+    onInstall?.call();
+    onProgress(10);
+    onProgress(50);
+    onProgress(99);
+    _items
+      ..clear()
+      ..add(InstalledLocalModel(
+        installationId: 'inst_${spec.id}',
+        spec: spec,
+        isActive: true,
+        sizeBytes: spec.sizeBytes,
+      ));
+    onProgress(100);
+  }
+
+  @override
+  Future<List<InstalledLocalModel>> listInstalled() async => List.of(_items);
 }

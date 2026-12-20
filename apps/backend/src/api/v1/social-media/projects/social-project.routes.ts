@@ -118,6 +118,22 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
     }
 });
 
+// Get compact 4-platform summaries for Home screen (views, uploaded counts, latest video)
+router.get('/:id/platform-summaries', async (req: Request, res: Response) => {
+    try {
+        const companyId = companyOf(req);
+        if (!companyId) return res.status(401).json({ success: false, error: 'Unauthorized' });
+        const { PlatformVideosService } = require('@workspace/social-media');
+        const summaries = await PlatformVideosService.getHomePlatformSummaries({
+            companyId: String(companyId),
+            projectId: String(req.params.id),
+        });
+        res.json({ success: true, summaries });
+    } catch (error: any) {
+        res.status(400).json({ success: false, error: error.message });
+    }
+});
+
 // Project analytics over a range (7d | 30d | 90d), computed from this workspace's own records only
 router.get('/:id/analytics', async (req: Request, res: Response) => {
     try {

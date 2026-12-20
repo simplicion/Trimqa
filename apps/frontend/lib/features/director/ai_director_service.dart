@@ -440,6 +440,7 @@ class AiDirectorService {
       throw ApiException(kind: ApiErrorKind.validation, message: 'Tell the director what to change.');
     }
 
+    await _localModels?.ensureReady();
     final mode = _settings?.state.routingMode ?? AiRoutingMode.smartHybrid;
     final hasByok = _settings?.state.isByokConnected == true;
     final hasLocal = _localModels?.state.hasUsableLocalModel == true;

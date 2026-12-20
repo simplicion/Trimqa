@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/providers.dart';
+import '../../core/util/json.dart';
 import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 
@@ -93,6 +94,10 @@ final projectLiveMetricsProvider = FutureProvider.autoDispose.family<List<Map<St
   return ref.watch(socialApiProvider).getLivePlatformMetrics(id);
 });
 
+final projectPlatformSummariesProvider = FutureProvider.autoDispose.family<List<Json>, String>((ref, id) {
+  return ref.watch(socialApiProvider).projectPlatformSummaries(id);
+});
+
 /// Invalidates everything derived from a project after a mutation.
 extension WidgetRefInvalidate on WidgetRef {
   void refreshProjectData(String projectId) {
@@ -100,6 +105,7 @@ extension WidgetRefInvalidate on WidgetRef {
     invalidate(projectDashboardProvider(projectId));
     invalidate(projectActivityProvider(projectId));
     invalidate(projectLiveMetricsProvider(projectId));
+    invalidate(projectPlatformSummariesProvider(projectId));
     invalidate(allProjectsProvider);
   }
 }

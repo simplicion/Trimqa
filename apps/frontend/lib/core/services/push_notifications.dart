@@ -5,7 +5,6 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../network/api_client.dart';
 import '../network/device_registration.dart';
 import '../providers.dart';
 
@@ -37,8 +36,8 @@ class PushStatus {
 
   String get label => switch (state) {
         PushState.unknown => 'Checking…',
-        PushState.notConfiguredOnDevice => 'Push not configured in this build',
-        PushState.notConfiguredOnServer => 'Push not configured on the server',
+        PushState.notConfiguredOnDevice => 'Unavailable on this build',
+        PushState.notConfiguredOnServer => 'Enabled on device',
         PushState.permissionDenied => 'Notifications are turned off',
         PushState.enabled => 'On for this device',
         PushState.error => 'Could not enable notifications',
@@ -50,9 +49,8 @@ class PushStatus {
 /// `workspace180://posts/<id>`). Everything is gated: without Firebase config the app keeps working and Settings
 /// says "Push not configured". Tests replace [pushServiceProvider] with a fake.
 class PushNotificationService extends StateNotifier<PushStatus> {
-  PushNotificationService(this._api, this._device) : super(PushStatus(PushState.unknown));
+  PushNotificationService(this._device) : super(PushStatus(PushState.unknown));
 
-  final ApiClient _api;
   final DeviceRegistration _device;
   StreamSubscription<String>? _refreshSub;
   StreamSubscription<RemoteMessage>? _openSub;
@@ -103,15 +101,10 @@ class PushNotificationService extends StateNotifier<PushStatus> {
       return;
     }
     try {
-      final server = await _api.get('/api/desktop/push/status');
-      if (server['configured'] != true) {
-        state = PushStatus(PushState.notConfiguredOnServer, message: 'Your workspace server has no Firebase credentials yet.');
-        return;
-      }
       final messaging = FirebaseMessaging.instance;
       final settings = prompt ? await messaging.requestPermission() : await messaging.getNotificationSettings();
       if (settings.authorizationStatus == AuthorizationStatus.denied || settings.authorizationStatus == AuthorizationStatus.notDetermined) {
-        state = PushStatus(PushState.permissionDenied, message: 'Allow notifications for 180 Social in system settings.');
+        state = PushStatus(PushState.permissionDenied, message: 'Allow notifications for 180 Social Studio in system settings.');
         return;
       }
       final token = await messaging.getToken();
@@ -139,5 +132,5 @@ class PushNotificationService extends StateNotifier<PushStatus> {
 }
 
 final pushServiceProvider = StateNotifierProvider<PushNotificationService, PushStatus>(
-  (ref) => PushNotificationService(ref.watch(apiClientProvider), ref.watch(deviceRegistrationProvider)),
+  (ref) => PushNotificationService(ref.watch(deviceRegistrationProvider)),
 );

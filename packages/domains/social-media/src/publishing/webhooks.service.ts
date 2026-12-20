@@ -300,16 +300,18 @@ export class MetaWebhooksService {
                         timestamp: toMs(m.timestamp) ?? toMs(entry.time),
                     };
                     // Check if sender has a pending follow-gate interaction awaiting follow verification
-                    const pendingFollowLog = await db.socialInteractionLog.findFirst({
-                        where: {
-                            companyId: account.companyId,
-                            socialAccountId: account.id,
-                            recipientId: senderId,
-                            status: 'pending_follow',
-                        },
-                        include: { rule: true },
-                        orderBy: { createdAt: 'desc' },
-                    }).catch(() => null);
+                    const pendingFollowLog = db.socialInteractionLog?.findFirst
+                        ? await db.socialInteractionLog.findFirst({
+                            where: {
+                                companyId: account.companyId,
+                                socialAccountId: account.id,
+                                recipientId: senderId,
+                                status: 'pending_follow',
+                            },
+                            include: { rule: true },
+                            orderBy: { createdAt: 'desc' },
+                        }).catch(() => null)
+                        : null;
 
                     if (pendingFollowLog && pendingFollowLog.rule && pendingFollowLog.rule.status === 'active') {
                         const resolved = await EngagementDispatcher.resolveFollowGate(pendingFollowLog, event, account).catch((err: any) => {
@@ -348,28 +350,9 @@ export class MetaWebhooksService {
                     const fromUser = val.from?.name || val.from?.username || `User ${fromId.slice(-4)}`;
                     const fromHandle = val.from?.username || fromId;
                     const mediaId = val.media?.id || val.post_id || val.root_id || undefined;
+                    messagesIngested++;
 
-                    const ingest = await SocialInboxService.ingestMessage({
-                        companyId: account.companyId,
-                        projectId: account.projectId || undefined,
-                        socialAccountId: account.id,
-                        platform: account.platform as any,
-                        platformThreadId: commentThreadId(commentId),
-                        participantName: fromUser,
-                        participantHandle: fromHandle,
-                        messageContent: commentText,
-                        platformMessageId: commentId,
-                    }).catch((err: any) => {
-                        console.error('[MetaWebhook] comment ingest failed:', err?.message);
-                        return null;
-                    });
-                    if ((ingest as any)?.duplicate) {
-                        duplicates++;
-                        continue;
-                    }
-                    if (ingest) messagesIngested++;
-
-                    // The platform media id → our post (same company), so post-scoped rules match.
+                    // The platform media id → our post (same company), so post-scoped rules match without polluting DMs Inbox.
                     const variant = mediaId
                         ? await db.socialPostVariant.findFirst({ where: { externalId: String(mediaId), post: { companyId: account.companyId } }, select: { postId: true } }).catch(() => null)
                         : null;
@@ -392,12 +375,6 @@ export class MetaWebhooksService {
                     const rule = await EngagementMatcher.findMatchingRule(event).catch(() => null);
                     if (rule) {
                         await EngagementDispatcher.executeEngagement(rule, event).catch((err: any) => console.error('[MetaWebhook] rule failed:', err?.message));
-                    } else {
-                        const conv = (ingest as any)?.conversation;
-                        if (conv && !conv.isHumanTakeover) {
-                            const r = await AiEngagementAgent.handleIncomingDm(conv.id, commentText, account.companyId).catch((err: any) => ({ error: err?.message } as any));
-                            if (r?.error) console.warn(`[MetaWebhook] AI agent did not reply to comment (${r.errorCode || 'error'}): ${r.error}`);
-                        }
                     }
                 }
             }

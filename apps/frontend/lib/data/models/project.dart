@@ -32,8 +32,8 @@ enum ProjectStatus {
   }
 
 
-  static const editable = [inProgress, inReview, paused, completed];
-  static const listFilters = [inProgress, inReview, completed];
+  static const editable = [inProgress, paused, completed];
+  static const listFilters = [inProgress, paused, completed];
 
   static ProjectStatus parse(Object? raw) =>
       ProjectStatus.values.firstWhere((s) => s.id == raw, orElse: () => ProjectStatus.unknown);

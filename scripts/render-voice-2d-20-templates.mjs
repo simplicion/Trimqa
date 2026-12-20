@@ -220,7 +220,7 @@ function expandPhrasesToWords(phrases) {
 function probeMedia(inputPath) {
   const raw = execFileSync(
     FFPROBE_BIN,
-    ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,sample_rate", "-of", "json", inputPath],
+    ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,sample_rate,channels", "-of", "json", inputPath],
     { encoding: "utf-8" }
   );
   const parsed = JSON.parse(raw);
@@ -1374,20 +1374,12 @@ async function main() {
   fs.mkdirSync(tmpDir, { recursive: true });
 
   const args = process.argv.slice(2);
+  const verifyOnly = args.includes("--verify-only");
   const inputArg = args.find((a) => a.startsWith("--input="))?.slice(8) ?? DEFAULT_INPUT;
   const plansArg = args.find((a) => a.startsWith("--plans="))?.slice(8) ?? DEFAULT_PLANS;
   const filterArg = args.find((a) => a.startsWith("--filter="))?.slice(9);
   const filterSet = filterArg ? new Set(filterArg.split(",").map((s) => s.trim())) : null;
   const withFormats = args.includes("--with-formats");
-
-  assert(fs.existsSync(inputArg), `Input video missing: ${inputArg}`);
-  assert(fs.existsSync(plansArg), `Local Gemma 4 plans missing: ${plansArg}`);
-
-  const allPlans = JSON.parse(fs.readFileSync(plansArg, "utf-8"));
-  console.log("1. Extracting real voice telemetry via TelemetryExtractor...");
-  const telemetry = await TelemetryExtractor.extract(inputArg, tmpDir);
-  const rawDurSec = telemetry.duration.value / telemetry.duration.timescale;
-  console.log(`   Duration=${rawDurSec.toFixed(2)}s, silences=${telemetry.silenceGaps.length}`);
 
   const targets = PRO_2D_TEMPLATES.map((t, i) => ({ tpl: t, idx: i + 1, aspect: "9:16", slug: `${String(i + 1).padStart(2, "0")}_${t.id}` }))
     .filter((item) => !filterSet || filterSet.has(item.tpl.id));
@@ -1398,6 +1390,38 @@ async function main() {
       { tpl: PRO_2D_TEMPLATES[0], idx: 22, aspect: "1:1", slug: "22_obsidian_minimal_1x1" }
     );
   }
+
+  if (verifyOnly) {
+    for (const job of targets) {
+      const mp4Path = path.join(OUT_DIR, `${job.slug}.mp4`);
+      const irPath = path.join(OUT_DIR, `${job.slug}.edit-ir.json`);
+      assert(fs.existsSync(mp4Path), `Missing rendered voice-2D MP4: ${mp4Path}`);
+      assert(fs.existsSync(irPath), `Missing voice-2D EditIR JSON: ${irPath}`);
+      const parsedIr = MobileEditIRSchema.parse(JSON.parse(fs.readFileSync(irPath, "utf-8")));
+      assert((parsedIr.scenes2d || []).length >= 6, `Expected >=6 Scene2D beats in ${job.slug}`);
+      for (const sc of parsedIr.scenes2d || []) {
+        Scene2DSchema.parse(sc);
+      }
+      const dims = aspectDimensions(job.aspect);
+      const info = probeMedia(mp4Path);
+      const v = (info.streams || []).find((s) => s.codec_type === "video");
+      const a = (info.streams || []).find((s) => s.codec_type === "audio");
+      assert(v && v.codec_name === "h264" && v.width === dims.w && v.height === dims.h, `Invalid video stream in ${mp4Path}`);
+      assert(a && a.codec_name === "aac" && Number(a.sample_rate) === 48000 && Number(a.channels) === 2, `Invalid audio stream in ${mp4Path}`);
+      assert(info.durationSec >= 55, `Unexpected short voice-2D duration ${info.durationSec}s in ${mp4Path}`);
+    }
+    console.log(`Verified ${targets.length} voice-only full-2D MP4 + EditIR outputs in ${OUT_DIR}`);
+    return;
+  }
+
+  assert(fs.existsSync(inputArg), `Input video missing: ${inputArg}`);
+  assert(fs.existsSync(plansArg), `Local Gemma 4 plans missing: ${plansArg}`);
+
+  const allPlans = JSON.parse(fs.readFileSync(plansArg, "utf-8"));
+  console.log("1. Extracting real voice telemetry via TelemetryExtractor...");
+  const telemetry = await TelemetryExtractor.extract(inputArg, tmpDir);
+  const rawDurSec = telemetry.duration.value / telemetry.duration.timescale;
+  console.log(`   Duration=${rawDurSec.toFixed(2)}s, silences=${telemetry.silenceGaps.length}`);
 
   // Build master voice-only audio track once
   const firstBuilt = buildVoiceOnlyFull2dProject(

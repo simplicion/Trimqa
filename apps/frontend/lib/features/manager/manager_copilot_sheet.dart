@@ -8,11 +8,10 @@ import '../../core/ai/ai_provider_registry.dart';
 import '../../core/ai/local_litert_engine.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/brand_logo.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/manager_chat.dart';
 import '../ai/local_ai_onboarding_sheet.dart';
-
 import '../projects/project_provider.dart';
 
 /// Helper to show the 180 Manager AI Copilot from any screen.
@@ -130,48 +129,42 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
 
     final effectiveProjectId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
     try {
+      await ref.read(localModelManagerProvider).ensureReady();
       final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final forceDirectLocal = aiSettings.routingMode == AiRoutingMode.localOnly;
-      final useByokFirst = aiSettings.isByokConnected && aiSettings.routingMode != AiRoutingMode.cloudOnly;
+      final localModels = ref.read(localModelManagerProvider).state;
+      final useDirectLocalOrByok = aiSettings.isByokConnected ||
+          localModels.hasUsableLocalModel ||
+          aiSettings.routingMode == AiRoutingMode.localOnly;
 
-      if (forceDirectLocal || useByokFirst) {
+      if (useDirectLocalOrByok) {
         await _replyViaRouter(query, effectiveProjectId);
         return;
       }
 
-      try {
-        final res = await ref.read(socialApiProvider).chatWithManager(
-              message: query,
-              projectId: effectiveProjectId,
-              conversationId: _conversationId,
-            );
+      final res = await ref.read(socialApiProvider).chatWithManager(
+            message: query,
+            projectId: effectiveProjectId,
+            conversationId: _conversationId,
+          );
 
-        if (mounted) {
-          if (effectiveProjectId != null) {
-            ref.invalidate(projectMilestonesProvider(effectiveProjectId));
-          }
-          setState(() {
-            _thinking = false;
-            if (res.conversationId.isNotEmpty) _conversationId = res.conversationId;
-            _messages.add(
-              ManagerChatMessage(
-                senderType: 'manager',
-                content: res.reply,
-                intent: res.intent,
-                delegatedAgents: res.delegatedAgents,
-                suggestedActions: res.suggestedActions,
-              ),
-            );
-          });
-          _scrollToBottom();
+      if (mounted) {
+        if (effectiveProjectId != null) {
+          ref.invalidate(projectMilestonesProvider(effectiveProjectId));
         }
-      } catch (e) {
-        if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-            ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-          await _replyViaRouter(query, effectiveProjectId);
-        } else {
-          rethrow;
-        }
+        setState(() {
+          _thinking = false;
+          if (res.conversationId.isNotEmpty) _conversationId = res.conversationId;
+          _messages.add(
+            ManagerChatMessage(
+              senderType: 'manager',
+              content: res.reply,
+              intent: res.intent,
+              delegatedAgents: res.delegatedAgents,
+              suggestedActions: res.suggestedActions,
+            ),
+          );
+        });
+        _scrollToBottom();
       }
     } catch (e) {
       if (mounted) {
@@ -232,12 +225,17 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
         : null;
     final projectName = project?.name ?? 'Active Project';
     final channels = project?.socialAccounts.map((a) => a.platform.label).join(', ') ?? 'none linked';
+    final dash = projectId != null ? ref.read(projectDashboardProvider(projectId)).valueOrNull : null;
+    final statsLine = dash == null
+        ? ''
+        : 'Published=${dash.metric('postsPublishedThisMonth')}, Scheduled=${dash.metric('postsScheduledThisWeek')}, Drafts=${dash.metric('postsDraftCount')}, UnreadInquiries=${dash.metric('unreadInboxCount')}. ';
     final milestones = projectId != null ? (ref.read(projectMilestonesProvider(projectId)).valueOrNull ?? const []) : const [];
     final memoryBlock = _buildChunkedMemory(query);
 
     final routed = await ref.read(aiInferenceRouterProvider).complete(
           systemPrompt:
               'You are 180 Manager, an expert social media strategist for "$projectName" (channels: $channels). '
+              '$statsLine'
               'Do NOT use emojis anywhere. '
               'Active milestones (max 3): ${milestones.map((m) => '${m['title']} (${m['currentCount']}/${m['targetCount']} ${m['unit']})').join('; ')}. '
               '${memoryBlock.isNotEmpty ? '\n\nCONVERSATION MEMORY:\n$memoryBlock' : ''}\n\n'
@@ -417,9 +415,8 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
               children: [
-                const BrandLogoIcon(
+                const AiBrandIcon(
                   size: 36,
-                  padding: 4,
                   borderRadius: 10,
                 ),
                 const SizedBox(width: 10),
@@ -578,9 +575,8 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
             children: [
               const Padding(
                 padding: EdgeInsets.only(top: 2),
-                child: BrandLogoIcon(
+                child: AiBrandIcon(
                   size: 28,
-                  padding: 3,
                   borderRadius: 8,
                 ),
               ),

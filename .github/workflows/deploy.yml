@@ -78,7 +78,7 @@ jobs:
             pnpm db:generate
             if grep -q '^DATABASE_URL=' apps/backend/.env 2>/dev/null; then
               DB_URL=$(grep '^DATABASE_URL=' apps/backend/.env | head -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//')
-              DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" pnpm --filter @workspace/db-social-studio exec prisma db push --accept-data-loss || true
+              DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" pnpm --filter @workspace/db-social-studio exec prisma db push --accept-data-loss
             fi
             # The backend runs from source (tsx) but loads @workspace/video-contracts from its compiled dist/
             # (git-ignored): build it on every deploy, or the server runs new code against old contracts.

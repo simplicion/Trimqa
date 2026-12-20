@@ -2138,24 +2138,29 @@ class _StickerSheetState extends State<_StickerSheet> {
           ),
         ),
       SizedBox(height: 12),
-      Text('Emoji', style: Theme.of(context).textTheme.labelLarge),
+      Text('Callout Badges', style: Theme.of(context).textTheme.labelLarge),
       SizedBox(height: 6),
       Wrap(
-        spacing: 4,
-        runSpacing: 4,
+        spacing: 6,
+        runSpacing: 6,
         children: [
           for (final e in stickerEmojis)
-            SizedBox(
-              width: 52,
-              height: 52,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: _busy == null ? () => _add(e) : null,
-                // The sticker being drawn dims until it is placed.
-                child: Center(
-                  child: Opacity(
-                    opacity: _busy == e ? 0.3 : 1,
-                    child: Text(e, style: TextStyle(fontSize: 30)),
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: _busy == null ? () => _add(e) : null,
+              // The sticker being drawn dims until it is placed.
+              child: Opacity(
+                opacity: _busy == e ? 0.3 : 1,
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: Text(
+                    e,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                   ),
                 ),
               ),
@@ -2226,22 +2231,16 @@ class _TextSheetState extends State<_TextSheet> {
   static const _minSeconds = 0.5, _maxSeconds = 30.0;
 
   static const _emojis = [
-    '🔥',
-    '🚀',
-    '❤️',
-    '💡',
-    '👏',
-    '😂',
-    '✨',
-    '🎯',
-    '📈',
-    '⚡',
-    '🎬',
-    '💥',
-    '💰',
-    '👑',
-    '🎉',
-    '💯',
+    'HOT',
+    'NEW',
+    'PRO',
+    'TIP',
+    'TOP',
+    'WIN',
+    '100%',
+    'LIVE',
+    'VIP',
+    'NOW',
   ];
   static const _fonts = [
     'Inter',
@@ -2456,17 +2455,17 @@ class _TextSheetState extends State<_TextSheet> {
           ),
           SizedBox(height: 8),
 
-          // Quick Emojis
+          // Quick Callouts
           Row(
             children: [
               Icon(
-                Icons.emoji_emotions_outlined,
+                Icons.bolt_rounded,
                 size: 16,
                 color: AppTheme.textSecondary,
               ),
               SizedBox(width: 6),
               Text(
-                'Quick Emojis',
+                'Quick Callouts',
                 style: TextStyle(
                   fontSize: 12,
                   color: AppTheme.textSecondary,
@@ -2495,7 +2494,13 @@ class _TextSheetState extends State<_TextSheet> {
                           color: AppTheme.surfaceElevated,
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Text(em, style: TextStyle(fontSize: 18)),
+                        child: Text(
+                          em,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ),
                   ),

@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '@workspace/db';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
 import { SocialBillingService } from '../api/v1/social-media/billing/social-billing.service';
+import { clearActiveSession, createSessionId, isSessionActive, setActiveSession } from '../services/session/active-session.service';
 
 const router = Router();
 
@@ -87,7 +88,11 @@ function getJwtRefreshSecret(): string {
     return '180_social_studio_refresh_secret_dev';
 }
 
-function mintTokens(user: any, companyId?: string) {
+async function mintTokens(user: any, companyId?: string) {
+    const sid = createSessionId();
+    const uid = String(user.id);
+    await setActiveSession(uid, sid);
+
     const payload = {
         id: user.id,
         userId: user.id,
@@ -95,10 +100,11 @@ function mintTokens(user: any, companyId?: string) {
         companyId: companyId || user.companyId,
         role: user.role || 'creator',
         name: user.name || user.username || user.email,
+        sid,
     };
 
     const accessToken = jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
-    const refreshToken = jwt.sign({ id: user.id, tokenType: 'refresh' }, getJwtRefreshSecret(), { expiresIn: '30d' });
+    const refreshToken = jwt.sign({ id: user.id, tokenType: 'refresh', sid }, getJwtRefreshSecret(), { expiresIn: '30d' });
 
     return { accessToken, refreshToken, expiresIn: 7 * 24 * 3600 };
 }
@@ -164,7 +170,7 @@ router.post('/login', async (req: Request, res: Response) => {
             } catch (_) {}
 
             const user = { id: uId, email: normalizedEmail, name: uName, role: verifiedUser.role || 'creator', companyId: company.id };
-            const tokens = mintTokens(user, company.id);
+            const tokens = await mintTokens(user, company.id);
             return res.json({
                 token: tokens.accessToken,
                 accessToken: tokens.accessToken,
@@ -208,7 +214,7 @@ router.post('/login', async (req: Request, res: Response) => {
             };
         }
 
-        const tokens = mintTokens(user, company.id);
+        const tokens = await mintTokens(user, company.id);
 
         return res.json({
             token: tokens.accessToken,
@@ -313,7 +319,7 @@ router.post('/google', async (req: Request, res: Response) => {
             photoUrl: verifiedPayload.picture,
         };
 
-        const tokens = mintTokens(user, company.id);
+        const tokens = await mintTokens(user, company.id);
 
         return res.json({
             token: tokens.accessToken,
@@ -445,7 +451,7 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
                 companyId: company.id,
                 photoUrl: data.user.avatarUrl || data.user.picture,
             };
-            const studioTokens = mintTokens(studioUser, company.id);
+            const studioTokens = await mintTokens(studioUser, company.id);
             data.sso_access_token = accessToken;
             data.sso_refresh_token = data.refresh_token;
             data.access_token = studioTokens.accessToken;
@@ -566,7 +572,7 @@ router.post('/sso-exchange', async (req: Request, res: Response) => {
             companyId: company.id,
             photoUrl: profile.avatarUrl || profile.picture,
         };
-        const tokens = mintTokens(studioUser, company.id);
+        const tokens = await mintTokens(studioUser, company.id);
 
         return res.json({
             token: tokens.accessToken,
@@ -865,7 +871,11 @@ router.post('/refresh', async (req: Request, res: Response) => {
             });
         } catch (_) {}
 
-        const tokens = mintTokens(user || { id: decoded.id, email: decoded.email, name: decoded.name }, company?.id);
+        if (decoded?.sid && decoded?.id && !(await isSessionActive(String(decoded.id), String(decoded.sid)))) {
+            return res.status(401).json({ success: false, code: 'SESSION_REPLACED', error: 'Session replaced by a newer login.' });
+        }
+
+        const tokens = await mintTokens(user || { id: decoded.id, email: decoded.email, name: decoded.name }, company?.id);
 
         return res.json({
             token: tokens.accessToken,
@@ -879,7 +889,15 @@ router.post('/refresh', async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/logout
-router.post('/logout', (req: Request, res: Response) => {
+router.post('/logout', async (req: Request, res: Response) => {
+    try {
+        const authHeader = req.headers.authorization;
+        const raw = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
+        if (raw) {
+            const decoded: any = jwt.decode(raw);
+            if (decoded?.id) await clearActiveSession(String(decoded.id), decoded?.sid ? String(decoded.sid) : undefined);
+        }
+    } catch (_) {}
     return res.json({ success: true, message: 'Logged out successfully' });
 });
 

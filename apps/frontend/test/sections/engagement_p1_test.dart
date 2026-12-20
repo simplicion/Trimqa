@@ -38,30 +38,40 @@ void main() {
     expect(b.last('PUT', '$sm/inbox/ai-settings/accounts/a1')!.json, {'mode': 'qualify'});
   });
 
-  appTest('Composer funnel: no keyword answers every comment; optional DM + comment reply post cleanly', (tester) async {
+  appTest('Composer funnel: Enable Auto-DM & Comment attaches selected saved automation rule to post', (tester) async {
     final b = seededBackend()
+      ..json('GET', '$sm/engagement/rules', {
+        'success': true,
+        'rules': [
+          {
+            'id': 'r1',
+            'companyId': 'co',
+            'name': 'Lead Delivery Flow',
+            'status': 'paused',
+            'triggerType': 'comment_any',
+            'triggerKeywords': <String>[],
+            'actionPublicReplies': ['Sent it to your DMs!'],
+            'actionDmTemplate': 'Here: https://acme.test/g',
+          }
+        ],
+      })
       ..json('POST', '$sm/posts', {'success': true, 'post': postJson(id: 'post9', title: 'New drop')}, status: 201)
       ..json('GET', '$sm/posts/post9', {'success': true, 'post': postJson(id: 'post9', title: 'New drop')})
-      ..json('POST', '$sm/engagement/rules', {
+      ..json('PUT', '$sm/engagement/rules/r1', {
         'success': true,
-        'rule': {'id': 'r1', 'companyId': 'co', 'name': 'x', 'triggerType': 'comment_any', 'actionDmTemplate': 'Here: https://acme.test/g'},
-      }, status: 201);
+        'rule': {'id': 'r1', 'companyId': 'co', 'name': 'Lead Delivery Flow', 'status': 'active', 'postId': 'post9'},
+      });
     await pumpApp(tester, b, location: '/posts/new?projectId=p1');
     await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Our new drop lands Friday.');
     await tapVisible(tester, find.text('Instagram'));
     if (find.text('Save Instagram Settings').evaluate().isNotEmpty) await tapVisible(tester, find.text('Save Instagram Settings'));
-    await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Next: Schedule & Funnel'));
-    await tapVisible(tester, find.text('Enable Auto-DM & Comment Funnel'));
+    await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Next'));
+    await tapVisible(tester, find.text('Enable Auto-DM & Comment'));
+    await tapVisible(tester, find.text('Lead Delivery Flow'));
+    await tapVisible(tester, find.text('Create Post'));
 
-    await tester.enterText(find.widgetWithText(TextField, 'Direct message (optional)'), 'Here: https://acme.test/g');
-    await tester.enterText(find.widgetWithText(TextField, 'Comment reply (optional)'), 'Sent it to your DMs!');
-    await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Create post'));
-
-    final rule = b.last('POST', '$sm/engagement/rules')!.json;
+    final rule = b.last('PUT', '$sm/engagement/rules/r1')!.json;
     expect(rule['postId'], 'post9');
-    expect(rule['triggerType'], 'comment_any');
-    expect(rule['triggerKeywords'], isEmpty);
-    expect(rule['actionPublicReplies'], ['Sent it to your DMs!']);
-    expect(rule['actionDmTemplate'], 'Here: https://acme.test/g');
+    expect(rule['status'], 'active');
   });
 }

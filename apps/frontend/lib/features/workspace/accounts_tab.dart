@@ -104,7 +104,7 @@ class _AccountsTabState extends ConsumerState<AccountsTab> {
       onRefresh: () async => _refresh(),
       child: ListView(padding: EdgeInsets.fromLTRB(16, 8, 16, 96), children: [
         SectionHeader('Linked to this project (${linked.length})'),
-        if (linked.isEmpty) SectionCard(child: Text('No channels linked yet.')),
+        if (linked.isEmpty) SectionCard(child: Text('No social accounts linked yet.')),
         for (final a in linked)
           _AccountTile(
             account: a,
@@ -112,7 +112,7 @@ class _AccountsTabState extends ConsumerState<AccountsTab> {
             onSetDefault: () => _setDefault(a),
             onUnlink: () => _unlink(a),
           ),
-        SectionHeader('Connect a new channel'),
+        SectionHeader('Connect a social account'),
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(

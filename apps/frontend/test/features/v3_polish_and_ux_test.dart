@@ -280,18 +280,25 @@ void main() {
     expect(find.textContaining('12 days left'), findsNothing);
   });
 
-  appTest('ChannelAnalyticsSheet shows clean disconnected state and /command-center redirects to analytics', (tester) async {
+  appTest('ChannelAnalyticsSheet opens clean disconnected state from Home platform card', (tester) async {
     final b = seededBackend()
-      ..json('GET', '$sm/projects/:id/analytics', {'success': true, 'analytics': {'postsPublished': 0}})
-      ..json('GET', '$sm/platform-team/:platform/overview', {
+      ..json('GET', '$sm/platform-team/:platform/videos', {
         'success': true,
-        'data': {'platform': 'instagram', 'connected': false, 'accounts': []},
+        'data': {
+          'platform': 'instagram',
+          'connected': false,
+          'accounts': [],
+          'totalPosts': 0,
+          'publishedCount': 0,
+          'scheduledCount': 0,
+          'pendingTasksCount': 0,
+          'totalViews': 0,
+          'totalVideosUploaded': 0,
+          'items': [],
+        },
       });
-    await pumpApp(tester, b, location: '/command-center');
+    await pumpApp(tester, b, location: '/home');
     await settle(tester);
-
-    // Redirected from legacy Command Center into merged Analytics
-    expect(find.text('Analytics'), findsWidgets);
 
     final ctx = tester.element(find.byType(Scaffold).last);
     showChannelAnalyticsSheet(

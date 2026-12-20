@@ -491,6 +491,28 @@ class _AiProviderConfigSheetState extends ConsumerState<AiProviderConfigSheet> {
               ),
             ],
           ),
+          if (ref.watch(aiSettingsRepositoryProvider).state.isByokConnected) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('ai.config.disconnectBtn'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.error,
+                side: BorderSide(color: AppTheme.error.withValues(alpha: 0.45)),
+                minimumSize: const Size.fromHeight(44),
+              ),
+              onPressed: _testing || _saving
+                  ? null
+                  : () async {
+                      await ref.read(aiSettingsRepositoryProvider).disconnect();
+                      if (mounted) {
+                        Navigator.of(context).pop();
+                        showSuccess(context, 'Cloud AI disconnected. Using Local Gemma 4.');
+                      }
+                    },
+              icon: const Icon(Icons.link_off_rounded, size: 16),
+              label: const Text('Disconnect Cloud API'),
+            ),
+          ],
         ],
       ),
     );

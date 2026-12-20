@@ -662,6 +662,38 @@ class MediaEngineService {
     return path ?? '';
   }
 
+  /// Shows or updates a background task progress notification (used by Auto Keeper).
+  static Future<void> showTaskProgressNotification({
+    required String title,
+    required String text,
+    required int progressPercent,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('showTaskProgress', {
+        'title': title,
+        'text': text,
+        'progress': progressPercent,
+      });
+    } catch (_) {}
+  }
+
+  /// Replaces any background progress notification with a completion/error alert.
+  static Future<void> notifyTaskCompleteNotification({
+    required String title,
+    required String text,
+    bool isError = false,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('notifyTaskComplete', {
+        'title': title,
+        'text': text,
+        'isError': isError,
+      });
+    } catch (_) {}
+  }
+
   /// Stops and deletes the recording in progress, if any.
   static Future<void> cancelVoiceRecording() => _invoke<void>('cancelVoiceRecording', {});
 

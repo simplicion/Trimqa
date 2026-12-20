@@ -9,7 +9,6 @@ import '../../features/dashboard/studio_dashboard_screen.dart';
 import '../../features/shell/app_shell.dart';
 import '../../features/shell/extra_routes.dart';
 import '../widgets/common.dart';
-import '../widgets/sync_indicator.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
 
@@ -73,7 +72,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/splash', builder: (_, _) => SplashScreen()),
       GoRoute(path: '/login', builder: (_, _) => LoginScreen()),
       GoRoute(path: '/locked', builder: (_, _) => FeatureLockView()),
-      GoRoute(path: '/sync', builder: (_, _) => OutboxScreen()),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => AppShell(shell: shell),
         branches: [

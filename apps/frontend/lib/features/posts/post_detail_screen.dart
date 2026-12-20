@@ -74,6 +74,7 @@ void _showPostPreview(BuildContext context, SocialPost post) {
               title: post.title,
               hook: post.hook,
               mediaUrls: post.mediaUrls.isNotEmpty ? post.mediaUrls : [if (post.finalVideoUrl != null) post.finalVideoUrl!],
+              thumbnailUrl: post.thumbnailUrl,
               mediaType: post.mediaType,
               selectedPlatform: post.platforms.firstOrNull ?? SocialPlatform.instagram,
               enabledPlatforms: post.platforms.isNotEmpty ? post.platforms : null,
@@ -387,9 +388,17 @@ class _PostBodyState extends ConsumerState<_PostBody> {
   }
 
   Future<void> _publish() => _run('publish', () async {
+        final unpublishedPlatforms = p.variants
+            .where((v) => v.status != 'published' && v.status != 'delivered')
+            .map((v) => v.platform)
+            .toList();
+        if (p.variants.isNotEmpty && unpublishedPlatforms.isEmpty) {
+          showInfo(context, 'Already published on all selected platforms. Edit post to add another platform.', color: AppTheme.warning);
+          return;
+        }
         final api = ref.read(socialApiProvider);
-        final assistedPlatforms = p.platforms.where((pl) => pl.isUserAssisted).toList();
-        final apiPlatforms = p.platforms.where((pl) => !pl.isUserAssisted).toList();
+        final assistedPlatforms = (unpublishedPlatforms.isEmpty ? p.platforms : unpublishedPlatforms).where((pl) => pl.isUserAssisted).toList();
+        final apiPlatforms = (unpublishedPlatforms.isEmpty ? p.platforms : unpublishedPlatforms).where((pl) => !pl.isUserAssisted).toList();
 
         if (apiPlatforms.isEmpty && assistedPlatforms.isNotEmpty) {
           await _openCentralizedManualPublishSheet();
@@ -655,7 +664,6 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                       children: [
                         StatusChip(label: p.status.label, color: p.status.color),
                         if (p.mediaType != null) StatusChip(label: p.mediaType!, color: AppTheme.textSecondary),
-                        for (final pl in p.platforms) StatusChip(label: pl.label, color: pl.color, icon: pl.icon),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -779,7 +787,19 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                     StatusChip(label: 'SIMULATED', color: AppTheme.warning),
                     SizedBox(width: 6),
                   ],
-                  if (v.status != null) StatusChip(label: v.status!, color: v.status == 'failed' ? AppTheme.error : AppTheme.textSecondary),
+                  if (v.status != null)
+                    StatusChip(
+                      label: switch (v.status) {
+                        'handed_off' => 'Handed Off',
+                        'partially_published' => 'Partial',
+                        _ => v.status!.isEmpty ? '' : '${v.status![0].toUpperCase()}${v.status!.substring(1).replaceAll('_', ' ')}',
+                      },
+                      color: v.status == 'failed'
+                          ? AppTheme.error
+                          : (v.status == 'published' || v.status == 'delivered')
+                              ? AppTheme.success
+                              : AppTheme.textSecondary,
+                    ),
                 ]),
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -923,9 +943,18 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 Expanded(
                   flex: 2,
                   child: FilledButton.icon(
-                    onPressed: busy ? null : _publish,
+                    onPressed: busy ||
+                            (p.variants.isNotEmpty &&
+                                p.variants.every((v) => v.status == 'published' || v.status == 'delivered'))
+                        ? null
+                        : _publish,
                     icon: const Icon(Icons.send_rounded, size: 18),
-                    label: const Text('Publish'),
+                    label: Text(
+                      p.variants.isNotEmpty &&
+                              p.variants.every((v) => v.status == 'published' || v.status == 'delivered')
+                          ? 'Published'
+                          : 'Publish',
+                    ),
                     style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                   ),
                 ),

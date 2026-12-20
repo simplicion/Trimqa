@@ -1,12 +1,32 @@
 import { Router, Request, Response } from 'express';
+import { isFcmConfigured, sendPushToUser } from '../../../services/push/fcm.service';
 const pushRoutes = Router();
 pushRoutes.get('/status', (_req, res) => {
-  const configured = Boolean(
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-    process.env.FCM_SERVER_KEY
-  );
-  return res.json({ success: true, enabled: configured, configured, provider: 'fcm' });
+  const configured = isFcmConfigured();
+  return res.json({ success: true, enabled: true, configured, provider: 'fcm' });
+});
+pushRoutes.post('/test', async (req: Request, res: Response) => {
+  const user = (req as any).user;
+  if (!user?.id || !user?.companyId) {
+    return res.status(401).json({ success: false, error: 'Authentication required' });
+  }
+  const result = await sendPushToUser({
+    companyId: String(user.companyId),
+    userId: String(user.id),
+    title: '180 Social Studio',
+    body: 'Notifications are live on this device.',
+    data: { kind: 'test' },
+  });
+  if (result.targetDevices === 0) {
+    return res.status(400).json({ success: false, error: 'NO_REGISTERED_DEVICE', message: 'Enable notifications on your device first.' });
+  }
+  if (result.error === 'FCM_NOT_CONFIGURED') {
+    return res.status(503).json({ success: false, error: 'FCM_NOT_CONFIGURED', message: 'Firebase server credentials are not configured yet.' });
+  }
+  if (result.sent === 0) {
+    return res.status(502).json({ success: false, error: 'PUSH_FAILED', message: result.error || 'Could not deliver notification.' });
+  }
+  return res.json({ success: true, sent: result.sent, targetDevices: result.targetDevices });
 });
 const installSocialPushHooks = () => {};
 import { DeviceLimitError, DeviceRecord, listDevices, registerDevice, requestDeviceId, revokeDevice, setDevicePushToken } from './desktop-device';

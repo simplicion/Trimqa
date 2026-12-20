@@ -203,6 +203,32 @@ FakeBackend seededBackend() {
     ],
   });
   b.json('GET', '$sm/projects/:id/activity', {'success': true, 'activity': []});
+  b.json('GET', '$sm/projects/:id/platform-summaries', {
+    'success': true,
+    'summaries': [
+      {'platform': 'facebook', 'connected': false, 'totalViews': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+      {'platform': 'instagram', 'connected': true, 'totalViews': 84200, 'totalVideosUploaded': 4, 'latestVideo': null},
+      {'platform': 'linkedin', 'connected': true, 'totalViews': 211000, 'totalVideosUploaded': 2, 'latestVideo': null},
+      {'platform': 'youtube', 'connected': false, 'totalViews': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+    ],
+  });
+  b.json('GET', '$sm/platform-team/:platform/videos', {
+    'success': true,
+    'data': {
+      'platform': 'instagram',
+      'connected': true,
+      'accounts': [accountJson()],
+      'totalPosts': 10,
+      'publishedCount': 4,
+      'scheduledCount': 3,
+      'pendingTasksCount': 2,
+      'totalViews': 84200,
+      'totalVideosUploaded': 4,
+      'latestVideo': null,
+      'items': [],
+    },
+  });
+  b.json('GET', '$sm/engagement/rules', {'success': true, 'rules': []});
   b.json('GET', '$sm/projects/:id/milestones', {'success': true, 'milestones': []});
   b.json('GET', '$sm/engagement/leads', {'success': true, 'leads': []});
   b.json('GET', '$sm/posts', {'success': true, 'posts': [postJson()]});

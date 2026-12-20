@@ -20,11 +20,13 @@ void main() {
     '/projects/p1/calendar',
     '/projects/p1/content',
     '/projects/p1/publishing',
-    '/projects/p1/analytics',
+    '/projects/p1/engagement',
+    '/projects/p1/leads',
     '/projects/p1/brand',
     '/projects/p1/accounts',
     '/projects/p1/evergreen',
-    '/projects/p1/settings',
+    '/settings',
+    '/more-info',
   ];
 
   appTest('no layout overflow at 320dp on any main screen', (tester) async {

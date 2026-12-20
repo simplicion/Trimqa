@@ -9,7 +9,6 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../projects/project_provider.dart';
 import '../trend_lab/draft_post_sheet.dart';
-import 'all_channels_overview.dart';
 import 'cc_widgets.dart';
 import 'insights_sections.dart';
 
@@ -44,11 +43,10 @@ class _PlatformCommandScreenState extends ConsumerState<PlatformCommandScreen> {
   @override
   Widget build(BuildContext context) {
     final project = ref.watch(activeProjectProvider);
-    final isAll = _platform == 'all';
 
     final scaffold = Scaffold(
       appBar: AppBar(
-        title: Text(isAll ? 'Command Center & Analytics' : 'Command Center · ${platformLabel(_platform)}'),
+        title: Text('Command Center · ${platformLabel(_platform)}'),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(56),
           child: Column(children: [
@@ -86,13 +84,7 @@ class _PlatformCommandScreenState extends ConsumerState<PlatformCommandScreen> {
                 actionLabel: 'New project',
                 onAction: () => context.push('/projects/new'),
               )
-            : isAll
-                ? AllChannelsOverview(
-                    project: p,
-                    onSelectPlatform: (id) => setState(() => _platform = id),
-                  )
-                // Create and Check moved to Trend Lab (home); a platform view is monitoring only.
-                : _MonitorTab(key: ValueKey('$_platform-${p.id}'), platform: _platform, projectId: p.id, projectName: p.name),
+            : _MonitorTab(key: ValueKey('$_platform-${p.id}'), platform: _platform, projectId: p.id, projectName: p.name),
       ),
     );
 

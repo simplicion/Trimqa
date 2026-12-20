@@ -1,17 +1,377 @@
-import 'package:image_picker/image_picker.dart';
+import 'dart:async';
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../../core/native_engine/media_engine_service.dart';
+import '../../core/network/api_client.dart';
 import '../../core/providers.dart';
+import '../../core/storage/key_value_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
 import '../projects/project_provider.dart';
 
-/// Shows the dedicated, studio-grade Auto Clipper modal sheet.
+class AutoKeeperJobState {
+  const AutoKeeperJobState({
+    this.isRunning = false,
+    this.jobId,
+    this.progress = 0,
+    this.stepIndex = 0,
+    this.statusText = '',
+    this.error,
+    this.shorts = const [],
+    this.aspectRatio = '9:16',
+    this.targetDurationSec = 45,
+  });
+
+  final bool isRunning;
+  final String? jobId;
+  final int progress;
+  final int stepIndex;
+  final String statusText;
+  final String? error;
+  final List<Map<String, dynamic>> shorts;
+  final String aspectRatio;
+  final int targetDurationSec;
+
+  AutoKeeperJobState copyWith({
+    bool? isRunning,
+    String? jobId,
+    bool clearJobId = false,
+    int? progress,
+    int? stepIndex,
+    String? statusText,
+    String? error,
+    bool clearError = false,
+    List<Map<String, dynamic>>? shorts,
+    String? aspectRatio,
+    int? targetDurationSec,
+  }) {
+    return AutoKeeperJobState(
+      isRunning: isRunning ?? this.isRunning,
+      jobId: clearJobId ? null : (jobId ?? this.jobId),
+      progress: progress ?? this.progress,
+      stepIndex: stepIndex ?? this.stepIndex,
+      statusText: statusText ?? this.statusText,
+      error: clearError ? null : (error ?? this.error),
+      shorts: shorts ?? this.shorts,
+      aspectRatio: aspectRatio ?? this.aspectRatio,
+      targetDurationSec: targetDurationSec ?? this.targetDurationSec,
+    );
+  }
+}
+
+/// Persists & polls Auto Keeper background jobs across sheet close / app minimize / restart,
+/// updating device notifications continuously until completion.
+class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
+  AutoKeeperJobNotifier(this._ref) : super(const AutoKeeperJobState()) {
+    unawaited(_restoreActiveJob());
+  }
+
+  static const _jobStorageKey = 'auto_keeper_active_job_v1';
+  final Ref _ref;
+  Timer? _pollTimer;
+
+  KeyValueStore get _store => _ref.read(keyValueStoreProvider);
+  ApiClient get _api => _ref.read(apiClientProvider);
+
+  Future<void> _restoreActiveJob() async {
+    try {
+      final raw = await _store.read(_jobStorageKey);
+      if (raw == null || raw.isEmpty) return;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final jobId = data['jobId']?.toString();
+      if (jobId == null || jobId.isEmpty) return;
+      state = state.copyWith(
+        isRunning: true,
+        jobId: jobId,
+        aspectRatio: data['aspectRatio']?.toString() ?? '9:16',
+        targetDurationSec: (data['targetDurationSec'] as num?)?.toInt() ?? 45,
+        statusText: 'Resuming Auto Keeper job in background...',
+      );
+      _startPolling(jobId);
+    } catch (_) {}
+  }
+
+  Future<void> _saveActiveJob(String jobId, {required String aspectRatio, required int targetDurationSec}) async {
+    try {
+      await _store.write(
+        _jobStorageKey,
+        jsonEncode({
+          'jobId': jobId,
+          'aspectRatio': aspectRatio,
+          'targetDurationSec': targetDurationSec,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _clearSavedJob() async {
+    try {
+      await _store.delete(_jobStorageKey);
+    } catch (_) {}
+  }
+
+  void resetResults() {
+    _pollTimer?.cancel();
+    unawaited(_clearSavedJob());
+    state = const AutoKeeperJobState();
+  }
+
+  Future<void> startJob({
+    String? url,
+    String? localVideoPath,
+    String? localVideoName,
+    required int clipCount,
+    required int targetDurationSec,
+    required String aspectRatio,
+    required String subtitleStyle,
+    required String musicMood,
+    required bool includeMotionGraphics,
+  }) async {
+    _pollTimer?.cancel();
+    state = AutoKeeperJobState(
+      isRunning: true,
+      progress: localVideoPath != null ? 5 : 10,
+      stepIndex: 0,
+      statusText: localVideoPath != null
+          ? 'Uploading video from device...'
+          : 'Queueing Auto Keeper extraction...',
+      aspectRatio: aspectRatio,
+      targetDurationSec: targetDurationSec,
+    );
+
+    unawaited(MediaEngineService.showTaskProgressNotification(
+      title: 'Auto Keeper',
+      text: state.statusText,
+      progressPercent: state.progress,
+    ));
+
+    try {
+      String? localServerPath;
+      if (localVideoPath != null) {
+        final form = FormData.fromMap({
+          'video': await MultipartFile.fromFile(
+            localVideoPath,
+            filename: localVideoName ?? 'video.mp4',
+          ),
+        });
+        final uploadRes = await _api.postForm(
+          '/api/v1/media-editor/ingest/upload',
+          form,
+          onProgress: (sent, total) {
+            if (total <= 0) return;
+            final pct = ((sent / total) * 35).round().clamp(5, 35);
+            state = state.copyWith(
+              progress: pct,
+              statusText: 'Uploading video ($pct%)...',
+            );
+            unawaited(MediaEngineService.showTaskProgressNotification(
+              title: 'Auto Keeper',
+              text: 'Uploading source video ($pct%)',
+              progressPercent: pct,
+            ));
+          },
+        );
+        localServerPath = uploadRes['localPath']?.toString();
+        if (localServerPath == null || localServerPath.isEmpty) {
+          throw StateError('Uploaded file path was not returned by server.');
+        }
+      }
+
+      // Always queue asynchronously (sync: false) so long renders never hit socket timeouts.
+      final res = await _api.post(
+        '/api/v1/media-editor/ingest/auto-clip',
+        body: {
+          if (localServerPath != null) 'localPath': localServerPath else 'url': url,
+          'maxShorts': clipCount,
+          'targetShortDurationSec': targetDurationSec,
+          'aspectRatio': aspectRatio,
+          'subtitleStyle': subtitleStyle,
+          'backgroundMusic': musicMood,
+          'includeMotionGraphics': includeMotionGraphics,
+          'sync': false,
+        },
+      );
+
+      if (res['success'] != true) {
+        throw StateError('${res['message'] ?? 'Failed to start Auto Keeper job.'}');
+      }
+
+      final ticket = res['ticket'];
+      final jobId = ticket is Map ? ticket['id']?.toString() : null;
+      if (jobId != null && jobId.isNotEmpty) {
+        await _saveActiveJob(jobId, aspectRatio: aspectRatio, targetDurationSec: targetDurationSec);
+        state = state.copyWith(
+          jobId: jobId,
+          progress: 40,
+          stepIndex: 1,
+          statusText: 'Transcribing and finding high-retention clips...',
+        );
+        unawaited(MediaEngineService.showTaskProgressNotification(
+          title: 'Auto Keeper',
+          text: 'Processing clips in background...',
+          progressPercent: 40,
+        ));
+        _startPolling(jobId);
+        return;
+      }
+
+      // Synchronous fallback payload handling if server completed immediately
+      final result = res['result'] as Map<String, dynamic>?;
+      final shorts = (result?['shorts'] as List?)
+              ?.whereType<Map>()
+              .map((m) => m.cast<String, dynamic>())
+              .toList() ??
+          const <Map<String, dynamic>>[];
+      await _finishWithShorts(shorts, targetDurationSec, aspectRatio);
+    } catch (e) {
+      final msg = formatAutoKeeperError(e);
+      state = state.copyWith(
+        isRunning: false,
+        error: msg,
+        statusText: msg,
+      );
+      unawaited(MediaEngineService.notifyTaskCompleteNotification(
+        title: 'Auto Keeper failed',
+        text: msg,
+        isError: true,
+      ));
+    }
+  }
+
+  void _startPolling(String jobId) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      await _pollOnce(jobId);
+    });
+  }
+
+  Future<void> _pollOnce(String jobId) async {
+    try {
+      final res = await _api.get('/api/v1/media-editor/ingest/jobs/${Uri.encodeComponent(jobId)}');
+      final job = (res['job'] as Map?)?.cast<String, dynamic>();
+      if (job == null) return;
+      final status = '${job['status'] ?? ''}';
+      final rawPct = (job['progress'] as num?)?.toInt() ?? state.progress;
+      final pct = rawPct.clamp(10, 99);
+      final stepIdx = pct < 35 ? 0 : pct < 60 ? 1 : pct < 85 ? 2 : 3;
+
+      if (status == 'completed') {
+        _pollTimer?.cancel();
+        await _clearSavedJob();
+        final result = (job['result'] as Map?)?.cast<String, dynamic>();
+        final shorts = (result?['shorts'] as List?)
+                ?.whereType<Map>()
+                .map((m) => m.cast<String, dynamic>())
+                .toList() ??
+            const <Map<String, dynamic>>[];
+        await _finishWithShorts(shorts, state.targetDurationSec, state.aspectRatio);
+      } else if (status == 'failed') {
+        _pollTimer?.cancel();
+        await _clearSavedJob();
+        final err = formatAutoKeeperError(job['error'] ?? 'Auto Keeper job failed.');
+        state = state.copyWith(isRunning: false, error: err, clearJobId: true);
+        unawaited(MediaEngineService.notifyTaskCompleteNotification(
+          title: 'Auto Keeper failed',
+          text: err,
+          isError: true,
+        ));
+      } else {
+        final label = stepIdx == 0
+            ? 'Harvesting video & audio...'
+            : stepIdx == 1
+                ? 'Transcribing dialogue with Whisper...'
+                : stepIdx == 2
+                    ? 'Scoring speech peaks & retention moments...'
+                    : 'Compiling cropped clips & subtitles...';
+        state = state.copyWith(progress: pct, stepIndex: stepIdx, statusText: label);
+        unawaited(MediaEngineService.showTaskProgressNotification(
+          title: 'Auto Keeper ($pct%)',
+          text: label,
+          progressPercent: pct,
+        ));
+      }
+    } catch (_) {
+      // Transient network drops keep polling smoothly on next tick.
+    }
+  }
+
+  Future<void> _finishWithShorts(
+    List<Map<String, dynamic>> shorts,
+    int targetDurationSec,
+    String aspectRatio,
+  ) async {
+    for (final s in shorts) {
+      final title = s['title']?.toString() ?? 'Auto Keeper Clip';
+      final localPath = s['videoPath']?.toString() ?? s['videoUrl']?.toString();
+      final durSec = (s['durationSec'] as num?)?.toInt() ?? targetDurationSec;
+      await _ref.read(vaultItemsProvider.notifier).addItem(
+            name: title,
+            type: VaultItemType.video,
+            localPath: localPath,
+            durationMs: durSec * 1000,
+            tags: ['auto-keeper', aspectRatio, 'short'],
+          );
+    }
+    state = state.copyWith(
+      isRunning: false,
+      progress: 100,
+      stepIndex: 3,
+      shorts: shorts,
+      clearJobId: true,
+      clearError: true,
+      statusText: '${shorts.length} clip(s) ready',
+    );
+    unawaited(MediaEngineService.notifyTaskCompleteNotification(
+      title: 'Auto Keeper Complete',
+      text: '${shorts.length} clip(s) ready in Library & Auto Keeper.',
+    ));
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+}
+
+final autoKeeperJobProvider =
+    StateNotifierProvider<AutoKeeperJobNotifier, AutoKeeperJobState>(
+  (ref) => AutoKeeperJobNotifier(ref),
+);
+
+String formatAutoKeeperError(dynamic err) {
+  if (err == null) return 'An unexpected error occurred.';
+  var str = err.toString();
+  final match = RegExp(r'ApiException\([^)]+\):\s*(.*)', dotAll: true).firstMatch(str);
+  if (match != null && match.group(1) != null) {
+    str = match.group(1)!.trim();
+  }
+  if (str.startsWith('Exception:')) {
+    str = str.substring(10).trim();
+  }
+  final lower = str.toLowerCase();
+  if (lower.contains('not a bot') ||
+      lower.contains('confirm you') ||
+      lower.contains('verification') ||
+      lower.contains('502')) {
+    return "This platform restricted link access on cloud servers. Please tap 'Upload Video from Device' below for 100% reliability.";
+  }
+  if (lower.contains('socketexception') || lower.contains('connection aborted')) {
+    return 'Network interrupted during upload. Please verify your connection and retry.';
+  }
+  if (str.contains('/node_modules/') || str.contains('exit code 1')) {
+    return "Unable to process this video from the link. Please tap 'Upload Video from Device' below.";
+  }
+  return str;
+}
+
+/// Shows the dedicated, studio-grade Auto Keeper modal sheet.
 void showAutoClipperStudioSheet(BuildContext context, {String? projectId, String? initialUrl}) {
   showModalBottomSheet(
     context: context,
@@ -39,6 +399,7 @@ class AutoClipperStudioSheet extends ConsumerStatefulWidget {
 
 class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet> {
   late final TextEditingController _urlController;
+  Timer? _debounce;
 
   // Customization Options
   int _clipCount = 3;
@@ -48,21 +409,18 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
   String _musicMood = 'upbeat';
   bool _includeMotionGraphics = true;
 
-  // State Machine
+  // Local Form State
   bool _fetchingMeta = false;
-  bool _isProcessing = false;
-  int _currentStepIndex = 0;
   String? _error;
   Map<String, dynamic>? _metadata;
-  List<Map<String, dynamic>> _generatedShorts = [];
   String? _localVideoPath;
   String? _localVideoName;
 
   final List<String> _processingSteps = [
-    'Harvesting audio & stream via yt-dlp...',
-    'Transcribing dialogue with 100% Local Whisper ONNX...',
-    'Scoring speech peaks & viral retention moments...',
-    'Compiling single-pass FFmpeg hardware crop & kinetic subtitles...',
+    'Uploading or harvesting audio & video...',
+    'Transcribing dialogue with Whisper...',
+    'Scoring speech peaks & retention moments...',
+    'Compiling cropped clips & subtitles...',
   ];
 
   @override
@@ -76,6 +434,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _urlController.dispose();
     super.dispose();
   }
@@ -98,32 +457,21 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
     }
   }
 
-  Future<void> _pasteClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text != null && data!.text!.trim().isNotEmpty) {
-      _urlController.text = data.text!.trim();
-      _fetchMetadata();
+  void _onUrlChanged(String raw) {
+    if (_error != null) {
+      setState(() => _error = null);
     }
-  }
-
-  String _formatErrorMessage(dynamic err) {
-    if (err == null) return 'An unexpected error occurred.';
-    var str = err.toString();
-    final match = RegExp(r'ApiException\([^)]+\):\s*(.*)', dotAll: true).firstMatch(str);
-    if (match != null && match.group(1) != null) {
-      str = match.group(1)!.trim();
+    _debounce?.cancel();
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _metadata = null);
+      return;
     }
-    if (str.startsWith('Exception:')) {
-      str = str.substring(10).trim();
+    if (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.contains('.')) {
+      _debounce = Timer(const Duration(milliseconds: 550), _fetchMetadata);
     }
-    final lower = str.toLowerCase();
-    if (lower.contains('not a bot') || lower.contains('confirm you') || lower.contains('verification') || lower.contains('bot') || lower.contains('502')) {
-      return "YouTube has restricted automated access for this link on cloud servers. Please tap 'Upload Video from Device' below to clip your video directly with 100% reliability.";
-    }
-    if (str.contains('/node_modules/') || str.contains('exit code 1')) {
-      return "Unable to process this video from the link. Please tap 'Upload Video from Device' below.";
-    }
-    return str;
   }
 
   Future<void> _fetchMetadata() async {
@@ -132,12 +480,11 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
 
     if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
       if (!rawUrl.contains('.')) {
-        setState(() => _error = 'Please enter a valid video URL (e.g. https://youtu.be/...)');
+        setState(() => _error = 'Please enter a valid video URL.');
         return;
       }
     }
     if (rawUrl.endsWith('...') || rawUrl == 'http://' || rawUrl == 'https://') {
-      setState(() => _error = 'Please complete typing the video URL.');
       return;
     }
 
@@ -150,6 +497,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
     try {
       final client = ref.read(apiClientProvider);
       final res = await client.get('/api/v1/media-editor/ingest/metadata?url=${Uri.encodeComponent(rawUrl)}');
+      if (!mounted) return;
       if (res['success'] == true && res['metadata'] != null) {
         setState(() {
           _metadata = Map<String, dynamic>.from(res['metadata'] as Map);
@@ -157,115 +505,49 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         });
       } else {
         setState(() {
-          _error = _formatErrorMessage(res['message'] ?? 'Unable to resolve video details.');
+          _error = formatAutoKeeperError(res['message'] ?? 'Unable to resolve video details.');
           _fetchingMeta = false;
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _error = _formatErrorMessage(e);
+        _error = formatAutoKeeperError(e);
         _fetchingMeta = false;
       });
     }
   }
 
-  Future<void> _runAutoClipper() async {
+  Future<void> _runAutoKeeper() async {
     final url = _urlController.text.trim();
     if (url.isEmpty && _localVideoPath == null) {
       setState(() => _error = 'Please enter a video URL or select a video from your device.');
       return;
     }
-
-    setState(() {
-      _isProcessing = true;
-      _currentStepIndex = 0;
-      _error = null;
-      _generatedShorts = [];
-    });
-
-    // Simulate progressive telemetry steps
-    final ticker = Stream.periodic(const Duration(milliseconds: 1400), (i) => i + 1).listen((step) {
-      if (mounted && step < _processingSteps.length) {
-        setState(() => _currentStepIndex = step);
-      }
-    });
-
-    try {
-      final client = ref.read(apiClientProvider);
-      String? localServerPath;
-
-      if (_localVideoPath != null) {
-        final form = FormData.fromMap({
-          'video': await MultipartFile.fromFile(_localVideoPath!, filename: _localVideoName ?? 'video.mp4'),
-        });
-        final uploadRes = await client.postForm('/api/v1/media-editor/ingest/upload', form);
-        localServerPath = uploadRes['localPath'] as String?;
-      }
-
-      final res = await client.post(
-        '/api/v1/media-editor/ingest/auto-clip',
-        body: {
-          if (localServerPath != null) 'localPath': localServerPath else 'url': url,
-          'maxShorts': _clipCount,
-          'targetShortDurationSec': _targetDurationSec,
-          'aspectRatio': _aspectRatio,
-          'subtitleStyle': _subtitleStyle,
-          'backgroundMusic': _musicMood,
-          'includeMotionGraphics': _includeMotionGraphics,
-          'sync': true,
-        },
-      );
-
-      await ticker.cancel();
-
-      if (res['success'] == true && res['result'] != null) {
-        final result = res['result'] as Map<String, dynamic>;
-        final shorts = (result['shorts'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
-
-        setState(() {
-          _isProcessing = false;
-          _generatedShorts = shorts;
-        });
-
-        // Also save to Project Vault in background for library access
-        for (final s in shorts) {
-          final title = s['title']?.toString() ?? 'Viral Short';
-          final localPath = s['videoPath']?.toString();
-          final durSec = (s['durationSec'] as num?)?.toInt() ?? _targetDurationSec;
-
-          await ref.read(vaultItemsProvider.notifier).addItem(
-            name: title,
-            type: VaultItemType.video,
-            localPath: localPath,
-            durationMs: durSec * 1000,
-            tags: ['auto-clipper', _aspectRatio, 'short', 'viral'],
-          );
-        }
-      } else {
-        setState(() {
-          _error = _formatErrorMessage(res['message'] ?? 'Auto-clip operation encountered an issue.');
-          _isProcessing = false;
-        });
-      }
-    } catch (e) {
-      await ticker.cancel();
-      setState(() {
-        _error = _formatErrorMessage(e);
-        _isProcessing = false;
-      });
-    }
+    setState(() => _error = null);
+    await ref.read(autoKeeperJobProvider.notifier).startJob(
+          url: url.isNotEmpty ? url : null,
+          localVideoPath: _localVideoPath,
+          localVideoName: _localVideoName,
+          clipCount: _clipCount,
+          targetDurationSec: _targetDurationSec,
+          aspectRatio: _aspectRatio,
+          subtitleStyle: _subtitleStyle,
+          musicMood: _musicMood,
+          includeMotionGraphics: _includeMotionGraphics,
+        );
   }
 
   void _postDirectlyToPlatforms(Map<String, dynamic> short) {
     final activeProject = ref.read(activeProjectProvider).valueOrNull;
     final projId = widget.projectId ?? activeProject?.id ?? '';
-    final title = short['title']?.toString() ?? 'Viral Short';
+    final title = short['title']?.toString() ?? 'Auto Keeper Clip';
     final hook = short['hookText']?.toString() ?? '';
     final videoMedia = short['videoUrl']?.toString() ?? short['videoPath']?.toString() ?? '';
 
     final prefill = {
       'title': title,
-      'content': '$hook\n\n#Shorts #Reels #Growth #ContentCreation',
+      'content': '$hook\n\n#Shorts #Reels #Growth',
       'hook': hook,
       'mediaUrls': [videoMedia],
       'platforms': ['instagram', 'youtube', 'facebook', 'linkedin'],
@@ -286,6 +568,9 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
 
   @override
   Widget build(BuildContext context) {
+    final jobState = ref.watch(autoKeeperJobProvider);
+    final activeError = _error ?? jobState.error;
+
     return Container(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.of(context).size.height * 0.88,
@@ -293,7 +578,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Drag Handle
           const SizedBox(height: 10),
           Center(
             child: Container(
@@ -325,19 +609,10 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                   child: const Icon(Icons.movie_filter_rounded, color: Colors.white, size: 20),
                 ),
                 const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '180 Auto Clipper',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        'Convert long videos into viral 9:16 shorts in 1 click',
-                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                      ),
-                    ],
+                const Expanded(
+                  child: Text(
+                    'Auto Keeper',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
                 ),
                 IconButton(
@@ -349,15 +624,14 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
           ),
           const Divider(height: 16),
 
-          // Scrollable Body
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-              child: _isProcessing
-                  ? _buildProcessingView()
-                  : _generatedShorts.isNotEmpty
-                      ? _buildResultsView()
-                      : _buildInputAndCustomizationView(),
+              child: jobState.isRunning
+                  ? _buildProcessingView(jobState)
+                  : jobState.shorts.isNotEmpty
+                      ? _buildResultsView(jobState.shorts)
+                      : _buildInputAndCustomizationView(activeError),
             ),
           ),
         ],
@@ -365,72 +639,49 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
     );
   }
 
-  Widget _buildInputAndCustomizationView() {
+  Widget _buildInputAndCustomizationView(String? activeError) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Supported platform pills
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _platformPill('YouTube', Icons.play_arrow_rounded, const Color(0xFFFF0000)),
-              const SizedBox(width: 6),
-              _platformPill('Instagram', Icons.camera_alt_rounded, const Color(0xFFE4405F)),
-              const SizedBox(width: 6),
-              _platformPill('Facebook', Icons.facebook_rounded, const Color(0xFF1877F2)),
-              const SizedBox(width: 6),
-              _platformPill('LinkedIn', Icons.work_rounded, const Color(0xFF0A66C2)),
-            ],
+        Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+            ),
+            child: Text(
+              'All platforms supported',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.primary),
+            ),
           ),
         ),
         const SizedBox(height: 14),
 
-        // URL Input
+        // Clean URL Input with automatic debounced search (no link/paste/search icons)
         TextField(
           controller: _urlController,
-          onChanged: (val) {
-            if (_error != null) {
-              setState(() => _error = null);
-            }
-          },
+          onChanged: _onUrlChanged,
           decoration: InputDecoration(
-            labelText: 'Paste Video URL',
-            hintText: 'https://youtube.com/watch?v=... or Reel/Post link',
-            prefixIcon: const Icon(Icons.link_rounded),
-            suffixIcon: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_fetchingMeta)
-                  const Padding(
+            labelText: 'Video URL',
+            hintText: 'Enter video URL (all platforms supported)',
+            suffixIcon: _fetchingMeta
+                ? const Padding(
                     padding: EdgeInsets.all(12),
                     child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                   )
-                else
-                  IconButton(
-                    icon: const Icon(Icons.content_paste_rounded, size: 20),
-                    tooltip: 'Paste from clipboard',
-                    onPressed: _pasteClipboard,
-                  ),
-                IconButton(
-                  icon: const Icon(Icons.search_rounded, size: 20),
-                  tooltip: 'Fetch Info',
-                  onPressed: _fetchMetadata,
-                ),
-              ],
-            ),
+                : null,
           ),
           onSubmitted: (_) => _fetchMetadata(),
         ),
         const SizedBox(height: 8),
 
-        // Device Upload Option
         if (_localVideoPath == null)
           OutlinedButton.icon(
             onPressed: _pickLocalVideo,
             icon: Icon(Icons.file_upload_outlined, size: 16, color: AppTheme.primary),
-            label: Text('OR Upload Video from Device (100% Guaranteed)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary)),
+            label: Text('Upload Video from Device', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary)),
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.4)),
@@ -454,7 +705,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(_localVideoName ?? 'Selected Video', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      Text('Ready to clip with 100% local server Whisper & FFmpeg', style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
+                      Text('Ready for background Auto Keeper processing', style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
                     ],
                   ),
                 ),
@@ -466,7 +717,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
             ),
           ),
 
-        // Metadata Card Preview
         if (_metadata != null) ...[
           const SizedBox(height: 12),
           Container(
@@ -507,7 +757,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _metadata!['title']?.toString() ?? 'Remote Video',
+                        _metadata!['title']?.toString() ?? 'Video Ready',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
@@ -521,10 +771,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                             '${(_metadata!['durationSeconds'] as num?)?.toInt() ?? 0}s duration',
                             style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                           ),
-                          const SizedBox(width: 10),
-                          Icon(Icons.shield_outlined, size: 13, color: AppTheme.success),
-                          const SizedBox(width: 4),
-                          Text('100% Local Whisper', style: TextStyle(fontSize: 11, color: AppTheme.success)),
                         ],
                       ),
                     ],
@@ -535,7 +781,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
           ),
         ],
 
-        if (_error != null) ...[
+        if (activeError != null) ...[
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(12),
@@ -553,18 +799,18 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                     Icon(Icons.error_outline_rounded, color: AppTheme.error, size: 18),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12, height: 1.35)),
+                      child: Text(activeError, style: TextStyle(color: AppTheme.error, fontSize: 12, height: 1.35)),
                     ),
                   ],
                 ),
-                if (_error!.contains('Upload Video') || _error!.contains('Device')) ...[
+                if (activeError.contains('Upload Video') || activeError.contains('Device')) ...[
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
                       onPressed: _pickLocalVideo,
                       icon: const Icon(Icons.upload_file_rounded, size: 16),
-                      label: const Text('Pick & Upload Video File Instead', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      label: const Text('Upload Video File Instead', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.primary,
                         foregroundColor: Colors.white,
@@ -583,7 +829,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         const Text('CUSTOMIZATION CONTROLS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white54, letterSpacing: 0.8)),
         const SizedBox(height: 12),
 
-        // 1. Clip Count
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -615,7 +860,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         ),
         const SizedBox(height: 12),
 
-        // 2. Target Duration
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -637,7 +881,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         ),
         const SizedBox(height: 12),
 
-        // 3. Aspect Ratio / Framing
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -659,7 +902,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         ),
         const SizedBox(height: 12),
 
-        // 4. Kinetic Subtitles Theme
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -685,7 +927,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         ),
         const SizedBox(height: 12),
 
-        // 5. Background Music Selector
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -712,10 +953,9 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         ),
         const SizedBox(height: 8),
 
-        // 6. Motion Graphics Toggle
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('AI Director Motion Cards (HyperFrames)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          title: const Text('AI Director Motion Cards', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           subtitle: Text('Auto-inject animated metric cards & concept highlights', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
           value: _includeMotionGraphics,
           activeTrackColor: AppTheme.accent,
@@ -723,11 +963,10 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
         ),
         const SizedBox(height: 20),
 
-        // Primary Action Button
         ElevatedButton.icon(
-          onPressed: (_urlController.text.trim().isEmpty && _localVideoPath == null) ? null : _runAutoClipper,
+          onPressed: (_urlController.text.trim().isEmpty && _localVideoPath == null) ? null : _runAutoKeeper,
           icon: const Icon(Icons.bolt_rounded),
-          label: Text('Generate $_clipCount Viral Shorts'),
+          label: Text('Generate $_clipCount Clips'),
           style: ElevatedButton.styleFrom(
             backgroundColor: AppTheme.primary,
             foregroundColor: Colors.white,
@@ -739,9 +978,9 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
     );
   }
 
-  Widget _buildProcessingView() {
+  Widget _buildProcessingView(AutoKeeperJobState jobState) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 8),
+      padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 8),
       child: Column(
         children: [
           Container(
@@ -763,23 +1002,24 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
               ),
             ),
           ),
-          const SizedBox(height: 24),
-          const Text(
-            'Auto Clipper AI in Progress',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          const SizedBox(height: 20),
+          Text(
+            'Auto Keeper in Progress (${jobState.progress}%)',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
           Text(
-            'Harvesting, transcribing, and compiling viral shorts...',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+            jobState.statusText.isNotEmpty
+                ? jobState.statusText
+                : 'Runs in background. You will receive a notification when finished.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12.5),
           ),
-          const SizedBox(height: 28),
-
-          // Progress Steps
+          const SizedBox(height: 24),
           Column(
             children: List.generate(_processingSteps.length, (idx) {
-              final isDone = idx < _currentStepIndex;
-              final isCurrent = idx == _currentStepIndex;
+              final isDone = idx < jobState.stepIndex;
+              final isCurrent = idx == jobState.stepIndex;
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Row(
@@ -822,7 +1062,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
     );
   }
 
-  Widget _buildResultsView() {
+  Widget _buildResultsView(List<Map<String, dynamic>> generatedShorts) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -830,24 +1070,27 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              '${_generatedShorts.length} Viral Shorts Ready',
+              '${generatedShorts.length} Clips Ready',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             TextButton.icon(
               icon: const Icon(Icons.refresh_rounded, size: 16),
               label: const Text('New Video'),
-              onPressed: () => setState(() {
-                _generatedShorts = [];
-                _urlController.clear();
-                _metadata = null;
-              }),
+              onPressed: () {
+                ref.read(autoKeeperJobProvider.notifier).resetResults();
+                setState(() {
+                  _urlController.clear();
+                  _metadata = null;
+                  _localVideoPath = null;
+                  _localVideoName = null;
+                });
+              },
             ),
           ],
         ),
         const SizedBox(height: 12),
-
-        for (int i = 0; i < _generatedShorts.length; i++) ...[
-          _buildShortCard(_generatedShorts[i], i + 1),
+        for (int i = 0; i < generatedShorts.length; i++) ...[
+          _buildShortCard(generatedShorts[i], i + 1),
           const SizedBox(height: 14),
         ],
       ],
@@ -855,7 +1098,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
   }
 
   Widget _buildShortCard(Map<String, dynamic> short, int index) {
-    final title = short['title']?.toString() ?? 'Short #$index';
+    final title = short['title']?.toString() ?? 'Clip #$index';
     final hook = short['hookText']?.toString() ?? '';
     final dur = (short['durationSec'] as num?)?.toInt() ?? _targetDurationSec;
     final start = (short['startSec'] as num?)?.toDouble() ?? 0.0;
@@ -900,7 +1143,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
             ],
           ),
           const SizedBox(height: 10),
-
           Text(
             title,
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
@@ -926,8 +1168,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
             ),
           ],
           const SizedBox(height: 14),
-
-          // Two Primary Action Buttons
           Row(
             children: [
               Expanded(
@@ -955,25 +1195,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
               ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _platformPill(String name, IconData icon, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
-          Text(name, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color)),
         ],
       ),
     );

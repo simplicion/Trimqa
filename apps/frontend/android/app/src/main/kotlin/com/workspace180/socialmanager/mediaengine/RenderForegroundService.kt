@@ -85,7 +85,7 @@ class RenderForegroundService : Service() {
             }
             builder
                 .setSmallIcon(R.drawable.ic_stat_render)
-                .setContentTitle("🎬 Video export complete!")
+                .setContentTitle("Video export complete")
                 .setContentText("Your video is ready to view, share, or publish.")
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(false)
@@ -117,13 +117,82 @@ class RenderForegroundService : Service() {
             }
             builder
                 .setSmallIcon(R.drawable.ic_stat_render)
-                .setContentTitle("⚠️ Video export failed")
+                .setContentTitle("Video export failed")
                 .setContentText(reason.take(120))
                 .setAutoCancel(true)
             context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
                 builder.setContentIntent(PendingIntent.getActivity(context, 2, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             }
             nm.notify(NOTIFICATION_ID_COMPLETE, builder.build())
+        }
+
+        private const val TASK_CHANNEL_ID = "auto_keeper_jobs"
+        private const val NOTIFICATION_ID_TASK = 0x1810
+
+        /** Shows or updates an ongoing background job notification (e.g. Auto Keeper). */
+        fun showTaskProgress(context: Context, title: String, text: String, progressPercent: Int) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (nm.getNotificationChannel(TASK_CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(TASK_CHANNEL_ID, "Auto Keeper jobs", NotificationManager.IMPORTANCE_LOW).apply {
+                            description = "Progress of Auto Keeper background video jobs"
+                            setShowBadge(false)
+                        }
+                    )
+                }
+            }
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(context, TASK_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+            val pct = progressPercent.coerceIn(0, 100)
+            builder
+                .setSmallIcon(R.drawable.ic_stat_render)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setProgress(100, pct, pct <= 0)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+                builder.setContentIntent(PendingIntent.getActivity(context, 3, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            }
+            nm.notify(NOTIFICATION_ID_TASK, builder.build())
+        }
+
+        /** Replaces background progress with a high-priority completion/failure notification. */
+        fun notifyTaskComplete(context: Context, title: String, text: String, isError: Boolean = false) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (nm.getNotificationChannel(COMPLETION_CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(COMPLETION_CHANNEL_ID, "Video export completions", NotificationManager.IMPORTANCE_HIGH).apply {
+                            description = "Notifications when video processing finishes"
+                            enableVibration(true)
+                            setShowBadge(true)
+                        }
+                    )
+                }
+            }
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(context, COMPLETION_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+            builder
+                .setSmallIcon(R.drawable.ic_stat_render)
+                .setContentTitle(title)
+                .setContentText(text.take(140))
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+                builder.setContentIntent(PendingIntent.getActivity(context, if (isError) 4 else 5, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            }
+            nm.notify(NOTIFICATION_ID_TASK, builder.build())
         }
 
         /** Stops the service once no render is running. */

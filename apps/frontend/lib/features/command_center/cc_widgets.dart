@@ -10,7 +10,6 @@ import '../../core/widgets/universal_skeleton.dart';
 /// Platforms the Command Center covers, in tab order. `id` is the API path segment.
 const commandPlatforms =
     <({String id, String label, IconData icon, bool carousel})>[
-      (id: 'all', label: 'All', icon: Icons.hub_rounded, carousel: false),
       (
         id: 'instagram',
         label: 'Instagram',

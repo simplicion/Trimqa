@@ -8,17 +8,24 @@ import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
+import '../../data/models/platform.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
 import '../projects/project_provider.dart';
 import '../studio/teleprompter_setup_sheet.dart';
 import 'cc_widgets.dart';
-import 'insights_sections.dart';
+import 'video_detail_sheet.dart';
 
 final channelOverviewSheetProvider = FutureProvider.autoDispose
     .family<Json, ({String platform, String projectId})>(
   (ref, k) => ref.watch(socialApiProvider).platformOverview(k.platform, k.projectId),
+);
+
+final channelVideosSheetProvider = FutureProvider.autoDispose
+    .family<Json, ({String platform, String projectId})>(
+  (ref, k) => ref.watch(socialApiProvider).platformVideos(k.platform, k.projectId),
 );
 
 /// Opens the unified scrollable per-channel Analytics bottom sheet.
@@ -59,7 +66,7 @@ Future<void> showCompetitorAnalyzerSheet(
   );
 }
 
-class _ChannelAnalyticsSheet extends ConsumerWidget {
+class _ChannelAnalyticsSheet extends ConsumerStatefulWidget {
   const _ChannelAnalyticsSheet({
     required this.platform,
     required this.projectId,
@@ -70,19 +77,31 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
   final String projectId;
   final String projectName;
 
-  static IconData _iconFor(String platform) =>
-      commandPlatforms.where((p) => p.id == platform).firstOrNull?.icon ?? Icons.public_rounded;
+  @override
+  ConsumerState<_ChannelAnalyticsSheet> createState() => _ChannelAnalyticsSheetState();
+}
+
+class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> {
+  final _searchCtl = TextEditingController();
+  String _searchQuery = '';
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final key = (platform: platform, projectId: projectId);
-    final overview = ref.watch(channelOverviewSheetProvider(key));
-    final label = platformLabel(platform);
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final key = (platform: widget.platform, projectId: widget.projectId);
+    final videosAsync = ref.watch(channelVideosSheetProvider(key));
+    final label = platformLabel(widget.platform);
+    final socialPlat = SocialPlatform.parse(widget.platform);
 
     return DraggableScrollableSheet(
-      initialChildSize: 0.78,
-      minChildSize: 0.45,
-      maxChildSize: 0.95,
+      initialChildSize: 0.84,
+      minChildSize: 0.5,
+      maxChildSize: 0.96,
       expand: false,
       builder: (ctx, scrollCtl) => Container(
         decoration: AppDecorations.sheet(),
@@ -96,7 +115,7 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      Icon(_iconFor(platform), color: AppTheme.primary, size: 20),
+                      PlatformBrandIcon(platform: socialPlat, size: 22),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -106,7 +125,7 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      AppInfoButton(topicId: 'platform_rewards_$platform'),
+                      AppInfoButton(topicId: 'platform_rewards_${widget.platform}'),
                       IconButton(
                         icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
                         onPressed: () => Navigator.of(context).pop(),
@@ -118,7 +137,7 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
             ),
             Divider(color: AppTheme.border, height: 1),
             Expanded(
-              child: overview.when(
+              child: videosAsync.when(
                 loading: () => ListView(
                   controller: scrollCtl,
                   padding: const EdgeInsets.all(AppSpacing.md),
@@ -131,7 +150,7 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
                     ErrorView(
                       error: e,
                       compact: true,
-                      onRetry: () => ref.invalidate(channelOverviewSheetProvider(key)),
+                      onRetry: () => ref.invalidate(channelVideosSheetProvider(key)),
                     ),
                   ],
                 ),
@@ -151,11 +170,13 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
     Json o,
     ({String platform, String projectId}) key,
   ) {
-    final label = platformLabel(platform);
+    final label = platformLabel(widget.platform);
+    final socialPlat = SocialPlatform.parse(widget.platform);
     final accounts = jList(o['accounts'], (m) => m);
+    final connected = jBool(o['connected']) || accounts.isNotEmpty;
+    final items = jList(o['items'], (m) => m);
 
-    // Clean minimal empty state when not connected
-    if (accounts.isEmpty) {
+    if (!connected && items.isEmpty) {
       return ListView(
         controller: scrollCtl,
         padding: AppSpacing.sheetPadding,
@@ -165,7 +186,7 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(_iconFor(platform), size: 32, color: AppTheme.textMuted),
+                Center(child: PlatformBrandIcon(platform: socialPlat, size: 36)),
                 const SizedBox(height: 12),
                 Text(
                   'No $label account connected',
@@ -177,7 +198,7 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
                   style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                   onPressed: () {
                     Navigator.of(context).pop();
-                    context.push('/projects/$projectId/accounts');
+                    context.push('/projects/${widget.projectId}/accounts');
                   },
                   child: Text('Connect $label'),
                 ),
@@ -188,302 +209,160 @@ class _ChannelAnalyticsSheet extends ConsumerWidget {
       );
     }
 
-    final pipeline = jMap(o['pipeline']);
-    final queue = jList(o['queue'], (m) => m);
-    final inbox = jMap(o['inbox']);
-    final buckets = jMap(inbox['bucketCounts']);
-    final priority = jList(inbox['priority'], (m) => m);
-    final metrics = jList(o['metrics'], (m) => m);
-    final avg = jInt(o['queueCraftScoreAvg']);
+    final totalPosts = jInt(o['totalPosts']) ?? items.length;
+    final publishedCount = jInt(o['publishedCount']) ?? 0;
+    final scheduledCount = jInt(o['scheduledCount']) ?? 0;
+    final pendingTasksCount = jInt(o['pendingTasksCount']) ?? 0;
+    final q = _searchQuery.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? items
+        : items
+            .where((it) =>
+                jStrOr(it['title'], '').toLowerCase().contains(q) ||
+                jStrOr(it['caption'], '').toLowerCase().contains(q) ||
+                jStrOr(it['mediaType'], '').toLowerCase().contains(q))
+            .toList();
 
     return ListView(
       controller: scrollCtl,
       padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xxl),
       children: [
-        // Top CTA: Analyze Competitors
+        // Top 4 Pipeline & Post KPIs
+        Row(
+          children: [
+            Expanded(child: StatTile(label: 'Total Posts', value: '$totalPosts')),
+            const SizedBox(width: 8),
+            Expanded(child: StatTile(label: 'Published', value: '$publishedCount', color: AppTheme.success)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(child: StatTile(label: 'Scheduled', value: '$scheduledCount', color: AppTheme.primary)),
+            const SizedBox(width: 8),
+            Expanded(child: StatTile(label: 'Pending Tasks', value: '$pendingTasksCount', color: AppTheme.warning)),
+          ],
+        ),
+        const SizedBox(height: 12),
+
         FilledButton.icon(
           style: FilledButton.styleFrom(
             backgroundColor: AppTheme.primary,
             foregroundColor: Colors.white,
-            minimumSize: const Size.fromHeight(46),
+            minimumSize: const Size.fromHeight(44),
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
           ),
-          icon: const Icon(Icons.query_stats_rounded, size: 19),
+          icon: const Icon(Icons.query_stats_rounded, size: 18),
           label: const Text('Analyze Competitors', style: TextStyle(fontWeight: FontWeight.w700)),
           onPressed: () => showCompetitorAnalyzerSheet(
             context,
-            platform: platform,
-            projectId: projectId,
+            platform: widget.platform,
+            projectId: widget.projectId,
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
 
-        // Connected Account Identity & Account Numbers
-        for (final a in accounts)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: SectionCard(
-              padding: const EdgeInsets.all(12),
-              borderColor: jBool(a['reauthRequired']) ? AppTheme.warning : null,
-              onTap: jBool(a['reauthRequired'])
-                  ? () {
-                      Navigator.of(context).pop();
-                      context.push('/projects/$projectId/accounts');
-                    }
-                  : null,
-              child: Row(
-                children: [
-                  Icon(Icons.account_circle_outlined, color: AppTheme.textSecondary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          jStrOr(a['accountName'], jStrOr(a['username'], label)),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        if (jStr(a['username']) case final u? when u.isNotEmpty)
-                          Text('@$u', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                      ],
-                    ),
-                  ),
-                  StatusChip(
-                    label: jBool(a['reauthRequired']) ? 'Reconnect' : 'Connected',
-                    color: jBool(a['reauthRequired']) ? AppTheme.warning : AppTheme.success,
-                  ),
-                ],
-              ),
-            ),
+        // Direct Video / Post Search Bar
+        TextField(
+          controller: _searchCtl,
+          onChanged: (v) => setState(() => _searchQuery = v),
+          decoration: InputDecoration(
+            hintText: 'Search reels, videos & posts...',
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear_rounded, size: 18),
+                    onPressed: () {
+                      _searchCtl.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                  )
+                : null,
           ),
-
-        for (final m in metrics) _ChannelMetricTile(metric: m),
-
-        // Published & Scheduled (Failed removed)
-        const SectionHeader('Publishing (30 days)'),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(label: 'Published', value: '${jInt(pipeline['published30d']) ?? 0}'),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: StatTile(label: 'Scheduled', value: '${jInt(pipeline['scheduledUpcoming']) ?? 0}'),
-            ),
-          ],
         ),
+        const SizedBox(height: 14),
 
-        // Top Posts / Post Ranks
-        OwnPostsSection(
-          platform: platform,
-          projectId: projectId,
-          ownPosts: jMap(o['ownPosts']),
-          connected: true,
-          onRefreshed: () => ref.invalidate(channelOverviewSheetProvider(key)),
-        ),
-
-        // Waiting to Go Out
-        SectionHeader(
-          'Waiting to go out',
-          trailing: avg == null ? null : ScoreBadge(score: avg, label: 'avg craft'),
-        ),
-        if (queue.isEmpty)
+        SectionHeader('All Videos, Reels & Posts (${filtered.length})'),
+        if (filtered.isEmpty)
           SectionCard(
             child: Text(
-              'Nothing queued for $label.',
+              q.isEmpty
+                  ? 'No posts found on $label yet.'
+                  : 'No videos or posts matched "$_searchQuery".',
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
           )
         else
-          for (final q in queue) _SheetQueueTile(post: q),
-
-        // Inbox Triage
-        SectionHeader(
-          'Inbox triage',
-          trailing: (jInt(inbox['unread']) ?? 0) > 0
-              ? StatusChip(label: '${jInt(inbox['unread'])} unread', color: AppTheme.accent)
-              : null,
-        ),
-        if ((jInt(inbox['sampled']) ?? 0) == 0)
-          SectionCard(
-            child: Text(
-              'No messages in $label inbox yet.',
-              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-            ),
-          )
-        else ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final b in const [
-                ('LEAD', 'Leads'),
-                ('KEYWORD', 'Keyword'),
-                ('QUESTION', 'Questions'),
-                ('SUPPORT', 'Support'),
-              ])
-                StatTile(
-                  label: b.$2,
-                  value: '${jInt(buckets[b.$1]) ?? 0}',
-                  color: b.$1 == 'LEAD' && (jInt(buckets[b.$1]) ?? 0) > 0 ? AppTheme.success : null,
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          for (final c in priority)
+          for (final item in filtered)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 10),
               child: SectionCard(
-                padding: const EdgeInsets.all(12),
-                onTap: () => context.push('/inbox/${jStrOr(c['conversationId'], '')}'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.all(10),
+                onTap: () => showVideoDetailSheet(
+                  context,
+                  platform: widget.platform,
+                  projectId: widget.projectId,
+                  video: item,
+                ),
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        StatusChip(
-                          label: jStrOr(c['bucket'], ''),
-                          color: jStr(c['bucket']) == 'LEAD' ? AppTheme.success : AppTheme.accent,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            jStrOr(c['author'], ''),
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                          ),
-                        ),
-                        Text(
-                          timeAgo(jDate(c['lastMessageAt'])),
-                          style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      jStrOr(c['text'], ''),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: () => showReplyDrafts(
-                          context,
-                          platform: platform,
-                          projectId: projectId,
-                          conversationId: jStrOr(c['conversationId'], ''),
-                          author: jStrOr(c['author'], ''),
-                          message: jStrOr(c['text'], ''),
-                        ),
-                        icon: const Icon(Icons.auto_awesome_rounded, size: 15),
-                        label: const Text('Draft reply'),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 66,
+                        height: 66,
+                        color: AppTheme.surfaceElevated,
+                        child: jStr(item['thumbnailUrl']) != null
+                            ? Image.network(
+                                jStr(item['thumbnailUrl'])!,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Icon(Icons.play_circle_outline_rounded, color: AppTheme.textMuted),
+                              )
+                            : Icon(
+                                jStrOr(item['mediaType'], '').contains('IMAGE')
+                                    ? Icons.image_rounded
+                                    : Icons.play_circle_outline_rounded,
+                                color: AppTheme.textMuted,
+                              ),
                       ),
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              StatusChip(
+                                label: jStrOr(item['mediaType'], 'POST'),
+                                color: AppTheme.primary,
+                              ),
+                              const Spacer(),
+                              if (jDate(item['publishedAt']) case final dt?)
+                                Text(timeAgo(dt), style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            jStrOr(item['title'], 'Untitled'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${jInt(item['views']) ?? 0} views · ${jInt(item['likes']) ?? 0} likes · ${jInt(item['commentsCount']) ?? 0} comments',
+                            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted, size: 20),
                   ],
                 ),
               ),
             ),
-        ],
       ],
-    );
-  }
-}
-
-class _ChannelMetricTile extends StatelessWidget {
-  const _ChannelMetricTile({required this.metric});
-  final Json metric;
-
-  @override
-  Widget build(BuildContext context) {
-    final source = jStrOr(metric['source'], 'unavailable');
-    final unavailable = jMap(metric['unavailable']);
-    final tiles = [
-      for (final f in const [
-        ('followersCount', 'Followers'),
-        ('reach', 'Reach'),
-        ('views', 'Views'),
-        ('impressions', 'Impressions'),
-        ('engagements', 'Engagements'),
-      ])
-        if (jInt(metric[f.$1]) case final v?) StatTile(label: f.$2, value: '$v'),
-    ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: SectionCard(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text('Account metrics', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                ),
-                Text(
-                  source == 'live' ? 'Live' : source == 'stored' ? 'Saved' : 'Unavailable',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: source == 'live' ? AppTheme.success : AppTheme.textMuted,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (tiles.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: tiles),
-            if (tiles.isEmpty || source == 'unavailable')
-              Text(
-                jStr(unavailable['message']) ?? 'Metrics unavailable.',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SheetQueueTile extends StatelessWidget {
-  const _SheetQueueTile({required this.post});
-  final Json post;
-
-  @override
-  Widget build(BuildContext context) {
-    final score = jInt(post['craftScore']);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: SectionCard(
-        padding: const EdgeInsets.all(12),
-        onTap: () => context.push('/posts/${jStrOr(post['postId'], '')}'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    jStrOr(post['title'], 'Untitled'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                if (score != null) ScoreBadge(score: score),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              [
-                jStrOr(post['status'], ''),
-                if (jDate(post['scheduledFor']) case final d?) fmtDateTime(d),
-              ].where((s) => s.isNotEmpty).join(' · '),
-              style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

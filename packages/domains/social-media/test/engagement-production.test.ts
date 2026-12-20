@@ -220,7 +220,8 @@ test('webhook: comment triggers the rule once; re-delivery and our own comments 
     const r2 = await MetaWebhooksService.handleWebhookEvent(payload);
     assert.equal(r2.duplicates, 1);
     assert.equal(calls.length, n, 'no second reply / DM');
-    assert.ok(db.socialConversation.rows.some((c: any) => c.platformThreadId === 'comment:c-77'));
+    // V3 DM-only Inbox invariant: comments trigger rules & interaction logs without polluting Inbox DM threads
+    assert.ok(!db.socialConversation.rows.some((c: any) => c.platformThreadId === 'comment:c-77'));
 
     const own = { object: 'instagram', entry: [{ id: 'ig-1', changes: [{ field: 'comments', value: { id: 'c-78', text: 'Sent BLUEPRINT to your DMs', from: { id: 'ig-1' }, media: { id: 'media-5' } } }] }] };
     await MetaWebhooksService.handleWebhookEvent(own);

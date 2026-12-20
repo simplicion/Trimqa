@@ -369,8 +369,8 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                                           if (convId != null && convId.isNotEmpty && profileUrl != null && profileUrl.isNotEmpty)
                                             const SizedBox(width: 6),
                                           if (profileUrl != null && profileUrl.isNotEmpty)
-                                            Flexible(
-                                              fit: FlexFit.loose,
+                                            Tooltip(
+                                              message: 'Open Profile',
                                               child: FilledButton.tonalIcon(
                                                 style: FilledButton.styleFrom(
                                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -379,11 +379,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                                                 ),
                                                 onPressed: () => _openExternalUrl(profileUrl),
                                                 icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                                                label: const Text(
-                                                  'Open Profile',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
+                                                label: const Text('Profile', maxLines: 1),
                                               ),
                                             ),
                                         ],

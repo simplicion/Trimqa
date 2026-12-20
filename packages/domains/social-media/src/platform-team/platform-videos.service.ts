@@ -1,0 +1,754 @@
+/**
+ * Unified per-platform media/video listing, aggregate Home platform summaries,
+ * scoped video comments triage, and direct platform comment interactions (like & reply).
+ */
+import { prisma } from '@workspace/db';
+import { CraftPlatform, toCraftPlatform } from '@workspace/ai/content/craft';
+import { LinkedInAdapter } from '../adapters/linkedin.adapter';
+import { MetaAdapter, InstagramPublisher } from '../adapters/meta.adapter';
+import { YouTubeLiveProvider } from '../youtube/live.provider';
+import { metaGraphUrl } from '../publishing/config';
+import { getDb, providerFetch } from '../publishing/http';
+import { SocialTokenVault } from '../publishing/token-vault';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, requireCompanyId, VAULT_ACCOUNT_SELECT } from '../tenant-scope';
+import { triageComment } from './comment-triage';
+
+export interface PlatformVideoItem {
+    id: string;
+    platform: CraftPlatform;
+    socialAccountId: string | null;
+    postId: string | null;
+    title: string;
+    caption: string;
+    mediaType: string;
+    thumbnailUrl: string | null;
+    videoUrl: string | null;
+    permalink: string | null;
+    publishedAt: string | null;
+    views: number;
+    likes: number;
+    commentsCount: number;
+    inquiries: number;
+    conversions: number;
+    unread: number;
+    attachedRuleId: string | null;
+}
+
+export interface PlatformHomeSummary {
+    platform: CraftPlatform;
+    connected: boolean;
+    totalViews: number;
+    totalVideosUploaded: number;
+    latestVideo: PlatformVideoItem | null;
+}
+
+export interface VideoCommentItem {
+    id: string;
+    authorName: string;
+    authorHandle: string;
+    authorAvatar: string | null;
+    profileUrl: string | null;
+    text: string;
+    likeCount: number;
+    createdAt: string | null;
+    bucket: string;
+    nextStep: string;
+    autoReplied: boolean;
+    autoReplyText: string | null;
+    dmSent: boolean;
+    replies: Array<{
+        id: string;
+        authorName: string;
+        text: string;
+        createdAt: string | null;
+    }>;
+}
+
+function buildCommenterProfileUrl(platform: CraftPlatform, handleOrId: string, authorChannelUrl?: string | null): string | null {
+    if (authorChannelUrl && /^https?:\/\//i.test(authorChannelUrl)) return authorChannelUrl;
+    const raw = String(handleOrId || '').trim().replace(/^@/, '');
+    if (!raw || raw === 'anonymous') return null;
+    switch (platform) {
+        case 'instagram':
+            return `https://www.instagram.com/${encodeURIComponent(raw)}/`;
+        case 'facebook':
+            return `https://www.facebook.com/${encodeURIComponent(raw)}`;
+        case 'youtube':
+            return raw.startsWith('UC') ? `https://www.youtube.com/channel/${encodeURIComponent(raw)}` : `https://www.youtube.com/@${encodeURIComponent(raw)}`;
+        case 'linkedin':
+            return `https://www.linkedin.com/in/${encodeURIComponent(raw)}`;
+        default:
+            return null;
+    }
+}
+
+async function safeJson(res: Response): Promise<any> {
+    try {
+        return await res.json();
+    } catch {
+        return null;
+    }
+}
+
+export class PlatformVideosService {
+    private static async resolveProject(companyId: string, projectId: string) {
+        const db = getDb() || (prisma as any);
+        const p = await db.project.findFirst({
+            where: { id: String(projectId), companyId },
+            select: { id: true, name: true },
+        });
+        if (!p) throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
+        return db;
+    }
+
+    private static async fetchAccountMediaItems(
+        acc: any,
+        token: string,
+        platform: CraftPlatform,
+    ): Promise<Array<Partial<PlatformVideoItem> & { id: string }>> {
+        const id = encodeURIComponent(acc.platformAccountId || '');
+        if (!id) return [];
+
+        try {
+            if (platform === 'instagram') {
+                const fields = 'id,caption,media_type,media_product_type,thumbnail_url,media_url,permalink,timestamp,like_count,comments_count';
+                const url = metaGraphUrl(`${id}/media?fields=${fields}&limit=35`, token, 'instagram');
+                const res = await providerFetch('instagram', url, {
+                    headers: { Authorization: `Bearer ${token}` },
+                    timeoutMs: 12_000,
+                });
+                const body = await safeJson(res);
+                if (!res.ok || !Array.isArray(body?.data)) return [];
+                return body.data.map((m: any) => {
+                    const caption = typeof m.caption === 'string' ? m.caption : '';
+                    const isVideo = m.media_type === 'VIDEO' || m.media_product_type === 'REELS';
+                    return {
+                        id: String(m.id),
+                        platform: 'instagram' as CraftPlatform,
+                        socialAccountId: acc.id,
+                        title: caption.split(/\r?\n/)[0]?.slice(0, 90) || (isVideo ? 'Instagram Reel' : 'Instagram Post'),
+                        caption,
+                        mediaType: m.media_product_type === 'REELS' ? 'REEL' : String(m.media_type || 'POST'),
+                        thumbnailUrl: m.thumbnail_url || (!isVideo ? m.media_url : null) || null,
+                        videoUrl: isVideo ? (m.media_url || null) : null,
+                        permalink: m.permalink ?? null,
+                        publishedAt: m.timestamp ?? null,
+                        views: typeof m.video_views === 'number' ? m.video_views : 0,
+                        likes: typeof m.like_count === 'number' ? m.like_count : 0,
+                        commentsCount: typeof m.comments_count === 'number' ? m.comments_count : 0,
+                    };
+                });
+            }
+
+            if (platform === 'facebook') {
+                const fields = 'id,message,full_picture,permalink_url,created_time,attachments{media_type,url,source},reactions.summary(true).limit(0),comments.summary(true).limit(0)';
+                const url = metaGraphUrl(`${id}/posts?fields=${fields}&limit=35`, token, 'facebook');
+                const res = await providerFetch('facebook', url, {
+                    headers: { Authorization: `Bearer ${token}` },
+                    timeoutMs: 12_000,
+                });
+                const body = await safeJson(res);
+                if (!res.ok || !Array.isArray(body?.data)) return [];
+                return body.data.map((p: any) => {
+                    const caption = typeof p.message === 'string' ? p.message : '';
+                    const att = Array.isArray(p.attachments?.data) ? p.attachments.data[0] : null;
+                    const mediaType = String(att?.media_type || 'POST').toUpperCase();
+                    return {
+                        id: String(p.id),
+                        platform: 'facebook' as CraftPlatform,
+                        socialAccountId: acc.id,
+                        title: caption.split(/\r?\n/)[0]?.slice(0, 90) || 'Facebook Post',
+                        caption,
+                        mediaType,
+                        thumbnailUrl: p.full_picture ?? null,
+                        videoUrl: mediaType.includes('VIDEO') ? (att?.source || att?.url || null) : null,
+                        permalink: p.permalink_url ?? null,
+                        publishedAt: p.created_time ?? null,
+                        views: 0,
+                        likes: typeof p.reactions?.summary?.total_count === 'number' ? p.reactions.summary.total_count : 0,
+                        commentsCount: typeof p.comments?.summary?.total_count === 'number' ? p.comments.summary.total_count : 0,
+                    };
+                });
+            }
+
+            if (platform === 'youtube') {
+                const chRes = await providerFetch(
+                    'youtube',
+                    'https://www.googleapis.com/youtube/v3/channels?part=contentDetails,statistics&mine=true',
+                    { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 12_000 },
+                );
+                const chData = await safeJson(chRes);
+                const uploadsId = chData?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+                if (!uploadsId) return [];
+
+                const plRes = await providerFetch(
+                    'youtube',
+                    `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(uploadsId)}&maxResults=35`,
+                    { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 12_000 },
+                );
+                const plData = await safeJson(plRes);
+                const plItems = Array.isArray(plData?.items) ? plData.items : [];
+                const videoIds = plItems.map((it: any) => it.contentDetails?.videoId || it.snippet?.resourceId?.videoId).filter(Boolean);
+                if (!videoIds.length) return [];
+
+                const vidRes = await providerFetch(
+                    'youtube',
+                    `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${encodeURIComponent(videoIds.join(','))}`,
+                    { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 12_000 },
+                );
+                const vidData = await safeJson(vidRes);
+                const vids = Array.isArray(vidData?.items) ? vidData.items : [];
+                return vids.map((v: any) => {
+                    const snip = v.snippet || {};
+                    const stats = v.statistics || {};
+                    const thumb = snip.thumbnails?.high?.url || snip.thumbnails?.medium?.url || snip.thumbnails?.default?.url || null;
+                    return {
+                        id: String(v.id),
+                        platform: 'youtube' as CraftPlatform,
+                        socialAccountId: acc.id,
+                        title: String(snip.title || 'YouTube Video'),
+                        caption: String(snip.description || ''),
+                        mediaType: 'VIDEO',
+                        thumbnailUrl: thumb,
+                        videoUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(String(v.id))}`,
+                        permalink: `https://www.youtube.com/watch?v=${encodeURIComponent(String(v.id))}`,
+                        publishedAt: snip.publishedAt ?? null,
+                        views: Number(stats.viewCount) || 0,
+                        likes: Number(stats.likeCount) || 0,
+                        commentsCount: Number(stats.commentCount) || 0,
+                    };
+                });
+            }
+
+            if (platform === 'linkedin') {
+                const posts = await LinkedInAdapter.fetchPosts(acc.platformAccountId, token, 30);
+                return posts.map((p: any) => {
+                    const postUrn = String(p.id || p.urn || '');
+                    const caption = String(p.commentary || p.specificContent?.['com.linkedin.ugc.ShareContent']?.shareCommentary?.text || '');
+                    return {
+                        id: postUrn,
+                        platform: 'linkedin' as CraftPlatform,
+                        socialAccountId: acc.id,
+                        title: caption.split(/\r?\n/)[0]?.slice(0, 90) || 'LinkedIn Post',
+                        caption,
+                        mediaType: p.content?.media ? 'VIDEO' : 'POST',
+                        thumbnailUrl: null,
+                        videoUrl: null,
+                        permalink: postUrn.startsWith('urn:li:') ? `https://www.linkedin.com/feed/update/${encodeURIComponent(postUrn)}/` : null,
+                        publishedAt: p.createdAt ? new Date(p.createdAt).toISOString() : null,
+                        views: 0,
+                        likes: 0,
+                        commentsCount: 0,
+                    };
+                }).filter((p) => Boolean(p.id));
+            }
+        } catch (err: any) {
+            console.warn(`[PlatformVideos] ${platform} media fetch notice:`, err?.message);
+        }
+        return [];
+    }
+
+    /**
+     * Unified list of all posts/videos/reels for a project & platform, with pipeline KPIs and per-video stats.
+     */
+    static async listPlatformVideos(
+        rawPlatform: unknown,
+        params: { companyId: string; projectId: string; query?: string },
+    ) {
+        const companyId = requireCompanyId(params.companyId);
+        const platform = toCraftPlatform(rawPlatform);
+        if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
+        const db = await this.resolveProject(companyId, params.projectId);
+        const projectId = String(params.projectId);
+        const now = new Date();
+        const scope = { companyId, projectId };
+        const onPlatform = {
+            OR: [{ socialAccount: { platform } }, { variants: { some: { platform } } }],
+        };
+
+        const [accounts, totalPosts, publishedCount, scheduledCount, pendingTasksCount, dbPosts, rules, logs] = await Promise.all([
+            db.socialAccount.findMany({
+                where: { ...scope, platform, isActive: true },
+                select: { ...VAULT_ACCOUNT_SELECT },
+            }),
+            db.socialPost.count({ where: { ...scope, ...onPlatform } }),
+            db.socialPost.count({ where: { ...scope, ...onPlatform, status: 'published' } }),
+            db.socialPost.count({ where: { ...scope, ...onPlatform, status: { in: ['scheduled', 'approved'] }, scheduledFor: { gt: now } } }),
+            db.task.count({ where: { ...scope, deletedAt: null, status: { in: ['todo', 'in_progress', 'assigned'] } } }),
+            db.socialPost.findMany({
+                where: { ...scope, ...onPlatform, status: { in: ['published', 'partially_published'] } },
+                orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+                take: 40,
+                include: { variants: { where: { platform } } },
+            }),
+            db.socialEngagementRule.findMany({
+                where: { ...scope, status: 'active' },
+                select: { id: true, postId: true, platformMediaId: true, socialAccountId: true },
+            }),
+            db.socialInteractionLog.findMany({
+                where: { companyId, platform },
+                orderBy: { createdAt: 'desc' },
+                take: 250,
+                select: { platformMediaId: true, status: true, dmSent: true, recipientId: true },
+            }),
+        ]);
+
+        const byId = new Map<string, PlatformVideoItem>();
+
+        const logsByMedia = new Map<string, { inquiries: number; conversions: number; unread: number }>();
+        for (const l of logs) {
+            const key = String(l.platformMediaId || '');
+            if (!key) continue;
+            const entry = logsByMedia.get(key) ?? { inquiries: 0, conversions: 0, unread: 0 };
+            entry.inquiries++;
+            if (l.status === 'success' && l.dmSent) entry.conversions++;
+            else if (l.status === 'pending_follow' || l.status === 'failed') entry.unread++;
+            logsByMedia.set(key, entry);
+        }
+
+        const ruleFor = (mediaId: string | null, postId: string | null, accId: string | null): string | null => {
+            if (mediaId) {
+                const m = rules.find((r: any) => r.platformMediaId === mediaId);
+                if (m) return m.id;
+            }
+            if (postId) {
+                const p = rules.find((r: any) => r.postId === postId);
+                if (p) return p.id;
+            }
+            if (accId) {
+                const a = rules.find((r: any) => r.socialAccountId === accId && !r.postId && !r.platformMediaId);
+                if (a) return a.id;
+            }
+            return null;
+        };
+
+        // 1. Seed from DB published posts/variants first
+        for (const p of dbPosts) {
+            for (const v of p.variants || []) {
+                if (v.platform !== platform) continue;
+                const mediaId = String(v.externalId || v.id);
+                const m = (v.platformMeta as any)?.metrics || {};
+                const logStats = logsByMedia.get(mediaId) ?? { inquiries: 0, conversions: 0, unread: 0 };
+                byId.set(mediaId, {
+                    id: mediaId,
+                    platform,
+                    socialAccountId: v.socialAccountId ?? p.socialAccountId ?? null,
+                    postId: p.id,
+                    title: p.title || (p.content ? String(p.content).split(/\r?\n/)[0].slice(0, 90) : 'Untitled'),
+                    caption: v.customContent || p.content || '',
+                    mediaType: String(p.mediaType || 'VIDEO').toUpperCase(),
+                    thumbnailUrl: p.thumbnailUrl ?? null,
+                    videoUrl: p.finalVideoUrl || (Array.isArray(p.mediaUrls) ? p.mediaUrls[0] : null) || null,
+                    permalink: v.externalUrl ?? null,
+                    publishedAt: (v.publishedAt || p.publishedAt || p.createdAt)?.toISOString() ?? null,
+                    views: Number(m.views) || Number(m.impressions) || Number(m.reach) || 0,
+                    likes: Number(m.likes) || 0,
+                    commentsCount: Number(m.comments) || 0,
+                    inquiries: logStats.inquiries,
+                    conversions: logStats.conversions,
+                    unread: logStats.unread,
+                    attachedRuleId: ruleFor(mediaId, p.id, v.socialAccountId ?? p.socialAccountId ?? null),
+                });
+            }
+        }
+
+        // 2. Merge live platform media so videos uploaded directly on platform also show with real counts
+        for (const acc of accounts) {
+            try {
+                const token = await SocialTokenVault.getAccessToken(acc);
+                const live = await this.fetchAccountMediaItems(acc, token, platform);
+                for (const item of live) {
+                    const prev = byId.get(item.id);
+                    const logStats = logsByMedia.get(item.id) ?? { inquiries: 0, conversions: 0, unread: 0 };
+                    const merged: PlatformVideoItem = {
+                        id: item.id,
+                        platform,
+                        socialAccountId: prev?.socialAccountId ?? acc.id,
+                        postId: prev?.postId ?? null,
+                        title: item.title || prev?.title || 'Untitled',
+                        caption: item.caption || prev?.caption || '',
+                        mediaType: item.mediaType || prev?.mediaType || 'VIDEO',
+                        thumbnailUrl: item.thumbnailUrl || prev?.thumbnailUrl || null,
+                        videoUrl: item.videoUrl || prev?.videoUrl || null,
+                        permalink: item.permalink || prev?.permalink || null,
+                        publishedAt: item.publishedAt || prev?.publishedAt || null,
+                        views: Math.max(Number(item.views) || 0, prev?.views || 0),
+                        likes: Math.max(Number(item.likes) || 0, prev?.likes || 0),
+                        commentsCount: Math.max(Number(item.commentsCount) || 0, prev?.commentsCount || 0),
+                        inquiries: prev?.inquiries ?? logStats.inquiries,
+                        conversions: prev?.conversions ?? logStats.conversions,
+                        unread: prev?.unread ?? logStats.unread,
+                        attachedRuleId: prev?.attachedRuleId ?? ruleFor(item.id, prev?.postId ?? null, acc.id),
+                    };
+                    byId.set(item.id, merged);
+                }
+            } catch {}
+        }
+
+        let items = Array.from(byId.values()).sort((a, b) => {
+            const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0;
+            const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0;
+            return tb - ta;
+        });
+
+        const totalViews = items.reduce((s, it) => s + (it.views || 0), 0);
+        const totalVideosUploaded = items.length;
+        const latestVideo = items[0] ?? null;
+
+        const q = String(params.query || '').trim().toLowerCase();
+        if (q) {
+            items = items.filter(
+                (it) => it.title.toLowerCase().includes(q) || it.caption.toLowerCase().includes(q) || it.mediaType.toLowerCase().includes(q),
+            );
+        }
+
+        return {
+            platform,
+            connected: accounts.length > 0,
+            accounts: accounts.map((a: any) => ({
+                id: a.id,
+                accountName: a.accountName,
+                username: a.username,
+                platform: a.platform,
+            })),
+            totalPosts,
+            publishedCount,
+            scheduledCount,
+            pendingTasksCount,
+            totalViews,
+            totalVideosUploaded,
+            latestVideo,
+            items,
+        };
+    }
+
+    /**
+     * Fast 4-platform summary cards for the Home Screen (Facebook, Instagram, LinkedIn, YouTube).
+     */
+    static async getHomePlatformSummaries(params: { companyId: string; projectId: string }): Promise<PlatformHomeSummary[]> {
+        const companyId = requireCompanyId(params.companyId);
+        await this.resolveProject(companyId, params.projectId);
+        const platforms: CraftPlatform[] = ['facebook', 'instagram', 'linkedin', 'youtube'];
+        const results = await Promise.all(
+            platforms.map(async (plat): Promise<PlatformHomeSummary> => {
+                try {
+                    const data = await this.listPlatformVideos(plat, {
+                        companyId,
+                        projectId: params.projectId,
+                    });
+                    return {
+                        platform: plat,
+                        connected: data.connected,
+                        totalViews: data.totalViews,
+                        totalVideosUploaded: data.totalVideosUploaded,
+                        latestVideo: data.latestVideo,
+                    };
+                } catch {
+                    return {
+                        platform: plat,
+                        connected: false,
+                        totalViews: 0,
+                        totalVideosUploaded: 0,
+                        latestVideo: null,
+                    };
+                }
+            }),
+        );
+        return results;
+    }
+
+    /**
+     * Scoped comments & automation logs for one video/post, with triage bucket and direct commenter profile URL.
+     */
+    static async getVideoComments(
+        rawPlatform: unknown,
+        mediaId: string,
+        params: { companyId: string; projectId: string; socialAccountId?: string; postId?: string },
+    ) {
+        const companyId = requireCompanyId(params.companyId);
+        const platform = toCraftPlatform(rawPlatform);
+        if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
+        const db = await this.resolveProject(companyId, params.projectId);
+
+        const account = await db.socialAccount.findFirst({
+            where: {
+                companyId,
+                projectId: params.projectId,
+                platform,
+                isActive: true,
+                ...(params.socialAccountId ? { id: params.socialAccountId } : {}),
+            },
+            select: { ...VAULT_ACCOUNT_SELECT },
+        });
+
+        const logs = await db.socialInteractionLog.findMany({
+            where: { companyId, platform, platformMediaId: mediaId },
+            orderBy: { createdAt: 'desc' },
+            take: 150,
+        });
+        const logByComment = new Map<string, any>();
+        for (const l of logs) {
+            if (l.platformCommentId && !logByComment.has(l.platformCommentId)) {
+                logByComment.set(String(l.platformCommentId), l);
+            }
+        }
+
+        const rules = await db.socialEngagementRule.findMany({
+            where: {
+                companyId,
+                projectId: params.projectId,
+                OR: [
+                    { platformMediaId: mediaId },
+                    ...(params.postId ? [{ postId: params.postId }] : []),
+                ],
+            },
+            orderBy: { updatedAt: 'desc' },
+            take: 5,
+            select: { id: true, name: true, status: true, postId: true, platformMediaId: true },
+        });
+
+        const comments: VideoCommentItem[] = [];
+        if (account) {
+            try {
+                const token = await SocialTokenVault.getAccessToken(account);
+                if (platform === 'instagram') {
+                    const url = metaGraphUrl(
+                        `${encodeURIComponent(mediaId)}/comments?fields=id,text,timestamp,username,from{id,username,profile_picture_url},like_count,replies{id,text,timestamp,username,from}&limit=50`,
+                        token,
+                        'instagram',
+                    );
+                    const body = await safeJson(await providerFetch('instagram', url, { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 12_000 }));
+                    for (const c of Array.isArray(body?.data) ? body.data : []) {
+                        const cid = String(c.id || '');
+                        if (!cid) continue;
+                        const handle = String(c.from?.username || c.username || 'user');
+                        const text = String(c.text || '');
+                        const triaged = triageComment({ id: cid, author: handle, text });
+                        const log = logByComment.get(cid);
+                        const replies = (Array.isArray(c.replies?.data) ? c.replies.data : []).map((r: any) => ({
+                            id: String(r.id || ''),
+                            authorName: String(r.from?.username || r.username || 'Creator'),
+                            text: String(r.text || ''),
+                            createdAt: r.timestamp ?? null,
+                        }));
+                        comments.push({
+                            id: cid,
+                            authorName: handle,
+                            authorHandle: handle,
+                            authorAvatar: c.from?.profile_picture_url ?? null,
+                            profileUrl: buildCommenterProfileUrl('instagram', handle),
+                            text,
+                            likeCount: Number(c.like_count) || 0,
+                            createdAt: c.timestamp ?? null,
+                            bucket: triaged.bucket,
+                            nextStep: triaged.nextStep,
+                            autoReplied: Boolean(log?.publicReplySent) || replies.some((r: any) => r.authorName === account.username),
+                            autoReplyText: log?.publicReplySent ?? null,
+                            dmSent: Boolean(log?.dmSent),
+                            replies,
+                        });
+                    }
+                } else if (platform === 'facebook') {
+                    const url = metaGraphUrl(
+                        `${encodeURIComponent(mediaId)}/comments?fields=id,message,created_time,from,like_count,comments{id,message,created_time,from}&limit=50`,
+                        token,
+                        'facebook',
+                    );
+                    const body = await safeJson(await providerFetch('facebook', url, { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 12_000 }));
+                    for (const c of Array.isArray(body?.data) ? body.data : []) {
+                        const cid = String(c.id || '');
+                        if (!cid) continue;
+                        const fromName = String(c.from?.name || 'Facebook User');
+                        const fromId = String(c.from?.id || '');
+                        const text = String(c.message || '');
+                        const triaged = triageComment({ id: cid, author: fromName, text });
+                        const log = logByComment.get(cid);
+                        const replies = (Array.isArray(c.comments?.data) ? c.comments.data : []).map((r: any) => ({
+                            id: String(r.id || ''),
+                            authorName: String(r.from?.name || 'Page'),
+                            text: String(r.message || ''),
+                            createdAt: r.created_time ?? null,
+                        }));
+                        comments.push({
+                            id: cid,
+                            authorName: fromName,
+                            authorHandle: fromId || fromName,
+                            authorAvatar: fromId ? `https://graph.facebook.com/${fromId}/picture?type=square` : null,
+                            profileUrl: buildCommenterProfileUrl('facebook', fromId || fromName),
+                            text,
+                            likeCount: Number(c.like_count) || 0,
+                            createdAt: c.created_time ?? null,
+                            bucket: triaged.bucket,
+                            nextStep: triaged.nextStep,
+                            autoReplied: Boolean(log?.publicReplySent),
+                            autoReplyText: log?.publicReplySent ?? null,
+                            dmSent: Boolean(log?.dmSent),
+                            replies,
+                        });
+                    }
+                } else if (platform === 'youtube') {
+                    const yt = new YouTubeLiveProvider();
+                    const ytComments = await yt.listComments(mediaId, token, 50);
+                    for (const c of ytComments) {
+                        const triaged = triageComment({ id: c.id, author: c.authorDisplayName, text: c.textDisplay });
+                        const log = logByComment.get(c.id);
+                        comments.push({
+                            id: c.id,
+                            authorName: c.authorDisplayName,
+                            authorHandle: c.authorDisplayName,
+                            authorAvatar: c.authorProfileImageUrl ?? null,
+                            profileUrl: buildCommenterProfileUrl('youtube', c.authorDisplayName),
+                            text: c.textDisplay,
+                            likeCount: c.likeCount || 0,
+                            createdAt: c.publishedAt ?? null,
+                            bucket: triaged.bucket,
+                            nextStep: triaged.nextStep,
+                            autoReplied: Boolean(log?.publicReplySent),
+                            autoReplyText: log?.publicReplySent ?? null,
+                            dmSent: Boolean(log?.dmSent),
+                            replies: [],
+                        });
+                    }
+                } else if (platform === 'linkedin') {
+                    const liComments = await LinkedInAdapter.fetchComments(mediaId, token, 50);
+                    for (const c of liComments) {
+                        const cid = String(c.id || c.urn || '');
+                        if (!cid) continue;
+                        const text = String(c.message?.text || '');
+                        const handle = String(c.actor || 'member').replace(/^urn:li:(person|organization):/, '');
+                        const triaged = triageComment({ id: cid, author: handle, text });
+                        const log = logByComment.get(cid);
+                        comments.push({
+                            id: cid,
+                            authorName: handle,
+                            authorHandle: handle,
+                            authorAvatar: null,
+                            profileUrl: buildCommenterProfileUrl('linkedin', handle),
+                            text,
+                            likeCount: 0,
+                            createdAt: c.created?.time ? new Date(c.created.time).toISOString() : null,
+                            bucket: triaged.bucket,
+                            nextStep: triaged.nextStep,
+                            autoReplied: Boolean(log?.publicReplySent),
+                            autoReplyText: log?.publicReplySent ?? null,
+                            dmSent: Boolean(log?.dmSent),
+                            replies: [],
+                        });
+                    }
+                }
+            } catch (err: any) {
+                console.warn(`[PlatformVideos] Comments fetch notice for ${platform}/${mediaId}:`, err?.message);
+            }
+        }
+
+        const bucketCounts: Record<string, number> = { LEAD: 0, QUESTION: 0, KEYWORD: 0, SUPPORT: 0, GENERAL: 0 };
+        for (const cm of comments) {
+            bucketCounts[cm.bucket] = (bucketCounts[cm.bucket] || 0) + 1;
+        }
+        const activeRule = rules.find((r: any) => r.status === 'active') ?? rules[0] ?? null;
+        const inquiriesCount = logs.length || (bucketCounts.LEAD + bucketCounts.QUESTION + bucketCounts.KEYWORD + bucketCounts.SUPPORT);
+        const conversionsCount = logs.filter((l: any) => l.status === 'success' && l.dmSent).length;
+        const unreadCount = comments.filter((c) => !c.autoReplied && c.replies.length === 0).length;
+
+        return {
+            mediaId,
+            platform,
+            socialAccountId: account?.id ?? null,
+            attachedRuleId: activeRule?.status === 'active' ? activeRule.id : null,
+            availableRuleId: activeRule?.id ?? null,
+            inquiriesCount,
+            conversionsCount,
+            unreadCount,
+            bucketCounts,
+            comments,
+        };
+    }
+
+    static async likeVideoComment(
+        rawPlatform: unknown,
+        commentId: string,
+        params: { companyId: string; projectId: string; socialAccountId?: string },
+    ) {
+        const companyId = requireCompanyId(params.companyId);
+        const platform = toCraftPlatform(rawPlatform);
+        if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
+        const db = await this.resolveProject(companyId, params.projectId);
+
+        const account = await db.socialAccount.findFirst({
+            where: {
+                companyId,
+                projectId: params.projectId,
+                platform,
+                isActive: true,
+                ...(params.socialAccountId ? { id: params.socialAccountId } : {}),
+            },
+            select: { ...VAULT_ACCOUNT_SELECT },
+        });
+        if (!account) throw new SocialDomainError('ACCOUNT_NOT_CONNECTED', 400, `Connect your ${platform} account first.`);
+        const token = await SocialTokenVault.getAccessToken(account);
+
+        if (platform === 'instagram') {
+            return InstagramPublisher.likeComment(commentId, token);
+        }
+        if (platform === 'facebook') {
+            const res = await providerFetch('facebook', metaGraphUrl(`${encodeURIComponent(commentId)}/likes`, token, 'facebook'), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            return { success: res.ok };
+        }
+        if (platform === 'linkedin') {
+            await LinkedInAdapter.likeComment(commentId, account.platformAccountId, token);
+            return { success: true };
+        }
+        throw new SocialDomainError('UNSUPPORTED_OPERATION', 422, 'YouTube API does not support liking individual comments.');
+    }
+
+    static async replyToVideoComment(
+        rawPlatform: unknown,
+        commentId: string,
+        params: { companyId: string; projectId: string; socialAccountId?: string; text: string },
+    ) {
+        const companyId = requireCompanyId(params.companyId);
+        const platform = toCraftPlatform(rawPlatform);
+        if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
+        const text = String(params.text || '').trim();
+        if (!text) throw new SocialDomainError('VALIDATION_FAILED', 400, 'Reply text is required.');
+        const db = await this.resolveProject(companyId, params.projectId);
+
+        const account = await db.socialAccount.findFirst({
+            where: {
+                companyId,
+                projectId: params.projectId,
+                platform,
+                isActive: true,
+                ...(params.socialAccountId ? { id: params.socialAccountId } : {}),
+            },
+            select: { ...VAULT_ACCOUNT_SELECT },
+        });
+        if (!account) throw new SocialDomainError('ACCOUNT_NOT_CONNECTED', 400, `Connect your ${platform} account first.`);
+        const token = await SocialTokenVault.getAccessToken(account);
+
+        if (platform === 'instagram') {
+            return InstagramPublisher.replyToComment(commentId, text, token);
+        }
+        if (platform === 'facebook') {
+            const res = await providerFetch('facebook', metaGraphUrl(`${encodeURIComponent(commentId)}/comments`, token, 'facebook'), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: text }),
+            });
+            const data = await safeJson(res);
+            if (!res.ok) throw new SocialDomainError('PROVIDER_ERROR', 502, data?.error?.message || 'Facebook reply failed');
+            return { id: String(data?.id || commentId) };
+        }
+        if (platform === 'youtube') {
+            const yt = new YouTubeLiveProvider();
+            return yt.replyComment(commentId, text, token);
+        }
+        if (platform === 'linkedin') {
+            return LinkedInAdapter.replyToComment(commentId, account.platformAccountId, text, token);
+        }
+        throw new SocialDomainError('UNSUPPORTED_OPERATION', 422, `Unsupported platform ${platform}`);
+    }
+}

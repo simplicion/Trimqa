@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/brand_logo.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
@@ -115,7 +115,7 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
     final saved = await AppBottomSheet.show<String>(
       context: context,
       title: 'Instructions for @${a.username ?? a.accountName}',
-      icon: const BrandLogoIcon(size: 24, padding: 3, borderRadius: 7),
+      icon: const AiBrandIcon(size: 24, borderRadius: 7),
       actions: [
         OutlinedButton(
           style: OutlinedButton.styleFrom(
@@ -178,7 +178,7 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
               ),
               Row(
                 children: [
-                  const BrandLogoIcon(size: 32, padding: 4, borderRadius: 9),
+                  const AiBrandIcon(size: 32, borderRadius: 9),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(

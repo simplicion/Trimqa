@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma, requestContext } from '@workspace/db';
+import { isSessionActive } from '../services/session/active-session.service';
 
 export interface AuthenticatedUser {
     id: string;
@@ -158,6 +159,14 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
 
         const userId = decoded.id || decoded.userId || decoded.sub || 'creator_user';
         const userEmail = decoded.email;
+
+        if (decoded.sid && !(await isSessionActive(String(userId), String(decoded.sid)))) {
+            return res.status(401).json({
+                success: false,
+                code: 'SESSION_REPLACED',
+                error: 'You signed in on another session. Only one active session is allowed per account.',
+            });
+        }
 
         // Resolve companyId with strict priority:
         // 1. Direct verified claims in token (companyId, tenantId, cid)

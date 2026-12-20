@@ -11,8 +11,8 @@ import {
     OrbitVerifier,
     orbitEventBus,
     OrbitEventBus,
-    registerAllDomainResources
-} from '../src';
+} from '../src/control-plane';
+import { registerAllDomainResources } from '../src/providers';
 
 // Color formatting utilities
 const green = (s: string) => `\x1b[32m${s}\x1b[0m`;

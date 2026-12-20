@@ -3,9 +3,10 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/ai/ai_inference_router.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/brand_logo.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/engagement_rule.dart';
@@ -157,7 +158,7 @@ class _ConversationListState extends ConsumerState<ConversationList> {
           ),
           SizedBox(width: 8),
           ActionChip(
-            avatar: const BrandLogoIcon(size: 18, padding: 2, borderRadius: 5),
+            avatar: const AiBrandIcon(size: 18, borderRadius: 5),
             label: const Text('Auto-DM'),
             tooltip: 'Configure Auto-DM for inbound messages',
             onPressed: () => showAiInboxSettings(context, projectId: widget.projectId),
@@ -195,7 +196,7 @@ class _ConversationListState extends ConsumerState<ConversationList> {
           ),
           child: Row(
             children: [
-              const BrandLogoIcon(size: 36, padding: 4, borderRadius: 10),
+              const AiBrandIcon(size: 36, borderRadius: 10),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -274,7 +275,7 @@ class _ConversationListState extends ConsumerState<ConversationList> {
             icon: Icons.forum_rounded,
             title: _unread || _platform != null || _search.isNotEmpty ? 'No matching conversations' : 'Inbox zero',
             message: 'Comments and DMs from linked channels appear here.',
-            actionLabel: widget.projectId == null ? null : 'Manage channels',
+            actionLabel: widget.projectId == null ? null : 'Manage social accounts',
             onAction: widget.projectId == null ? null : () => context.push('/projects/${widget.projectId}/accounts'),
           ),
           builder: (items) => RefreshIndicator(
@@ -363,7 +364,7 @@ class _ConversationListState extends ConsumerState<ConversationList> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const BrandLogoIcon(size: 12, padding: 1, borderRadius: 3),
+                              const AiBrandIcon(size: 14, withBadge: false),
                               const SizedBox(width: 4),
                               Text('AI Active', style: TextStyle(fontSize: 10, color: AppTheme.accent, fontWeight: FontWeight.bold)),
                             ],
@@ -457,12 +458,42 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
       _inReviewStep = true;
     });
     try {
-      final items = await ref.read(socialApiProvider).getAiReplyAllSuggestions(
-            projectId: widget.projectId,
-            platform: widget.platform,
-            limit: _selectedIds.length.clamp(1, 50),
-            conversationIds: _selectedIds.toList(),
+      final router = ref.read(aiInferenceRouterProvider);
+      await ref.read(localModelManagerProvider).ensureReady();
+      List<BatchAiReplySuggestion> items;
+      if (router.shouldUseDirectLocalOrByok) {
+        final selectedChats = widget.conversations.where((c) => _selectedIds.contains(c.id)).toList();
+        final localDrafts = <BatchAiReplySuggestion>[];
+        for (final c in selectedChats) {
+          final routed = await router.complete(
+            systemPrompt:
+                'Draft 1 concise, helpful ${c.platform.label} DM reply (no emojis, max 2 sentences) for @${c.participantHandle ?? c.participantName}. Return JSON: {"reply":"..."}',
+            userPrompt: c.lastMessageSnippet ?? 'Hello',
+            expectJson: true,
+            temperature: 0.6,
+            maxOutputTokens: 200,
           );
+          final parsed = AiInferenceRouter.decodeJsonObjectOrNull(routed.text);
+          final text = parsed?['reply']?.toString().trim() ?? routed.text.trim();
+          localDrafts.add(BatchAiReplySuggestion(
+            conversationId: c.id,
+            platform: c.platform.id,
+            participantHandle: c.participantHandle ?? c.participantName,
+            lastCustomerMessage: c.lastMessageSnippet ?? '',
+            suggestedReply: text,
+            tone: parsed?['tone']?.toString() ?? 'helpful',
+            canSend: true,
+          ));
+        }
+        items = localDrafts;
+      } else {
+        items = await ref.read(socialApiProvider).getAiReplyAllSuggestions(
+              projectId: widget.projectId,
+              platform: widget.platform,
+              limit: _selectedIds.length.clamp(1, 50),
+              conversationIds: _selectedIds.toList(),
+            );
+      }
       if (!mounted) return;
       setState(() {
         _suggestions = items;
@@ -548,7 +579,7 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
           const SizedBox(height: 12),
           Row(
             children: [
-              const BrandLogoIcon(size: 28, padding: 3, borderRadius: 8),
+              const AiBrandIcon(size: 28, borderRadius: 8),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(

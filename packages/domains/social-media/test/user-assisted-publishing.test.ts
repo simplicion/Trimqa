@@ -1,5 +1,6 @@
 import assert from 'assert';
 import test from 'node:test';
+import { prisma } from '@workspace/db';
 import { isAssistedPlatform, PublishDispatcher } from '../src/publishing/publish-dispatcher';
 import { SocialPostService } from '../src/social-post.service';
 
@@ -22,16 +23,29 @@ test('2. isAssistedPlatform respects explicit platformMeta.publishingMode overri
     });
 
 test('3. SocialPostService updateAssistedPublishStatus enforces tenant isolation', async () => {
+    const originalFindFirst = (prisma as any).socialPost.findFirst;
+    let queriedWhere: any = null;
+    (prisma as any).socialPost.findFirst = async (args: any) => {
+        queriedWhere = args?.where ?? null;
+        return null;
+    };
+
     let tenantIsolated = false;
     try {
-        // Attempting to update a post without tenant context or with mismatched companyId throws
-        await SocialPostService.updateAssistedPublishStatus('non-existent-id', {
+        // Attempting to update a post belonging to another tenant or non-existent ID must scope by companyId and throw 404
+        await SocialPostService.updateAssistedPublishStatus('post_belongs_to_tenant_b', {
             platform: 'reddit',
             status: 'handed_off',
         }, 'company_test_tenant_a');
     } catch (e: any) {
         tenantIsolated = true;
-        assert.ok(e.message.includes('not found') || e.code === 404 || e.statusCode === 404, 'Throws not found for non-existent/isolated post');
+        assert.strictEqual(queriedWhere?.companyId, 'company_test_tenant_a', 'Query must scope strictly by caller companyId');
+        assert.ok(
+            e.message.toLowerCase().includes('not found') || e.code === 404 || e.statusCode === 404,
+            `Expected 404 / not found error, got: ${e.message}`
+        );
+    } finally {
+        (prisma as any).socialPost.findFirst = originalFindFirst;
     }
     assert.strictEqual(tenantIsolated, true, 'Properly guards against non-existent/cross-tenant access');
 });

@@ -8,20 +8,26 @@ import '../../core/ai/agent_skill_packs.g.dart';
 import '../../core/ai/ai_inference_router.dart';
 import '../../core/native_engine/media_engine_service.dart';
 import '../../core/native_engine/pro_templates_catalog.dart';
+import '../../core/network/audio_transcription_service.dart';
 import '../../core/providers.dart';
 import '../studio/studio_drafts_service.dart';
 
 final ai2dDirectorServiceProvider = Provider<Ai2dDirectorService>((ref) {
-  return Ai2dDirectorService(ref.read(aiInferenceRouterProvider));
+  return Ai2dDirectorService(
+    ref.read(aiInferenceRouterProvider),
+    transcriber: ref.read(transcriptionServiceProvider),
+  );
 });
 
 /// Autonomous Prompt-to-2D Video & Video-to-2D Enhancement Director.
 /// Gives the AI full free-hand access to the `SceneGraph2D` vector/motion engine while
 /// inheriting cohesive styling from the 20 Minimalist-to-Editorial Pro Templates.
 class Ai2dDirectorService {
-  Ai2dDirectorService(this._router);
+  Ai2dDirectorService(this._router, {AudioTranscriptionService? transcriber})
+      : _transcriber = transcriber;
 
   final AiInferenceRouter _router;
+  final AudioTranscriptionService? _transcriber;
 
   static Map<String, Object?> get _plan2dSchema => {
         'type': 'object',
@@ -347,6 +353,21 @@ class Ai2dDirectorService {
       } catch (_) {}
     }
 
+    // Auto-transcribe extracted voice when the caller did not supply segments.
+    // Fails gracefully when offline so 100% on-device Gemma 4 workflows never block.
+    var effectiveTranscriptSegments = transcriptSegments;
+    if (effectiveTranscriptSegments.isEmpty &&
+        _transcriber != null &&
+        voiceAssetPath.isNotEmpty) {
+      onProgress?.call('Transcribing voice track for scene sync...', 0.28);
+      try {
+        final transcript = await _transcriber.transcribe(voiceAssetPath);
+        effectiveTranscriptSegments = _groupTranscriptWords(transcript.words);
+      } catch (e) {
+        debugPrint('[Ai2dDirectorService] Auto-transcription skipped/offline: $e');
+      }
+    }
+
     // Build silence-tightened speech chunks (> 480ms dead gaps removed cleanly with 110ms breath padding)
     final keptRanges = _computeSpeechRangesAfterSilenceTrim(
       rawDurationMs: rawDurationMs,
@@ -378,7 +399,7 @@ class Ai2dDirectorService {
     final durSec = (finalDurMs / 1000.0).round().clamp(6, 180);
 
     // Map transcript segments across silence cuts into post-cut timeline milliseconds
-    final postCutCaptions = _remapSegmentsAcrossCuts(transcriptSegments, keptRanges);
+    final postCutCaptions = _remapSegmentsAcrossCuts(effectiveTranscriptSegments, keptRanges);
     final transcriptSummary = postCutCaptions.isNotEmpty
         ? postCutCaptions.map((s) => '[${(s.startMs / 1000).toStringAsFixed(1)}s] ${s.text}').join('\n')
         : (prompt.trim().isNotEmpty ? prompt.trim() : 'Creator voiceover explainer reel');
@@ -1063,6 +1084,41 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
       kept.add([cursor, rawDurationMs]);
     }
     return kept.isEmpty ? [[0, math.max(1000, rawDurationMs)]] : kept;
+  }
+
+  static List<({String text, int startMs, int endMs})> _groupTranscriptWords(
+    List<TranscriptWord> words, {
+    int maxWordsPerCue = 5,
+    int maxCueDurationMs = 2800,
+  }) {
+    if (words.isEmpty) return const [];
+    final out = <({String text, int startMs, int endMs})>[];
+    final buf = <TranscriptWord>[];
+
+    void flush() {
+      if (buf.isEmpty) return;
+      final text = buf.map((w) => w.text.trim()).where((t) => t.isNotEmpty).join(' ');
+      if (text.isNotEmpty) {
+        out.add((
+          text: text,
+          startMs: buf.first.startMs,
+          endMs: math.max(buf.first.startMs + 280, buf.last.endMs),
+        ));
+      }
+      buf.clear();
+    }
+
+    for (final w in words) {
+      if (w.text.trim().isEmpty) continue;
+      if (buf.isNotEmpty &&
+          (buf.length >= maxWordsPerCue ||
+              (w.endMs - buf.first.startMs) > maxCueDurationMs)) {
+        flush();
+      }
+      buf.add(w);
+    }
+    flush();
+    return out;
   }
 
   static List<({String text, int startMs, int endMs})> _remapSegmentsAcrossCuts(

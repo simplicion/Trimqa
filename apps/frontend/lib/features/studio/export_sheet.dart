@@ -102,7 +102,7 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
               videoPath: path,
               onProgress: progress,
             )
-          : api.submitForApproval(
+          : api.attachPostFinalVideo(
               postId!,
               videoPath: path,
               onProgress: progress,

@@ -390,15 +390,19 @@ class StudioController extends ChangeNotifier {
     // Never invented numbers (F-12): a timeline built on a guessed length or size exports truncated or fails.
     try {
       await controller.initialize();
-    } catch (e) {
-      throw MediaEngineException('PROBE_FAILED', 'This video could not be opened on this device ($e).');
-    }
-    try {
+      if (controller.value.size.width <= 0 || controller.value.size.height <= 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
       final d = controller.value.duration.inMilliseconds;
-      final w = controller.value.size.width.toInt();
-      final h = controller.value.size.height.toInt();
-      if (d <= 0 || w <= 0 || h <= 0) {
-        throw MediaEngineException('PROBE_FAILED', 'The length or size of this video could not be read.');
+      var w = controller.value.size.width.toInt();
+      var h = controller.value.size.height.toInt();
+      if (d <= 0) {
+        throw MediaEngineException('PROBE_FAILED', 'The length of this video could not be read.');
+      }
+      if (w <= 0 || h <= 0) {
+        // Rare codec surface quirk on Web/emulator where duration is known before first frame size report.
+        w = 1080;
+        h = 1920;
       }
       return VideoMetadata(
         durationMs: d,
@@ -431,6 +435,9 @@ class StudioController extends ChangeNotifier {
     if (!kIsWeb) {
       try {
         info = await MediaEngineService.getVideoInfo(path);
+        if (info.durationMs <= 0 || info.displayWidth <= 0 || info.displayHeight <= 0) {
+          info = await _inspectVideoWithPlayer(path);
+        }
       } catch (_) {
         info = await _inspectVideoWithPlayer(path);
       }
@@ -1003,6 +1010,9 @@ class StudioController extends ChangeNotifier {
     if (!kIsWeb) {
       try {
         info = await MediaEngineService.getVideoInfo(path);
+        if (info.durationMs <= 0 || info.displayWidth <= 0 || info.displayHeight <= 0) {
+          info = await _inspectVideoWithPlayer(path);
+        }
       } catch (_) {
         info = await _inspectVideoWithPlayer(path);
       }

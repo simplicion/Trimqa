@@ -15,18 +15,18 @@ const suites = [
     { name: 'Video Engine Runtime Build', cmd: 'pnpm --filter @workspace/video-engine-runtime build' },
     {
         name: 'Auth, CORS, Billing & Multi-Tenant Security Simulation',
-        cmd: 'npx tsx --test --test-force-exit apps/backend/src/security/security-and-endpoints.test.ts apps/backend/src/api/v1/social-media/billing/social-billing.test.ts',
+        cmd: 'npx tsx --test --test-force-exit apps/backend/src/security/security-and-endpoints.test.ts apps/backend/src/api/v1/social-media/billing/social-billing.test.ts apps/backend/src/api/v1/social-media/phase1-to-6-upgrades.test.ts',
     },
     {
         name: 'All Backend API Route & Service Suites (Desktop, Media Editor, Trend Lab, Autopilot, Creative, Projects)',
         cmd: 'npx tsx --test --test-force-exit apps/backend/src/api/v1/desktop/*.test.ts apps/backend/src/api/v1/media-editor/*.test.ts apps/backend/src/api/v1/media-editor/tests/*.test.ts apps/backend/src/api/v1/social-media/tenant-routes.test.ts apps/backend/src/api/v1/social-media/autopilot/*.test.ts apps/backend/src/api/v1/social-media/calendar-pieces/*.test.ts apps/backend/src/api/v1/social-media/creative/*.test.ts apps/backend/src/api/v1/social-media/projects/*.test.ts apps/backend/src/api/v1/social-media/trend-lab/*.test.ts',
     },
     {
-        name: 'Video Contracts Suite (188 tests)',
+        name: 'Video Contracts Suite (193 tests)',
         cmd: 'npx tsx --test --test-force-exit packages/video-contracts/tests/*.test.ts',
     },
     {
-        name: 'Domains AI Full Suite (Skill Registry, Director, Trend Research, Autopilot, Credit Meter)',
+        name: 'Domains AI Full Suite (Skill Registry, Director, Trend Research, Autopilot, Credit Meter, Orbit Control Plane)',
         cmd: 'npx tsx --test --test-force-exit packages/domains/ai/tests/*.test.ts',
     },
     {
@@ -38,8 +38,12 @@ const suites = [
         cmd: 'npx tsx scripts/render-20-template-videos.mjs --verify-only',
     },
     {
-        name: 'Social Media Core Domain Suites (Planner, Radar, Creative, Tenant Isolation, Platform Services)',
-        cmd: 'npx tsx --test --test-force-exit packages/domains/social-media/test/business-planner-readiness.test.ts packages/domains/social-media/test/check-my-content.test.ts packages/domains/social-media/test/creative.test.ts packages/domains/social-media/test/engagement.test.ts packages/domains/social-media/test/manager.test.ts packages/domains/social-media/test/platform-metrics-radar.test.ts packages/domains/social-media/test/platform-team.test.ts packages/domains/social-media/test/social-os.test.ts packages/domains/social-media/test/studio-library.test.ts packages/domains/social-media/test/tenant-isolation.test.ts packages/domains/social-media/test/thumbnail.test.ts',
+        name: '22 Voice-Only Full-2D Videos QA & ffprobe Stream Verification (9:16, 16:9, 1:1)',
+        cmd: 'npx tsx scripts/render-voice-2d-20-templates.mjs --verify-only --with-formats',
+    },
+    {
+        name: 'Social Media Core Domain Suites (Planner, Radar, Creative, Tenant Isolation, Platform Services, Engagement, Posts & Assisted Publishing)',
+        cmd: 'npx tsx --test --test-force-exit packages/domains/social-media/test/business-planner-readiness.test.ts packages/domains/social-media/test/check-my-content.test.ts packages/domains/social-media/test/creative.test.ts packages/domains/social-media/test/engagement-p1.test.ts packages/domains/social-media/test/engagement-production.test.ts packages/domains/social-media/test/engagement.test.ts packages/domains/social-media/test/manager.test.ts packages/domains/social-media/test/platform-metrics-radar.test.ts packages/domains/social-media/test/platform-team.test.ts packages/domains/social-media/test/post-edge-cases.test.ts packages/domains/social-media/test/social-os.test.ts packages/domains/social-media/test/studio-library.test.ts packages/domains/social-media/test/tenant-isolation.test.ts packages/domains/social-media/test/thumbnail.test.ts packages/domains/social-media/test/user-assisted-publishing.test.ts packages/domains/social-media/test/youtube-production.test.ts',
     },
 ];
 

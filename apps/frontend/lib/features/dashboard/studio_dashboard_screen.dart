@@ -4,8 +4,11 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/brand_logo.dart';
+import '../../core/theme/theme_provider.dart';
+import '../../core/util/json.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/sync_indicator.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/platform.dart';
@@ -13,6 +16,8 @@ import '../../data/models/project.dart';
 import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
 import '../auth/auth_provider.dart';
+import '../command_center/channel_analytics_sheet.dart';
+import '../command_center/video_detail_sheet.dart';
 import '../manager/manager_copilot_sheet.dart';
 import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
@@ -28,9 +33,8 @@ class ProjectSection {
   static const all = [
     ProjectSection('content', 'Content', Icons.view_list_rounded),
     ProjectSection('engagement', 'Engagement', Icons.bolt_rounded),
-    ProjectSection('analytics', 'Analytics', Icons.insights_rounded),
     ProjectSection('evergreen', 'Evergreen queue', Icons.autorenew_rounded),
-    ProjectSection('auto_clipper', 'Auto Clipper', Icons.movie_filter_rounded),
+    ProjectSection('auto_clipper', 'Auto Keeper', Icons.movie_filter_rounded),
   ];
 
   static ProjectSection? byTab(String tab) =>
@@ -38,9 +42,8 @@ class ProjectSection {
       switch (tab) {
         'publishing' => const ProjectSection('publishing', 'Publishing', Icons.send_rounded),
         'brand' => const ProjectSection('brand', 'Identity', Icons.badge_rounded),
-        'accounts' => const ProjectSection('accounts', 'Channels', Icons.hub_rounded),
+        'accounts' => const ProjectSection('accounts', 'Social Accounts', Icons.hub_rounded),
         'calendar' => const ProjectSection('calendar', 'Calendar', Icons.calendar_month_rounded),
-        'settings' => const ProjectSection('settings', 'Project settings', Icons.tune_rounded),
         'inbox' => const ProjectSection('inbox', 'Inbox', Icons.forum_rounded),
         _ => null,
       };
@@ -71,7 +74,7 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
         },
       ),
       IconButton(
-        icon: const BrandLogoIcon(size: 26, padding: 3, borderRadius: 8),
+        icon: const AiBrandIcon(size: 26, borderRadius: 8),
         tooltip: '180 Manager AI',
         visualDensity: VisualDensity.compact,
         onPressed: () {
@@ -79,7 +82,7 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
           show180ManagerCopilot(context, projectId: p?.id);
         },
       ),
-      SyncIndicator(),
+      SyncIndicator(onPressed: () => showProfileAndAccountsSheet(context, ref)),
       IconButton(
         icon: Icon(Icons.account_circle_rounded, color: AppTheme.textSecondary),
         tooltip: 'Profile & Accounts',
@@ -91,8 +94,8 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
   );
 }
 
-/// Bottom sheet displaying the real logged-in user profile, connected social media accounts,
-/// and primary workspace navigation options (All projects, Settings, Sync status, Sign out).
+/// Bottom sheet displaying the logged-in user profile, inline theme toggle icons,
+/// live sync status, and workspace navigation options.
 void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
   showModalBottomSheet(
     context: context,
@@ -108,6 +111,9 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
           final session = sheetRef.watch(sessionProvider).valueOrNull;
           final project = sheetRef.watch(activeProjectProvider).valueOrNull;
           final socialAccounts = project?.socialAccounts ?? const <SocialAccount>[];
+          final themeMode = sheetRef.watch(themeModeProvider);
+          final isDark = themeMode == ThemeMode.dark ||
+              (themeMode == ThemeMode.system && MediaQuery.of(sheetContext).platformBrightness == Brightness.dark);
 
           return SafeArea(
             child: SingleChildScrollView(
@@ -116,11 +122,10 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Grab handle
                   const Center(child: AppSheetGrabHandle()),
                   const SizedBox(height: 16),
 
-                  // Real Profile Header
+                  // Profile Header: user's own name + email + Dark/Light theme icons
                   Row(
                     children: [
                       Container(
@@ -167,26 +172,11 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    session?.user.name ?? 'Account',
-                                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: AppDecorations.statusBanner(AppTheme.accent, radius: 6),
-                                  child: Text(
-                                    session?.company.name ?? 'Workspace',
-                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppTheme.accent),
-                                  ),
-                                ),
-                              ],
+                            Text(
+                              session?.user.name ?? 'Account',
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                             const SizedBox(height: 3),
                             Text(
@@ -199,179 +189,75 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         ),
                       ),
                       IconButton(
+                        key: const Key('profile.theme.dark'),
+                        tooltip: 'Dark mode',
+                        icon: Icon(
+                          Icons.dark_mode_rounded,
+                          size: 20,
+                          color: isDark ? AppTheme.primary : AppTheme.textMuted,
+                        ),
+                        onPressed: () => sheetRef.read(themeModeProvider.notifier).setThemeMode(ThemeMode.dark),
+                      ),
+                      IconButton(
+                        key: const Key('profile.theme.light'),
+                        tooltip: 'Light mode',
+                        icon: Icon(
+                          Icons.light_mode_rounded,
+                          size: 20,
+                          color: !isDark ? AppTheme.warning : AppTheme.textMuted,
+                        ),
+                        onPressed: () => sheetRef.read(themeModeProvider.notifier).setThemeMode(ThemeMode.light),
+                      ),
+                      IconButton(
                         icon: Icon(Icons.close_rounded, size: 20, color: AppTheme.textMuted),
                         onPressed: () => Navigator.of(sheetContext).pop(),
                       ),
                     ],
                   ),
 
-                  const SizedBox(height: 18),
-                  Divider(color: AppTheme.border, height: 1),
-                  const SizedBox(height: 16),
-
-                  // Connected Social Media Accounts Section
-                  Row(
-                    children: [
-                      Icon(Icons.hub_rounded, size: 16, color: AppTheme.accent),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          'Connected Channels',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration: AppDecorations.card(color: AppTheme.surface, radius: 10),
-                        child: Text(
-                          '${socialAccounts.length}',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
-                        ),
-                      ),
-                      if (project != null) ...[
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-                            context.push('/projects/${project.id}/accounts');
-                          },
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: const Text('Manage', style: TextStyle(fontSize: 12)),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  if (socialAccounts.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: AppDecorations.card(color: AppTheme.surface, radius: AppRadius.md),
-                      child: Row(
-                        children: [
-                          Icon(Icons.link_off_rounded, color: AppTheme.textMuted, size: 20),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'No social media accounts connected yet.',
-                              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                            ),
-                          ),
-                          if (project != null)
-                            FilledButton.tonal(
-                              onPressed: () {
-                                Navigator.of(sheetContext).pop();
-                                context.push('/projects/${project.id}/accounts');
-                              },
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                minimumSize: Size.zero,
-                              ),
-                              child: const Text('Connect', style: TextStyle(fontSize: 11)),
-                            ),
-                        ],
-                      ),
-                    )
-                  else
-                    Column(
-                      children: [
-                        for (final a in socialAccounts)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: AppDecorations.card(
-                                color: AppTheme.surface,
-                                radius: AppRadius.md,
-                                borderColor: a.needsAttention
-                                    ? AppTheme.error.withValues(alpha: 0.3)
-                                    : AppTheme.border,
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 34,
-                                    height: 34,
-                                    decoration: AppDecorations.iconBadge(a.platform.color, radius: AppRadius.sm),
-                                    child: Icon(a.platform.icon, size: 18, color: a.platform.color),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          a.accountName,
-                                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppTheme.textPrimary),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          a.platform.label + (a.username != null && a.username != a.accountName ? ' · @${a.username}' : ''),
-                                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (a.needsAttention)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                      decoration: AppDecorations.statusBanner(AppTheme.error, radius: 6),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.warning_amber_rounded, size: 12, color: AppTheme.error),
-                                          const SizedBox(width: 4),
-                                          Text('Re-auth', style: TextStyle(color: AppTheme.error, fontSize: 10, fontWeight: FontWeight.bold)),
-                                        ],
-                                      ),
-                                    )
-                                  else
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Container(
-                                          width: 7,
-                                          height: 7,
-                                          decoration: BoxDecoration(
-                                            color: AppTheme.success,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text('Connected', style: TextStyle(color: AppTheme.success, fontSize: 11, fontWeight: FontWeight.w600)),
-                                      ],
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-
                   const SizedBox(height: 14),
                   Divider(color: AppTheme.border, height: 1),
                   const SizedBox(height: 10),
 
                   if (project != null) ...[
-                    _ProfileSheetTile(
-                      icon: Icons.hub_rounded,
-                      iconColor: AppTheme.primary,
-                      title: 'Channels',
-                      subtitle: 'Connected social platforms & accounts for ${project.name}',
-                      onTap: () {
-                        Navigator.of(sheetContext).pop();
-                        context.push('/projects/${project.id}/accounts');
-                      },
+                    Material(
+                      color: Colors.transparent,
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        leading: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
+                          child: Icon(Icons.hub_rounded, color: AppTheme.primary, size: 20),
+                        ),
+                        title: Text(
+                          'Social Accounts',
+                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary),
+                        ),
+                        subtitle: Text(
+                          '${socialAccounts.length} ${socialAccounts.length == 1 ? 'social account' : 'social accounts'} connected',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: AppDecorations.card(color: AppTheme.surface, radius: 999),
+                              child: Text(
+                                '${socialAccounts.length}',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
+                          ],
+                        ),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          context.push('/projects/${project.id}/accounts');
+                        },
+                      ),
                     ),
                     _ProfileSheetTile(
                       icon: Icons.badge_rounded,
@@ -397,29 +283,22 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                   _ProfileSheetTile(
                     icon: Icons.tune_rounded,
                     iconColor: AppTheme.accent,
-                    title: 'Settings & Devices',
-                    subtitle: 'Studio preferences & device storage',
+                    title: 'Settings',
+                    subtitle: 'Notifications, storage cache, plan & AI',
                     onTap: () {
                       Navigator.of(sheetContext).pop();
                       context.push('/settings');
                     },
                   ),
-                  _ProfileSheetTile(
-                    icon: Icons.sync_rounded,
-                    iconColor: AppTheme.warning,
-                    title: 'Sync status',
-                    subtitle: 'Offline queue & replication health',
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      context.push('/sync');
-                    },
-                  ),
+                  const SizedBox(height: 8),
+                  const InlineSyncStatusSection(),
+                  const SizedBox(height: 10),
                   _ProfileSheetTile(
                     icon: Icons.logout_rounded,
                     iconColor: AppTheme.error,
                     title: 'Sign out',
                     titleColor: AppTheme.error,
-                    subtitle: 'Sign out from this device',
+                    subtitle: '',
                     onTap: () async {
                       final notifier = ref.read(sessionProvider.notifier);
                       Navigator.of(sheetContext).pop();
@@ -479,10 +358,12 @@ class _ProfileSheetTile extends StatelessWidget {
             color: titleColor ?? AppTheme.textPrimary,
           ),
         ),
-        subtitle: Text(
-          subtitle,
-          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-        ),
+        subtitle: subtitle.isEmpty
+            ? null
+            : Text(
+                subtitle,
+                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+              ),
         trailing: Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
         onTap: onTap,
       ),
@@ -595,8 +476,9 @@ class _Overview extends ConsumerWidget {
                             SizedBox(width: 12),
                             Expanded(
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(item.title, style: TextStyle(fontWeight: FontWeight.w600)),
-                                if (item.description != null) Text(item.description!, style: Theme.of(context).textTheme.bodyMedium),
+                                Text(item.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                if (item.description != null && item.description!.trim().isNotEmpty)
+                                  Text(item.description!, style: Theme.of(context).textTheme.bodyMedium),
                               ]),
                             ),
                             if (item.targetTab != null)
@@ -641,7 +523,7 @@ class _Overview extends ConsumerWidget {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Delivered MTD',
+                                '${d.metric('postsDraftCount')} drafts · Delivered MTD',
                                 style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
                               ),
                             ],
@@ -958,203 +840,56 @@ class _Overview extends ConsumerWidget {
     Project project,
     DateTime now,
   ) {
+    final summariesAsync = ref.watch(projectPlatformSummariesProvider(project.id));
     final metricsAsync = ref.watch(projectLiveMetricsProvider(project.id));
-
-    return metricsAsync.when(
-      data: (metrics) => _buildViewsCardBody(context, project, now, metrics),
-      loading: () => Container(
-        height: 110,
-        padding: const EdgeInsets.all(16),
-        decoration: AppDecorations.card(radius: AppRadius.lg),
-        child: const Center(child: UniversalSkeleton(type: SkeletonType.metrics, height: 60)),
-      ),
-      error: (_, _) => _buildViewsCardBody(context, project, now, const []),
-    );
-  }
-
-  Widget _buildViewsCardBody(
-    BuildContext context,
-    Project project,
-    DateTime now,
-    List<Map<String, dynamic>> metrics,
-  ) {
-    num totalViews = 0;
-    final platformViews = <String, num>{};
     final accounts = project.socialAccounts;
 
-    for (final m in metrics) {
-      final plat = (m['platform'] as String? ?? '').toLowerCase();
-      final views = (m['views'] as num?) ?? (m['reach'] as num?) ?? 0;
-      totalViews += views;
-      if (plat.isNotEmpty) {
-        platformViews[plat] = (platformViews[plat] ?? 0) + views;
-      }
+    final liveViewsByPlat = <String, num>{};
+    for (final m in metricsAsync.valueOrNull ?? const <Map<String, dynamic>>[]) {
+      final p = (m['platform'] as String? ?? '').toLowerCase();
+      final v = (m['views'] as num?) ?? (m['reach'] as num?) ?? 0;
+      if (p.isNotEmpty) liveViewsByPlat[p] = (liveViewsByPlat[p] ?? 0) + v;
     }
 
-    final bool hasAccounts = accounts.isNotEmpty;
-    final String shortMonth = DateFormat('MMM').format(now);
-    final String mtdRange = '1–${now.day} $shortMonth';
+    final summaries = summariesAsync.valueOrNull ?? const <Json>[];
+    final summaryByPlat = <String, Json>{
+      for (final s in summaries) jStrOr(s['platform'], '').toLowerCase(): s,
+    };
 
-    return SectionCard(
-      padding: const EdgeInsets.all(16),
-      borderColor: AppTheme.primary.withValues(alpha: 0.35),
-      onTap: () => context.push('/projects/${project.id}/analytics'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Top Header Row
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(5),
-                decoration: AppDecorations.iconBadge(AppTheme.accent, radius: AppRadius.sm),
-                child: Icon(Icons.auto_graph_rounded, color: AppTheme.accent, size: 15),
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Cross-Platform Views',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 6),
-              if (accounts.isNotEmpty) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-                  decoration: AppDecorations.statusBanner(AppTheme.success, radius: 12),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 5,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: AppTheme.success,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${accounts.length} active',
-                        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: AppTheme.success),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                decoration: AppDecorations.card(
-                  color: AppTheme.surfaceElevated,
-                  borderColor: AppTheme.borderSubtle,
-                  radius: 20,
-                ),
-                child: Text(
-                  mtdRange,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+    const ordered = [
+      SocialPlatform.facebook,
+      SocialPlatform.instagram,
+      SocialPlatform.linkedin,
+      SocialPlatform.youtube,
+    ];
 
-          // Big Aggregate Number
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 2,
-            children: [
-              Text(
-                _formatCompact(totalViews),
-                style: TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              Text(
-                'total views across linked channels',
-                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // Platform Breakdown
-          if (!hasAccounts && metrics.isEmpty) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: AppDecorations.card(
-                color: AppTheme.surfaceElevated,
-                borderColor: AppTheme.borderSubtle,
-                radius: 10,
-              ),
-              child: Row(
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Icon(Icons.play_circle_fill_rounded, size: 14, color: Color(0xFFFF0000)),
-                      SizedBox(width: 3),
-                      Icon(Icons.camera_alt_rounded, size: 14, color: Color(0xFFE1306C)),
-                      SizedBox(width: 3),
-                      Icon(Icons.music_note_rounded, size: 14, color: Color(0xFF25F4EE)),
-                    ],
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Connect channels to track views.',
-                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  TextButton(
-                    onPressed: () => context.push('/projects/${project.id}/accounts'),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: const Text('Connect', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  ),
-                ],
-              ),
+    return Column(
+      children: [
+        for (final plat in ordered) ...[
+          _ElongatedPlatformCard(
+            platform: plat,
+            summary: summaryByPlat[plat.id],
+            fallbackViews: liveViewsByPlat[plat.id] ?? 0,
+            connected: summaryByPlat[plat.id] != null
+                ? jBool(summaryByPlat[plat.id]!['connected'])
+                : accounts.any((a) => a.platform == plat && a.isActive),
+            loading: summariesAsync.isLoading && summaryByPlat.isEmpty,
+            onTapCard: () => showChannelAnalyticsSheet(
+              context,
+              platform: plat.id,
+              projectId: project.id,
+              projectName: project.name,
             ),
-          ] else ...[
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final entry in platformViews.entries) ...[
-                    _PlatformViewChip(
-                      platformId: entry.key,
-                      views: entry.value,
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  if (platformViews.isEmpty && hasAccounts)
-                    for (final acc in accounts) ...[
-                      _PlatformViewChip(
-                        platformId: acc.platform.id,
-                        views: 0,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                ],
-              ),
+            onTapLatestVideo: (video) => showVideoDetailSheet(
+              context,
+              platform: plat.id,
+              projectId: project.id,
+              video: video,
             ),
-          ],
+          ),
+          if (plat != ordered.last) const SizedBox(height: 8),
         ],
-      ),
+      ],
     );
   }
 
@@ -1240,39 +975,118 @@ class _Overview extends ConsumerWidget {
       };
 }
 
-class _PlatformViewChip extends StatelessWidget {
-  const _PlatformViewChip({required this.platformId, required this.views});
-  final String platformId;
-  final num views;
+class _ElongatedPlatformCard extends StatelessWidget {
+  const _ElongatedPlatformCard({
+    required this.platform,
+    required this.summary,
+    required this.fallbackViews,
+    required this.connected,
+    required this.loading,
+    required this.onTapCard,
+    required this.onTapLatestVideo,
+  });
+
+  final SocialPlatform platform;
+  final Json? summary;
+  final num fallbackViews;
+  final bool connected;
+  final bool loading;
+  final VoidCallback onTapCard;
+  final void Function(Json video) onTapLatestVideo;
 
   @override
   Widget build(BuildContext context) {
-    final platform = SocialPlatform.parse(platformId);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: AppDecorations.card(
-        color: AppTheme.surfaceElevated,
-        borderColor: AppTheme.borderSubtle,
-        radius: 10,
-      ),
+    final views = jInt(summary?['totalViews']) ?? fallbackViews;
+    final uploaded = jInt(summary?['totalVideosUploaded']) ?? 0;
+    final latest = summary?['latestVideo'] is Map
+        ? jMap(summary!['latestVideo'])
+        : null;
+    final thumb = latest == null ? null : jStr(latest['thumbnailUrl']);
+    final latestTitle = latest == null ? null : jStr(latest['title']);
+
+    return SectionCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      borderColor: connected ? platform.color.withValues(alpha: 0.35) : AppTheme.borderSubtle,
+      onTap: onTapCard,
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(platform.icon, size: 16, color: platform.color),
-          const SizedBox(width: 6),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                platform.label,
-                style: TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
-              ),
-              Text(
-                '${_formatCompact(views)} views',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-              ),
-            ],
+          PlatformBrandIcon(platform: platform, size: 28),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        platform.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppTheme.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${_formatCompact(views)} views',
+                      maxLines: 1,
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppTheme.textPrimary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  loading
+                      ? 'Syncing uploads...'
+                      : '$uploaded ${uploaded == 1 ? 'video' : 'videos'} uploaded',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                ),
+                if (latest != null && latestTitle != null && latestTitle.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => onTapLatestVideo(latest),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppTheme.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          if (thumb != null && thumb.isNotEmpty) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: Image.network(
+                                thumb,
+                                width: 32,
+                                height: 22,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Icon(Icons.play_circle_outline_rounded, size: 16, color: platform.color),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ] else ...[
+                            Icon(Icons.play_circle_outline_rounded, size: 16, color: platform.color),
+                            const SizedBox(width: 6),
+                          ],
+                          Expanded(
+                            child: Text(
+                              'Latest: $latestTitle',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded, size: 15, color: AppTheme.textMuted),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ],
       ),

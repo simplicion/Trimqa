@@ -4,26 +4,19 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/ai/ai_provider_registry.dart';
-import '../../core/ai/device_capability_service.dart';
-import '../../core/ai/local_model_catalog.dart';
 import '../../core/ai/local_model_manager.dart';
 import '../../core/providers.dart';
 import '../../core/services/push_notifications.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/theme_provider.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
-import '../../core/widgets/universal_skeleton.dart';
 import '../ai/local_ai_onboarding_sheet.dart';
 import '../auth/auth_provider.dart';
 import '../common/feature_lock_view.dart';
-import '../projects/project_provider.dart';
-import '../projects/project_switcher.dart';
 import 'ai_provider_config_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -34,72 +27,17 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  bool _loadingDevices = true;
-  Object? _devicesError;
-  List<Map<String, dynamic>> _devices = const [];
-  String? _currentDeviceId;
-  String? _cacheSizeStr = 'Calculating...';
+  String _cacheSizeStr = 'Calculating...';
   bool _clearingCache = false;
-  bool _retestingByok = false;
-  String? _retestMessage;
-  bool? _retestOk;
+  bool _sendingTest = false;
 
   @override
   void initState() {
     super.initState();
-    _loadDevices();
     _calcCacheSize();
     Future.microtask(() => ref.read(localModelManagerProvider).refresh());
   }
 
-  Future<void> _loadDevices() async {
-    setState(() {
-      _loadingDevices = true;
-      _devicesError = null;
-    });
-    try {
-      final reg = ref.read(deviceRegistrationProvider);
-      final currentId = await reg.currentDeviceId;
-      final list = await reg.listDevices();
-      if (!mounted) return;
-      setState(() {
-        _currentDeviceId = currentId;
-        _devices = list;
-        _loadingDevices = false;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loadingDevices = false;
-          _devicesError = e;
-        });
-      }
-    }
-  }
-
-  Future<void> _revokeDevice(String deviceId, String label, {int sessionCount = 1}) async {
-    final ok = await confirm(
-      context,
-      title: 'Revoke device?',
-      message: sessionCount > 1
-          ? 'Are you sure you want to revoke "$label" and its $sessionCount active sessions? It will need to re-register on next launch.'
-          : 'Are you sure you want to revoke "$label"? It will need to re-register on next launch.',
-      action: 'Revoke',
-    );
-    if (!ok) return;
-
-    try {
-      await ref.read(deviceRegistrationProvider).revokeDevice(deviceId);
-      if (!mounted) return;
-      showSuccess(context, 'Device slot revoked.');
-      await _loadDevices();
-    } catch (e) {
-      if (mounted) showError(context, 'Failed to revoke device: $e');
-    }
-  }
-
-  /// Re-downloadable media only: B-roll/music fetched for exports and audio extracted for
-  /// transcription. Rendered videos, recordings and upload staging files are never touched.
   Future<List<Directory>> _cacheDirs() async {
     if (kIsWeb) return const [];
     final tmp = await getTemporaryDirectory();
@@ -107,7 +45,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return [Directory('${tmp.path}/studio_media'), Directory('${docs.path}/extracted_audio')];
   }
 
-  /// Files touched in the last few minutes may belong to an export or upload in progress.
   static const _inUseWindow = Duration(minutes: 10);
 
   Future<List<File>> _cacheFiles() async {
@@ -132,7 +69,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ? '${(totalBytes / 1024).toStringAsFixed(1)} KB'
           : '${(totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB');
     } catch (_) {
-      if (mounted) setState(() => _cacheSizeStr = 'Unknown');
+      if (mounted) setState(() => _cacheSizeStr = '0.0 KB');
     }
   }
 
@@ -148,7 +85,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!mounted) return;
       setState(() => _clearingCache = false);
       await _calcCacheSize();
-      if (mounted) showSuccess(context, 'Downloaded media cache cleared.');
+      if (mounted) showSuccess(context, 'Media & storage cache cleared.');
     } catch (e) {
       if (mounted) {
         setState(() => _clearingCache = false);
@@ -157,145 +94,95 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _sendTestPush() async {
+    setState(() => _sendingTest = true);
+    try {
+      await ref.read(apiClientProvider).post('/api/desktop/push/test');
+      if (mounted) showSuccess(context, 'Test notification sent.');
+    } catch (e) {
+      if (mounted) showError(context, 'Test notification failed: $e');
+    } finally {
+      if (mounted) setState(() => _sendingTest = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider).valueOrNull;
     final billing = session?.entitlement.creatorBilling;
-    final activeProject = ref.watch(activeProjectProvider).valueOrNull;
 
     String planTitle = 'Creator Access';
     String statusBadge = 'Active';
     Color statusColor = AppTheme.success;
-    String planSubtitle = 'Direct creator subscription or daily pass active.';
+    String planSubtitle = 'Active subscription or pass.';
     String actionButtonText = 'Manage Subscription & Recharge';
 
     if (billing?.isTrial == true) {
       planTitle = '3-Day Free Trial';
       statusBadge = '${billing?.trialDaysRemaining ?? 0}d left';
       statusColor = AppTheme.warning;
-      planSubtitle = 'Complimentary creator trial active. Upgrade or recharge anytime.';
+      planSubtitle = 'Creator trial active.';
       actionButtonText = 'Subscribe or Recharge';
     } else if (billing?.hasActivePass == true) {
       planTitle = 'Flexible Daily Pass';
       statusBadge = '${billing?.passDaysRemaining ?? 0}d left';
       statusColor = AppTheme.primary;
-      planSubtitle = 'Pay-as-you-go creator pass active.';
+      planSubtitle = 'Daily pass active.';
       actionButtonText = 'Recharge More Days';
     } else if (billing?.hasActiveSubscription == true) {
-      planTitle = 'Monthly Creator Plan';
+      planTitle = 'Monthly Plan';
       statusBadge = '\$20/mo';
       statusColor = AppTheme.success;
-      planSubtitle = 'Unlimited creator subscription active.';
+      planSubtitle = 'Monthly subscription active.';
       actionButtonText = 'Manage Subscription';
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text('Settings'),
-      ),
+      appBar: AppBar(title: const Text('Settings')),
       body: ListView(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         children: [
-          // Section: Device Management
-          _sectionHeader(context, 'Active Mobile Devices & Sessions', Icons.smartphone_rounded),
-          SizedBox(height: 8),
-          Container(
-            padding: EdgeInsets.all(12),
-            decoration: AppDecorations.card(color: Theme.of(context).cardColor, borderColor: Theme.of(context).dividerColor, radius: AppRadius.lg),
-            child: _loadingDevices
-                ? SizedBox(height: 120, child: UniversalSkeleton(type: SkeletonType.activity))
-                : _devicesError != null
-                    ? ErrorView(error: _devicesError!, compact: true, onRetry: _loadDevices)
-                : _devices.isEmpty
-                    ? Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text('No active devices recorded.', style: TextStyle(color: AppTheme.textMuted)),
-                      )
-                    : Column(
-                        children: [
-                          for (int i = 0; i < _devices.length; i++) ...[
-                            if (i > 0) Divider(height: 1),
-                            _buildDeviceTile(_devices[i]),
-                          ],
-                        ],
-                      ),
-          ),
-
-          SizedBox(height: 24),
-
-          // Section: Appearance
-          _sectionHeader(context, 'Appearance', Icons.palette_outlined),
-          const SizedBox(height: 8),
-          _card(context, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SegmentedButton<ThemeMode>(
-              key: const Key('settings.theme'),
-              showSelectedIcon: true,
-              segments: const [
-                ButtonSegment(
-                  value: ThemeMode.dark,
-                  label: Text('Dark'),
-                  icon: Icon(Icons.dark_mode_outlined, size: 16),
-                ),
-                ButtonSegment(
-                  value: ThemeMode.light,
-                  label: Text('Light'),
-                  icon: Icon(Icons.light_mode_outlined, size: 16),
-                ),
-                ButtonSegment(
-                  value: ThemeMode.system,
-                  label: Text('System'),
-                  icon: Icon(Icons.brightness_auto_outlined, size: 16),
-                ),
-              ],
-              selected: {ref.watch(themeModeProvider)},
-              onSelectionChanged: (v) => ref.read(themeModeProvider.notifier).setThemeMode(v.first),
-            ),
-          ])),
-
-          SizedBox(height: 24),
-
           // Section: Notifications
           _sectionHeader(context, 'Notifications', Icons.notifications_outlined),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           _card(context, _pushPanel(context)),
 
-          SizedBox(height: 24),
+          const SizedBox(height: 24),
 
-          // Section: Storage & Cache
-          _sectionHeader(context, 'Storage & Media Cache', Icons.storage_rounded),
-          SizedBox(height: 8),
-          Container(
-            padding: EdgeInsets.all(16),
-            decoration: AppDecorations.card(color: Theme.of(context).cardColor, borderColor: Theme.of(context).dividerColor, radius: AppRadius.lg),
-            child: Row(
+          // Section: Media & Storage Cache
+          _sectionHeader(context, 'Media & Storage Cache', Icons.storage_rounded),
+          const SizedBox(height: 8),
+          _card(
+            context,
+            Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Temporary Render & B-roll Cache', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                      SizedBox(height: 4),
-                      Text('Current cache: $_cacheSizeStr', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                      const Text('Media & Storage Cache', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                      const SizedBox(height: 4),
+                      Text(_cacheSizeStr, style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted)),
                     ],
                   ),
                 ),
                 FilledButton.tonal(
                   onPressed: _clearingCache ? null : _clearCache,
                   child: _clearingCache
-                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : Text('Clear'),
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('Clear'),
                 ),
               ],
             ),
           ),
 
-          SizedBox(height: 24),
+          const SizedBox(height: 24),
 
-          // Section: Creator Subscription & Recharge
+          // Section: Creator Plan & Access
           _sectionHeader(context, 'Creator Plan & Access', Icons.workspace_premium_rounded),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           Container(
-            padding: EdgeInsets.all(16),
+            padding: const EdgeInsets.all(16),
             decoration: AppDecorations.card(
               color: Theme.of(context).cardColor,
               borderColor: AppTheme.primary.withValues(alpha: 0.3),
@@ -305,180 +192,82 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      planTitle,
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
-                    Container(
-                      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: AppDecorations.statusBanner(statusColor, radius: AppRadius.md),
+                    Expanded(
                       child: Text(
-                        statusBadge,
-                        style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.bold),
+                        planTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: AppDecorations.statusBanner(statusColor, radius: AppRadius.md),
+                      child: Text(statusBadge, style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
                   ],
                 ),
-                SizedBox(height: 8),
-                Text(
-                  planSubtitle,
-                  style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-                ),
-                SizedBox(height: 14),
+                const SizedBox(height: 6),
+                Text(planSubtitle, style: TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+                const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const FeatureLockView()),
                     ),
-                    icon: Icon(Icons.bolt_rounded, size: 18),
-                    label: Text(actionButtonText),
+                    icon: const Icon(Icons.bolt_rounded, size: 18),
+                    label: Text(
+                      actionButtonText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          SizedBox(height: 24),
 
-          // Section: AI Engine, Cloud BYOK & Local Gemma 4
-          Row(
-            children: [
-              Expanded(child: _sectionHeader(context, 'AI Engine & On-Device Models', Icons.auto_awesome_rounded)),
-              const AppInfoButton(topicId: 'local_ai'),
-            ],
-          ),
+          const SizedBox(height: 24),
+
+          // Section: AI Model (Compact single status row -> 2-action bottom sheet)
+          _sectionHeader(context, 'AI Model', Icons.auto_awesome_rounded),
           const SizedBox(height: 8),
           _buildAiEnginePanel(context),
+
           const SizedBox(height: 24),
 
-          // Section: Project Settings
-          if (activeProject != null) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(child: _sectionHeader(context, 'Project Settings', Icons.tune_rounded)),
-                InkWell(
-                  onTap: () => showProjectSwitcherSheet(context, ref),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          activeProject.name,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(Icons.unfold_more_rounded, size: 16, color: AppTheme.primary),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            _card(
-              context,
-              Material(
-                color: Colors.transparent,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
-                    child: Icon(Icons.tune_rounded, color: AppTheme.primary, size: 20),
-                  ),
-                  title: Text(activeProject.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                  subtitle: Text('Workspace preferences & settings', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                  trailing: Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
-                  onTap: () => context.push('/projects/${activeProject.id}/settings'),
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-          ],
-
-          // Section: More Info & Feature Guide (centralized documentation hub)
-          _sectionHeader(context, 'More Info & Guides', Icons.info_outline_rounded),
-          const SizedBox(height: 8),
+          // Section: More Info & Guide (navigates directly to /more-info)
           _card(
             context,
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Material(
-                  color: Colors.transparent,
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
-                      child: Icon(Icons.menu_book_rounded, color: AppTheme.primary, size: 20),
-                    ),
-                    title: const Text('Feature Guide & Updates', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                    subtitle: Text('AI Director, Trend Lab, Competitor Analyzer, Library & more', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                    trailing: Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
-                    onTap: () => context.push('/more-info'),
-                  ),
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                key: const Key('settings.moreInfo'),
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
+                  child: Icon(Icons.menu_book_rounded, color: AppTheme.primary, size: 20),
                 ),
-                const Divider(height: 16),
-                const Text('180 Social Studio', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                const SizedBox(height: 2),
-                Text('Version 1.0.0 (Build 180) · Production', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-              ],
+                title: const Text('More Info & Guide', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                trailing: Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
+                onTap: () => context.push('/more-info'),
+              ),
             ),
           ),
 
           const SizedBox(height: 24),
-
-          // Section: Account & Security
-          _sectionHeader(context, 'Account & Privacy', Icons.shield_outlined),
-          SizedBox(height: 8),
-          Container(
-            padding: EdgeInsets.all(16),
-            decoration: AppDecorations.card(color: Theme.of(context).cardColor, borderColor: Theme.of(context).dividerColor, radius: AppRadius.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (session != null) ...[
-                  Text(session.user.name, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text('${session.user.email} • ${session.company.name}', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                  Divider(height: 24),
-                ],
-                Material(
-                  color: Colors.transparent,
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.delete_forever_rounded, color: AppTheme.error),
-                    title: Text('Delete Account & Data', style: TextStyle(color: AppTheme.error, fontWeight: FontWeight.w600)),
-                    subtitle: Text('Permanently delete account, published data, and tenant workspace.'),
-                    trailing: Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                    onTap: () async {
-                      final uri = Uri.parse('https://180workspace.com/account-delete');
-                      if (await canLaunchUrl(uri)) {
-                        await launchUrl(uri, mode: LaunchMode.externalApplication);
-                      }
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          SizedBox(height: 24),
 
           // Sign out button
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               foregroundColor: AppTheme.error,
               side: BorderSide(color: AppTheme.error),
-              minimumSize: Size(double.infinity, 50),
+              minimumSize: const Size(double.infinity, 50),
             ),
             onPressed: () async {
               final ok = await confirm(
@@ -489,274 +278,109 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               );
               if (ok) await ref.read(sessionProvider.notifier).logout();
             },
-            icon: Icon(Icons.logout_rounded),
-            label: Text('Sign out of 180 Workspace'),
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('Sign out'),
           ),
 
-          SizedBox(height: 40),
+          const SizedBox(height: 40),
         ],
       ),
     );
   }
 
   Widget _buildAiEnginePanel(BuildContext context) {
-    final aiRepo = ref.watch(aiSettingsRepositoryProvider);
-    final aiState = aiRepo.state;
-    final localMgr = ref.watch(localModelManagerProvider);
-    final localState = localMgr.state;
+    final aiState = ref.watch(aiSettingsRepositoryProvider).state;
+    final localState = ref.watch(localModelManagerProvider).state;
     final activeLocal = localState.activeInstalled;
     final cfg = aiState.connectedConfig;
-    final byokPreset =
-        cfg != null ? AiProviderRegistry.byId(cfg.providerId) : null;
+    final byokPreset = cfg != null ? AiProviderRegistry.byId(cfg.providerId) : null;
+
+    final String statusTitle;
+    final String statusSubtitle;
+    if (aiState.isByokConnected && cfg != null) {
+      statusTitle = 'Cloud API Connected';
+      statusSubtitle = '${byokPreset?.name ?? cfg.providerId} • ${cfg.modelId}';
+    } else if (localState.installState == LocalModelInstallState.downloading) {
+      statusTitle = 'Local Gemma 4 Downloading (${localState.downloadPercent}%)';
+      statusSubtitle = 'Automatic activation ready once download finishes';
+    } else if (localState.hasUsableLocalModel || activeLocal != null) {
+      statusTitle = 'Local Gemma 4 Active';
+      statusSubtitle = activeLocal?.spec.title ?? 'On-Device AI Model';
+    } else {
+      statusTitle = 'Local / Cloud AI';
+      statusSubtitle = 'Tap to manage Local Model or Connect Cloud API';
+    }
 
     return _card(
       context,
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      Material(
+        color: Colors.transparent,
+        child: ListTile(
+          key: const Key('settings.ai.statusCard'),
+          contentPadding: EdgeInsets.zero,
+          leading: const AiBrandIcon(size: 38, borderRadius: 10),
+          title: Text(statusTitle, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          subtitle: Text(statusSubtitle, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
+          onTap: () => _showAiActionSheet(context),
+        ),
+      ),
+    );
+  }
+
+  void _showAiActionSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: AppTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Expanded(
-                child: Text(
-                  'Execution Priority & Fallback',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
                 ),
               ),
-              const AppInfoButton(topicId: 'hybrid_ai'),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                onPressed: () => context.push('/more-info'),
-                icon: const Icon(Icons.menu_book_rounded, size: 15),
-                label: const Text('More Info', style: TextStyle(fontSize: 12)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          SegmentedButton<AiRoutingMode>(
-            key: const Key('settings.ai.routingMode'),
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                value: AiRoutingMode.smartHybrid,
-                label: Text('Hybrid', style: TextStyle(fontSize: 12)),
-              ),
-              ButtonSegment(
-                value: AiRoutingMode.localOnly,
-                label: Text('Local', style: TextStyle(fontSize: 12)),
-              ),
-              ButtonSegment(
-                value: AiRoutingMode.cloudOnly,
-                label: Text('Cloud', style: TextStyle(fontSize: 12)),
-              ),
-            ],
-            selected: {aiState.routingMode},
-            onSelectionChanged: (v) => aiRepo.setRoutingMode(v.first),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            aiState.routingMode == AiRoutingMode.localOnly
-                ? 'Active: Local Gemma 4 (Offline)'
-                : aiState.isByokConnected
-                    ? 'Active: Connected BYOK Cloud -> Local Gemma 4 fallback'
-                    : localState.hasUsableLocalModel
-                        ? 'Auto-active: Local Gemma 4 (Connect BYOK anytime to prioritize Cloud)'
-                        : 'Uses Cloud AI or Local Gemma 4 once downloaded.',
-            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-          ),
-          const Divider(height: 24),
-          // Cloud BYOK Section
-          Row(
-            children: [
-              Icon(Icons.hub_rounded, size: 18, color: AppTheme.primary),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Custom Cloud AI (Any Model Worldwide)',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                ),
-              ),
-              if (aiState.isByokConnected)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: AppDecorations.statusBanner(AppTheme.success, radius: AppRadius.sm),
-                  child: Text(
-                    'Verified',
-                    style: TextStyle(
-                      color: AppTheme.success,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            aiState.isByokConnected && cfg != null
-                ? '${byokPreset?.name ?? cfg.providerId} • ${cfg.modelId}'
-                : 'Not configured. Connect OpenAI, Claude, Gemini, OpenRouter, or any custom endpoint.',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-          ),
-          if (_retestMessage != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              _retestMessage!,
-              key: const Key('settings.ai.retestResult'),
-              style: TextStyle(
-                fontSize: 11.5,
-                color: _retestOk == true ? AppTheme.success : AppTheme.error,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.tonalIcon(
+              const SizedBox(height: 18),
+              FilledButton.icon(
                 key: const Key('settings.ai.configureByok'),
-                onPressed: () => showAiProviderConfigSheet(context),
-                icon: const Icon(Icons.key_rounded, size: 16),
-                label: Text(aiState.isByokConnected ? 'Change Model' : 'Connect AI Model & Key'),
-              ),
-              if (aiState.isByokConnected && cfg != null)
-                OutlinedButton.icon(
-                  key: const Key('settings.ai.retestByok'),
-                  onPressed: _retestingByok
-                      ? null
-                      : () async {
-                          setState(() {
-                            _retestingByok = true;
-                            _retestMessage = null;
-                          });
-                          final token = await aiRepo.readApiToken() ?? '';
-                          final res = await ref
-                              .read(aiConnectionTesterProvider)
-                              .verify(config: cfg, apiToken: token);
-                          if (!context.mounted) return;
-                          setState(() {
-                            _retestingByok = false;
-                            _retestOk = res.ok;
-                            _retestMessage = res.ok
-                                ? 'Live check passed (${res.proof?.latencyMs ?? 0} ms).'
-                                : (res.errorReason ?? 'Connection test failed.');
-                          });
-                        },
-                  icon: _retestingByok
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.network_check_rounded, size: 16),
-                  label: const Text('Re-test'),
-                ),
-              if (aiState.isByokConnected)
-                OutlinedButton.icon(
-                  key: const Key('settings.ai.disconnectByok'),
-                  onPressed: () async {
-                    final ok = await confirm(
-                      context,
-                      title: 'Disconnect Cloud AI?',
-                      message: 'Your saved API token will be removed from secure storage.',
-                      action: 'Disconnect',
-                      destructive: true,
-                    );
-                    if (ok) {
-                      await aiRepo.disconnect();
-                      if (context.mounted) {
-                        setState(() => _retestMessage = null);
-                        showSuccess(context, 'Cloud AI disconnected.');
-                      }
-                    }
-                  },
-                  icon: const Icon(Icons.link_off_rounded, size: 16),
-                  label: const Text('Disconnect'),
-                ),
-            ],
-          ),
-          const Divider(height: 24),
-          // Local Gemma 4 Section
-          Row(
-            children: [
-              Icon(Icons.memory_rounded, size: 18, color: AppTheme.primary),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'On-Device Fallback LLM (Gemma 4)',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                onPressed: () {
+                  Navigator.pop(sheetCtx);
+                  showAiProviderConfigSheet(context);
+                },
+                icon: const Icon(Icons.key_rounded, size: 18),
+                label: const Text('Connect Cloud AI Model & Key'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
-              if (activeLocal != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: AppDecorations.statusBanner(AppTheme.primary, radius: AppRadius.sm),
-                  child: Text(
-                    activeLocal.spec.modelLabel,
-                    style: TextStyle(
-                      color: AppTheme.primary,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            activeLocal != null
-                ? '${activeLocal.spec.title} active (${activeLocal.spec.expectedRamLabel}). Automatic fallback ready.'
-                : localState.eligibility?.hasAnyEligibleTier == true
-                    ? 'Device eligible for ${localState.eligibility?.recommendedTier == LocalModelTier.proDirector ? 'Pro Director (Gemma 4 E4B)' : 'Fast Creator (Gemma 4 E2B)'}.'
-                    : 'Check device RAM & storage eligibility to install Gemma 4 locally.',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-          ),
-          if (localState.installState == LocalModelInstallState.downloading) ...[
-            const SizedBox(height: 8),
-            LinearProgressIndicator(value: localState.downloadPercent / 100.0),
-            const SizedBox(height: 4),
-            Text(
-              'Downloading ${LocalModelCatalog.byTier(localState.downloadingTier ?? LocalModelTier.fastCreator).modelLabel}... ${localState.downloadPercent}%',
-              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
+              const SizedBox(height: 10),
               FilledButton.tonalIcon(
                 key: const Key('settings.ai.manageLocal'),
-                onPressed: () => showLocalAiSetupSheet(context),
-                icon: const Icon(Icons.download_for_offline_outlined, size: 16),
-                label: Text(activeLocal != null ? 'Manage Local Models' : 'Install Local Gemma 4'),
-              ),
-              if (activeLocal != null)
-                OutlinedButton.icon(
-                  key: const Key('settings.ai.uninstallLocal'),
-                  onPressed: () async {
-                    final ok = await confirm(
-                      context,
-                      title: 'Remove ${activeLocal.spec.modelLabel}?',
-                      message: 'Frees ${activeLocal.spec.downloadSizeLabel} of storage. You can re-download anytime.',
-                      action: 'Remove',
-                      destructive: true,
-                    );
-                    if (ok) {
-                      await localMgr.uninstallTier(activeLocal.spec.tier);
-                      if (context.mounted) showSuccess(context, 'Local model removed.');
-                    }
-                  },
-                  icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                  label: const Text('Remove'),
+                onPressed: () {
+                  Navigator.pop(sheetCtx);
+                  showLocalAiSetupSheet(context);
+                },
+                icon: const Icon(Icons.memory_rounded, size: 18),
+                label: const Text('Manage Local Model'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
+              ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -771,20 +395,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         child: child,
       );
 
-  bool _sendingTest = false;
-
-  Future<void> _sendTestPush() async {
-    setState(() => _sendingTest = true);
-    try {
-      await ref.read(apiClientProvider).post('/api/desktop/push/test');
-      if (mounted) showSuccess(context, 'Test notification sent.');
-    } catch (e) {
-      if (mounted) showError(context, 'Test notification failed: $e');
-    } finally {
-      if (mounted) setState(() => _sendingTest = false);
-    }
-  }
-
   Widget _pushPanel(BuildContext context) {
     final push = ref.watch(pushServiceProvider);
     final ok = push.state == PushState.enabled;
@@ -792,35 +402,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-        SizedBox(width: 8),
-        Expanded(child: Text(push.label, key: Key('settings.push.status'), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+        const SizedBox(width: 8),
+        Expanded(child: Text(push.label, key: const Key('settings.push.status'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
       ]),
       if (push.message != null && !ok) ...[
-        SizedBox(height: 4),
+        const SizedBox(height: 4),
         Text(push.message!, style: TextStyle(fontSize: 12, color: AppTheme.textMuted), maxLines: 3, overflow: TextOverflow.ellipsis),
       ],
-      SizedBox(height: 4),
-      Text('Published, failed, needs-approval and reconnect alerts. Tapping one opens the post.',
+      const SizedBox(height: 4),
+      Text('Live alerts for publishing and Auto Keeper jobs.',
           style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-      SizedBox(height: 10),
+      const SizedBox(height: 10),
       Wrap(spacing: 8, runSpacing: 8, children: [
         if (!ok && push.state != PushState.notConfiguredOnDevice)
           FilledButton.tonal(
-            style: FilledButton.styleFrom(minimumSize: Size(44, 44)),
+            style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
             onPressed: () => ref.read(pushServiceProvider.notifier).enable(),
             child: Text(push.state == PushState.error ? 'Retry' : 'Enable notifications'),
           ),
         if (push.state == PushState.permissionDenied)
           OutlinedButton(
-            style: OutlinedButton.styleFrom(minimumSize: Size(44, 44)),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(44, 44)),
             onPressed: () => openAppSettings(),
-            child: Text('Open system settings'),
+            child: const Text('Open system settings'),
           ),
         if (ok)
           OutlinedButton(
-            style: OutlinedButton.styleFrom(minimumSize: Size(44, 44)),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(44, 44)),
             onPressed: _sendingTest ? null : _sendTestPush,
-            child: Text('Send test notification'),
+            child: const Text('Send test notification'),
           ),
       ]),
     ]);
@@ -830,88 +440,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Row(
       children: [
         Icon(icon, size: 18, color: AppTheme.primary),
-        SizedBox(width: 8),
-        Flexible(child: Text(title, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: -0.2))),
+        const SizedBox(width: 8),
+        Flexible(child: Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: -0.2))),
       ],
-    );
-  }
-
-  Widget _buildDeviceTile(Map<String, dynamic> device) {
-    final deviceId = device['deviceId']?.toString() ?? '';
-    final label = device['label']?.toString() ?? 'Mobile Device';
-    final platform = device['platform']?.toString().toLowerCase() ?? 'android';
-    final isCurrent = device['current'] == true || deviceId == _currentDeviceId;
-    final sessionCount = (device['sessionCount'] as num?)?.toInt() ?? 1;
-    final lastSeen = device['lastSeenAt'] != null
-        ? DateTime.fromMillisecondsSinceEpoch((device['lastSeenAt'] as num).toInt())
-        : null;
-
-    final icon = platform.contains('ios') || platform.contains('apple')
-        ? Icons.phone_iphone_rounded
-        : platform.contains('android')
-            ? Icons.phone_android_rounded
-            : Icons.smartphone_rounded;
-
-    return ListTile(
-      contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      leading: CircleAvatar(
-        backgroundColor: isCurrent ? AppTheme.primary.withValues(alpha: 0.2) : Theme.of(context).dividerColor,
-        child: Icon(icon, color: isCurrent ? AppTheme.primary : AppTheme.textMuted, size: 20),
-      ),
-      title: Row(
-        children: [
-          Expanded(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
-                ),
-                if (sessionCount > 1) ...[
-                  SizedBox(width: 6),
-                  Container(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                    decoration: AppDecorations.elevatedCard(radius: 6),
-                    child: Text(
-                      '($sessionCount times)',
-                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (isCurrent) ...[
-            SizedBox(width: 6),
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: AppDecorations.statusBanner(AppTheme.primary, radius: 6),
-              child: Text('THIS DEVICE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: AppTheme.primary)),
-            ),
-          ],
-        ],
-      ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            lastSeen != null ? 'Last active: ${DateFormat('MMM d, h:mm a').format(lastSeen)}' : 'Registered device',
-            style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-          ),
-          if (sessionCount > 1)
-            Text(
-              '$sessionCount active sessions linked to this device',
-              style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
-            ),
-        ],
-      ),
-      trailing: isCurrent
-          ? null
-          : IconButton(
-              icon: Icon(Icons.remove_circle_outline_rounded, color: AppTheme.error, size: 20),
-              tooltip: 'Revoke device',
-              onPressed: () => _revokeDevice(deviceId, label, sessionCount: sessionCount),
-            ),
     );
   }
 }

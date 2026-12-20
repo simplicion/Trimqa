@@ -17,16 +17,10 @@ Future<void> _fillComposer(WidgetTester tester) async {
 }
 
 Future<void> _tapCreate(WidgetTester tester) async {
-  final nextBtn = find.widgetWithText(ElevatedButton, 'Next: Schedule & Funnel');
-  final createBtn = find.widgetWithText(ElevatedButton, 'Create post');
-
-  try {
-    await tapVisible(tester, nextBtn);
-  } catch (_) {}
-
-  try {
-    await tapVisible(tester, createBtn);
-  } catch (_) {}
+  await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Next'));
+  if (find.text('Create Post').evaluate().isNotEmpty) {
+    await tapVisible(tester, find.text('Create Post'));
+  }
 }
 
 void main() {
@@ -66,7 +60,7 @@ void main() {
     await _fillComposer(tester);
     await _tapCreate(tester);
     expect(find.text('socialAccountId does not belong to this project'), findsOneWidget);
-    expect(find.widgetWithText(ElevatedButton, 'Create post'), findsOneWidget);
+    expect(find.widgetWithText(ElevatedButton, 'Next'), findsOneWidget);
   });
 
   appTest('Offline: a create while offline is queued, shown on the sync badge, and replayed with the same key', (tester) async {
@@ -88,7 +82,7 @@ void main() {
     await tester.tap(find.byType(SyncIndicator));
     await settle(tester);
     expect(find.text('Create post'), findsOneWidget);
-    expect(find.text('Offline'), findsOneWidget);
+    expect(find.text('Sync status · Offline'), findsOneWidget);
 
     final firstKey = b.last('POST', '$sm/posts')!.idempotencyKey;
     b.json('POST', '$sm/posts', {'success': true, 'post': postJson(id: 'post9')}, status: 201);

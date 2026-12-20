@@ -148,63 +148,23 @@ class AppBottomSheet extends StatelessWidget {
     int? maxLength,
     String? hint,
     IconData? icon,
-  }) async {
-    final controller = TextEditingController(text: initial);
-    final result = await show<String>(
+  }) {
+    return show<String>(
       context: context,
       title: title,
       subtitle: subtitle,
       icon: icon != null ? Icon(icon, color: AppTheme.primary, size: 22) : null,
-      builder: (ctx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: controller,
-              autofocus: true,
-              maxLines: maxLines,
-              maxLength: maxLength,
-              style: TextStyle(color: AppTheme.textPrimary),
-              decoration: fieldDecoration(label.isEmpty ? title : label, hint: hint),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size.fromHeight(46),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(color: AppTheme.border),
-                      ),
-                    ),
-                    onPressed: () => Navigator.of(ctx).pop(null),
-                    child: Text(cancelText, style: TextStyle(color: AppTheme.textSecondary)),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size.fromHeight(46),
-                      backgroundColor: AppTheme.primary,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-                    child: Text(action, style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        );
-      },
+      builder: (_) => _PromptSheetBody(
+        title: title,
+        label: label,
+        initial: initial,
+        action: action,
+        cancelText: cancelText,
+        maxLines: maxLines,
+        maxLength: maxLength,
+        hint: hint,
+      ),
     );
-    controller.dispose();
-    return result;
   }
 
   @override
@@ -376,4 +336,89 @@ Future<T?> showAppBottomSheet<T>({
     contentPadding: contentPadding,
     backgroundColor: backgroundColor,
   );
+}
+
+
+class _PromptSheetBody extends StatefulWidget {
+  const _PromptSheetBody({
+    required this.title,
+    required this.label,
+    required this.initial,
+    required this.action,
+    required this.cancelText,
+    required this.maxLines,
+    this.maxLength,
+    this.hint,
+  });
+
+  final String title;
+  final String label;
+  final String initial;
+  final String action;
+  final String cancelText;
+  final int maxLines;
+  final int? maxLength;
+  final String? hint;
+
+  @override
+  State<_PromptSheetBody> createState() => _PromptSheetBodyState();
+}
+
+class _PromptSheetBodyState extends State<_PromptSheetBody> {
+  late final TextEditingController _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _controller,
+          autofocus: true,
+          maxLines: widget.maxLines,
+          maxLength: widget.maxLength,
+          style: TextStyle(color: AppTheme.textPrimary),
+          decoration: fieldDecoration(widget.label.isEmpty ? widget.title : widget.label, hint: widget.hint),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size.fromHeight(46),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: AppTheme.border),
+                  ),
+                ),
+                onPressed: () => Navigator.of(context).pop(null),
+                child: Text(widget.cancelText, style: TextStyle(color: AppTheme.textSecondary)),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size.fromHeight(46),
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+                child: Text(widget.action, style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }

@@ -7,7 +7,7 @@ import 'package:social_studio_mobile/core/ai/local_litert_engine.dart';
 import 'package:social_studio_mobile/core/ai/local_model_catalog.dart';
 import 'package:social_studio_mobile/core/ai/local_model_manager.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
-import 'package:social_studio_mobile/core/widgets/brand_logo.dart';
+import 'package:social_studio_mobile/core/widgets/ai_brand_icon.dart';
 import 'package:social_studio_mobile/core/widgets/platform_brand_icon.dart';
 import 'package:social_studio_mobile/features/library/save_to_folder_sheet.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
@@ -112,13 +112,13 @@ void main() {
     expect(VaultFoldersNotifier.normalizeFolderName('   '), 'Folder');
   });
 
-  appTest('Phase 1 & 3: Manager AI removes brain icon and global header omits Analytics button', (tester) async {
+  appTest('Phase 1 & 3: Manager AI uses unified AiBrandIcon and global header omits Analytics button', (tester) async {
     final b = seededBackend();
     await pumpApp(tester, b);
 
-    // Analytics button removed from global header; 180 Manager AI uses BrandLogoIcon
+    // Analytics removed from global header; 180 Manager AI uses unified AiBrandIcon
     expect(find.byTooltip('Analytics'), findsNothing);
-    expect(find.byType(BrandLogoIcon), findsWidgets);
+    expect(find.byType(AiBrandIcon), findsWidgets);
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);
 
     await tester.tap(find.byTooltip('180 Manager AI'));
@@ -127,20 +127,13 @@ void main() {
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);
   });
 
-  appTest('Phase 3: Analytics page shows filter button beside Manager AI and omits 7/30/90d tabs', (tester) async {
+  appTest('V3 Phase 2: Auto Keeper sheet shows unified title and all platforms supported badge', (tester) async {
     final b = seededBackend();
-    await pumpApp(tester, b, location: '/projects/p1/analytics');
+    await pumpApp(tester, b, location: '/projects/p1/auto_clipper');
 
-    expect(find.text('7 Days'), findsNothing);
-    expect(find.text('30 Days'), findsNothing);
-    expect(find.text('90 Days'), findsNothing);
-    expect(find.byTooltip('Filter date range'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Filter date range'));
-    await settle(tester);
-    await tester.tap(find.text('Last 7 Days'));
-    await settle(tester);
-    expect(find.text('7D'), findsOneWidget);
+    expect(find.text('Auto Keeper'), findsWidgets);
+    expect(find.text('All platforms supported'), findsOneWidget);
+    expect(find.textContaining('Convert long videos into viral'), findsNothing);
   });
 
   appTest('Phase 3: Inbox Reply All opens chat selection with Select All & Conversation shows AI toggle beside input', (tester) async {
@@ -368,34 +361,38 @@ void main() {
     expect(find.text('rohan_dev'), findsNothing); // formatted with @
     expect(find.text('@rohan_dev'), findsOneWidget);
     expect(find.text('9876543210'), findsOneWidget);
-    expect(find.text('Open Profile'), findsOneWidget);
+    expect(find.text('Profile'), findsOneWidget);
+    expect(find.byTooltip('Open Profile'), findsOneWidget);
   });
 
-  appTest('V2 Phase 3: Analytics omits hardcoded 10K Views, Monthly Capacity 30 & Client Review Velocity', (tester) async {
+  appTest('V3 Phase 5: Analytics page is completely deleted & Home shows elongated platform cards', (tester) async {
     final b = seededBackend();
-    await pumpApp(tester, b, location: '/projects/p1/analytics');
+    await pumpApp(tester, b, location: '/home');
 
-    expect(find.textContaining('10K Views'), findsNothing);
-    expect(find.textContaining('Monthly Content & Script Capacity'), findsNothing);
-    expect(find.textContaining('Client Review Velocity'), findsNothing);
-    expect(find.textContaining('Pending approvals'), findsNothing);
+    expect(find.text('Analytics'), findsNothing);
+    expect(find.text('Facebook'), findsOneWidget);
+    expect(find.text('Instagram'), findsOneWidget);
+    expect(find.text('LinkedIn'), findsOneWidget);
+    expect(find.text('YouTube'), findsOneWidget);
   });
 
-  appTest('V2 Phase 4: Composer uses 1-row connected channels, Coming Soon Evergreen & no Visibility picker', (tester) async {
+  appTest('V3 Phase 3: Composer is single-screen and Next opens Schedule & Auto-DM Bottom Sheet', (tester) async {
     final b = seededBackend();
     await pumpApp(tester, b, location: '/posts/new?projectId=p1');
 
     expect(find.byType(PlatformBrandIcon), findsNWidgets(4));
+    expect(find.text('1. Content'), findsNothing);
     await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Test post launch');
     await tapVisible(tester, find.text('Instagram'));
     if (find.text('Save Instagram Settings').evaluate().isNotEmpty) {
       await tapVisible(tester, find.text('Save Instagram Settings'));
     }
 
-    await tapVisible(tester, find.text('Next: Schedule & Funnel'));
+    await tapVisible(tester, find.text('Next'));
     await settle(tester);
+    expect(find.text('Finalize & Schedule'), findsOneWidget);
+    expect(find.text('Enable Auto-DM & Comment'), findsOneWidget);
     expect(find.textContaining('Visibility'), findsNothing);
-    expect(find.textContaining('Coming Soon'), findsOneWidget);
   });
 
   appTest('V2 Phase 5: Inbox Auto-DM sheet shows master toggle & platform checkboxes; Engagement omits Quick Templates', (tester) async {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -76,6 +77,7 @@ final localModelManagerProvider = ChangeNotifierProvider<LocalModelManager>((ref
     backend: ref.watch(localLlmBackendProvider),
     store: ref.watch(keyValueStoreProvider),
   );
+  unawaited(mgr.refresh());
   return mgr;
 });
 

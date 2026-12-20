@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { SocialPostService, PublishDispatcher } from '@workspace/social-media';
 import { companyOfUser, sendRouteError } from '../route-errors';
+import { deliverableMultipart, attachFinalVideo } from './deliverable-upload';
+import { requireNativeDevice } from '../../desktop/desktop-device';
 
 const router = Router();
 
@@ -64,6 +66,9 @@ router.post('/:id/footage', async (req: Request, res: Response) => {
         sendRouteError(res, error, 'posts');
     }
 });
+
+// Attach rendered final video MP4 directly to a post (sets scheduled/draft, no review blocker)
+router.post('/:id/final-video', requireNativeDevice, deliverableMultipart, attachFinalVideo);
 
 // Get 180 Media Studio launch context
 router.get('/:id/studio-launch-context', async (req: Request, res: Response) => {

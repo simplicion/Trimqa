@@ -18,9 +18,7 @@ import '../projects/project_provider.dart';
 import 'platform_post_preview.dart';
 import 'post_providers.dart';
 
-/// Create or edit a post with a clean 2-Step Composer:
-/// Step 1: Content, Media & Platform Channel Customization
-/// Step 2: Scheduling, Visibility & 180 Auto DM / Comment Funnel
+/// Single-screen post composer with a final Schedule & Auto-DM Bottom Sheet.
 class PostComposerScreen extends ConsumerWidget {
   const PostComposerScreen({
     super.key,
@@ -113,9 +111,6 @@ class _ComposerForm extends ConsumerStatefulWidget {
 
 class _ComposerFormState extends ConsumerState<_ComposerForm> {
   late final SocialPost? _p = widget.existing;
-
-  // Step indicator: 0 = Content & Channels, 1 = Schedule & Automation
-  int _currentStep = 0;
 
   late final _title = TextEditingController(text: _p?.title ?? jStr(widget.prefill['title']) ?? '');
   late final _content = TextEditingController(text: _p?.content ?? jStr(widget.prefill['content']) ?? '');
@@ -236,25 +231,40 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   bool _saving = false;
   double? _uploadProgress;
 
-  // 180 Engagement Automation (Auto DM & Comment Funnel)
+  // 180 Engagement Automation (Auto DM & Comment)
   bool _enableEngagement = false;
-  late final _engagementKeyword = TextEditingController();
-  late final _engagementCommentReply = TextEditingController();
-  late final _engagementDmTemplate = TextEditingController();
-  bool _engagementAutoLike = true;
-  /// The funnel rule already attached to the post being edited (loaded in initState), updated instead of duplicated.
+  String? _selectedRuleId;
   EngagementRule? _existingFunnel;
+  List<EngagementRule> _projectRules = const [];
+  bool _loadingRules = false;
 
   @override
   void initState() {
     super.initState();
     if (_p != null) _loadExistingFunnel(_p.id);
+    _loadProjectRules();
     // Opened from a Studio export: the rendered video is attached right away.
     final local = jStr(widget.prefill['localMediaPath']);
     if (_p == null && local != null && local.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _uploadLocal(XFile(local, mimeType: 'video/mp4'));
       });
+    }
+  }
+
+  Future<void> _loadProjectRules() async {
+    final pid = widget.project?.id;
+    if (pid == null) return;
+    if (mounted) setState(() => _loadingRules = true);
+    try {
+      final rules = await ref.read(socialApiProvider).listEngagementRules(projectId: pid);
+      if (!mounted) return;
+      setState(() {
+        _projectRules = rules;
+        _loadingRules = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingRules = false);
     }
   }
 
@@ -265,53 +275,57 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       if (rule == null || !mounted) return;
       setState(() {
         _existingFunnel = rule;
+        _selectedRuleId = rule.id;
         _enableEngagement = rule.status == 'active';
-        _engagementKeyword.text = rule.triggerType == 'comment_any' ? '' : rule.triggerKeywords.join(', ');
-        _engagementCommentReply.text = rule.actionPublicReplies.firstOrNull ?? '';
-        _engagementDmTemplate.text = rule.actionDmTemplate;
-        _engagementAutoLike = rule.actionAutoLike;
       });
-    } catch (_) {
-      // The editor still works; the funnel section just starts empty. Saving reports any real error.
-    }
+    } catch (_) {}
   }
 
-  /// Comment → DM funnel for [postId]: empty keywords = every comment. Errors are returned, never swallowed.
+  /// Attaches or pauses the chosen Auto-DM & Comment automation for [postId].
   Future<Object?> _syncFunnel(String postId, String? projectId) async {
     final api = ref.read(socialApiProvider);
     final existing = _existingFunnel;
     try {
       if (!_enableEngagement) {
-        if (existing != null && existing.status == 'active') await api.updateEngagementRule(existing.id, {'status': 'paused'});
+        if (existing != null && existing.status == 'active') {
+          await api.updateEngagementRule(existing.id, {'status': 'paused'});
+        }
         return null;
       }
-      final keywords = _engagementKeyword.text.split(RegExp(r'[,\n]')).map((k) => k.trim()).where((k) => k.isNotEmpty).toList();
-      final reply = _engagementCommentReply.text.trim();
-      final label = _title.text.trim().isNotEmpty ? _title.text.trim() : _content.text.trim();
-      final data = {
-        'name': 'Comment funnel: ${label.length > 40 ? label.substring(0, 40) : label}',
-        'projectId': projectId,
-        'postId': postId,
-        'status': 'active',
-        'triggerType': keywords.isEmpty ? 'comment_any' : 'comment_keyword',
-        'triggerKeywords': keywords,
-        'matchMode': 'contains',
-        'actionAutoLike': _engagementAutoLike,
-        'actionPublicReplies': reply.isEmpty ? <String>[] : [reply],
-        'actionSendDm': true,
-        'actionDmTemplate': _engagementDmTemplate.text.trim(),
-        // Follow-up conversations belong to the inbox AI, not to this funnel.
-        'actionEnableAiAgent': false,
-      };
-      if (existing != null) {
-        await api.updateEngagementRule(existing.id, data);
-      } else {
-        _existingFunnel = await api.createEngagementRule(data);
+      final chosenId = _selectedRuleId ?? existing?.id;
+      if (chosenId != null && chosenId.isNotEmpty) {
+        await api.updateEngagementRule(chosenId, {
+          'postId': postId,
+          'platformMediaId': null,
+          'status': 'active',
+        });
       }
       return null;
     } catch (e) {
       return e;
     }
+  }
+
+  Set<SocialPlatform> _publishedPlatformsForCurrentVideo() {
+    final vid = _mediaUrls.where(_isVideoUrl).firstOrNull?.split('?').first.trim();
+    final pid = widget.project?.id ?? _p?.projectId;
+    if (vid == null || vid.isEmpty || pid == null) return const {};
+    final posts = ref.read(projectPostsProvider(PostQuery(projectId: pid))).valueOrNull ?? const <SocialPost>[];
+    final published = <SocialPlatform>{};
+    for (final existing in posts) {
+      if (_p != null && existing.id == _p.id) continue;
+      final ev = (existing.finalVideoUrl ?? existing.mediaUrls.where(_isVideoUrl).firstOrNull ?? '')
+          .split('?')
+          .first
+          .trim();
+      if (ev != vid) continue;
+      for (final v in existing.variants) {
+        if (v.status == 'published' || v.status == 'delivered') {
+          published.add(v.platform);
+        }
+      }
+    }
+    return published;
   }
 
   @override
@@ -321,9 +335,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       _content,
       _hook,
       _firstComment,
-      _engagementKeyword,
-      _engagementCommentReply,
-      _engagementDmTemplate,
       ..._variantText.values,
       ..._variantTitle.values,
     ]) {
@@ -332,7 +343,7 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
     super.dispose();
   }
 
-  Future<void> _pickSchedule() async {
+  Future<DateTime?> _pickScheduleOnSheet(StateSetter sheetSetState) async {
     final now = DateTime.now();
     final initial = _scheduledFor ?? now.add(const Duration(days: 1));
     final d = await showDatePicker(
@@ -341,10 +352,13 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       firstDate: now.subtract(const Duration(days: 1)),
       lastDate: now.add(const Duration(days: 730)),
     );
-    if (d == null || !mounted) return;
+    if (d == null || !mounted) return null;
     final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial));
-    if (t == null || !mounted) return;
-    setState(() => _scheduledFor = DateTime(d.year, d.month, d.day, t.hour, t.minute));
+    if (t == null || !mounted) return null;
+    final next = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+    setState(() => _scheduledFor = next);
+    sheetSetState(() {});
+    return next;
   }
 
   Future<void> _showMediaPickerSheet() async {
@@ -819,47 +833,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
 
     return Column(
       children: [
-        // ── 2-Step Progress Stepper Header ──
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: _StepTab(
-                  stepIndex: 0,
-                  title: '1. Content',
-                  isActive: _currentStep == 0,
-                  isDone: _currentStep > 0,
-                  onTap: () => setState(() => _currentStep = 0),
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Icon(Icons.chevron_right_rounded, size: 16, color: Colors.white38),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _StepTab(
-                  stepIndex: 1,
-                  title: '2. Schedule & Funnel',
-                  isActive: _currentStep == 1,
-                  isDone: false,
-                  onTap: () {
-                    if (_content.text.trim().isEmpty) {
-                      showError(context, 'Please enter a caption first');
-                      return;
-                    }
-                    setState(() => _currentStep = 1);
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // ── Step Content ──
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
@@ -886,10 +859,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                   ),
                 ),
 
-              // ════════════════════════════════════════════
-              // STEP 1: CONTENT, MEDIA & CHANNEL ASSIGNMENT
-              // ════════════════════════════════════════════
-              if (_currentStep == 0) ...[
                 // Post Title (Universal)
                 TextField(
                   controller: _title,
@@ -1021,6 +990,11 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                                 _promptConnectPlatform(p);
                                 return;
                               }
+                              final locked = _publishedPlatformsForCurrentVideo().contains(p);
+                              if (locked && !_platforms.contains(p)) {
+                                showError(context, 'This video has already been published on ${p.label}. Select another platform.');
+                                return;
+                              }
                               if (_platforms.contains(p)) {
                                 setState(() {
                                   _platforms.remove(p);
@@ -1038,9 +1012,9 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                   ],
                 ),
 
-                const SizedBox(height: 32),
+                const SizedBox(height: 28),
 
-                // Step 1 Primary Action
+                // Primary Action -> Open Finalize Bottom Sheet
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
@@ -1050,284 +1024,247 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: () {
-                      if (_content.text.trim().isEmpty) {
-                        showError(context, 'The caption cannot be empty.');
-                        return;
-                      }
-                      if (_platforms.isEmpty) {
-                        showError(context, 'Select at least one social channel.');
-                        return;
-                      }
-                      setState(() => _currentStep = 1);
-                    },
+                    onPressed: _openFinalizeBottomSheet,
                     icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                    label: const Text(
-                      'Next: Schedule & Funnel',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    label: Text(
+                      _p != null ? 'Review & Save' : 'Next',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                     ),
                   ),
                 ),
-              ],
-
-              // ════════════════════════════════════════════
-              // STEP 2: SCHEDULE, VISIBILITY & AUTO-DM FUNNEL
-              // ════════════════════════════════════════════
-              if (_currentStep == 1) ...[
-                // Schedule Mode
-                SectionHeader('Publishing Schedule'),
-                const SizedBox(height: 8),
-                SectionCard(
-                  onTap: _pickSchedule,
-                  child: Row(
-                    children: [
-                      Icon(Icons.event_rounded, color: AppTheme.primary),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _scheduledFor == null ? 'Publish Instantly' : 'Scheduled for',
-                              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _scheduledFor == null ? 'Post now upon creating' : fmtDateTime(_scheduledFor),
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_scheduledFor != null)
-                        IconButton(
-                          tooltip: 'Clear schedule and publish instantly',
-                          icon: const Icon(Icons.clear_rounded),
-                          onPressed: () => setState(() => _scheduledFor = null),
-                        )
-                      else
-                        OutlinedButton.icon(
-                          onPressed: _pickSchedule,
-                          icon: const Icon(Icons.calendar_month_rounded, size: 16),
-                          label: const Text('Schedule'),
-                        ),
-                    ],
-                  ),
-                ),
-                if (project != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      'Timezone: ${project.settings.defaultTimezone}. Posts are scheduled automatically in the background.',
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ),
-
-                const SizedBox(height: 12),
-                Text(
-                  'Immediate uploads publish as Public. Scheduled posts are automatically published by the 180 Scheduler at your selected time.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.35),
-                ),
-
-                const SizedBox(height: 10),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: false,
-                  onChanged: null,
-                  title: Row(
-                    children: [
-                      const Flexible(
-                        child: Text(
-                          'Evergreen Re-post Queue',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      StatusChip(label: 'Coming Soon', color: AppTheme.accent),
-                    ],
-                  ),
-                  subtitle: const Text('Periodic AI re-posting is coming soon.'),
-                ),
-
-                const SizedBox(height: 20),
-
-                // 180 Engagement Automation (Auto DM & Comment Funnel)
-                SectionHeader('180 Auto DM & Comment Funnel'),
-                const SizedBox(height: 4),
-                Text(
-                  'Automatically send direct messages (DMs) with resource links and reply to comments on Instagram & Facebook.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                ),
-                const SizedBox(height: 10),
-
-                SectionCard(
-                  padding: const EdgeInsets.all(14),
-                  borderColor: _enableEngagement ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.borderSubtle,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: _enableEngagement,
-                        onChanged: (v) => setState(() => _enableEngagement = v),
-                        title: const Text('Enable Auto-DM & Comment Funnel', style: TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: const Text('Convert viral comments into qualified leads & delivery in DMs'),
-                      ),
-                      if (_enableEngagement) ...[
-                        const Divider(height: 20),
-
-                        // Trigger Keyword
-                        TextField(
-                          controller: _engagementKeyword,
-                          decoration: fieldDecoration(
-                            'Trigger keywords (optional)',
-                            hint: 'e.g. GUIDE, SEND. Leave empty to answer every comment',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // Public Comment Reply
-                        TextField(
-                          controller: _engagementCommentReply,
-                          decoration: fieldDecoration(
-                            'Comment reply (optional)',
-                            hint: 'Posted under the comment, e.g. Sent it to your DMs!',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // Direct Message (DM)
-                        TextField(
-                          controller: _engagementDmTemplate,
-                          minLines: 2,
-                          maxLines: 4,
-                          decoration: fieldDecoration(
-                            'Direct message (optional)',
-                            hint: 'Leave blank to let AI reply & DM automatically using this post context',
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-
-                        // Auto-like comment
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          value: _engagementAutoLike,
-                          onChanged: (v) => setState(() => _engagementAutoLike = v),
-                          title: const Text('Auto-like matching comment', style: TextStyle(fontSize: 13)),
-                          subtitle: const Text('Gives an instant like before sending the reply', style: TextStyle(fontSize: 11)),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 32),
-
-                // Step 2 Submission Actions
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () => setState(() => _currentStep = 0),
-                      icon: const Icon(Icons.arrow_back_rounded, size: 16),
-                      label: const Text('Back to Content'),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                        ),
-                        onPressed: _saving ? null : _save,
-                        icon: _saving
-                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.send_rounded, size: 18),
-                        label: Text(_p != null
-                            ? 'Save Changes'
-                            : _scheduledFor != null
-                                ? 'Schedule Post'
-                                : 'Create post'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
             ],
           ),
         ),
       ],
     );
   }
-}
 
-// ───────────────────────────────────────────
-// Step Indicator Tab
-// ───────────────────────────────────────────
-class _StepTab extends StatelessWidget {
-  const _StepTab({
-    required this.stepIndex,
-    required this.title,
-    required this.isActive,
-    required this.isDone,
-    required this.onTap,
-  });
+  void _openFinalizeBottomSheet() {
+    if (_content.text.trim().isEmpty) {
+      showError(context, 'The caption cannot be empty.');
+      return;
+    }
+    if (_platforms.isEmpty) {
+      showError(context, 'Select at least one social channel.');
+      return;
+    }
+    final blocked = _publishedPlatformsForCurrentVideo().intersection(_platforms);
+    if (blocked.isNotEmpty) {
+      showError(
+        context,
+        'This video is already published on ${blocked.map((p) => p.label).join(', ')}. Deselect to publish to remaining platforms.',
+      );
+      return;
+    }
 
-  final int stepIndex;
-  final String title;
-  final bool isActive;
-  final bool isDone;
-  final VoidCallback onTap;
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, sheetSetState) {
+          final project = widget.project;
+          return SafeArea(
+            child: Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetCtx).size.height * 0.85),
+              padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(sheetCtx).viewInsets.bottom + 20),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      _p != null ? 'Save Post' : 'Finalize & Schedule',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 14),
 
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: isActive ? AppTheme.primary.withValues(alpha: 0.18) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isActive ? AppTheme.primary : (isDone ? AppTheme.success : Colors.transparent),
-          ),
-        ),
-        child: Row(
-          children: [
-            if (isDone)
-              Icon(Icons.check_circle_rounded, size: 14, color: AppTheme.success)
-            else
-              Container(
-                width: 16,
-                height: 16,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isActive ? AppTheme.primary : Colors.white24,
-                ),
-                child: Center(
-                  child: Text(
-                    '${stepIndex + 1}',
-                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
-                ),
-              ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
-                  color: isActive ? Colors.white : AppTheme.textSecondary,
+                    // Option 1: Schedule
+                    SectionCard(
+                      onTap: () => _pickScheduleOnSheet(sheetSetState),
+                      child: Row(
+                        children: [
+                          Icon(Icons.event_rounded, color: AppTheme.primary),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Schedule', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _scheduledFor == null ? 'Publish now' : fmtDateTime(_scheduledFor),
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_scheduledFor != null)
+                            IconButton(
+                              tooltip: 'Clear schedule',
+                              icon: const Icon(Icons.clear_rounded),
+                              onPressed: () {
+                                setState(() => _scheduledFor = null);
+                                sheetSetState(() {});
+                              },
+                            )
+                          else
+                            OutlinedButton(
+                              onPressed: () => _pickScheduleOnSheet(sheetSetState),
+                              child: const Text('Pick time'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Option 2: Enable Auto-DM & Comment
+                    SectionCard(
+                      padding: const EdgeInsets.all(14),
+                      borderColor: _enableEngagement ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.borderSubtle,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: _enableEngagement,
+                            onChanged: (v) {
+                              setState(() => _enableEngagement = v);
+                              sheetSetState(() {});
+                              if (v && _projectRules.isEmpty) {
+                                _loadProjectRules().then((_) => sheetSetState(() {}));
+                              }
+                            },
+                            title: const Text('Enable Auto-DM & Comment', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            subtitle: const Text('Attach a saved automation rule to this post', style: TextStyle(fontSize: 11.5)),
+                          ),
+                          if (_enableEngagement) ...[
+                            const Divider(height: 18),
+                            Row(
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    'Select Automation',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                                  ),
+                                ),
+                                if (project != null)
+                                  TextButton.icon(
+                                    onPressed: () async {
+                                      await context.push('/projects/${project.id}/engagement');
+                                      await _loadProjectRules();
+                                      if (mounted) sheetSetState(() {});
+                                    },
+                                    icon: const Icon(Icons.add_rounded, size: 16),
+                                    label: const Text('Create'),
+                                  ),
+                              ],
+                            ),
+                            if (_loadingRules)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                              )
+                            else if (_projectRules.isEmpty)
+                              Text(
+                                'No automation rules yet. Tap + Create to build one.',
+                                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                              )
+                            else
+                              Column(
+                                children: [
+                                  for (final rule in _projectRules)
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: () {
+                                        setState(() => _selectedRuleId = rule.id);
+                                        sheetSetState(() {});
+                                      },
+                                      child: Container(
+                                        margin: const EdgeInsets.only(bottom: 8),
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                        decoration: BoxDecoration(
+                                          color: _selectedRuleId == rule.id
+                                              ? AppTheme.primary.withValues(alpha: 0.14)
+                                              : AppTheme.surface,
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: _selectedRuleId == rule.id ? AppTheme.primary : AppTheme.borderSubtle,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              _selectedRuleId == rule.id
+                                                  ? Icons.radio_button_checked_rounded
+                                                  : Icons.radio_button_unchecked_rounded,
+                                              size: 18,
+                                              color: _selectedRuleId == rule.id ? AppTheme.primary : AppTheme.textSecondary,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(rule.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                                  Text(
+                                                    rule.triggerType == 'comment_any'
+                                                        ? 'Replies to every comment + DM'
+                                                        : 'Keywords: ${rule.triggerKeywords.join(', ')}',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 18),
+                    FilledButton.icon(
+                      onPressed: _saving
+                          ? null
+                          : () {
+                              Navigator.pop(sheetCtx);
+                              _save();
+                            },
+                      icon: const Icon(Icons.send_rounded, size: 18),
+                      label: Text(_p != null
+                          ? 'Save Changes'
+                          : _scheduledFor != null
+                              ? 'Schedule Post'
+                              : 'Create Post'),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

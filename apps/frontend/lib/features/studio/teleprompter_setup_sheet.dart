@@ -19,6 +19,7 @@ Future<void> showTeleprompterSetupSheet(
   String? prefillHook,
   String? postId,
   String? pieceId,
+  String? existingScriptId,
 }) {
   return showModalBottomSheet(
     context: context,
@@ -32,6 +33,7 @@ Future<void> showTeleprompterSetupSheet(
       prefillHook: prefillHook,
       postId: postId,
       pieceId: pieceId,
+      existingScriptId: existingScriptId,
     ),
   );
 }
@@ -45,6 +47,7 @@ class TeleprompterSetupSheet extends ConsumerStatefulWidget {
     this.prefillHook,
     this.postId,
     this.pieceId,
+    this.existingScriptId,
   });
 
   final String? projectId;
@@ -53,6 +56,7 @@ class TeleprompterSetupSheet extends ConsumerStatefulWidget {
   final String? prefillHook;
   final String? postId;
   final String? pieceId;
+  final String? existingScriptId;
 
   @override
   ConsumerState<TeleprompterSetupSheet> createState() => _TeleprompterSetupSheetState();
@@ -64,6 +68,8 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
 
   bool _createNewFolder = true;
   String? _selectedFolderId;
+  String? _resolvedScriptId;
+  String? _resolvedFolderId;
   static const int _monochromeFolderColor = 0xFF18181B;
   static const double _speed = 1.2;
   static const double _fontSize = 22.0;
@@ -72,6 +78,7 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
   @override
   void initState() {
     super.initState();
+    _resolvedScriptId = widget.existingScriptId;
     final nowFormatted = DateFormat('MMM d, h:mm a').format(DateTime.now());
     _folderNameCtl = TextEditingController(
       text: widget.initialFolder?.name ?? 'Take Shoot · $nowFormatted',
@@ -81,6 +88,16 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
     if (widget.initialFolder != null) {
       _createNewFolder = false;
       _selectedFolderId = widget.initialFolder!.id;
+      _resolvedFolderId = widget.initialFolder!.id;
+    } else if (widget.existingScriptId != null) {
+      final scriptItem = (ref.read(vaultItemsProvider).valueOrNull ?? const <VaultItem>[])
+          .where((i) => i.id == widget.existingScriptId)
+          .firstOrNull;
+      if (scriptItem?.folderId != null) {
+        _createNewFolder = false;
+        _selectedFolderId = scriptItem!.folderId;
+        _resolvedFolderId = scriptItem.folderId;
+      }
     }
   }
 
@@ -130,16 +147,37 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
       final itemsNotifier = ref.read(vaultItemsProvider.notifier);
 
       if (_createNewFolder || _selectedFolderId == null) {
-        final folderName = _folderNameCtl.text.trim().isEmpty
-            ? 'Shoot · ${DateFormat('MMM d').format(DateTime.now())}'
-            : _folderNameCtl.text.trim();
-
-        final created = await foldersNotifier.createFolder(
-          name: folderName,
-          colorValue: _monochromeFolderColor,
-        );
-        targetFolderId = created.id;
-        targetFolderName = created.name;
+        final existingFolders = ref.read(vaultFoldersProvider).valueOrNull ?? const <VaultFolder>[];
+        if (_resolvedFolderId != null) {
+          final already = existingFolders.where((f) => f.id == _resolvedFolderId).firstOrNull;
+          if (already != null) {
+            targetFolderId = already.id;
+            targetFolderName = already.name;
+          }
+        }
+        if (targetFolderId.isEmpty) {
+          final folderName = _folderNameCtl.text.trim().isEmpty
+              ? 'Shoot · ${DateFormat('MMM d').format(DateTime.now())}'
+              : _folderNameCtl.text.trim();
+          final normalized = VaultFoldersNotifier.normalizeFolderName(folderName);
+          final sameName = existingFolders
+              .where((f) => f.name.trim().toLowerCase() == normalized.toLowerCase())
+              .firstOrNull;
+          if (sameName != null && widget.pieceId != null) {
+            targetFolderId = sameName.id;
+            targetFolderName = sameName.name;
+          } else {
+            final created = await foldersNotifier.createFolder(
+              name: folderName,
+              colorValue: _monochromeFolderColor,
+            );
+            targetFolderId = created.id;
+            targetFolderName = created.name;
+          }
+          _resolvedFolderId = targetFolderId;
+          _createNewFolder = false;
+          _selectedFolderId = targetFolderId;
+        }
       } else {
         targetFolderId = _selectedFolderId!;
         final existing = ref
@@ -150,15 +188,50 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
         targetFolderName = existing?.name ?? 'Folder';
       }
 
-      // Automatically save the script into this folder in the library
+      // Reuse or update an existing script in place instead of creating duplicate files on re-shoot.
       if (scriptText.isNotEmpty || hookText.isNotEmpty) {
-        await itemsNotifier.addItem(
-          folderId: targetFolderId,
-          name: hookText.isNotEmpty ? hookText : '$targetFolderName Script',
-          type: VaultItemType.note,
-          noteCategory: VaultNoteCategory.script,
-          noteContent: scriptText.isNotEmpty ? scriptText : hookText,
-        );
+        final desiredName = hookText.isNotEmpty ? hookText : '$targetFolderName Script';
+        final desiredBody = scriptText.isNotEmpty ? scriptText : hookText;
+        final existingItems = ref.read(vaultItemsProvider).valueOrNull ?? const <VaultItem>[];
+        final scriptLookupId = _resolvedScriptId ?? widget.existingScriptId;
+
+        VaultItem? matched;
+        if (scriptLookupId != null) {
+          matched = existingItems.where((i) => i.id == scriptLookupId).firstOrNull;
+        }
+        matched ??= existingItems
+            .where((i) =>
+                i.type == VaultItemType.note &&
+                i.folderId == targetFolderId &&
+                ((i.noteContent?.trim() ?? '') == desiredBody ||
+                    i.name.trim().toLowerCase() == desiredName.trim().toLowerCase() ||
+                    (widget.pieceId != null && i.pieceId == widget.pieceId)))
+            .firstOrNull;
+
+        if (matched != null) {
+          _resolvedScriptId = matched.id;
+          final nextFolderId = matched.folderId ?? targetFolderId;
+          if (matched.name != desiredName ||
+              (matched.noteContent ?? '').trim() != desiredBody ||
+              matched.folderId != nextFolderId) {
+            await itemsNotifier.updateItem(matched.copyWith(
+              name: desiredName,
+              noteContent: desiredBody,
+              folderId: nextFolderId,
+              updatedAt: DateTime.now(),
+            ));
+          }
+        } else {
+          final created = await itemsNotifier.addItem(
+            folderId: targetFolderId,
+            name: desiredName,
+            type: VaultItemType.note,
+            noteCategory: VaultNoteCategory.script,
+            noteContent: desiredBody,
+            pieceId: widget.pieceId,
+          );
+          _resolvedScriptId = created.id;
+        }
       }
 
       if (!mounted) return;

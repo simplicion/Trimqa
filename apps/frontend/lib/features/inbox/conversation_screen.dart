@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ai/ai_inference_router.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/brand_logo.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/inbox.dart';
@@ -63,6 +64,43 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
 
   Future<void> _suggest() async {
     setState(() => _suggesting = true);
+    final router = ref.read(aiInferenceRouterProvider);
+    await ref.read(localModelManagerProvider).ensureReady();
+    final conv = ref.read(conversationProvider(widget.conversationId)).valueOrNull;
+    if (router.shouldUseDirectLocalOrByok && conv != null && conv.messages.isNotEmpty) {
+      try {
+        final transcript = conv.messages.reversed
+            .take(6)
+            .toList()
+            .reversed
+            .map((m) => '${m.isOutbound ? "US" : conv.participantName}: ${m.content}')
+            .join('\n');
+        final routed = await router.complete(
+          systemPrompt:
+              'Draft 3 short, natural replies (no emojis) for this ${conv.platform.label} DM. '
+              'Return JSON: {"suggestions":[{"tone":"helpful","text":"..."}]}',
+          userPrompt: transcript,
+          expectJson: true,
+          temperature: 0.6,
+          maxOutputTokens: 450,
+        );
+        final decoded = AiInferenceRouter.decodeJsonObject(routed.text);
+        final list = (decoded['suggestions'] as List?)
+                ?.whereType<Map>()
+                .map((m) => ReplySuggestion.fromJson(m.cast<String, dynamic>()))
+                .where((s) => s.text.isNotEmpty)
+                .toList() ??
+            const <ReplySuggestion>[];
+        if (list.isNotEmpty && mounted) {
+          setState(() {
+            _suggesting = false;
+            _suggestions = list;
+          });
+          return;
+        }
+      } catch (_) {}
+    }
+
     final r = await guarded(context, () => ref.read(socialApiProvider).aiSuggestions(widget.conversationId));
     if (!mounted) return;
     setState(() {
@@ -213,7 +251,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
             if (c.aiAnswers)
               IconButton(
                 tooltip: '180 AI is handling this chat. Tap to take over.',
-                icon: const BrandLogoIcon(size: 24, padding: 2, borderRadius: 7),
+                icon: const AiBrandIcon(size: 24, borderRadius: 7),
                 onPressed: () => _takeoverAiAgent(c),
               )
             else if (c.isHumanTakeover)
@@ -225,7 +263,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
             else
               IconButton(
                 tooltip: 'Assign 180 AI to this chat',
-                icon: const Opacity(opacity: 0.6, child: BrandLogoIcon(size: 22, padding: 2, borderRadius: 6)),
+                icon: const Opacity(opacity: 0.65, child: AiBrandIcon(size: 22, borderRadius: 6)),
                 onPressed: () => _toggleAiAgent(c),
               ),
             if (c.convertedLeadId == null)
@@ -275,7 +313,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
             color: AppTheme.primary.withValues(alpha: 0.12),
             child: Row(
               children: [
-                const BrandLogoIcon(size: 16, padding: 1.5, borderRadius: 4),
+                const AiBrandIcon(size: 16, borderRadius: 4),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -322,7 +360,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const BrandLogoIcon(size: 16, padding: 1.5, borderRadius: 4),
+                          const AiBrandIcon(size: 14, withBadge: false),
                           const SizedBox(width: 4),
                           Text(
                             c.aiAnswers ? 'AI On' : 'AI',
@@ -343,7 +381,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 visualDensity: VisualDensity.compact,
                 icon: _suggesting
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(Icons.auto_fix_high_rounded, color: AppTheme.primary, size: 20),
+                    : const AiBrandIcon(size: 20, withBadge: false),
               ),
               Expanded(
                 child: TextField(

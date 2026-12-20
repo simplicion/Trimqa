@@ -245,12 +245,49 @@ export class PublishDispatcher {
             return this.summarize(post.id, opts, 'Nothing to publish: every selected platform is already published.');
         }
 
-        const unconfigured = targets
+        // Cross-post duplicate-video guard: once a video is published on a platform, prevent republishing
+        // the exact same video on that platform while still allowing unpublished platforms on the same post.
+        const postVideoUrl = String(post.finalVideoUrl || (Array.isArray(post.mediaUrls) ? post.mediaUrls.find((u: any) => typeof u === 'string' && /\.(mp4|mov|webm|m4v)(\?|$)/i.test(u)) : '') || '').split('?')[0].trim();
+        let blockedPlatforms: string[] = [];
+        let activeTargets = targets;
+        if (postVideoUrl && typeof db.socialPost?.findMany === 'function') {
+            const otherPosts = await db.socialPost.findMany({
+                where: { companyId: opts.companyId, id: { not: post.id }, status: { in: ['published', 'partially_published'] } },
+                include: { variants: true },
+                take: 100,
+            });
+            const publishedOnPlatform = new Set<string>();
+            for (const op of otherPosts || []) {
+                const opVideo = String(op.finalVideoUrl || (Array.isArray(op.mediaUrls) ? op.mediaUrls.find((u: any) => typeof u === 'string') : '') || '').split('?')[0].trim();
+                if (!opVideo || opVideo !== postVideoUrl) continue;
+                for (const ov of op.variants || []) {
+                    if (OK_STATES.includes(ov.publishStatus)) {
+                        const np = normalizePlatform(ov.platform);
+                        if (np) publishedOnPlatform.add(np);
+                    }
+                }
+            }
+            if (publishedOnPlatform.size > 0) {
+                blockedPlatforms = targets
+                    .map((v: any) => normalizePlatform(v.platform))
+                    .filter((p: any): p is PublishPlatform => Boolean(p && publishedOnPlatform.has(p)));
+                activeTargets = targets.filter((v: any) => {
+                    const np = normalizePlatform(v.platform);
+                    return !np || !publishedOnPlatform.has(np);
+                });
+                if (!activeTargets.length) {
+                    if (opts.claimed) await db.socialPost.update({ where: { id: post.id }, data: { publishLeaseUntil: null } });
+                    throw new PublishError('ALREADY_PUBLISHED_ON_PLATFORM', `This video has already been published on ${blockedPlatforms.join(', ')}. Publish it to an unpublished platform instead.`);
+                }
+            }
+        }
+
+        const unconfigured = activeTargets
             .map((v: any) => ({ platform: normalizePlatform(v.platform), variant: v }))
             .filter(({ platform, variant }: any) => platform && !isPlatformConfigured(platform) && !isAssistedPlatform(platform, variant))
             .map(({ platform }: any) => platform);
 
-        if (!opts.claimed && unconfigured.length === targets.length && targets.length > 0 && !isSimulationMode()) {
+        if (!opts.claimed && unconfigured.length === activeTargets.length && activeTargets.length > 0 && !isSimulationMode()) {
             // Nothing could succeed: answer 503 without touching the post.
             requireAppCredentials(unconfigured[0] as PublishPlatform);
         }
@@ -276,9 +313,9 @@ export class PublishDispatcher {
             scope: post.projectId ? { companyId: opts.companyId, projectId: post.projectId } : null,
         });
         events.emit('AgentStarted', { agent: 'publisher', postId: post.id, trigger: opts.trigger || 'manual' });
-        events.emit('PublishStarted', { postId: post.id, platforms: targets.map((v: any) => normalizePlatform(v.platform) || v.platform) });
+        events.emit('PublishStarted', { postId: post.id, platforms: activeTargets.map((v: any) => normalizePlatform(v.platform) || v.platform) });
         try {
-            await Promise.all(targets.map((v: any) => this.publishVariant(fresh, v, opts)));
+            await Promise.all(activeTargets.map((v: any) => this.publishVariant(fresh, v, opts)));
             const result = await this.summarize(post.id, opts);
             events.emit('PublishCompleted', { final: true, postId: post.id, status: (result as any)?.status ?? null, variants: ((result as any)?.variants || []).map((v: any) => ({ platform: v.platform, status: v.status ?? v.publishStatus ?? null })) });
             await events.flush();

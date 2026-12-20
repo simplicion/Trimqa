@@ -84,6 +84,44 @@ export function createPlatformTeamRouter(getService: () => PlatformTeamService =
     // AI reply drafts for one triaged inbox conversation (drafts only; sending stays in the inbox).
     router.post('/replies/draft', handle(({ svc, platform, companyId, req }) => svc.draftReplies(platform, { companyId, projectId: String(req.body?.projectId || ''), conversationId: String(req.body?.conversationId || '') })));
 
+    router.get('/videos', handle(({ platform, companyId, req }) => {
+        const { PlatformVideosService } = require('@workspace/social-media');
+        return PlatformVideosService.listPlatformVideos(platform, {
+            companyId,
+            projectId: String(req.query.projectId || ''),
+            query: typeof req.query.q === 'string' ? req.query.q : undefined,
+        });
+    }));
+
+    router.get('/videos/:mediaId/comments', handle(({ platform, companyId, req }) => {
+        const { PlatformVideosService } = require('@workspace/social-media');
+        return PlatformVideosService.getVideoComments(platform, String(req.params.mediaId), {
+            companyId,
+            projectId: String(req.query.projectId || ''),
+            socialAccountId: typeof req.query.socialAccountId === 'string' ? req.query.socialAccountId : undefined,
+            postId: typeof req.query.postId === 'string' ? req.query.postId : undefined,
+        });
+    }));
+
+    router.post('/comments/:commentId/like', handle(({ platform, companyId, req }) => {
+        const { PlatformVideosService } = require('@workspace/social-media');
+        return PlatformVideosService.likeVideoComment(platform, String(req.params.commentId), {
+            companyId,
+            projectId: String(req.body?.projectId || ''),
+            socialAccountId: typeof req.body?.socialAccountId === 'string' ? req.body.socialAccountId : undefined,
+        });
+    }));
+
+    router.post('/comments/:commentId/reply', handle(({ platform, companyId, req }) => {
+        const { PlatformVideosService } = require('@workspace/social-media');
+        return PlatformVideosService.replyToVideoComment(platform, String(req.params.commentId), {
+            companyId,
+            projectId: String(req.body?.projectId || ''),
+            socialAccountId: typeof req.body?.socialAccountId === 'string' ? req.body.socialAccountId : undefined,
+            text: String(req.body?.text || ''),
+        });
+    }));
+
     router.post('/draft', handle(({ svc, platform, companyId, req }) => svc.draft(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/repurpose', handle(({ svc, platform, companyId, req }) => svc.repurpose(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/discover-ideas', handle(({ svc, platform, companyId, req }) => svc.discoverIdeas(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));

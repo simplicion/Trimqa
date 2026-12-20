@@ -4,54 +4,49 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
 
-Map<String, dynamic> _overview(Map<String, dynamic> data) => {'success': true, 'data': data};
+Map<String, dynamic> _videosPayload(Map<String, dynamic> data) => {'success': true, 'data': data};
 
-const _empty = {
+const _emptyVideos = {
   'platform': 'instagram',
   'connected': false,
   'accounts': [],
-  'pipeline': {'published30d': 0, 'scheduledUpcoming': 0, 'failed30d': 0},
-  'queue': [],
-  'queueCraftScoreAvg': null,
-  'inbox': {'unread': 0, 'sampled': 0, 'bucketCounts': {}, 'priority': []},
-  'metrics': [],
-  'metricsError': null,
-  'rewardedSignals': ['saves'],
-  'playbook': ['Max 5 hashtags.'],
+  'totalPosts': 0,
+  'publishedCount': 0,
+  'scheduledCount': 0,
+  'pendingTasksCount': 0,
+  'totalViews': 0,
+  'totalVideosUploaded': 0,
+  'latestVideo': null,
+  'items': [],
 };
 
 void main() {
-  group('Unified Analytics & Channel Bottom Sheets', () {
-    appTest('All Channels Analytics renders Monthly Capacity and Publishing by Channel', (tester) async {
+  group('Home Platform Hub & Video Detail Bottom Sheets', () {
+    appTest('Home renders elongated platform cards (Facebook, Instagram, LinkedIn, YouTube) without Analytics page', (tester) async {
       final b = seededBackend()
-        ..json('GET', '$sm/projects/:id/analytics', {
+        ..json('GET', '$sm/projects/:id/platform-summaries', {
           'success': true,
-          'analytics': {
-            'postsPublished': 5,
-            'postsCreated': 12,
-            'postsScheduledInRange': 3,
-            'postsScheduledUpcoming': 3,
-            'postsFailed': 0,
-            'published_instagram': 3,
-            'published_linkedin': 2,
-          },
+          'summaries': [
+            {'platform': 'facebook', 'connected': false, 'totalViews': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+            {'platform': 'instagram', 'connected': true, 'totalViews': 5900, 'totalVideosUploaded': 3, 'latestVideo': {'id': 'm1', 'title': 'Hook Formula Reel'}},
+            {'platform': 'linkedin', 'connected': true, 'totalViews': 1200, 'totalVideosUploaded': 1, 'latestVideo': null},
+            {'platform': 'youtube', 'connected': false, 'totalViews': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+          ],
         });
-      await pumpApp(tester, b, location: '/analytics');
-      expect(find.text('Analytics'), findsOneWidget);
-      expect(find.text('PUBLISHING BY CHANNEL'), findsOneWidget);
-      expect(find.text('Monthly Content & Script Capacity'), findsNothing);
-      expect(find.textContaining('24-Hour AI Agent Intelligence Pulse'), findsNothing);
-      expect(find.text('Failed / Blocked'), findsNothing);
+      await pumpApp(tester, b, location: '/home');
+
+      expect(find.text('Analytics'), findsNothing);
+      expect(find.text('Facebook'), findsOneWidget);
+      expect(find.text('Instagram'), findsOneWidget);
+      expect(find.text('5.9K views'), findsOneWidget);
+      expect(find.text('3 videos uploaded'), findsOneWidget);
+      expect(find.text('Latest: Hook Formula Reel'), findsOneWidget);
     });
 
-    appTest('tapping Instagram opens scrollable bottom sheet with clean disconnected state', (tester) async {
+    appTest('tapping Instagram opens Platform Hub bottom sheet with clean disconnected state', (tester) async {
       final b = seededBackend()
-        ..json('GET', '$sm/projects/:id/analytics', {
-          'success': true,
-          'analytics': {'postsPublished': 1, 'postsCreated': 2, 'postsScheduledInRange': 1, 'postsScheduledUpcoming': 1},
-        })
-        ..json('GET', '$sm/platform-team/:platform/overview', _overview(_empty));
-      await pumpApp(tester, b, location: '/analytics');
+        ..json('GET', '$sm/platform-team/:platform/videos', _videosPayload(_emptyVideos));
+      await pumpApp(tester, b, location: '/home');
 
       await tapVisible(tester, find.text('Instagram'));
 
@@ -59,59 +54,80 @@ void main() {
       expect(find.text('Connect Instagram'), findsOneWidget);
     });
 
-    appTest('connected channel sheet shows identity, Analyze Competitors CTA, Published & Scheduled (no Failed)', (tester) async {
+    appTest('connected Platform Hub shows Total Posts, Published, Scheduled, Pending Tasks & searchable Video List', (tester) async {
       final b = seededBackend()
-        ..json('GET', '$sm/projects/:id/analytics', {
-          'success': true,
-          'analytics': {'postsPublished': 4, 'postsCreated': 5, 'postsScheduledInRange': 2, 'postsScheduledUpcoming': 2},
-        })
-        ..json('GET', '$sm/platform-team/linkedin/overview', _overview({
-          ..._empty,
+        ..json('GET', '$sm/platform-team/linkedin/videos', _videosPayload({
+          ..._emptyVideos,
           'platform': 'linkedin',
           'connected': true,
           'accounts': [
+            {'id': 'a1', 'platform': 'linkedin', 'accountName': 'Northwind Dental', 'username': 'northwind'}
+          ],
+          'totalPosts': 9,
+          'publishedCount': 4,
+          'scheduledCount': 3,
+          'pendingTasksCount': 2,
+          'totalViews': 1420,
+          'totalVideosUploaded': 1,
+          'items': [
             {
-              'id': 'a1',
+              'id': 'vid_1',
               'platform': 'linkedin',
-              'accountName': 'Northwind Dental',
-              'username': 'northwind',
-              'reauthRequired': true,
+              'socialAccountId': 'a1',
+              'title': 'Dental Hygiene Breakdown',
+              'caption': 'Daily checklist for healthy gums.',
+              'mediaType': 'VIDEO',
+              'views': 1420,
+              'likes': 88,
+              'commentsCount': 12,
+              'inquiries': 3,
+              'conversions': 1,
+              'unread': 1,
             }
           ],
-          'pipeline': {'published30d': 4, 'scheduledUpcoming': 2, 'failed30d': 1},
-          'queue': [
-            {'postId': 'post1', 'title': 'Gum health', 'status': 'scheduled', 'craftScore': 59, 'feedCutout': 'Hello everyone', 'problems': [], 'warnings': []},
-          ],
-          'queueCraftScoreAvg': 59,
-          'inbox': {
-            'unread': 1,
-            'sampled': 2,
-            'bucketCounts': {'LEAD': 1, 'SUPPORT': 1},
-            'priority': [
+        }))
+        ..json('GET', '$sm/platform-team/linkedin/videos/:mediaId/comments', {
+          'success': true,
+          'data': {
+            'mediaId': 'vid_1',
+            'platform': 'linkedin',
+            'inquiriesCount': 3,
+            'conversionsCount': 1,
+            'unreadCount': 1,
+            'bucketCounts': {'LEAD': 1, 'QUESTION': 0, 'KEYWORD': 0, 'SUPPORT': 0, 'GENERAL': 0},
+            'comments': [
               {
-                'conversationId': 'cv1',
-                'author': 'ana',
-                'text': 'What is the price for a cleaning?',
+                'id': 'c1',
+                'authorName': 'ana_buyer',
+                'profileUrl': 'https://www.linkedin.com/in/ana_buyer',
+                'text': 'What is the price for a consultation?',
                 'bucket': 'LEAD',
-                'nextStep': 'Answer in public, then continue in DM.',
+                'autoReplied': false,
+                'dmSent': false,
+                'replies': [],
               }
             ],
           },
-        }));
-      await pumpApp(tester, b, location: '/analytics');
+        });
+      await pumpApp(tester, b, location: '/home');
       await tapVisible(tester, find.text('LinkedIn'));
 
-      expect(find.text('Analyze Competitors'), findsOneWidget);
-      expect(find.text('Northwind Dental'), findsOneWidget);
-      expect(find.text('Published'), findsWidgets);
-      expect(find.text('Scheduled'), findsWidgets);
-      expect(find.text('Failed'), findsNothing);
-      expect(find.text('What LinkedIn rewards'), findsNothing);
+      expect(find.text('Total Posts'), findsOneWidget);
+      expect(find.text('Published'), findsOneWidget);
+      expect(find.text('Scheduled'), findsOneWidget);
+      expect(find.text('Pending Tasks'), findsOneWidget);
+      expect(find.text('Dental Hygiene Breakdown'), findsOneWidget);
+
+      await tester.tap(find.text('Dental Hygiene Breakdown'));
+      await settle(tester);
+
+      expect(find.text('Inquiries'), findsOneWidget);
+      expect(find.text('Conversions'), findsOneWidget);
+      expect(find.text('@ana_buyer'), findsOneWidget);
     });
 
     appTest('Trend Lab hook tool scores a hook with the server rules for the selected platform', (tester) async {
       final b = seededBackend()
-        ..json('GET', '$sm/platform-team/:platform/overview', _overview(_empty))
         ..json('POST', '$sm/platform-team/:platform/hooks/score', {
           'success': true,
           'data': {

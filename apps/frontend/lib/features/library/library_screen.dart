@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/native_engine/device_media_handoff_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -529,7 +530,6 @@ class LibraryScreen extends ConsumerWidget {
     final allItems = ref.watch(vaultItemsProvider).valueOrNull ?? [];
     final search = ref.watch(vaultSearchQueryProvider);
     final activeFilter = ref.watch(vaultTypeFilterProvider);
-    final gridCols = MediaQuery.of(context).size.width >= 700 ? 5 : 4;
 
     return Scaffold(
       appBar: workspaceAppBar(context, ref),
@@ -631,7 +631,7 @@ class LibraryScreen extends ConsumerWidget {
               ),
             ),
 
-            // ── Compact Monochrome 4+ Column Folders Grid ──
+            // ── Folders List (Folder Icon, Name, Created Date, Updated Date) ──
             if (folders.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
@@ -648,23 +648,20 @@ class LibraryScreen extends ConsumerWidget {
               ),
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 6),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: gridCols,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: 0.82,
-                  ),
+                sliver: SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (ctx, i) {
                       final folder = folders[i];
                       final folderItemCount = allItems.where((it) => it.folderId == folder.id).length;
 
-                      return _FolderCard(
-                        folder: folder,
-                        itemCount: folderItemCount,
-                        onTap: () => _openFolderFullScreen(context, ref, folder),
-                        onLongPress: () => _showFolderActionsSheet(context, ref, folder),
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _FolderCard(
+                          folder: folder,
+                          itemCount: folderItemCount,
+                          onTap: () => _openFolderFullScreen(context, ref, folder),
+                          onLongPress: () => _showFolderActionsSheet(context, ref, folder),
+                        ),
                       );
                     },
                     childCount: folders.length,
@@ -911,41 +908,61 @@ class _FolderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final created = DateFormat('MMM d, yyyy').format(folder.createdAt);
+    final updated = DateFormat('MMM d, yyyy').format(folder.updatedAt);
+
+    return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
+      borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         decoration: AppDecorations.monochromeFolderTile(),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        child: Row(
           children: [
-            Icon(
-              Icons.folder_rounded,
-              color: AppTheme.textPrimary,
-              size: 28,
-            ),
-            const SizedBox(height: 5),
-            Text(
-              folder.name.length > 15 ? folder.name.substring(0, 15) : folder.name,
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 11,
-                height: 1.15,
-                color: AppTheme.textPrimary,
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
               ),
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              softWrap: true,
-              overflow: TextOverflow.ellipsis,
+              child: Icon(Icons.folder_rounded, color: AppTheme.primary, size: 22),
             ),
-            if (itemCount > 0) ...[
-              const SizedBox(height: 1),
-              Text(
-                '$itemCount',
-                style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    folder.name.length > 15 ? folder.name.substring(0, 15) : folder.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Created $created · Updated $updated',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                  ),
+                ],
               ),
-            ],
+            ),
+            if (itemCount > 0)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Text(
+                  '$itemCount',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                ),
+              ),
+            Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
           ],
         ),
       ),

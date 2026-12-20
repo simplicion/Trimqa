@@ -291,6 +291,49 @@ class SocialApi {
   Future<Json> platformOverview(String platform, String projectId) async =>
       jMap((await _api.get('$base/platform-team/$platform/overview', query: {'projectId': projectId}))['data']);
 
+  Future<List<Json>> projectPlatformSummaries(String projectId) async {
+    final r = await _api.get('$base/projects/$projectId/platform-summaries');
+    return jList(r['summaries'], (m) => m);
+  }
+
+  Future<Json> platformVideos(String platform, String projectId, {String? query}) async => jMap(
+      (await _api.get('$base/platform-team/$platform/videos', query: compact({'projectId': projectId, 'q': query})))['data']);
+
+  Future<Json> videoComments(
+    String platform,
+    String projectId,
+    String mediaId, {
+    String? socialAccountId,
+    String? postId,
+  }) async =>
+      jMap((await _api.get(
+        '$base/platform-team/$platform/videos/${Uri.encodeComponent(mediaId)}/comments',
+        query: compact({'projectId': projectId, 'socialAccountId': socialAccountId, 'postId': postId}),
+      ))['data']);
+
+  Future<Json> likePlatformComment(
+    String platform,
+    String projectId,
+    String commentId, {
+    String? socialAccountId,
+  }) async =>
+      jMap((await _api.post(
+        '$base/platform-team/$platform/comments/${Uri.encodeComponent(commentId)}/like',
+        body: compact({'projectId': projectId, 'socialAccountId': socialAccountId}),
+      ))['data']);
+
+  Future<Json> replyToPlatformComment(
+    String platform,
+    String projectId,
+    String commentId, {
+    required String text,
+    String? socialAccountId,
+  }) async =>
+      jMap((await _api.post(
+        '$base/platform-team/$platform/comments/${Uri.encodeComponent(commentId)}/reply',
+        body: compact({'projectId': projectId, 'text': text, 'socialAccountId': socialAccountId}),
+      ))['data']);
+
   /// Deterministic craft tools: `hooks/score`, `beat-sheet`, `copy/lint`, `thread`, `humanize`, `profile/audit`,
   /// `outliers`, `comments/triage`, `posts/audit`.
   Future<Json> platformTool(String platform, String tool, Json body) async =>
@@ -552,9 +595,9 @@ class SocialApi {
     return MultipartFile.fromFile(path, filename: name, contentType: contentType);
   }
 
-  /// Uploads a rendered/recorded MP4 as the post's deliverable and moves it to `in_review`
-  /// (`POST /posts/:id/submit-for-approval`, device-gated multipart, max 300 MB).
-  Future<SocialPost> submitForApproval(
+  /// Uploads a rendered/recorded MP4 and attaches it to the post directly
+  /// (`POST /posts/:id/final-video`, device-gated multipart, max 300 MB).
+  Future<SocialPost> attachPostFinalVideo(
     String postId, {
     required String videoPath,
     String? thumbnailPath,
@@ -571,7 +614,7 @@ class SocialApi {
         if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
         'source': 'social-studio-mobile',
       });
-      return _api.postForm('$base/posts/$postId/submit-for-approval', form, device: true, onProgress: onProgress);
+      return _api.postForm('$base/posts/$postId/final-video', form, device: true, onProgress: onProgress);
     }
 
     await _device?.ensureToken();

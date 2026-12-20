@@ -75,11 +75,13 @@ void main() {
     expect(find.widgetWithText(ElevatedButton, 'Open content'), findsOneWidget);
   });
 
-  appTest('Analytics: a 404 says "not available" and never invents numbers', (tester) async {
-    await pumpApp(tester, seededBackend(), location: '/projects/p1/analytics');
-    expect(find.text('Not available on the server yet'), findsOneWidget);
-    expect(find.text('Try again'), findsOneWidget);
-    expect(find.text('Total posts'), findsOneWidget); // real counts from the project
+  appTest('Home renders 4 elongated platform performance cards instead of Analytics page', (tester) async {
+    await pumpApp(tester, seededBackend(), location: '/home');
+    expect(find.text('Facebook'), findsOneWidget);
+    expect(find.text('Instagram'), findsOneWidget);
+    expect(find.text('LinkedIn'), findsOneWidget);
+    expect(find.text('YouTube'), findsOneWidget);
+    expect(find.text('Analytics'), findsNothing);
   });
 
   appTest('Brand: edit and save posts the brand voice to /brand-voice/:projectId', (tester) async {
@@ -159,16 +161,19 @@ void main() {
     expect(b.calls('GET', '$sm/evergreen/p1/slots'), hasLength(2));
   });
 
-  appTest('Settings: save sends name, status and socialSettings with PUT', (tester) async {
-    final b = seededBackend()..json('PUT', '$sm/projects/:id', {'success': true, 'project': projectJson()});
-    await pumpApp(tester, b, location: '/projects/p1/settings');
-    await tester.enterText(find.widgetWithText(TextField, 'Project name'), 'Acme Relaunch');
-    await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Save settings'));
+  appTest('ProjectSwitcher: rename icon renames project with PUT {name}', (tester) async {
+    final b = seededBackend()..json('PUT', '$sm/projects/:id', {'success': true, 'project': projectJson(name: 'Acme Relaunch')});
+    await pumpApp(tester, b, location: '/home');
+    await tester.tap(find.byKey(const Key('projectSwitcher')));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Rename project').first);
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).last, 'Acme Relaunch');
+    await tester.tap(find.widgetWithText(TextButton, 'Save').last);
+    await settle(tester);
     final body = b.last('PUT', '$sm/projects/p1')!.json;
-    expect(body['name'], 'Acme Relaunch');
-    expect(body['status'], 'in_progress');
-    expect(body['socialSettings'], {'approvalRequired': false, 'defaultTimezone': 'UTC', 'storageRetentionDays': 30});
-    expect(find.text('Settings saved'), findsOneWidget);
+    expect(body, {'name': 'Acme Relaunch'});
+    expect(find.text('Project renamed'), findsOneWidget);
   });
 
   appTest('Inbox tab inside a project filters conversations by project', (tester) async {

@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../data/models/platform.dart';
@@ -18,6 +20,7 @@ class PlatformPostPreview extends StatefulWidget {
     this.title,
     this.hook,
     this.mediaUrls = const [],
+    this.thumbnailUrl,
     this.mediaType,
     this.selectedPlatform = SocialPlatform.instagram,
     this.enabledPlatforms,
@@ -36,6 +39,7 @@ class PlatformPostPreview extends StatefulWidget {
   final String? title;
   final String? hook;
   final List<String> mediaUrls;
+  final String? thumbnailUrl;
   final String? mediaType;
   final SocialPlatform selectedPlatform;
   final List<SocialPlatform>? enabledPlatforms;
@@ -799,7 +803,7 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(author, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    Text(author, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     Row(
                       children: [
                         Text('Just now · ', style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
@@ -834,14 +838,20 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
             ),
           ],
           const Divider(height: 20),
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _FooterAction(icon: Icons.thumb_up_alt_outlined, label: 'Like'),
-              _FooterAction(icon: Icons.comment_outlined, label: 'Comment'),
-              _FooterAction(icon: Icons.repeat_rounded, label: 'Repost'),
-              _FooterAction(icon: Icons.send_outlined, label: 'Send'),
-            ],
+          const FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _FooterAction(icon: Icons.thumb_up_alt_outlined, label: 'Like'),
+                SizedBox(width: 12),
+                _FooterAction(icon: Icons.comment_outlined, label: 'Comment'),
+                SizedBox(width: 12),
+                _FooterAction(icon: Icons.repeat_rounded, label: 'Repost'),
+                SizedBox(width: 12),
+                _FooterAction(icon: Icons.send_outlined, label: 'Send'),
+              ],
+            ),
           ),
         ],
       ),
@@ -935,7 +945,11 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
     }
 
     if (urls.length == 1) {
-      return _SingleMediaItem(url: urls.first, fit: fit);
+      return _SingleMediaItem(
+        url: urls.first,
+        thumbnailUrl: widget.thumbnailUrl,
+        fit: fit,
+      );
     }
 
     return Stack(
@@ -944,7 +958,11 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
         PageView.builder(
           itemCount: urls.length,
           onPageChanged: (i) => setState(() => _carouselIndex = i),
-          itemBuilder: (_, i) => _SingleMediaItem(url: urls[i], fit: fit),
+          itemBuilder: (_, i) => _SingleMediaItem(
+            url: urls[i],
+            thumbnailUrl: i == 0 ? widget.thumbnailUrl : null,
+            fit: fit,
+          ),
         ),
         Positioned(
           top: 10,
@@ -963,68 +981,243 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
   }
 }
 
-class _SingleMediaItem extends StatelessWidget {
-  const _SingleMediaItem({required this.url, required this.fit});
+class CompactMediaViewport extends StatelessWidget {
+  const CompactMediaViewport({
+    super.key,
+    this.mediaUrl,
+    this.thumbnailUrl,
+    this.fit = BoxFit.cover,
+  });
+
+  final String? mediaUrl;
+  final String? thumbnailUrl;
+  final BoxFit fit;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = (mediaUrl != null && mediaUrl!.trim().isNotEmpty)
+        ? mediaUrl!.trim()
+        : (thumbnailUrl != null && thumbnailUrl!.trim().isNotEmpty ? thumbnailUrl!.trim() : '');
+    if (target.isEmpty) {
+      return Container(
+        color: Colors.black87,
+        child: const Center(
+          child: Icon(Icons.play_circle_outline_rounded, color: Colors.white54, size: 34),
+        ),
+      );
+    }
+    return _SingleMediaItem(url: target, thumbnailUrl: thumbnailUrl, fit: fit);
+  }
+}
+
+class _SingleMediaItem extends StatefulWidget {
+  const _SingleMediaItem({required this.url, this.thumbnailUrl, required this.fit});
   final String url;
+  final String? thumbnailUrl;
   final BoxFit fit;
 
   static bool _isVideo(String u) {
     final l = Uri.tryParse(u)?.path.toLowerCase() ?? u.toLowerCase();
-    return l.endsWith('.mp4') || l.endsWith('.mov') || l.endsWith('.webm') || l.endsWith('.m4v');
+    return l.endsWith('.mp4') ||
+        l.endsWith('.mov') ||
+        l.endsWith('.webm') ||
+        l.endsWith('.m4v') ||
+        l.contains('/video/');
+  }
+
+  static String resolveMediaUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('uploads/')) {
+      final path = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+      return '${AppConfig.apiBaseUrl}$path';
+    }
+    return trimmed;
+  }
+
+  @override
+  State<_SingleMediaItem> createState() => _SingleMediaItemState();
+}
+
+class _SingleMediaItemState extends State<_SingleMediaItem> {
+  VideoPlayerController? _controller;
+  bool _initializing = false;
+  bool _muted = false;
+  bool _failed = false;
+
+  String get _resolvedUrl => _SingleMediaItem.resolveMediaUrl(widget.url);
+  bool get _isRemote => _resolvedUrl.startsWith('http://') || _resolvedUrl.startsWith('https://');
+  bool get _isVideo => _SingleMediaItem._isVideo(_resolvedUrl);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isVideo) {
+      _initVideo();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SingleMediaItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _disposeController();
+      if (_isVideo) _initVideo();
+    }
+  }
+
+  Future<void> _initVideo() async {
+    if (_initializing) return;
+    _initializing = true;
+    _failed = false;
+    try {
+      final url = _resolvedUrl;
+      final ctrl = (!kIsWeb && !_isRemote)
+          ? VideoPlayerController.file(File(url))
+          : VideoPlayerController.networkUrl(Uri.parse(url));
+      await ctrl.initialize();
+      await ctrl.setLooping(true);
+      await ctrl.setVolume(_muted ? 0 : 1);
+      if (!mounted) {
+        await ctrl.dispose();
+        return;
+      }
+      setState(() {
+        _controller = ctrl;
+        _initializing = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _initializing = false;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  void _disposeController() {
+    final c = _controller;
+    _controller = null;
+    if (c != null) c.dispose();
+  }
+
+  @override
+  void dispose() {
+    _disposeController();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isVideo = _isVideo(url);
-    final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
-    if (isVideo) {
-      if (!kIsWeb && isLocal && VideoThumbnails.isLocalVideo(url)) {
-        return FutureBuilder<String?>(
-          future: VideoThumbnails.frameFor(url),
-          builder: (_, snap) {
-            final frame = snap.data;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (frame != null && File(frame).existsSync())
-                  Image.file(File(frame), fit: fit)
-                else
-                  Container(color: Colors.black87),
+    final url = _resolvedUrl;
+    final isLocal = !kIsWeb && !_isRemote;
+
+    if (_isVideo) {
+      final c = _controller;
+      if (c != null && c.value.isInitialized) {
+        final playing = c.value.isPlaying;
+        return GestureDetector(
+          onTap: () async {
+            if (playing) {
+              await c.pause();
+            } else {
+              await c.play();
+            }
+            if (mounted) setState(() {});
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              FittedBox(
+                fit: widget.fit,
+                clipBehavior: Clip.hardEdge,
+                child: SizedBox(
+                  width: c.value.size.width > 0 ? c.value.size.width : 1080,
+                  height: c.value.size.height > 0 ? c.value.size.height : 1920,
+                  child: VideoPlayer(c),
+                ),
+              ),
+              if (!playing)
                 const Center(
                   child: CircleAvatar(
-                    radius: 22,
+                    radius: 24,
                     backgroundColor: Colors.black54,
-                    child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                    child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
                   ),
                 ),
-              ],
-            );
-          },
+              Positioned(
+                right: 10,
+                bottom: 10,
+                child: InkWell(
+                  onTap: () async {
+                    _muted = !_muted;
+                    await c.setVolume(_muted ? 0 : 1);
+                    if (mounted) setState(() {});
+                  },
+                  child: CircleAvatar(
+                    radius: 14,
+                    backgroundColor: Colors.black54,
+                    child: Icon(
+                      _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         );
       }
-      return Container(
-        color: Colors.black87,
-        child: const Center(
-          child: CircleAvatar(
-            radius: 22,
-            backgroundColor: Colors.black54,
-            child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+
+      final thumb = widget.thumbnailUrl != null ? _SingleMediaItem.resolveMediaUrl(widget.thumbnailUrl!) : null;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          if (thumb != null && thumb.isNotEmpty)
+            Image.network(thumb, fit: widget.fit, errorBuilder: (_, _, _) => Container(color: Colors.black87))
+          else if (isLocal && VideoThumbnails.isLocalVideo(url))
+            FutureBuilder<String?>(
+              future: VideoThumbnails.frameFor(url),
+              builder: (_, snap) {
+                final frame = snap.data;
+                if (frame != null && File(frame).existsSync()) {
+                  return Image.file(File(frame), fit: widget.fit);
+                }
+                return Container(color: Colors.black87);
+              },
+            )
+          else
+            Container(color: Colors.black87),
+          Center(
+            child: CircleAvatar(
+              radius: 24,
+              backgroundColor: Colors.black54,
+              child: _initializing && !_failed
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
+            ),
           ),
-        ),
+        ],
       );
     }
 
-    if (!kIsWeb && isLocal && File(url).existsSync()) {
+    if (isLocal && File(url).existsSync()) {
       return Image.file(
         File(url),
-        fit: fit,
+        fit: widget.fit,
         errorBuilder: (_, _, _) => Container(color: Colors.black87),
       );
     }
-
     return Image.network(
       url,
-      fit: fit,
+      fit: widget.fit,
       errorBuilder: (_, _, _) => Container(
         color: Colors.black87,
         child: const Center(child: Icon(Icons.broken_image_rounded, color: Colors.white38, size: 32)),

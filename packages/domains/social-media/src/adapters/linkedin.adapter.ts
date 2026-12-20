@@ -313,6 +313,64 @@ export class LinkedInAdapter {
         }
     }
 
+    static async fetchDirectMessagesDetailed(
+        actorUrn: string,
+        accessToken: string,
+        limit = 25,
+    ): Promise<{ threads: any[]; warning?: string }> {
+        requireToken(accessToken, 'linkedin');
+        if (isSandboxToken(accessToken)) {
+            return { threads: [] };
+        }
+        try {
+            const participant = actorUrn.startsWith('urn:li:')
+                ? actorUrn
+                : (/^[0-9]+$/.test(actorUrn) ? `urn:li:organization:${actorUrn}` : `urn:li:person:${actorUrn}`);
+            const res = await providerFetch(
+                'linkedin',
+                `${REST}/conversations?q=participant&participant=${encodeURIComponent(participant)}&count=${limit}`,
+                { headers: headers(accessToken), timeoutMs: 15_000 },
+            );
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+                const msg = data?.message || data?.error || `HTTP ${res.status}`;
+                return { threads: [], warning: `LinkedIn DMs: ${msg}` };
+            }
+            const elements = Array.isArray(data?.elements) ? data.elements : [];
+            const threads: any[] = [];
+            for (const c of elements) {
+                const convUrn = c.entityUrn || c.id || '';
+                if (!convUrn) continue;
+                let messages: any[] = [];
+                try {
+                    const mRes = await providerFetch(
+                        'linkedin',
+                        `${REST}/messages?q=conversation&conversation=${encodeURIComponent(convUrn)}&count=20`,
+                        { headers: headers(accessToken), timeoutMs: 10_000 },
+                    );
+                    if (mRes.ok) {
+                        const mData = await mRes.json().catch(() => null);
+                        if (Array.isArray(mData?.elements)) messages = mData.elements;
+                    }
+                } catch {}
+                threads.push({
+                    id: String(convUrn),
+                    participants: Array.isArray(c.participants) ? c.participants : [],
+                    messages,
+                    lastActivityAt: c.lastActivityAt || Date.now(),
+                });
+            }
+            return { threads };
+        } catch (err: any) {
+            return { threads: [], warning: `LinkedIn DMs sync: ${err?.message || 'request failed'}` };
+        }
+    }
+
+    static async fetchDirectMessages(actorUrn: string, accessToken: string, limit = 25): Promise<any[]> {
+        const res = await this.fetchDirectMessagesDetailed(actorUrn, accessToken, limit);
+        return res.threads;
+    }
+
     static async getAnalytics(accountUrn: string, accessToken: string): Promise<any> {
         requireToken(accessToken, 'linkedin');
         if (isSandboxToken(accessToken)) {

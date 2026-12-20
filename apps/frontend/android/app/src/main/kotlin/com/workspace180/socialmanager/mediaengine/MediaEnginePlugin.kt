@@ -405,6 +405,20 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     voiceRecorder.cancel()
                     result.success(null)
                 }
+                "showTaskProgress" -> {
+                    val title = call.argument<String>("title") ?: "Auto Keeper"
+                    val text = call.argument<String>("text") ?: "Processing video..."
+                    val progress = call.argument<Number>("progress")?.toInt() ?: 0
+                    RenderForegroundService.showTaskProgress(context, title, text, progress)
+                    result.success(null)
+                }
+                "notifyTaskComplete" -> {
+                    val title = call.argument<String>("title") ?: "Auto Keeper"
+                    val text = call.argument<String>("text") ?: "Finished"
+                    val isError = call.argument<Boolean>("isError") ?: false
+                    RenderForegroundService.notifyTaskComplete(context, title, text, isError)
+                    result.success(null)
+                }
                 "cancelRender" -> {
                     val jobId = call.req<String>("jobId")
                     val job = jobs[jobId]

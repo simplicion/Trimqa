@@ -123,22 +123,19 @@ object MediaTools {
                 throw MediaEngineError("UNSUPPORTED_MEDIA", "Cannot read media metadata of $path: ${e.message}")
             }
             fun meta(key: Int) = r.extractMetadata(key)
-            val hasVideo = meta(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
-            val hasAudio = meta(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+            var hasVideo = meta(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+            var hasAudio = meta(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
             val headerMs = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-            // Fragmented MP4 (common for stock clips) has 0 in its header; the real length is in the fragments.
-            val durationMs = headerMs?.takeIf { it > 0 } ?: sampledDurationMs(path)
-                ?: throw MediaEngineError("UNSUPPORTED_MEDIA", "Media has no duration: $path")
-            val width = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val height = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            val rotation = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            val swap = rotation % 180 != 0
+            var width = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            var height = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            var rotation = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
             var frameRate: Double? = null
             var videoMime: String? = null
             var audioMime: String? = null
             var sampleRate: Int? = null
             var channels: Int? = null
             var isHdr = false
+            var extractorDurationMs: Long? = null
             val ex = MediaExtractor()
             try {
                 ex.setDataSource(path)
@@ -147,6 +144,20 @@ object MediaTools {
                     val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
                     if (mime.startsWith("video/") && videoMime == null) {
                         videoMime = mime
+                        hasVideo = true
+                        if (width <= 0 && f.containsKey(MediaFormat.KEY_WIDTH)) {
+                            width = f.getInteger(MediaFormat.KEY_WIDTH)
+                        }
+                        if (height <= 0 && f.containsKey(MediaFormat.KEY_HEIGHT)) {
+                            height = f.getInteger(MediaFormat.KEY_HEIGHT)
+                        }
+                        if (rotation == 0 && f.containsKey(MediaFormat.KEY_ROTATION)) {
+                            rotation = f.getInteger(MediaFormat.KEY_ROTATION)
+                        }
+                        if (f.containsKey(MediaFormat.KEY_DURATION)) {
+                            val durUs = f.getLong(MediaFormat.KEY_DURATION)
+                            if (durUs > 0) extractorDurationMs = (durUs + 500) / 1000
+                        }
                         if (f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
                             val transfer = f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
                             isHdr = transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG
@@ -156,13 +167,24 @@ object MediaTools {
                         }
                     } else if (mime.startsWith("audio/") && audioMime == null) {
                         audioMime = mime
-                        sampleRate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        hasAudio = true
+                        if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        if (extractorDurationMs == null && f.containsKey(MediaFormat.KEY_DURATION)) {
+                            val durUs = f.getLong(MediaFormat.KEY_DURATION)
+                            if (durUs > 0) extractorDurationMs = (durUs + 500) / 1000
+                        }
                     }
                 }
             } finally {
                 ex.release()
             }
+            // Fragmented MP4 or container metadata quirks: fall back to track duration or sample scan.
+            val durationMs = headerMs?.takeIf { it > 0 }
+                ?: extractorDurationMs?.takeIf { it > 0 }
+                ?: sampledDurationMs(path)
+                ?: throw MediaEngineError("UNSUPPORTED_MEDIA", "Media has no duration: $path")
+            val swap = rotation % 180 != 0
             return mapOf(
                 "durationMs" to durationMs,
                 "width" to width,

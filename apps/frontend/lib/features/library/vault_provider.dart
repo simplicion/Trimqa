@@ -77,17 +77,29 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   }
 
   Future<void> deleteFolder(String id) async {
+    await deleteFolders([id]);
+  }
+
+  /// Removes multiple folders, their direct children, and all items inside them in a single persistence pass.
+  Future<void> deleteFolders(Iterable<String> ids) async {
+    final targetIds = ids.toSet();
+    if (targetIds.isEmpty) return;
     final current = state.valueOrNull ?? [];
-    final updated = current.where((f) => f.id != id && f.parentId != id).toList();
+    final allRemovedIds = <String>{
+      for (final f in current)
+        if (targetIds.contains(f.id) || (f.parentId != null && targetIds.contains(f.parentId))) f.id,
+    };
+    if (allRemovedIds.isEmpty) return;
+
+    final updated = current.where((f) => !allRemovedIds.contains(f.id)).toList();
     state = AsyncData(updated);
     await _storage.saveFolders(updated, companyId: _companyId, projectId: _projectId);
-    _sync.push(deletedFolderIds: [for (final f in current) if (f.id == id || f.parentId == id) f.id]);
+    _sync.push(deletedFolderIds: allRemovedIds.toList());
 
-    // Delete or unassign items in this folder
-    await ref.read(vaultItemsProvider.notifier).deleteItemsInFolder(id);
+    await ref.read(vaultItemsProvider.notifier).deleteItemsInFolders(allRemovedIds);
 
-    // Reset active folder if it was the deleted one
-    if (ref.read(activeFolderIdProvider) == id) {
+    final activeId = ref.read(activeFolderIdProvider);
+    if (activeId != null && allRemovedIds.contains(activeId)) {
       ref.read(activeFolderIdProvider.notifier).state = null;
     }
   }
@@ -176,9 +188,17 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   }
 
   Future<void> deleteItem(String id) async {
+    await deleteItems([id]);
+  }
+
+  /// Removes multiple library items and any owned clip files in a single atomic persistence/sync batch.
+  Future<void> deleteItems(Iterable<String> ids) async {
+    final targetIds = ids.toSet();
+    if (targetIds.isEmpty) return;
     final current = state.valueOrNull ?? [];
-    final removed = current.where((i) => i.id == id).toList();
-    final updated = current.where((i) => i.id != id).toList();
+    final removed = current.where((i) => targetIds.contains(i.id)).toList();
+    if (removed.isEmpty) return;
+    final updated = current.where((i) => !targetIds.contains(i.id)).toList();
     state = AsyncData(updated);
     await _storage.saveItems(updated, companyId: _companyId, projectId: _projectId);
     await _deleteOwnedFiles(removed);
@@ -186,9 +206,15 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   }
 
   Future<void> deleteItemsInFolder(String folderId) async {
+    await deleteItemsInFolders({folderId});
+  }
+
+  Future<void> deleteItemsInFolders(Set<String> folderIds) async {
+    if (folderIds.isEmpty) return;
     final current = state.valueOrNull ?? [];
-    final removed = current.where((i) => i.folderId == folderId).toList();
-    final updated = current.where((i) => i.folderId != folderId).toList();
+    final removed = current.where((i) => i.folderId != null && folderIds.contains(i.folderId)).toList();
+    if (removed.isEmpty) return;
+    final updated = current.where((i) => i.folderId == null || !folderIds.contains(i.folderId)).toList();
     state = AsyncData(updated);
     await _storage.saveItems(updated, companyId: _companyId, projectId: _projectId);
     await _deleteOwnedFiles(removed);

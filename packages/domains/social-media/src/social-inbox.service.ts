@@ -21,7 +21,13 @@ export class SocialInboxService {
         if (!companyId) throw new Error('Company context required');
 
         const db = getDb();
-        const whereClause: any = { companyId };
+        const whereClause: any = {
+            companyId,
+            NOT: [
+                { platformThreadId: { startsWith: 'comment:' } },
+                { platformThreadId: { startsWith: 'tag:' } },
+            ],
+        };
         if (filters?.projectId) {
             whereClause.OR = [{ projectId: filters.projectId }, { projectId: null }];
         }
@@ -244,8 +250,8 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
     }
 
     /**
-     * Active sync of conversations from connected platform accounts (Instagram Graph API, etc.)
-     * Pulls recent DMs and media comments, ingesting them as SocialConversation and SocialMessage records.
+     * Active sync of direct messages (DMs) from connected platform accounts (Instagram, Facebook Messenger, LinkedIn).
+     * Comments belong to per-post comment analytics & engagement rules, keeping Inbox strictly DMs-only.
      */
     static async syncConversations(params: { companyId: string; projectId?: string; platform?: string; includeSample?: boolean }) {
 
@@ -400,184 +406,37 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                     console.warn('[SocialInboxSync] Instagram DMs fetch failed:', err?.message);
                     notes.push(`Instagram DMs sync: ${err?.message}`);
                 }
-
-                // 1B. Media Comments & Threaded Replies
-                try {
-                    const mediaUrl = metaGraphUrl(
-                        `${encodeURIComponent(platformAccountId)}/media?fields=id,caption,timestamp,comments{id,text,timestamp,from,username,replies{id,text,timestamp,from,username}}&limit=25`,
-                        token,
-                        'instagram'
-                    );
-                    const res = await providerFetch('instagram', mediaUrl, {
-                        headers: { Authorization: `Bearer ${token}` },
-                        timeoutMs: 15_000,
-                    });
-                    const body = await readBody(res);
-                    if (res.ok && Array.isArray(body?.data)) {
-                        for (const media of body.data) {
-                            const comments = Array.isArray(media.comments?.data) ? media.comments.data : [];
-                            for (const c of comments) {
-                                const cid = String(c.id || '');
-                                if (!cid) continue;
-                                const fromUser = c.from?.username || c.username || 'Instagram User';
-                                const fromHandle = c.from?.username || c.username || 'anonymous';
-                                const text = c.text || '';
-                                const participantAvatar = c.from?.profile_picture_url || (fromHandle && fromHandle !== 'anonymous' ? `https://unavatar.io/instagram/${fromHandle}?fallback=https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(fromHandle)}` : null);
-                                if (!text) continue;
-                                const commentTime = c.timestamp ? new Date(c.timestamp) : new Date();
-
-                                const conv = await db.socialConversation.upsert({
-                                    where: {
-                                        companyId_platform_platformThreadId: {
-                                            companyId,
-                                            platform: 'instagram',
-                                            platformThreadId: `comment:${cid}`,
-                                        },
-                                    },
-                                    update: {
-                                        lastMessageSnippet: text.substring(0, 120),
-                                        lastMessageAt: commentTime,
-                                        ...(participantAvatar ? { participantAvatar } : {}),
-                                        ...(targetProjectId ? { projectId: targetProjectId } : {}),
-                                    },
-                                    create: {
-                                        companyId,
-                                        projectId: targetProjectId ?? null,
-                                        socialAccountId: acc.id,
-                                        platform: 'instagram',
-                                        platformThreadId: `comment:${cid}`,
-                                        participantName: fromUser,
-                                        participantHandle: fromHandle,
-                                        participantAvatar,
-                                        lastMessageSnippet: text.substring(0, 120),
-                                        lastMessageAt: commentTime,
-                                        isRead: false,
-                                    },
-                                });
-
-                                const messagesToInsert: any[] = [{
-                                    conversationId: conv.id,
-                                    senderType: 'participant',
-                                    content: text,
-                                    platformMessageId: cid,
-                                    createdAt: commentTime,
-                                }];
-
-                                // Threaded comment replies
-                                const nestedReplies = Array.isArray(c.replies?.data) ? c.replies.data : [];
-                                for (const rep of nestedReplies) {
-                                    const repId = String(rep.id || '');
-                                    if (!repId) continue;
-                                    const isFromBrand = String(rep.from?.username || rep.username) === String(acc.username);
-                                    messagesToInsert.push({
-                                        conversationId: conv.id,
-                                        senderType: isFromBrand ? 'agent' : 'participant',
-                                        content: rep.text || '',
-                                        platformMessageId: repId,
-                                        createdAt: rep.timestamp ? new Date(rep.timestamp) : new Date(),
-                                    });
-                                }
-
-                                await db.socialMessage.createMany({
-                                    data: messagesToInsert,
-                                    skipDuplicates: true,
-                                });
-                                syncedCount++;
-
-                                if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conv.isHumanTakeover) {
-                                    AiEngagementAgent.handleIncomingDm(conv.id, text, companyId).catch((err: any) => {
-                                        console.warn(`[SyncAiAgent] IG Comment auto-reply failed for ${conv.id}:`, err?.message);
-                                    });
-                                }
-                            }
-                        }
-                    } else if (body?.error) {
-                        notes.push(`Instagram Comments: ${body.error.message || 'error'}`);
-                    }
-                } catch (err: any) {
-                    console.warn('[SocialInboxSync] Instagram media comments fetch failed:', err?.message);
-                    notes.push(`Instagram comments sync: ${err?.message}`);
-                }
-
-                // 1C. Tagged Media & Story/Post Mentions
-                try {
-                    const tagsUrl = metaGraphUrl(
-                        `${encodeURIComponent(platformAccountId)}/tags?fields=id,caption,comments{id,text,timestamp,from,username},username,timestamp&limit=15`,
-                        token,
-                        'instagram'
-                    );
-                    const res = await providerFetch('instagram', tagsUrl, {
-                        headers: { Authorization: `Bearer ${token}` },
-                        timeoutMs: 15_000,
-                    });
-                    const body = await readBody(res);
-                    if (res.ok && Array.isArray(body?.data)) {
-                        for (const tagged of body.data) {
-                            const tid = String(tagged.id || '');
-                            if (!tid) continue;
-                            const tagUser = tagged.username || 'Instagram User';
-                            const tagCaption = tagged.caption ? `[Tagged in post]: ${tagged.caption}` : `Tagged in post by @${tagUser}`;
-                            const tagTime = tagged.timestamp ? new Date(tagged.timestamp) : new Date();
-
-                            const conv = await db.socialConversation.upsert({
-                                where: {
-                                    companyId_platform_platformThreadId: {
-                                        companyId,
-                                        platform: 'instagram',
-                                        platformThreadId: `tag:${tid}`,
-                                    },
-                                },
-                                update: {
-                                    lastMessageSnippet: tagCaption.substring(0, 120),
-                                    lastMessageAt: tagTime,
-                                    ...(targetProjectId ? { projectId: targetProjectId } : {}),
-                                },
-                                create: {
-                                    companyId,
-                                    projectId: targetProjectId ?? null,
-                                    socialAccountId: acc.id,
-                                    platform: 'instagram',
-                                    platformThreadId: `tag:${tid}`,
-                                    participantName: tagUser,
-                                    participantHandle: tagUser,
-                                    lastMessageSnippet: tagCaption.substring(0, 120),
-                                    lastMessageAt: tagTime,
-                                    isRead: false,
-                                },
-                            });
-
-                            await db.socialMessage.createMany({
-                                data: [{
-                                    conversationId: conv.id,
-                                    senderType: 'participant',
-                                    content: tagCaption,
-                                    platformMessageId: `tag_${tid}`,
-                                    createdAt: tagTime,
-                                }],
-                                skipDuplicates: true,
-                            });
-                            syncedCount++;
-                        }
-                    }
-                } catch (err: any) {
-                    console.warn('[SocialInboxSync] Instagram tagged media sync failed:', err?.message);
-                }
             }
 
-            // ── 2. FACEBOOK ───────────────────────────────────────────────────────────
+            // ── 2. FACEBOOK MESSENGER DMs ─────────────────────────────────────────────
             else if (plat === 'facebook') {
-                // 2A. Facebook Page Messenger DMs
                 try {
-                    const fbConvUrl = metaGraphUrl(
-                        `${encodeURIComponent(platformAccountId)}/conversations?fields=id,updated_time,participants,messages{id,created_time,from,message,to}&limit=30`,
+                    let fbConvUrl = metaGraphUrl(
+                        `${encodeURIComponent(platformAccountId)}/conversations?platform=messenger&fields=id,updated_time,participants,messages{id,created_time,from,message,to}&limit=30`,
                         token,
                         'facebook'
                     );
-                    const res = await providerFetch('facebook', fbConvUrl, {
+                    let res = await providerFetch('facebook', fbConvUrl, {
                         headers: { Authorization: `Bearer ${token}` },
                         timeoutMs: 15_000,
                     });
-                    const body = await readBody(res);
+                    let body = await readBody(res);
+                    if (!res.ok || !Array.isArray(body?.data) || body.data.length === 0) {
+                        const fallbackUrl = metaGraphUrl(
+                            `${encodeURIComponent(platformAccountId)}/conversations?fields=id,updated_time,participants,messages{id,created_time,from,message,to}&limit=30`,
+                            token,
+                            'facebook'
+                        );
+                        const fbRes = await providerFetch('facebook', fallbackUrl, {
+                            headers: { Authorization: `Bearer ${token}` },
+                            timeoutMs: 15_000,
+                        });
+                        const fbBody = await readBody(fbRes);
+                        if (fbRes.ok && Array.isArray(fbBody?.data)) {
+                            res = fbRes;
+                            body = fbBody;
+                        }
+                    }
                     if (res.ok && Array.isArray(body?.data)) {
                         for (const thread of body.data) {
                             const threadId = String(thread.id || '');
@@ -651,167 +510,84 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                                 }
                             }
                         }
+                    } else if (body?.error) {
+                        notes.push(`Facebook DMs: ${body.error.message || 'error'}`);
                     }
                 } catch (err: any) {
                     console.warn('[SocialInboxSync] Facebook DMs fetch failed:', err?.message);
                     notes.push(`Facebook DMs sync: ${err?.message}`);
                 }
-
-                // 2B. Facebook Page Posts & Comments
-                try {
-                    const fbPostsUrl = metaGraphUrl(
-                        `${encodeURIComponent(platformAccountId)}/posts?fields=id,message,created_time,comments{id,message,created_time,from,comments{id,message,created_time,from}}&limit=20`,
-                        token,
-                        'facebook'
-                    );
-                    const res = await providerFetch('facebook', fbPostsUrl, {
-                        headers: { Authorization: `Bearer ${token}` },
-                        timeoutMs: 15_000,
-                    });
-                    const body = await readBody(res);
-                    if (res.ok && Array.isArray(body?.data)) {
-                        for (const post of body.data) {
-                            const rawComments = Array.isArray(post.comments?.data) ? post.comments.data : [];
-                            const allComments: any[] = [];
-                            for (const c of rawComments) {
-                                allComments.push(c);
-                                if (Array.isArray(c.comments?.data)) {
-                                    for (const nested of c.comments.data) allComments.push(nested);
-                                }
-                            }
-                            for (const c of allComments) {
-                                const cid = String(c.id || '');
-                                if (!cid) continue;
-                                const fromUser = c.from?.name || 'Facebook User';
-                                const fromHandle = c.from?.name ? String(c.from.name).toLowerCase().replace(/\s+/g, '.') : 'anonymous';
-                                const fromId = c.from?.id;
-                                const participantAvatar = fromId ? `https://graph.facebook.com/${fromId}/picture?type=square` : `https://unavatar.io/facebook/${fromHandle}?fallback=https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(fromUser)}`;
-                                const text = c.message || '';
-                                if (!text) continue;
-                                const commentTime = c.created_time ? new Date(c.created_time) : new Date();
-
-                                const conv = await db.socialConversation.upsert({
-                                    where: {
-                                        companyId_platform_platformThreadId: {
-                                            companyId,
-                                            platform: 'facebook',
-                                            platformThreadId: `comment:${cid}`,
-                                        },
-                                    },
-                                    update: {
-                                        lastMessageSnippet: text.substring(0, 120),
-                                        lastMessageAt: commentTime,
-                                        ...(participantAvatar ? { participantAvatar } : {}),
-                                        ...(targetProjectId ? { projectId: targetProjectId } : {}),
-                                    },
-                                    create: {
-                                        companyId,
-                                        projectId: targetProjectId ?? null,
-                                        socialAccountId: acc.id,
-                                        platform: 'facebook',
-                                        platformThreadId: `comment:${cid}`,
-                                        participantName: fromUser,
-                                        participantHandle: fromHandle,
-                                        participantAvatar,
-                                        lastMessageSnippet: text.substring(0, 120),
-                                        lastMessageAt: commentTime,
-                                        isRead: false,
-                                    },
-                                });
-
-                                await db.socialMessage.createMany({
-                                    data: [{
-                                        conversationId: conv.id,
-                                        senderType: 'participant',
-                                        content: text,
-                                        platformMessageId: cid,
-                                        createdAt: commentTime,
-                                    }],
-                                    skipDuplicates: true,
-                                });
-                                syncedCount++;
-
-                                if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conv.isHumanTakeover) {
-                                    AiEngagementAgent.handleIncomingDm(conv.id, text, companyId).catch((err: any) => {
-                                        console.warn(`[SyncAiAgent] FB comment auto-reply failed for ${conv.id}:`, err?.message);
-                                    });
-                                }
-                            }
-                        }
-                    }
-                } catch (err: any) {
-                    console.warn('[SocialInboxSync] Facebook comments fetch failed:', err?.message);
-                    notes.push(`Facebook comments sync: ${err?.message}`);
-                }
             }
 
-            // ── 4. LINKEDIN ───────────────────────────────────────────────────────────
+            // ── 3. LINKEDIN DMs ───────────────────────────────────────────────────────
             else if (plat === 'linkedin') {
                 try {
-                    const posts = await LinkedInAdapter.fetchPosts(platformAccountId, token, 15);
-                    for (const p of posts) {
-                        const postUrn = p.urn || p.id;
-                        if (!postUrn) continue;
-                        const comments = await LinkedInAdapter.fetchComments(postUrn, token, 25);
-                        for (const c of comments) {
-                            const cid = c.id || c.urn || '';
-                            if (!cid) continue;
-                            const text = c.message?.text || '';
-                            if (!text) continue;
-                            const actor = c.actor || 'LinkedIn Member';
-                            const cleanHandle = String(actor).replace(/^urn:li:(person|organization):/, '');
-                            const participantAvatar = cleanHandle ? `https://unavatar.io/linkedin/${cleanHandle}?fallback=https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(cleanHandle)}` : null;
+                    const { threads: dmThreads, warning } = await LinkedInAdapter.fetchDirectMessagesDetailed(platformAccountId, token, 25);
+                    if (warning) notes.push(warning);
+                    for (const thread of dmThreads) {
+                        const threadId = String(thread.id || '');
+                        if (!threadId) continue;
+                        const msgs = Array.isArray(thread.messages) ? thread.messages : [];
+                        const latest = msgs[0];
+                        const latestText = latest?.body?.text || latest?.eventContent?.attributedBody?.text || latest?.text || '';
+                        const snippet = String(latestText || '[LinkedIn Message]');
+                        const otherParticipant = (Array.isArray(thread.participants) ? thread.participants : []).find(
+                            (p: any) => !String(p).includes(platformAccountId)
+                        );
+                        const handleRaw = String(otherParticipant?.member || otherParticipant?.id || otherParticipant || 'linkedin.member').replace(/^urn:li:(person|organization):/, '');
+                        const lastTime = thread.lastActivityAt ? new Date(thread.lastActivityAt) : new Date();
 
-                            const conv = await db.socialConversation.upsert({
-                                where: {
-                                    companyId_platform_platformThreadId: {
-                                        companyId,
-                                        platform: 'linkedin',
-                                        platformThreadId: `comment:${cid}`,
-                                    },
-                                },
-                                update: {
-                                    lastMessageSnippet: text.substring(0, 120),
-                                    lastMessageAt: new Date(),
-                                    ...(targetProjectId ? { projectId: targetProjectId } : {}),
-                                },
-                                create: {
+                        const conv = await db.socialConversation.upsert({
+                            where: {
+                                companyId_platform_platformThreadId: {
                                     companyId,
-                                    projectId: targetProjectId ?? null,
-                                    socialAccountId: acc.id,
                                     platform: 'linkedin',
-                                    platformThreadId: `comment:${cid}`,
-                                    participantName: cleanHandle || 'LinkedIn Member',
-                                    participantHandle: cleanHandle || 'linkedin.member',
-                                    participantAvatar,
-                                    lastMessageSnippet: text.substring(0, 120),
-                                    lastMessageAt: new Date(),
-                                    isRead: false,
+                                    platformThreadId: threadId,
                                 },
-                            });
+                            },
+                            update: {
+                                lastMessageSnippet: snippet.substring(0, 120),
+                                lastMessageAt: lastTime,
+                                ...(targetProjectId ? { projectId: targetProjectId } : {}),
+                            },
+                            create: {
+                                companyId,
+                                projectId: targetProjectId ?? null,
+                                socialAccountId: acc.id,
+                                platform: 'linkedin',
+                                platformThreadId: threadId,
+                                participantName: handleRaw || 'LinkedIn Member',
+                                participantHandle: handleRaw || 'linkedin.member',
+                                lastMessageSnippet: snippet.substring(0, 120),
+                                lastMessageAt: lastTime,
+                                isRead: false,
+                            },
+                        });
 
-                            await db.socialMessage.createMany({
-                                data: [{
-                                    conversationId: conv.id,
-                                    senderType: 'participant',
-                                    content: text,
-                                    platformMessageId: cid,
-                                    createdAt: new Date(),
-                                }],
-                                skipDuplicates: true,
+                        const chronological = [...msgs].reverse();
+                        const newMsgs = [];
+                        for (const m of chronological) {
+                            const mid = String(m.entityUrn || m.id || '');
+                            const senderUrn = String(m.from || m.sender || '');
+                            const isFromMe = senderUrn.includes(platformAccountId);
+                            const text = m.body?.text || m.eventContent?.attributedBody?.text || m.text || '';
+                            if (!text) continue;
+                            newMsgs.push({
+                                conversationId: conv.id,
+                                senderType: isFromMe ? 'agent' : 'participant',
+                                content: String(text),
+                                platformMessageId: mid || undefined,
+                                createdAt: m.createdAt ? new Date(m.createdAt) : lastTime,
                             });
-                            syncedCount++;
-
-                            if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conv.isHumanTakeover) {
-                                AiEngagementAgent.handleIncomingDm(conv.id, text, companyId).catch((err: any) => {
-                                    console.warn(`[SyncAiAgent] LinkedIn comment auto-reply failed for ${conv.id}:`, err?.message);
-                                });
-                            }
                         }
+                        if (newMsgs.length > 0) {
+                            await db.socialMessage.createMany({ data: newMsgs, skipDuplicates: true });
+                        }
+                        syncedCount++;
                     }
                 } catch (err: any) {
-                    console.warn('[SocialInboxSync] LinkedIn sync failed:', err?.message);
-                    notes.push(`LinkedIn sync: ${err?.message}`);
+                    console.warn('[SocialInboxSync] LinkedIn DMs fetch failed:', err?.message);
+                    notes.push(`LinkedIn DMs sync: ${err?.message}`);
                 }
             }
 

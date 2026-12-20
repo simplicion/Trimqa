@@ -8,7 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/brand_logo.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/autopilot.dart';
@@ -1063,7 +1063,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                const BrandLogoIcon(size: 20, padding: 2, borderRadius: 6),
+                const AiBrandIcon(size: 20, borderRadius: 6),
                 SizedBox(width: 8),
                 Text(
                   'MASTER SOP CREATIVE STRATEGY',

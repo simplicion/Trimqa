@@ -1,7 +1,6 @@
 {
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src",
     "moduleResolution": "Node",
     "module": "CommonJS",
     "target": "ES2022",
@@ -10,12 +9,12 @@
     "allowJs": true,
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
-    "declaration": true,
+    "declaration": false,
     "resolveJsonModule": true,
     "baseUrl": ".",
     "paths": {
-      "@workspace/ai": ["../ai/dist", "../ai/src"],
-      "@workspace/ai/*": ["../ai/dist/*", "../ai/src/*"]
+      "@workspace/ai": ["../ai/src"],
+      "@workspace/ai/*": ["../ai/src/*"]
     }
   },
   "include": [

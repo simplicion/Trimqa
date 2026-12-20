@@ -27,14 +27,14 @@ void main() {
       expect(find.text('Do you ship to Canada?'), findsWidgets);
     });
 
-    appTest('empty inbox offers "Manage channels" for the active project', (tester) async {
+    appTest('empty inbox offers "Manage social accounts" for the active project', (tester) async {
       final b = seededBackend()..json('GET', '$sm/inbox/conversations', {'success': true, 'conversations': []});
       await pumpApp(tester, b, location: '/inbox');
       expect(find.text('Inbox zero'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Manage channels'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Manage social accounts'));
       await settle(tester);
       expect(find.byType(ProjectWorkspaceScreen), findsOneWidget);
-      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Channels')), findsOneWidget);
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Social Accounts')), findsOneWidget);
     });
 
     appTest('list error offers retry', (tester) async {

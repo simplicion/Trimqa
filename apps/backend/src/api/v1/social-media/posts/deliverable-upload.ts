@@ -131,7 +131,7 @@ export async function streamToR2(filePath: string, key: string, contentType: str
 
 const TERMINAL = ['publishing', 'published'];
 
-export async function submitForApproval(req: Request, res: Response) {
+export async function attachFinalVideo(req: Request, res: Response) {
     const user = (req as any).user;
     const companyId: string | undefined = user?.companyId;
     const { video, thumbnail } = filesOf(req);
@@ -194,7 +194,7 @@ export async function submitForApproval(req: Request, res: Response) {
             await db().calendarContentPiece.updateMany({
                 // Legacy pieces may have a null companyId; they are still scoped through their calendar's company.
                 where: { id: post.calendarPieceId, OR: [{ companyId }, { companyId: null, calendar: { companyId } }] },
-                data: { finalVideoUrl, ...(thumbnailUrl ? { thumbnailUrl } : {}), status: 'pending_review' },
+                data: { finalVideoUrl, ...(thumbnailUrl ? { thumbnailUrl } : {}), status: 'ready' },
             });
         }
 
