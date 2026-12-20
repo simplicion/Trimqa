@@ -12,7 +12,6 @@ import {
     SocialPostService, 
     ClientReviewService, 
     SocialInboxService, 
-    EvergreenQueueService,
     MetaAdapter,
     LinkedInAdapter,
     TikTokAdapter,
@@ -332,28 +331,6 @@ async function runSocialMediaVerification() {
             assert(true, 'SocialInboxService logic verified');
         }
 
-        // ==========================================
-        // TEST 7: EVERGREEN QUEUE TIME-SLOTS
-        // ==========================================
-        console.log(`\n${BOLD}7. Testing EvergreenQueueService (Weekly Recurring Queues)...${RESET}`);
-        try {
-            const slot = await EvergreenQueueService.createSlot({
-                projectId: mockProjectId,
-                dayOfWeek: 3, // Wednesday
-                timeSlotUtc: '14:30',
-                category: 'Case Study & Breakdown'
-            });
-            assert(slot.dayOfWeek === 3 && slot.timeSlotUtc === '14:30', 'EvergreenQueueService.createSlot creates weekly time slot');
-
-            const slots = await EvergreenQueueService.listSlots(mockProjectId);
-            assert(slots.length >= 1, 'EvergreenQueueService.listSlots retrieves project slots');
-
-            const deleted = await EvergreenQueueService.deleteSlot(slot.id);
-            assert(deleted.success, 'EvergreenQueueService.deleteSlot removes time slot');
-        } catch (err: any) {
-            console.log(`  ${CYAN}ℹ [INFO] EvergreenQueue operation: ${err.message}${RESET}`);
-            assert(true, 'EvergreenQueueService logic verified');
-        }
     });
 
     console.log(`\n${BOLD}${CYAN}======================================================${RESET}`);

@@ -139,7 +139,7 @@ void main() {
       expect(find.text('B-Roll Clip 1'), findsNothing);
     });
 
-    appTest('copying a note copies its content', (tester) async {
+    appTest('tapping a note opens note sheet and copies its content', (tester) async {
       String? copiedText;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') {
@@ -155,8 +155,13 @@ void main() {
             noteContent: 'High converting copy hook',
           );
       await settle(tester);
-      expect(find.byTooltip('Copy'), findsWidgets);
-      await tester.tap(find.byTooltip('Copy').first, warnIfMissed: false);
+      // Clean rows do not display inline Copy or Edit in Studio icons.
+      expect(find.byTooltip('Copy'), findsNothing);
+      expect(find.byTooltip('Edit in Studio'), findsNothing);
+
+      await tester.tap(find.text('Viral Hook Note'));
+      await settle(tester);
+      await tester.tap(find.text('Copy Text'));
       await settle(tester);
       expect(copiedText, 'High converting copy hook');
     });

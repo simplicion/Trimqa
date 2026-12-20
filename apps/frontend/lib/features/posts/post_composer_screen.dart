@@ -117,7 +117,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   late final _hook = TextEditingController(text: _p?.hook ?? jStr(widget.prefill['hook']) ?? '');
   late final _firstComment = TextEditingController(text: _p?.firstComment ?? '');
   late DateTime? _scheduledFor = _p?.scheduledFor ?? widget.date;
-  static const bool _evergreen = false;
   static const String _visibility = 'public';
 
   late final Set<SocialPlatform> _platforms = {
@@ -679,7 +678,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       'mediaType': _mediaType,
       'mediaUrls': _mediaUrls,
       'scheduledFor': isoOrNull(_scheduledFor),
-      'isEvergreen': _evergreen,
       'metadata': metadata,
       'variants': [
         for (final p in _platforms)

@@ -5,10 +5,9 @@ import '../../data/models/social_post.dart';
 import '../../data/models/task.dart';
 
 class PostQuery {
-  PostQuery({required this.projectId, this.status, this.isEvergreen, this.from, this.to});
+  PostQuery({required this.projectId, this.status, this.from, this.to});
   final String projectId;
   final String? status;
-  final bool? isEvergreen;
   final DateTime? from;
   final DateTime? to;
 
@@ -17,19 +16,17 @@ class PostQuery {
       other is PostQuery &&
       other.projectId == projectId &&
       other.status == status &&
-      other.isEvergreen == isEvergreen &&
       other.from == from &&
       other.to == to;
 
   @override
-  int get hashCode => Object.hash(projectId, status, isEvergreen, from, to);
+  int get hashCode => Object.hash(projectId, status, from, to);
 }
 
 final projectPostsProvider = FutureProvider.autoDispose.family<List<SocialPost>, PostQuery>((ref, q) {
   return ref.watch(socialApiProvider).listPosts(
         projectId: q.projectId,
         status: q.status,
-        isEvergreen: q.isEvergreen,
         from: q.from,
         to: q.to,
       );

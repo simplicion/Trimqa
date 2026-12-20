@@ -130,13 +130,17 @@ class _ActionTile extends StatelessWidget {
   }
 }
 
-Future<void> _pickMediaFiles(BuildContext context, WidgetRef ref) async {
+Future<void> _pickMediaFiles(BuildContext context, WidgetRef ref) =>
+    importVideosToLibrary(context, ref);
+
+/// Prompts to pick one or more videos/photos and saves them into [folderId] (or active folder).
+Future<void> importVideosToLibrary(BuildContext context, WidgetRef ref, {String? folderId}) async {
   try {
     final picker = ImagePicker();
     final mediaList = await picker.pickMultipleMedia();
     if (mediaList.isEmpty || !context.mounted) return;
 
-    final activeFolderId = ref.read(activeFolderIdProvider);
+    final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
     var addedCount = 0;
 
     for (final file in mediaList) {
@@ -149,7 +153,7 @@ Future<void> _pickMediaFiles(BuildContext context, WidgetRef ref) async {
       final length = await file.length();
 
       await ref.read(vaultItemsProvider.notifier).addItem(
-            folderId: activeFolderId,
+            folderId: targetFolderId,
             name: file.name,
             type: isVideo ? VaultItemType.video : VaultItemType.image,
             localPath: file.path,

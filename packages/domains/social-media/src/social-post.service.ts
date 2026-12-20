@@ -546,7 +546,7 @@ export class SocialPostService {
     }
 
     /**
-     * Repurpose an existing evergreen post into a new derivative post
+     * Repurpose an existing post into a new derivative post
      */
     static async repurposePost(postId: string, options?: { newScheduleDate?: Date | string; newProjectId?: string; newContent?: string }) {
         const companyId = requestContext.getStore()?.companyId as string;
@@ -573,7 +573,6 @@ export class SocialPostService {
             projectId: options?.newProjectId || original.projectId,
             clientId: original.clientId,
             scheduledFor: options?.newScheduleDate ? new Date(options.newScheduleDate) : undefined,
-            isEvergreen: true
         });
 
         // Link parent relationship

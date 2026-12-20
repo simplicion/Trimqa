@@ -53,7 +53,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _openItemInStudio(BuildContext context, WidgetRef ref, VaultItem item) {
     final activeProjectId = ref.read(activeProjectProvider).valueOrNull?.id;
 
-    if (item.type == VaultItemType.video || item.type == VaultItemType.image) {
+    if (item.type == VaultItemType.video ||
+        item.type == VaultItemType.audio ||
+        item.type == VaultItemType.image) {
       context.push(
         '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
         extra: {
@@ -262,15 +264,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           children: [
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-            leading: Icon(Icons.videocam_rounded, color: AppTheme.primary),
-            title: const Text('Shoot with Teleprompter'),
-            onTap: () {
-              Navigator.pop(ctx);
-              _shootWithFolderTeleprompter(context, ref, folder);
-            },
-          ),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
             leading: Icon(Icons.note_add_rounded, color: AppTheme.accent),
             title: const Text('Add Note'),
             onTap: () {
@@ -325,6 +318,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Future<void> _showFileActionsSheet(BuildContext context, WidgetRef ref, VaultItem item) async {
     final isNote = item.type == VaultItemType.note;
     final isVideo = item.type == VaultItemType.video;
+    final isAudio = item.type == VaultItemType.audio;
 
     await AppBottomSheet.show<void>(
       context: context,
@@ -334,7 +328,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             ? Icons.edit_note_rounded
             : isVideo
                 ? Icons.videocam_rounded
-                : Icons.insert_drive_file_rounded,
+                : isAudio
+                    ? Icons.audiotrack_rounded
+                    : Icons.insert_drive_file_rounded,
         color: AppTheme.textPrimary,
         size: 22,
       ),
@@ -364,7 +360,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 _showNoteModal(context, ref, item);
               },
             ),
-          if (isVideo)
+          if (isVideo || isAudio)
             ListTile(
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
               leading: Icon(Icons.movie_creation_rounded, color: AppTheme.success),
@@ -595,6 +591,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             icon: Icons.videocam_rounded,
                             selected: activeFilter == 'video',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'video',
+                          ),
+                          _FilterChip(
+                            label: 'Audio',
+                            icon: Icons.audiotrack_rounded,
+                            selected: activeFilter == 'audio',
+                            onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'audio',
                           ),
                           _FilterChip(
                             label: 'Scripts',
@@ -878,22 +880,30 @@ class _BulkSelectionBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Text(
-            '$selectedCount selected',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+          Expanded(
+            child: Text(
+              '$selectedCount selected',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+            ),
           ),
-          const Spacer(),
           TextButton(
             key: selectAllKey,
-            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 32),
+            ),
             onPressed: onToggleSelectAll,
-            child: Text(allSelected ? 'Clear all' : 'Select all'),
+            child: Text(allSelected ? 'Clear' : 'Select all'),
           ),
-          const SizedBox(width: 4),
           TextButton.icon(
             key: deleteKey,
             style: TextButton.styleFrom(
               visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 32),
               foregroundColor: AppTheme.error,
             ),
             onPressed: selectedCount == 0 ? null : onDelete,
@@ -1195,14 +1205,17 @@ class _VaultItemTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final isNote = item.type == VaultItemType.note;
     final isVideo = item.type == VaultItemType.video;
+    final isAudio = item.type == VaultItemType.audio;
     final isImage = item.type == VaultItemType.image;
     final fileTypeLabel = isVideo
         ? 'Video'
-        : isImage
-            ? 'Image'
-            : isNote
-                ? item.noteCategory.label
-                : 'Document';
+        : isAudio
+            ? 'Audio'
+            : isImage
+                ? 'Image'
+                : isNote
+                    ? item.noteCategory.label
+                    : 'Document';
     final dateLabel = DateFormat('MMM d, yyyy').format(item.updatedAt);
     final sizeLabel = item.fileSizeBytes > 0
         ? item.formattedSize
@@ -1295,6 +1308,9 @@ class _VaultMediaLeading extends StatelessWidget {
   Widget build(BuildContext context) {
     if (item.type == VaultItemType.note) {
       return _iconFallback(item.noteCategory.color, Icons.edit_note_rounded);
+    }
+    if (item.type == VaultItemType.audio) {
+      return _iconFallback(AppTheme.accentBlue, Icons.audiotrack_rounded);
     }
     if (item.type == VaultItemType.image) {
       final path = item.localPath;

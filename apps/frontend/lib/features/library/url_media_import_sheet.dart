@@ -113,7 +113,7 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
 
         await ref.read(vaultItemsProvider.notifier).addItem(
           name: title,
-          type: isAudio ? VaultItemType.document : VaultItemType.video,
+          type: isAudio ? VaultItemType.audio : VaultItemType.video,
           folderId: widget.targetFolderId,
           localPath: localPath,
           durationMs: durSec * 1000,

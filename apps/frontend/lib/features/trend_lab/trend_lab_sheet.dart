@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import 'brand_ideas_sheet.dart';
 import 'check_content_sheet.dart';
 import 'draft_post_sheet.dart';
 import 'trend_topic_sheet.dart';
@@ -76,6 +77,18 @@ class TrendLabSheet extends StatelessWidget {
               final hostCtx = Navigator.of(context, rootNavigator: true).context;
               Navigator.of(context).pop();
               showDraftOrRepurposeChoiceSheet(hostCtx, projectId: projectId);
+            },
+          ),
+          const SizedBox(height: 10),
+          _BigCard(
+            icon: Icons.badge_outlined,
+            color: AppTheme.primary,
+            title: 'Generate from Brand Identity',
+            topicId: 'brand_identity',
+            onTap: () {
+              final hostCtx = Navigator.of(context, rootNavigator: true).context;
+              Navigator.of(context).pop();
+              showBrandIdeasSheet(hostCtx, projectId: projectId);
             },
           ),
         ]),

@@ -33,7 +33,6 @@ class ProjectSection {
   static const all = [
     ProjectSection('content', 'Content', Icons.view_list_rounded),
     ProjectSection('engagement', 'Engagement', Icons.bolt_rounded),
-    ProjectSection('evergreen', 'Evergreen queue', Icons.autorenew_rounded),
     ProjectSection('auto_clipper', 'Auto Keeper', Icons.movie_filter_rounded),
   ];
 

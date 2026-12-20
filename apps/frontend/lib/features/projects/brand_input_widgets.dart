@@ -3,39 +3,58 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 
-/// Multi-select checkbox dropdown for choosing 1–2 industries, plus custom additions.
-class MultiSelectIndustryDropdown extends StatelessWidget {
-  const MultiSelectIndustryDropdown({
+/// Unified, corporate-minimal searchable multi-select field backed by a clean modal sheet.
+/// Used across Industry, Primary Goal, Tone of Voice, Content Pillars, and Restricted Words.
+class SearchableMultiSelectField extends StatelessWidget {
+  const SearchableMultiSelectField({
     super.key,
+    required this.label,
+    required this.sheetTitle,
     required this.options,
     required this.selected,
     required this.onChanged,
-    this.maxSelections = 2,
+    this.hint = 'Tap to search & select',
+    this.customHint = 'Search or type custom entry...',
+    this.sheetIcon = Icons.tune_rounded,
+    this.fieldKey,
+    this.maxSelections,
     this.errorText,
   });
 
+  final Key? fieldKey;
+  final String label;
+  final String sheetTitle;
+  final String hint;
+  final String customHint;
+  final IconData sheetIcon;
   final List<String> options;
   final List<String> selected;
   final ValueChanged<List<String>> onChanged;
-  final int maxSelections;
+  final int? maxSelections;
   final String? errorText;
 
   Future<void> _openPicker(BuildContext context) async {
     final current = List<String>.from(selected);
-    final customCtl = TextEditingController();
 
     final picked = await AppBottomSheet.show<List<String>>(
       context: context,
-      title: 'Select Industry (Max $maxSelections)',
-      subtitle: 'Pick 1 or 2 checkboxes, or type a custom industry below.',
-      icon: Icon(Icons.category_outlined, color: AppTheme.primary, size: 20),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
+      title: sheetTitle,
+      icon: Icon(sheetIcon, color: AppTheme.textPrimary, size: 20),
+      builder: (ctx) => DialogControllers(
+        count: 1,
+        builder: (ctx, ctls) {
+          final searchCtl = ctls[0];
+          return StatefulBuilder(
+            builder: (ctx, setSheet) {
+          final rawQuery = searchCtl.text.trim();
+          final queryLower = rawQuery.toLowerCase();
+
           void toggle(String item) {
-            if (current.any((e) => e.toLowerCase() == item.toLowerCase())) {
-              current.removeWhere((e) => e.toLowerCase() == item.toLowerCase());
+            final idx = current.indexWhere((e) => e.toLowerCase() == item.toLowerCase());
+            if (idx >= 0) {
+              current.removeAt(idx);
             } else {
-              if (current.length >= maxSelections) {
+              if (maxSelections != null && current.length >= maxSelections!) {
                 current.removeAt(0);
               }
               current.add(item);
@@ -44,11 +63,11 @@ class MultiSelectIndustryDropdown extends StatelessWidget {
           }
 
           void addCustom() {
-            final v = customCtl.text.trim();
+            final v = searchCtl.text.trim();
             if (v.isEmpty) return;
-            customCtl.clear();
+            searchCtl.clear();
             if (!current.any((e) => e.toLowerCase() == v.toLowerCase())) {
-              if (current.length >= maxSelections) {
+              if (maxSelections != null && current.length >= maxSelections!) {
                 current.removeAt(0);
               }
               current.add(v);
@@ -62,73 +81,185 @@ class MultiSelectIndustryDropdown extends StatelessWidget {
               if (!options.any((o) => o.toLowerCase() == s.toLowerCase())) s,
           ];
 
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: customCtl,
-                      decoration: fieldDecoration(
-                        'Add custom industry',
-                        hint: 'e.g. Tech AI, E-Commerce',
-                      ),
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => addCustom(),
-                    ),
+          final visibleOptions = queryLower.isEmpty
+              ? mergedOptions
+              : mergedOptions.where((o) => o.toLowerCase().contains(queryLower)).toList();
+
+          final exactMatchExists = rawQuery.isNotEmpty &&
+              mergedOptions.any((o) => o.toLowerCase() == queryLower);
+
+          return Material(
+            type: MaterialType.transparency,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+              // Clean minimal search box with subtle inline + action
+              TextField(
+                controller: searchCtl,
+                autofocus: false,
+                textInputAction: TextInputAction.done,
+                onChanged: (_) => setSheet(() {}),
+                onSubmitted: (_) {
+                  if (rawQuery.isNotEmpty && !exactMatchExists) addCustom();
+                },
+                decoration: InputDecoration(
+                  hintText: customHint,
+                  prefixIcon: Icon(Icons.search_rounded, size: 18, color: AppTheme.textMuted),
+                  suffixIcon: rawQuery.isEmpty
+                      ? null
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!exactMatchExists)
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  minimumSize: const Size(0, 32),
+                                ),
+                                onPressed: addCustom,
+                                child: Text(
+                                  '+ Add',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ),
+                            IconButton(
+                              tooltip: 'Clear search',
+                              icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
+                              onPressed: () {
+                                searchCtl.clear();
+                                setSheet(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  filled: true,
+                  fillColor: AppTheme.surface,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: AppTheme.border),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    height: 52,
-                    child: FilledButton(
-                      onPressed: addCustom,
-                      child: const Text('Add'),
-                    ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: AppTheme.border),
                   ),
-                ],
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: AppTheme.primary),
+                  ),
+                ),
               ),
-              const SizedBox(height: 10),
+              if (rawQuery.isNotEmpty && !exactMatchExists) ...[
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: addCustom,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.add_rounded, size: 16, color: AppTheme.textSecondary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Add "$rawQuery"',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
               ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.of(ctx).size.height * 0.42,
                 ),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: mergedOptions.length,
-                  itemBuilder: (_, idx) {
-                    final item = mergedOptions[idx];
-                    final isChecked = current
-                        .any((e) => e.toLowerCase() == item.toLowerCase());
-                    return CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      value: isChecked,
-                      title: Text(item, style: const TextStyle(fontSize: 13.5)),
-                      onChanged: (_) => toggle(item),
-                    );
-                  },
-                ),
+                child: visibleOptions.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: Text(
+                            'No matching options. Tap "+ Add" above to include it.',
+                            style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: visibleOptions.length,
+                        itemBuilder: (_, idx) {
+                          final item = visibleOptions[idx];
+                          final isChecked = current
+                              .any((e) => e.toLowerCase() == item.toLowerCase());
+                          return CheckboxListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: isChecked,
+                            title: Text(item, style: const TextStyle(fontSize: 13.5)),
+                            onChanged: (_) => toggle(item),
+                          );
+                        },
+                      ),
               ),
-              const SizedBox(height: 12),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: () => Navigator.of(ctx).pop(current),
-                child: Text(
-                  current.isEmpty
-                      ? 'Confirm'
-                      : 'Done (${current.length}/$maxSelections selected)',
-                ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Text(
+                    current.isEmpty
+                        ? 'None selected'
+                        : '${current.length} selected',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                  const Spacer(),
+                  if (current.isNotEmpty)
+                    TextButton(
+                      onPressed: () {
+                        current.clear();
+                        setSheet(() {});
+                      },
+                      child: const Text('Clear'),
+                    ),
+                  const SizedBox(width: 4),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: AppTheme.border),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(current),
+                    child: const Text('Done'),
+                  ),
+                ],
               ),
             ],
+            ),
+          );
+        },
           );
         },
       ),
     );
 
-    customCtl.dispose();
     if (picked != null) {
       onChanged(picked);
     }
@@ -140,24 +271,21 @@ class MultiSelectIndustryDropdown extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          key: const Key('brand.industryDropdown'),
+          key: fieldKey,
           borderRadius: BorderRadius.circular(12),
           onTap: () => _openPicker(context),
           child: InputDecorator(
             decoration: fieldDecoration(
-              'Industry (Select 1–$maxSelections) *',
+              label,
               suffix: const Icon(Icons.keyboard_arrow_down_rounded),
             ).copyWith(errorText: errorText),
             child: Text(
-              selected.isEmpty
-                  ? 'Tap to select 1 or 2 industries'
-                  : selected.join(', '),
+              selected.isEmpty ? hint : selected.join(', '),
               style: TextStyle(
-                fontSize: 14,
-                color: selected.isEmpty
-                    ? AppTheme.textMuted
-                    : AppTheme.textPrimary,
+                fontSize: 13.5,
+                color: selected.isEmpty ? AppTheme.textMuted : AppTheme.textPrimary,
               ),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -170,7 +298,8 @@ class MultiSelectIndustryDropdown extends StatelessWidget {
             children: [
               for (final item in selected)
                 InputChip(
-                  label: Text('• $item', style: const TextStyle(fontSize: 12)),
+                  visualDensity: VisualDensity.compact,
+                  label: Text(item, style: const TextStyle(fontSize: 12)),
                   onDeleted: () {
                     final next = List<String>.from(selected)..remove(item);
                     onChanged(next);
@@ -184,152 +313,34 @@ class MultiSelectIndustryDropdown extends StatelessWidget {
   }
 }
 
-/// Consistent full-width input field that shows clickable suggestions while typing
-/// or focusing, supports custom entries, and renders added selections as removable
-/// bullet pills directly below the text box.
-class TagSuggestionField extends StatefulWidget {
-  const TagSuggestionField({
+/// Alias maintained for Industry selection with unlimited choices.
+class MultiSelectIndustryDropdown extends StatelessWidget {
+  const MultiSelectIndustryDropdown({
     super.key,
-    required this.label,
-    required this.hint,
-    required this.suggestions,
-    required this.values,
+    required this.options,
+    required this.selected,
     required this.onChanged,
-    this.singleSelect = false,
-    this.maxLength = 1000,
-    this.fieldKey,
+    this.errorText,
   });
 
-  final Key? fieldKey;
-  final String label;
-  final String hint;
-  final List<String> suggestions;
-  final List<String> values;
+  final List<String> options;
+  final List<String> selected;
   final ValueChanged<List<String>> onChanged;
-  final bool singleSelect;
-  final int maxLength;
-
-  @override
-  State<TagSuggestionField> createState() => _TagSuggestionFieldState();
-}
-
-class _TagSuggestionFieldState extends State<TagSuggestionField> {
-  final _ctl = TextEditingController();
-  final _focus = FocusNode();
-  bool _showSuggestions = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _focus.addListener(() {
-      if (mounted) {
-        setState(() => _showSuggestions = _focus.hasFocus);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _ctl.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  void _addTag(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return;
-    _ctl.clear();
-    if (widget.singleSelect) {
-      widget.onChanged([trimmed]);
-      return;
-    }
-    if (widget.values.any((e) => e.toLowerCase() == trimmed.toLowerCase())) {
-      return;
-    }
-    final next = [...widget.values, trimmed];
-    if (next.join(', ').length <= widget.maxLength) {
-      widget.onChanged(next);
-    }
-  }
+  final String? errorText;
 
   @override
   Widget build(BuildContext context) {
-    final q = _ctl.text.trim().toLowerCase();
-    final filtered = widget.suggestions.where((s) {
-      final matchesQuery = q.isEmpty || s.toLowerCase().contains(q);
-      final notPicked =
-          widget.singleSelect || !widget.values.any((v) => v.toLowerCase() == s.toLowerCase());
-      return matchesQuery && notPicked;
-    }).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TextField(
-          key: widget.fieldKey,
-          controller: _ctl,
-          focusNode: _focus,
-          maxLength: widget.maxLength,
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => setState(() => _showSuggestions = true),
-          onSubmitted: _addTag,
-          decoration: fieldDecoration(
-            widget.label,
-            hint: widget.hint,
-            suffix: IconButton(
-              tooltip: 'Add entry',
-              icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-              onPressed: () {
-                if (_ctl.text.trim().isNotEmpty) {
-                  _addTag(_ctl.text);
-                } else {
-                  setState(() => _showSuggestions = !_showSuggestions);
-                }
-              },
-            ),
-          ).copyWith(counterText: ''),
-        ),
-        if (_showSuggestions && filtered.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final s in filtered)
-                  ActionChip(
-                    label: Text(s, style: const TextStyle(fontSize: 12)),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _addTag(s),
-                  ),
-              ],
-            ),
-          ),
-        ],
-        if (widget.values.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final val in widget.values)
-                InputChip(
-                  label: Text('• $val', style: const TextStyle(fontSize: 12)),
-                  onDeleted: () {
-                    final next = List<String>.from(widget.values)..remove(val);
-                    widget.onChanged(next);
-                  },
-                ),
-            ],
-          ),
-        ],
-      ],
+    return SearchableMultiSelectField(
+      fieldKey: const Key('brand.industryDropdown'),
+      label: 'Industry *',
+      sheetTitle: 'Select Industry',
+      hint: 'Tap to search & select industries',
+      customHint: 'Search or add industry...',
+      sheetIcon: Icons.category_outlined,
+      options: options,
+      selected: selected,
+      onChanged: onChanged,
+      errorText: errorText,
     );
   }
 }

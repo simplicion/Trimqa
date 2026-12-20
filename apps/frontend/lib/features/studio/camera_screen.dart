@@ -265,7 +265,13 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
     final pieceId = widget.pieceId;
     // For a calendar piece the takes are numbered across sessions (Clip 1…N); otherwise per shoot.
     final takeNumber = pieceId != null
-        ? (ref.read(vaultItemsProvider).valueOrNull?.where((i) => i.pieceId == pieceId).length ?? _savedClips.length) + 1
+        ? (ref
+                    .read(vaultItemsProvider)
+                    .valueOrNull
+                    ?.where((i) => i.pieceId == pieceId && i.type == VaultItemType.video)
+                    .length ??
+                _savedClips.length) +
+            1
         : _savedClips.length + 1;
     final defaultClipName = pieceId != null
         ? 'Clip $takeNumber'
@@ -713,46 +719,53 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
                       ),
                       const SizedBox(width: 6),
 
-                      // Folder pill (Flexible to prevent any overflow on smaller screens)
-                      if (_folderName != null && _folderName!.isNotEmpty)
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
+                      // Folder pill (Expanded with ClipRect so it never overflows on narrow devices)
+                      if (_folderName != null && _folderName!.isNotEmpty) ...[
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ClipRRect(
                               borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: Colors.white24),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.folder_rounded, size: 13, color: Color(0xFF818CF8)),
-                                const SizedBox(width: 5),
-                                Flexible(
-                                  child: Text(
-                                    _folderName!,
-                                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: Colors.black54,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.white24),
                                 ),
-                                if (_savedClips.isNotEmpty) ...[
-                                  const SizedBox(width: 4),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(color: AppTheme.success, borderRadius: BorderRadius.circular(6)),
-                                    child: Text(
-                                      '${_savedClips.length}',
-                                      style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.folder_rounded, size: 13, color: Color(0xFF818CF8)),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        _folderName!,
+                                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ],
+                                    if (_savedClips.isNotEmpty) ...[
+                                      const SizedBox(width: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(color: AppTheme.success, borderRadius: BorderRadius.circular(6)),
+                                        child: Text(
+                                          '${_savedClips.length}',
+                                          style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
-
-                      const Spacer(),
+                        const SizedBox(width: 6),
+                      ] else
+                        const Spacer(),
 
                       // Timer pill (Always visible and centered)
                       Container(

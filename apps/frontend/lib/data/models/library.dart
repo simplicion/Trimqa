@@ -64,41 +64,7 @@ class SavedBankItem {
       );
 }
 
-class EvergreenSlot {
-  EvergreenSlot({
-    required this.id,
-    required this.projectId,
-    required this.dayOfWeek,
-    required this.timeSlotUtc,
-    required this.category,
-    this.isActive = true,
-  });
-
-  final String id;
-  final String projectId;
-
-  /// 0 = Sunday … 6 = Saturday.
-  final int dayOfWeek;
-  final String timeSlotUtc;
-  final String category;
-  final bool isActive;
-
-  static const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  static const categoryPresets = ['Educational', 'Testimonial', 'Behind the scenes', 'Promotional', 'Evergreen tip'];
-
-  String get dayName => dayOfWeek >= 0 && dayOfWeek < 7 ? dayNames[dayOfWeek] : 'Day $dayOfWeek';
-
-  factory EvergreenSlot.fromJson(Json j) => EvergreenSlot(
-        id: jStrOr(j['id'], ''),
-        projectId: jStrOr(j['projectId'], ''),
-        dayOfWeek: jInt(j['dayOfWeek']) ?? 0,
-        timeSlotUtc: jStrOr(j['timeSlotUtc'], '00:00'),
-        category: jStrOr(j['category'], ''),
-        isActive: jBool(j['isActive'], true),
-      );
-}
-
-/// A brand-voice content idea (`POST /brand-voice/:projectId/ideas`, proposed endpoint).
+/// A brand-voice content idea (`POST /brand-voice/:projectId/ideas`).
 class ContentIdea {
   ContentIdea({required this.title, this.hook, this.caption, this.platform, this.pillar});
   final String title;

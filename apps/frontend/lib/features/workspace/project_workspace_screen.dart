@@ -14,7 +14,6 @@ import 'brand_tab.dart';
 import 'calendar_tab.dart';
 import 'content_tab.dart';
 import 'engagement_tab.dart';
-import 'evergreen_tab.dart';
 import 'publishing_tab.dart';
 import '../studio/auto_clipper_sheet.dart';
 
@@ -63,7 +62,6 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
         'engagement' => EngagementTab(project: d.project),
         'brand' => BrandTab(project: d.project),
         'accounts' => AccountsTab(project: d.project),
-        'evergreen' => EvergreenTab(project: d.project),
         'auto_clipper' => AutoClipperStudioSheet(projectId: d.project.id),
         _ => SizedBox.shrink(),
       };

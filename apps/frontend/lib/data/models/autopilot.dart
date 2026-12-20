@@ -591,34 +591,14 @@ class BrandConsciousness {
     );
   }
 
-  /// Partial PUT body for the identity fields this screen owns. Empty strings clear a field on the server.
+  /// Partial PUT body for the optional Brand Consciousness fields this screen owns.
   Json toIdentityJson() => {
         'brandName': brandName ?? '',
         'brandType': brandType,
-        if (website != null) 'website': website,
-        if (industry != null) 'industry': industry,
-        if (country != null) 'country': country,
-        if (language != null) 'language': language,
-        'positioning': positioning ?? '',
+        'website': website ?? '',
         'tagline': tagline ?? '',
         'description': description ?? '',
-        'ideation': ideation ?? '',
         'ideology': ideology ?? '',
-        'colors': {
-          'background': backgroundColor,
-          'text': textColor,
-          if (secondaryColor != null) 'secondary': secondaryColor,
-        },
-        'targetPlatforms': targetPlatforms,
-        'watermarkEnabled': watermarkEnabled,
         'customGuidelines': customGuidelines ?? '',
-        if (postsPerWeek != null) 'postingFrequency': {'perWeek': postsPerWeek},
-        if (claimsToAvoid.isNotEmpty) 'restrictions': {'claimsToAvoid': claimsToAvoid},
-        if (primaryObjective != null) 'objectives': {'primary': primaryObjective},
-        if (editingAutonomy != null || publishingAutonomy != null)
-          'autonomy': {
-            if (editingAutonomy != null) 'editing': editingAutonomy,
-            if (publishingAutonomy != null) 'publishing': publishingAutonomy,
-          },
       };
 }

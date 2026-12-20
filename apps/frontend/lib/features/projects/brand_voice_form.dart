@@ -48,7 +48,7 @@ const brandPalette = [
 /// Enforces mandatory Style DNA fields and 100–1000 character bounds during project creation.
 String? validateMandatoryBrandVoice(BrandVoice v) {
   if ((v.industry ?? '').trim().isEmpty) {
-    return 'Select 1 or 2 industries.';
+    return 'Select at least one industry.';
   }
   final pitchLen = (v.mission ?? '').trim().length;
   if (pitchLen < 100 || pitchLen > 1000) {
@@ -95,13 +95,9 @@ class BrandVoiceForm extends StatefulWidget {
 }
 
 class _BrandVoiceFormState extends State<BrandVoiceForm> {
-  late String _brandType = widget.initial.brandType ?? 'creator';
   late List<String> _industries = splitList(widget.initial.industry ?? '');
   late final _mission = TextEditingController(text: widget.initial.mission ?? '');
-  late List<String> _goalTags = widget.initial.primaryGoal != null &&
-          widget.initial.primaryGoal!.trim().isNotEmpty
-      ? [widget.initial.primaryGoal!.trim()]
-      : <String>[];
+  late List<String> _goalTags = splitList(widget.initial.primaryGoal ?? '');
   late List<String> _toneTags = splitList(widget.initial.tone);
   late final _audience = TextEditingController(text: widget.initial.targetAudience);
   late List<String> _pillarTags = List<String>.from(widget.initial.contentPillars);
@@ -111,21 +107,16 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
   late String? _accentColorHex = widget.initial.accentColor;
   String? _localLogoPath;
 
-  static const _personalPillarSuggestions = [
+  static const _pillarSuggestions = [
     'Behind the scenes',
     'Daily workflows',
-    'Lessons & failures',
-    'Hot takes & myths',
-    'Tool breakdowns',
-    'Founder diary',
-  ];
-
-  static const _companyPillarSuggestions = [
     'Product workflows',
     'Customer case studies',
+    'Lessons & failures',
+    'Hot takes & myths',
     'Industry benchmarks',
+    'Tool breakdowns',
     'Feature walkthroughs',
-    'Team culture',
     'ROI teardowns',
   ];
 
@@ -139,16 +130,6 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
   ];
 
   @override
-  void didUpdateWidget(covariant BrandVoiceForm oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.initial.brandType != null &&
-        widget.initial.brandType != oldWidget.initial.brandType &&
-        widget.initial.brandType != _brandType) {
-      _brandType = widget.initial.brandType!;
-    }
-  }
-
-  @override
   void dispose() {
     _mission.dispose();
     _audience.dispose();
@@ -157,10 +138,9 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
 
   void _emit() {
     widget.onChanged(widget.initial.copyWith(
-      brandType: _brandType,
       industry: _industries.isEmpty ? null : _industries.join(', '),
       mission: _mission.text.trim().isEmpty ? null : _mission.text.trim(),
-      primaryGoal: _goalTags.isEmpty ? null : _goalTags.first,
+      primaryGoal: _goalTags.isEmpty ? null : _goalTags.join(', '),
       tone: _toneTags.join(', '),
       targetAudience: _audience.text.trim(),
       contentPillars: _pillarTags,
@@ -210,7 +190,6 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
 
   void _openColorPicker({required bool isPrimary}) {
     final currentColorHex = isPrimary ? _primaryColorHex : _accentColorHex;
-
     showModalBottomSheet(
       context: context,
       useRootNavigator: true,
@@ -219,123 +198,29 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppTheme.border,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Text(
-                    'Select ${isPrimary ? "Primary" : "Accent"} Color',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  const Spacer(),
-                  if (currentColorHex != null)
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        setState(() {
-                          if (isPrimary) {
-                            _primaryColorHex = null;
-                          } else {
-                            _accentColorHex = null;
-                          }
-                        });
-                        _emit();
-                      },
-                      child: Text('Clear', style: TextStyle(color: AppTheme.error)),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 320),
-                child: GridView.builder(
-                  shrinkWrap: true,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 4,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: 1.05,
-                  ),
-                  itemCount: brandPalette.length,
-                  itemBuilder: (_, i) {
-                    final item = brandPalette[i];
-                    final isSelected =
-                        currentColorHex?.toUpperCase() == item.hex.toUpperCase();
-                    return InkWell(
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        setState(() {
-                          if (isPrimary) {
-                            _primaryColorHex = item.hex;
-                          } else {
-                            _accentColorHex = item.hex;
-                          }
-                        });
-                        _emit();
-                      },
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: AppTheme.surfaceElevated,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isSelected ? AppTheme.primary : AppTheme.border,
-                            width: isSelected ? 2 : 1,
-                          ),
-                        ),
-                        padding: const EdgeInsets.all(6),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: item.color,
-                                shape: BoxShape.circle,
-                              ),
-                              child: isSelected
-                                  ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
-                                  : null,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              item.name,
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                color: isSelected ? AppTheme.textPrimary : AppTheme.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
+      builder: (ctx) => _BrandColorPickerSheet(
+        isPrimary: isPrimary,
+        currentColorHex: currentColorHex,
+        onClear: () {
+          setState(() {
+            if (isPrimary) {
+              _primaryColorHex = null;
+            } else {
+              _accentColorHex = null;
+            }
+          });
+          _emit();
+        },
+        onSelectHex: (hex) {
+          setState(() {
+            if (isPrimary) {
+              _primaryColorHex = hex;
+            } else {
+              _accentColorHex = hex;
+            }
+          });
+          _emit();
+        },
       ),
     );
   }
@@ -455,36 +340,11 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
     final hasRemoteLogo = widget.initial.logoUrl != null && widget.initial.logoUrl!.isNotEmpty;
     final hasLocalLogo = _localLogoPath != null && _localLogoPath!.isNotEmpty;
     final hasImage = hasRemoteLogo || hasLocalLogo;
-    final isPersonal = _brandType != 'company';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.showBrandTypeSelector) ...[
-          const SectionHeader('Brand Type'),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(
-                value: 'creator',
-                icon: Icon(Icons.person_outline_rounded),
-                label: Text('Personal'),
-              ),
-              ButtonSegment(
-                value: 'company',
-                icon: Icon(Icons.business_outlined),
-                label: Text('Business'),
-              ),
-            ],
-            selected: {_brandType},
-            onSelectionChanged: (s) {
-              setState(() => _brandType = s.first);
-              _emit();
-            },
-          ),
-          const SizedBox(height: 16),
-        ],
-
-        // Directly tappable Profile Picture / Brand Logo icon (no separate Upload button)
+        // Directly tappable Profile Picture (unified across all creators & teams)
         SectionCard(
           child: Row(
             children: [
@@ -511,9 +371,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
                           : hasRemoteLogo
                               ? Image.network(widget.initial.logoUrl!, fit: BoxFit.cover)
                               : Icon(
-                                  isPersonal
-                                      ? Icons.account_circle_outlined
-                                      : Icons.business_rounded,
+                                  Icons.account_circle_outlined,
                                   color: AppTheme.textSecondary,
                                   size: 32,
                                 ),
@@ -545,9 +403,9 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        isPersonal ? 'Profile Picture' : 'Brand Logo',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      const Text(
+                        'Profile Picture',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -569,7 +427,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         ),
         const SizedBox(height: 16),
 
-        // 2 Brand Colors (compact)
+        // 2 Brand Colors (with palette swatches & custom HSV/Hex color picker)
         const SectionHeader('Brand Colors'),
         Row(
           children: [
@@ -588,12 +446,11 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         ),
         const SizedBox(height: 18),
 
-        // Industry Checkbox Dropdown (1-2 selections)
+        // Industry Searchable Multi-Select Bottom Sheet (unlimited)
         const SectionHeader('Industry *'),
         MultiSelectIndustryDropdown(
           options: BrandVoice.industryPresets,
           selected: _industries,
-          maxSelections: 2,
           onChanged: (next) {
             setState(() => _industries = next);
             _emit();
@@ -607,21 +464,21 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
           key: const Key('brand.positioningField'),
           controller: _mission,
           label: 'Positioning & proposition (100–1000 chars) *',
-          hint: isPersonal
-              ? 'e.g. I help B2B founders turn raw product knowledge into short-form authority videos that drive inbound demos without paid ads.'
-              : 'e.g. We help fast-growing e-commerce brands automate post-purchase fulfillment and retention through AI logistics workflows.',
+          hint: 'e.g. We help founders and creators turn raw expertise into short-form authority videos that drive inbound leads consistently.',
         ),
         const SizedBox(height: 18),
 
-        // Primary Social Goal (suggestion input + bullet pills below)
+        // Primary Social Goal (unified searchable bottom sheet)
         const SectionHeader('Primary Social Goal *'),
-        TagSuggestionField(
+        SearchableMultiSelectField(
           fieldKey: const Key('brand.goalField'),
           label: 'Primary social goal *',
-          hint: 'Tap to choose or type custom goal...',
-          suggestions: BrandVoice.primaryGoalPresets,
-          values: _goalTags,
-          singleSelect: true,
+          sheetTitle: 'Select Primary Goal',
+          hint: 'Tap to search & select goal',
+          customHint: 'Search or add primary goal...',
+          sheetIcon: Icons.flag_outlined,
+          options: BrandVoice.primaryGoalPresets,
+          selected: _goalTags,
           onChanged: (next) {
             setState(() => _goalTags = next);
             _emit();
@@ -629,14 +486,17 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         ),
         const SizedBox(height: 18),
 
-        // Tone of Voice (suggestion input + bullet pills below)
+        // Tone of Voice (unified searchable bottom sheet)
         const SectionHeader('Tone of Voice *'),
-        TagSuggestionField(
+        SearchableMultiSelectField(
           fieldKey: const Key('brand.toneField'),
           label: 'Tone of voice *',
-          hint: 'Tap to pick presets or type custom tone...',
-          suggestions: BrandVoice.tonePresets,
-          values: _toneTags,
+          sheetTitle: 'Select Tone of Voice',
+          hint: 'Tap to search & select tones',
+          customHint: 'Search or add tone...',
+          sheetIcon: Icons.record_voice_over_outlined,
+          options: BrandVoice.tonePresets,
+          selected: _toneTags,
           onChanged: (next) {
             setState(() => _toneTags = next);
             _emit();
@@ -644,26 +504,27 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         ),
         const SizedBox(height: 18),
 
-        // Target Audience (separate full-width 100-1000 field)
+        // Target Audience (text field)
         const SectionHeader('Target Audience *'),
         _longFormField(
           key: const Key('brand.audienceField'),
           controller: _audience,
           label: 'Target audience (100–1000 chars) *',
-          hint: isPersonal
-              ? 'Describe your ideal viewer in detail: role, daily frustration, skill level, and outcome they want right now.'
-              : 'Describe your buyer persona in detail: company size, decision makers, urgent pain points, and buying objections.',
+          hint: 'Describe your ideal viewer or buyer persona: role, daily frustrations, goals, and key objections.',
         ),
         const SizedBox(height: 18),
 
-        // Content Pillars (separate suggestion input + bullet pills below)
+        // Content Pillars (unified searchable bottom sheet)
         const SectionHeader('Content Pillars *'),
-        TagSuggestionField(
+        SearchableMultiSelectField(
           fieldKey: const Key('brand.pillarsField'),
           label: 'Content pillars & core topics *',
-          hint: 'Tap for suggestions or type topic & press Enter...',
-          suggestions: isPersonal ? _personalPillarSuggestions : _companyPillarSuggestions,
-          values: _pillarTags,
+          sheetTitle: 'Select Content Pillars',
+          hint: 'Tap to search & select pillars',
+          customHint: 'Search or add content pillar...',
+          sheetIcon: Icons.view_column_outlined,
+          options: _pillarSuggestions,
+          selected: _pillarTags,
           onChanged: (next) {
             setState(() => _pillarTags = next);
             _emit();
@@ -671,20 +532,361 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         ),
         const SizedBox(height: 18),
 
-        // Restricted Words (suggestion input + bullet pills below)
+        // Restricted Words (unified searchable bottom sheet)
         const SectionHeader('Restricted Words *'),
-        TagSuggestionField(
+        SearchableMultiSelectField(
           fieldKey: const Key('brand.restrictedField'),
           label: 'Restricted words or topics *',
-          hint: 'Add forbidden terms or tap "None"...',
-          suggestions: _restrictedSuggestions,
-          values: _restrictedTags,
+          sheetTitle: 'Select Restricted Words',
+          hint: 'Tap to search & select forbidden words',
+          customHint: 'Search or add restricted word...',
+          sheetIcon: Icons.block_outlined,
+          options: _restrictedSuggestions,
+          selected: _restrictedTags,
           onChanged: (next) {
             setState(() => _restrictedTags = next);
             _emit();
           },
         ),
       ],
+    );
+  }
+}
+
+class _SvColorPanel extends StatelessWidget {
+  const _SvColorPanel({required this.hsv, required this.onChanged});
+
+  final HSVColor hsv;
+  final ValueChanged<HSVColor> onChanged;
+
+  void _update(Offset localPos, Size size) {
+    final s = (localPos.dx / size.width).clamp(0.0, 1.0);
+    final v = 1.0 - (localPos.dy / size.height).clamp(0.0, 1.0);
+    onChanged(hsv.withSaturation(s).withValue(v));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pureHue = HSVColor.fromAHSV(1, hsv.hue, 1, 1).toColor();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const height = 110.0;
+        final width = constraints.maxWidth;
+        final size = Size(width, height);
+        return GestureDetector(
+          onPanDown: (d) => _update(d.localPosition, size),
+          onPanUpdate: (d) => _update(d.localPosition, size),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: height,
+              width: width,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Container(color: pureHue),
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Colors.white, Colors.transparent],
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Colors.transparent, Colors.black],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: (hsv.saturation * width - 8).clamp(0.0, width - 16),
+                    top: ((1.0 - hsv.value) * height - 8).clamp(0.0, height - 16),
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 3)],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _BrandColorPickerSheet extends StatefulWidget {
+  const _BrandColorPickerSheet({
+    required this.isPrimary,
+    required this.currentColorHex,
+    required this.onClear,
+    required this.onSelectHex,
+  });
+
+  final bool isPrimary;
+  final String? currentColorHex;
+  final VoidCallback onClear;
+  final ValueChanged<String> onSelectHex;
+
+  @override
+  State<_BrandColorPickerSheet> createState() => _BrandColorPickerSheetState();
+}
+
+class _BrandColorPickerSheetState extends State<_BrandColorPickerSheet> {
+  late HSVColor _hsv;
+  late final TextEditingController _hexCtl;
+
+  static Color? _parseHex(String? hex) {
+    if (hex == null) return null;
+    final clean = hex.replaceAll('#', '').trim();
+    if (clean.length == 6) {
+      final val = int.tryParse('FF$clean', radix: 16);
+      if (val != null) return Color(val);
+    }
+    return null;
+  }
+
+  static String _toHex(Color c) {
+    final r = (c.r * 255).round().toRadixString(16).padLeft(2, '0').toUpperCase();
+    final g = (c.g * 255).round().toRadixString(16).padLeft(2, '0').toUpperCase();
+    final b = (c.b * 255).round().toRadixString(16).padLeft(2, '0').toUpperCase();
+    return '#$r$g$b';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = _parseHex(widget.currentColorHex) ?? const Color(0xFF4F46E5);
+    _hsv = HSVColor.fromColor(initial);
+    _hexCtl = TextEditingController(text: widget.currentColorHex ?? _toHex(initial));
+  }
+
+  @override
+  void dispose() {
+    _hexCtl.dispose();
+    super.dispose();
+  }
+
+  void _apply(String hex) {
+    Navigator.pop(context);
+    widget.onSelectHex(hex);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previewColor = _hsv.toColor();
+    final previewHex = _toHex(previewColor);
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          24 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppTheme.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Select ${widget.isPrimary ? "Primary" : "Accent"} Color',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (widget.currentColorHex != null)
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      widget.onClear();
+                    },
+                    child: Text('Clear', style: TextStyle(color: AppTheme.error)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Interactive Custom Color Picker (2D Saturation/Value + Hue + Hex input)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: previewColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _hexCtl,
+                          decoration: fieldDecoration('Custom Hex', hint: '#4F46E5')
+                              .copyWith(isDense: true),
+                          onChanged: (val) {
+                            final parsed = _parseHex(val);
+                            if (parsed != null) {
+                              setState(() => _hsv = HSVColor.fromColor(parsed));
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: () {
+                          final typed = _parseHex(_hexCtl.text);
+                          final clean = _hexCtl.text.replaceAll('#', '').trim().toUpperCase();
+                          _apply(typed != null && clean.length == 6 ? '#$clean' : previewHex);
+                        },
+                        child: const Text('Apply'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _SvColorPanel(
+                    hsv: _hsv,
+                    onChanged: (next) {
+                      setState(() {
+                        _hsv = next;
+                        _hexCtl.text = _toHex(next.toColor());
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text('Hue', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                      Expanded(
+                        child: Slider(
+                          value: _hsv.hue,
+                          min: 0,
+                          max: 360,
+                          activeColor: HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor(),
+                          onChanged: (h) {
+                            setState(() {
+                              _hsv = _hsv.withHue(h);
+                              _hexCtl.text = _toHex(_hsv.toColor());
+                            });
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Quick Palette',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: GridView.builder(
+                shrinkWrap: true,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 4,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  childAspectRatio: 1.05,
+                ),
+                itemCount: brandPalette.length,
+                itemBuilder: (_, i) {
+                  final item = brandPalette[i];
+                  final isSelected =
+                      widget.currentColorHex?.toUpperCase() == item.hex.toUpperCase();
+                  return InkWell(
+                    onTap: () => _apply(item.hex),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isSelected ? AppTheme.primary : AppTheme.border,
+                          width: isSelected ? 2 : 1,
+                        ),
+                      ),
+                      padding: const EdgeInsets.all(6),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: item.color,
+                              shape: BoxShape.circle,
+                            ),
+                            child: isSelected
+                                ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
+                                : null,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            item.name,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                              color: isSelected ? AppTheme.textPrimary : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

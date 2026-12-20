@@ -228,7 +228,6 @@ class SocialPost {
     this.publishedAt,
     this.publishedLinks = const {},
     this.errorMessage,
-    this.isEvergreen = false,
     this.reuseCount = 0,
     this.versionNumber = 1,
     this.metadata = const {},
@@ -264,7 +263,6 @@ class SocialPost {
   final DateTime? publishedAt;
   final Map<String, String> publishedLinks;
   final String? errorMessage;
-  final bool isEvergreen;
   final int reuseCount;
   final int versionNumber;
   final Json metadata;
@@ -343,7 +341,6 @@ class SocialPost {
       publishedAt: jDate(j['publishedAt']),
       publishedLinks: combinedLinks,
       errorMessage: jStr(j['errorMessage']),
-      isEvergreen: jBool(j['isEvergreen']),
       reuseCount: jInt(j['reuseCount']) ?? 0,
       versionNumber: jInt(j['versionNumber']) ?? 1,
       metadata: jMap(j['metadata']),

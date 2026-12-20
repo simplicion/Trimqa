@@ -36,17 +36,12 @@ void main() {
     expect(find.text('No posts queued yet'), findsOneWidget);
   });
 
-  appTest('CreateProjectScreen asks Personal vs Business first and validates mandatory Style DNA', (tester) async {
+  appTest('CreateProjectScreen opens unified Style DNA creation flow without Personal vs Business gate', (tester) async {
     await pumpApp(tester, seededBackend(), location: '/projects/new');
 
     expect(find.text('New Project'), findsOneWidget);
     expect(find.text('New Channel / Project'), findsNothing);
-    expect(find.byKey(const Key('project.type.personal')), findsOneWidget);
-    expect(find.byKey(const Key('project.type.business')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('project.type.business')));
-    await settle(tester);
-
+    expect(find.text('Choose Project Type'), findsNothing);
     expect(find.byKey(const Key('project.nameField')), findsOneWidget);
     expect(find.text('Description'), findsNothing);
 
@@ -55,10 +50,15 @@ void main() {
     await settle(tester);
 
     expect(find.byKey(const Key('brand.avatarUpload')), findsOneWidget);
+    expect(find.text('Profile Picture'), findsOneWidget);
     expect(find.text('Upload'), findsNothing);
     expect(find.byKey(const Key('brand.industryDropdown')), findsOneWidget);
     expect(find.byKey(const Key('brand.positioningField')), findsOneWidget);
+    expect(find.byKey(const Key('brand.goalField')), findsOneWidget);
+    expect(find.byKey(const Key('brand.toneField')), findsOneWidget);
     expect(find.byKey(const Key('brand.audienceField')), findsOneWidget);
+    expect(find.byKey(const Key('brand.pillarsField')), findsOneWidget);
+    expect(find.byKey(const Key('brand.restrictedField')), findsOneWidget);
 
     // Tapping Create with incomplete mandatory fields surfaces clear validation without crashing.
     await tester.drag(find.byType(Stepper), const Offset(0, -800));

@@ -84,15 +84,17 @@ void main() {
     expect(find.text('Analytics'), findsNothing);
   });
 
-  appTest('Brand: edit and save posts the brand voice to /brand-voice/:projectId', (tester) async {
+  appTest('Brand: edit and save posts the brand voice via searchable bottom sheets', (tester) async {
     final b = seededBackend()..json('POST', '$sm/brand-voice/:projectId', {'success': true, 'profile': {'id': 'bv1', 'projectId': 'p1'}});
     await pumpApp(tester, b, location: '/projects/p1/brand');
-    await tester.enterText(find.byKey(const Key('brand.toneField')), 'Bold, never salesy');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pump();
+    await tapVisible(tester, find.byKey(const Key('brand.toneField')));
+    await tester.tap(find.text('Bold & energetic'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Done'));
+    await settle(tester);
     await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Save brand identity'));
     final body = b.last('POST', '$sm/brand-voice/p1')!.json;
-    expect('${body['tone']}', contains('Bold, never salesy'));
+    expect('${body['tone']}', contains('Bold & energetic'));
     expect(body['targetAudience'], 'Small business owners');
     expect(body['forbiddenWords'], ['cheap']);
     expect((body['metadata'] as Map)['contentPillars'], ['Education']);
@@ -100,19 +102,22 @@ void main() {
     expect(b.calls('GET', '$sm/brand-voice/p1').length, 2); // reloaded after save
   });
 
-  appTest('Brand consciousness: shows what the AI still needs and PUTs identity fields', (tester) async {
+  appTest('Brand consciousness: renders slim optional identity fields without removed clutter and PUTs update', (tester) async {
     final b = seededBackend()
       ..json('PUT', '$sm/projects/:id/brand-consciousness', {'success': true, 'brand': brandConsciousnessJson()});
     await pumpApp(tester, b, location: '/projects/p1/brand');
     final list = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.text('The AI still needs: Brand type, Positioning'), 300, scrollable: list);
+    await tester.scrollUntilVisible(find.text('Brand consciousness (Optional)'), 300, scrollable: list);
+    expect(find.text('Country code'), findsNothing);
+    expect(find.text('Background colour'), findsNothing);
+    expect(find.text('Target platforms'), findsNothing);
+    expect(find.text('Logo watermark on videos'), findsNothing);
+    expect(find.text('Content ideas'), findsNothing);
+
     await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Creator'));
-    final positioning = find.widgetWithText(TextField, 'Positioning');
-    await tester.scrollUntilVisible(positioning, 200, scrollable: list);
-    await tester.enterText(positioning, 'Home baristas who want café results');
-    final bg = find.widgetWithText(TextField, 'Background colour');
-    await tester.scrollUntilVisible(bg, 200, scrollable: list);
-    await tester.enterText(bg, '#fafafa');
+    final tagline = find.widgetWithText(TextField, 'Tagline (optional)');
+    await tester.scrollUntilVisible(tagline, 200, scrollable: list);
+    await tester.enterText(tagline, 'Cafe quality at home');
     await tester.pump();
     final save = find.widgetWithText(ElevatedButton, 'Save brand consciousness');
     await tester.ensureVisible(save);
@@ -122,18 +127,20 @@ void main() {
     await settle(tester);
     final body = b.last('PUT', '$sm/projects/p1/brand-consciousness')!.json;
     expect(body['brandType'], 'creator');
-    expect(body['positioning'], 'Home baristas who want café results');
-    expect(body['colors'], {'background': '#FAFAFA', 'text': null});
-    expect(body['targetPlatforms'], ['instagram']);
+    expect(body['tagline'], 'Cafe quality at home');
+    expect(body.containsKey('country'), isFalse);
+    expect(body.containsKey('targetPlatforms'), isFalse);
     expect(body.containsKey('logoUrl'), isFalse); // never touched from here
   });
 
   appTest('Brand: offline save is queued in the outbox', (tester) async {
     final b = seededBackend()..networkError('POST', '$sm/brand-voice/:projectId');
     final h = await pumpApp(tester, b, location: '/projects/p1/brand');
-    await tester.enterText(find.byKey(const Key('brand.toneField')), 'Calm');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pump();
+    await tapVisible(tester, find.byKey(const Key('brand.toneField')));
+    await tester.tap(find.text('Bold & energetic'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Done'));
+    await settle(tester);
     await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Save brand identity'));
     expect(find.text('Saved offline. It will sync when you are back online.'), findsOneWidget);
     expect(h.outboxStorage.rows.single['path'], '$sm/brand-voice/p1');
@@ -148,17 +155,9 @@ void main() {
     expect(b.calls('POST', '$sm/projects/p1/accounts'), isEmpty);
   });
 
-  appTest('Evergreen: adding a slot posts it and reloads the slots', (tester) async {
-    final b = seededBackend()
-      ..json('POST', '$sm/evergreen/slots', {'success': true, 'slot': {'id': 's2', 'projectId': 'p1', 'dayOfWeek': 1, 'timeSlotUtc': '10:00', 'category': 'Educational'}}, status: 201);
-    await pumpApp(tester, b, location: '/projects/p1/evergreen');
-    expect(find.textContaining('Tuesday · 09:00 UTC'), findsOneWidget);
-    await tester.tap(find.text('Add slot'));
-    await settle(tester);
-    await tester.tap(find.widgetWithText(TextButton, 'Add'));
-    await settle(tester);
-    expect(b.last('POST', '$sm/evergreen/slots')!.json, {'projectId': 'p1', 'dayOfWeek': 1, 'timeSlotUtc': '10:00', 'category': 'Educational'});
-    expect(b.calls('GET', '$sm/evergreen/p1/slots'), hasLength(2));
+  appTest('Workspace: Evergreen queue section is completely removed', (tester) async {
+    await pumpApp(tester, seededBackend(), location: '/projects/p1/evergreen');
+    expect(find.text('Unknown section "evergreen"'), findsOneWidget);
   });
 
   appTest('ProjectSwitcher: rename icon renames project with PUT {name}', (tester) async {

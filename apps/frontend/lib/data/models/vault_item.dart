@@ -3,6 +3,7 @@ import '../../core/util/json.dart';
 
 enum VaultItemType {
   video,
+  audio,
   image,
   document,
   note;
@@ -10,6 +11,7 @@ enum VaultItemType {
   static VaultItemType fromString(String? val) {
     return switch (val?.toLowerCase()) {
       'video' => VaultItemType.video,
+      'audio' => VaultItemType.audio,
       'image' => VaultItemType.image,
       'document' => VaultItemType.document,
       'note' => VaultItemType.note,

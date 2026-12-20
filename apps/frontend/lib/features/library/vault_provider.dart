@@ -271,6 +271,7 @@ final filteredVaultItemsProvider = Provider<List<VaultItem>>((ref) {
     // Type filter
     if (typeFilter != 'all') {
       if (typeFilter == 'video' && item.type != VaultItemType.video) return false;
+      if (typeFilter == 'audio' && item.type != VaultItemType.audio) return false;
       if (typeFilter == 'image' && item.type != VaultItemType.image) return false;
       if (typeFilter == 'note' && item.type != VaultItemType.note) return false;
       if (typeFilter == 'document' && item.type != VaultItemType.document) return false;

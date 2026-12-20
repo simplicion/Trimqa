@@ -252,8 +252,12 @@ void main() {
 
     await tester.longPress(find.text('Folder 1'));
     await settle(tester);
-    expect(find.text('Shoot with Teleprompter'), findsOneWidget);
+    expect(find.text('Add Note'), findsOneWidget);
+    expect(find.text('Add Video'), findsOneWidget);
     expect(find.text('Rename Folder'), findsOneWidget);
+    expect(find.text('Delete Folder'), findsOneWidget);
+    expect(find.text('Shoot with Teleprompter'), findsNothing);
+    expect(find.text('Edit in Studio'), findsNothing);
     Navigator.of(tester.element(find.text('Rename Folder'))).pop();
     await settle(tester);
 

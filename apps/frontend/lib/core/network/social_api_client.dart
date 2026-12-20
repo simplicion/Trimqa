@@ -545,7 +545,6 @@ class SocialApi {
     String? clientId,
     String? status,
     String? calendarId,
-    bool? isEvergreen,
     DateTime? from,
     DateTime? to,
     int limit = 200,
@@ -556,7 +555,6 @@ class SocialApi {
       'clientId': clientId,
       'status': status,
       'calendarId': calendarId,
-      'isEvergreen': isEvergreen?.toString(),
       // Proposed range filter (FEATURE_PARITY F1); ignored by servers that lack it.
       'from': isoOrNull(from),
       'to': isoOrNull(to),
@@ -1026,30 +1024,6 @@ class SocialApi {
           body: {'type': type, 'name': name, 'content': content, 'tags': tags}, label: 'Save $type');
 
   Future<void> deleteBank(String id) => _api.delete('$base/saved-banks/$id');
-
-  // ── Evergreen ──────────────────────────────────────────────────────────────
-
-  Future<List<EvergreenSlot>> listEvergreenSlots(String projectId) async {
-    final r = await _api.get('$base/evergreen/$projectId/slots');
-    return jList(r['slots'], EvergreenSlot.fromJson);
-  }
-
-  Future<EvergreenSlot> createEvergreenSlot({
-    required String projectId,
-    required int dayOfWeek,
-    required String timeSlotUtc,
-    required String category,
-  }) async {
-    final r = await _api.post('$base/evergreen/slots', body: {
-      'projectId': projectId,
-      'dayOfWeek': dayOfWeek,
-      'timeSlotUtc': timeSlotUtc,
-      'category': category,
-    });
-    return EvergreenSlot.fromJson(jMap(r['slot']));
-  }
-
-  Future<void> deleteEvergreenSlot(String id) => _api.delete('$base/evergreen/slots/$id');
 
   // ── Storage ────────────────────────────────────────────────────────────────
 

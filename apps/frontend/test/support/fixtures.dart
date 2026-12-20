@@ -80,7 +80,6 @@ Map<String, dynamic> postJson({
   String title = 'Launch teaser',
   String status = 'draft',
   String? scheduledFor,
-  bool evergreen = false,
   String projectId = 'p1',
 }) =>
     {
@@ -93,7 +92,6 @@ Map<String, dynamic> postJson({
       'rawMediaUrls': [],
       'externalStorageLinks': [],
       'scheduledFor': scheduledFor,
-      'isEvergreen': evergreen,
       'reuseCount': 0,
       'versionNumber': 1,
       'metadata': {'hook': 'Wait for it'},
@@ -260,9 +258,6 @@ FakeBackend seededBackend() {
   b.json('GET', '$sm/saved-banks', {'success': true, 'banks': [
     {'id': 'bk1', 'type': 'hashtag', 'name': 'Core tags', 'content': '#acme #retail', 'tags': []},
     {'id': 'bk2', 'type': 'hook', 'name': 'Myth opener', 'content': 'Everyone gets this wrong…', 'tags': []},
-  ]});
-  b.json('GET', '$sm/evergreen/:projectId/slots', {'success': true, 'slots': [
-    {'id': 's1', 'projectId': 'p1', 'dayOfWeek': 2, 'timeSlotUtc': '09:00', 'category': 'Educational', 'isActive': true},
   ]});
   b.json('GET', '/api/tasks', {'success': true, 'tasks': [
     {'id': 't1', 'title': 'Edit launch teaser', 'status': 'in_progress', 'priority': 'high', 'socialPostId': 'post1', 'assignee': {'id': 'u2', 'name': 'Eddie Editor'}},
