@@ -888,13 +888,30 @@ class CompositionFactory internal constructor(
         // The preview plays the mix as edited: measuring the voice would delay every timeline update.
         if (mode == CompositionMode.PREVIEW) return null
         val target = options.loudnessTargetLufs ?: return null
-        if (ir.audio.originalVolumeDb < -20) return null
-        val voiceClip = ir.clips.firstOrNull { it.volumeDb > -20 } ?: return null
-        val voice = assetPath(voiceClip.assetId)
-        if (!probe(voice).hasAudio) return null
-        // Measure only what the timeline plays of that file: a cut or trimmed clip can be far quieter (or louder)
-        // than the whole recording (QA: the first 10 s of a 30 s file measured 6 dB under the whole file).
-        val ranges = ir.clips.filter { it.assetId == voiceClip.assetId && it.volumeDb > -20 }.map { it.sourceStartMs * 1000L until it.sourceEndMs * 1000L }
+        if (ir.audio.originalVolumeDb < -20 && ir.audio.voiceovers.none { it.volumeDb > -20 }) return null
+        val voiceClip = ir.clips.firstOrNull { c ->
+            c.volumeDb > -20 && runCatching { probe(assetPath(c.assetId)).hasAudio }.getOrDefault(false)
+        }
+        val voice: String
+        val ranges: List<LongRange>
+        if (voiceClip != null && ir.audio.originalVolumeDb >= -20) {
+            voice = assetPath(voiceClip.assetId)
+            ranges = ir.clips
+                .filter { it.assetId == voiceClip.assetId && it.volumeDb > -20 }
+                .map { it.sourceStartMs * 1000L until it.sourceEndMs * 1000L }
+        } else {
+            // Full-2D voice-over-canvas exports keep speech in ir.audio.voiceovers while main clips are still images.
+            val vo = ir.audio.voiceovers.firstOrNull { v ->
+                v.volumeDb > -20 && runCatching {
+                    val path = media.assetPaths[v.assetId]
+                    path != null && probe(path).hasAudio
+                }.getOrDefault(false)
+            } ?: return null
+            voice = media.assetPaths[vo.assetId] ?: return null
+            ranges = ir.audio.voiceovers
+                .filter { it.assetId == vo.assetId && it.volumeDb > -20 }
+                .map { it.sourceStartMs * 1000L until (it.sourceStartMs + it.durationMs) * 1000L }
+        }
         val lufs = try {
             (MediaIntelligence.measureLoudnessThroughLimiter(voice, emptyList(), LIMITER_CEILING_DB, AnalysisControl(isCancelled = isCancelled), ranges)["integratedLufs"] as Number?)?.toDouble()
         } catch (e: Exception) {

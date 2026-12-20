@@ -181,6 +181,53 @@ void main() {
     expect(draft.ir.canvas.background, '#FBF7F2');
   });
 
+  test('Ai2dDirectorService createFull2dFromVideoVoice trims silences and expands local LLM storyBeats cleanly', () async {
+    final router = _testRouter(
+      reply: '''
+{"title":"Meta Ad Pass","hook":"Why Meta rejects profitable ads","metricValue":"3.1x","metricLabel":"Approval Rate","ctaText":"PART 2 · LANDING PAGE","storyBeats":[
+  {"visualType":"hook","kicker":"META ADS","headline":"Why Ads Get Rejected","iconConcept":"shield"},
+  {"visualType":"counter","kicker":"DATA","headline":"Review Pass Improvement","value":"3.1x","subline":"APPROVAL RATE"},
+  {"visualType":"barChart","kicker":"AUDIT","headline":"Policy Risk Reduction","items":["Raw","Edit","Safe","Scale"],"points":[88,54,22,8]},
+  {"visualType":"lineChart","kicker":"SCALE","headline":"Account Longevity Climb","points":[15,32,48,74,95]},
+  {"visualType":"flowchart","kicker":"SYSTEM","headline":"3-Step Creative Flow","items":["Spot Flags","Build Safe Visual","Sync Page"]},
+  {"visualType":"cta","kicker":"PART 2","headline":"Landing Page Next","value":"FOLLOW NOW"}
+]}
+''',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final svc = Ai2dDirectorService(router);
+    final draft = await svc.createFull2dFromVideoVoice(
+      sourcePath: '/tmp/sample_voice.mov',
+      templateId: 'architect_blueprint',
+      aspect: '16:9',
+      durationMsOverride: 24000,
+      silencesOverride: const [
+        [0, 580],
+        [10000, 11100],
+      ],
+      transcriptSegments: const [
+        (text: 'Kya Meta aapka ad reject kar raha hai', startMs: 600, endMs: 4200),
+        (text: 'Creative smartly design karo pehle', startMs: 11200, endMs: 18500),
+      ],
+    );
+    expect(draft.ir.canvas.width, 1920);
+    expect(draft.ir.canvas.height, 1080);
+    expect(draft.ir.audio.originalVolumeDb, -60);
+    expect(draft.ir.audio.voiceovers.length, greaterThanOrEqualTo(2));
+    expect(draft.ir.scenes2d.length, 6);
+    expect(draft.ir.scenes2d.every((s) => s.videoSlot == null), isTrue);
+    expect(draft.ir.captions.length, 2);
+  });
+
+  test('AiInferenceRouter.decodeJsonObject recovers truncated JSON storyBeats from SLM token limits', () {
+    const truncated = '{"title":"Ad Fix","hook":"Meta Ads?","storyBeats":[{"startMs":0,"endMs":4000,"visualType":"hook","headline":"Why Ads Fail"},{"startMs":4000,"endMs":9000,"visualType":"counter","head';
+    final decoded = AiInferenceRouter.decodeJsonObject(truncated);
+    expect(decoded['title'], 'Ad Fix');
+    final beats = decoded['storyBeats'] as List;
+    expect(beats.length, greaterThanOrEqualTo(1));
+    expect((beats.first as Map)['headline'], 'Why Ads Fail');
+  });
+
   appTest('Studio tab shows AI 2D Video action and searchable 20-template sheet filters cleanly', (tester) async {
     await pumpApp(tester, seededBackend(), location: '/studio');
     await settle(tester);
@@ -191,7 +238,8 @@ void main() {
 
     expect(find.text('Pro Templates (20)'), findsOneWidget);
     expect(find.text('From Prompt'), findsOneWidget);
-    expect(find.text('Edit My Video'), findsOneWidget);
+    expect(find.text('Voice → 2D'), findsOneWidget);
+    expect(find.text('Edit Video'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('ai2d.templateSearch')), 'Blueprint');
     await tester.pump();

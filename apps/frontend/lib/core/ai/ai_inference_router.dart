@@ -70,6 +70,7 @@ class AiInferenceRouter {
     int maxOutputTokens = 1400,
     Future<String> Function()? studioServerCall,
   }) async {
+    await _localModels.ensureReady();
     final mode = _settings.state.routingMode;
 
     if (mode == AiRoutingMode.localOnly) {
@@ -217,10 +218,91 @@ class AiInferenceRouter {
     final end = trimmed.lastIndexOf('}');
     if (start >= 0 && end > start) {
       final slice = trimmed.substring(start, end + 1);
-      final parsed = jsonDecode(slice);
-      if (parsed is Map) return parsed.cast<String, dynamic>();
+      try {
+        final parsed = jsonDecode(slice);
+        if (parsed is Map) return parsed.cast<String, dynamic>();
+      } catch (_) {}
+    }
+
+    if (start >= 0) {
+      final repaired = _repairTruncatedJsonObject(trimmed.substring(start));
+      if (repaired != null) return repaired;
     }
     throw const FormatException('Model output did not contain a valid JSON object.');
+  }
+
+  static Map<String, dynamic>? _repairTruncatedJsonObject(String raw) {
+    // Walk raw JSON tracking quote/escape state and last balanced object close inside arrays.
+    var inStr = false;
+    var escape = false;
+    final stack = <String>[];
+    for (var i = 0; i < raw.length; i++) {
+      final ch = raw[i];
+      if (inStr) {
+        if (escape) {
+          escape = false;
+        } else if (ch == '\\') {
+          escape = true;
+        } else if (ch == '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inStr = true;
+      } else if (ch == '{') {
+        stack.add('}');
+      } else if (ch == '[') {
+        stack.add(']');
+      } else if ((ch == '}' || ch == ']') && stack.isNotEmpty && stack.last == ch) {
+        stack.removeLast();
+      }
+    }
+
+    var candidate = raw.trimRight();
+    if (inStr) {
+      // Strip incomplete key/value fragment back to last complete comma or brace.
+      final lastComma = candidate.lastIndexOf(',');
+      final lastObjEnd = candidate.lastIndexOf('}');
+      final cutAt = lastComma > lastObjEnd ? lastComma : lastObjEnd + 1;
+      if (cutAt <= 0) return null;
+      candidate = candidate.substring(0, cutAt);
+    }
+    // Trim dangling trailing comma/colon.
+    candidate = candidate.replaceFirst(RegExp(r'[,:\s]+$'), '');
+    // Recompute remaining open delimiters cleanly.
+    final rem = <String>[];
+    inStr = false;
+    escape = false;
+    for (var i = 0; i < candidate.length; i++) {
+      final ch = candidate[i];
+      if (inStr) {
+        if (escape) {
+          escape = false;
+        } else if (ch == '\\') {
+          escape = true;
+        } else if (ch == '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inStr = true;
+      } else if (ch == '{') {
+        rem.add('}');
+      } else if (ch == '[') {
+        rem.add(']');
+      } else if ((ch == '}' || ch == ']') && rem.isNotEmpty && rem.last == ch) {
+        rem.removeLast();
+      }
+    }
+    if (inStr || rem.isEmpty) return null;
+    final closed = '$candidate${rem.reversed.join()}';
+    try {
+      final parsed = jsonDecode(closed);
+      if (parsed is Map) return parsed.cast<String, dynamic>();
+    } catch (_) {}
+    return null;
   }
 
   /// Non-throwing wrapper over [decodeJsonObject] for optional JSON detection.

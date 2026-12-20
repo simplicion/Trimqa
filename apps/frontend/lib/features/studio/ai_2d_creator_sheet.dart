@@ -24,6 +24,8 @@ Future<void> showAi2dCreatorSheet(
   );
 }
 
+enum Ai2dInputMode { promptOnly, voiceTo2d, editVideo }
+
 class Ai2dCreatorSheet extends ConsumerStatefulWidget {
   const Ai2dCreatorSheet({super.key, this.projectId});
   final String? projectId;
@@ -33,7 +35,7 @@ class Ai2dCreatorSheet extends ConsumerStatefulWidget {
 }
 
 class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
-  bool _fromVideoMode = false;
+  Ai2dInputMode _mode = Ai2dInputMode.promptOnly;
   String? _videoPath;
   String _selectedTemplateId = 'obsidian_minimal';
   String _category = 'All';
@@ -69,11 +71,15 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
 
   Future<void> _generate() async {
     final prompt = _promptCtl.text.trim();
-    if (prompt.length < 6) {
+    if (_mode == Ai2dInputMode.promptOnly && prompt.length < 6) {
       showError(context, 'Describe what 2D visuals or edits you want first.');
       return;
     }
-    if (_fromVideoMode && (_videoPath == null || _videoPath!.isEmpty)) {
+    if (_mode == Ai2dInputMode.editVideo && prompt.length < 6) {
+      showError(context, 'Describe how AI should edit this video first.');
+      return;
+    }
+    if (_mode != Ai2dInputMode.promptOnly && (_videoPath == null || _videoPath!.isEmpty)) {
       showError(context, 'Select a video from your gallery first.');
       return;
     }
@@ -87,26 +93,41 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
     try {
       final svc = ref.read(ai2dDirectorServiceProvider);
       final projectId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
-      final draft = _fromVideoMode
-          ? await svc.enhanceUploadedVideo(
-              sourcePath: _videoPath!,
-              prompt: prompt,
-              templateId: _selectedTemplateId,
-              projectId: projectId,
-              onProgress: (s, p) {
-                if (mounted) setState(() { _stage = s; _progress = p; });
-              },
-            )
-          : await svc.createFromPromptOnly(
-              prompt: prompt,
-              templateId: _selectedTemplateId,
-              aspect: _aspect,
-              targetDurationSec: _durationSec,
-              projectId: projectId,
-              onProgress: (s, p) {
-                if (mounted) setState(() { _stage = s; _progress = p; });
-              },
-            );
+      final StudioDraft draft;
+      switch (_mode) {
+        case Ai2dInputMode.promptOnly:
+          draft = await svc.createFromPromptOnly(
+            prompt: prompt,
+            templateId: _selectedTemplateId,
+            aspect: _aspect,
+            targetDurationSec: _durationSec,
+            projectId: projectId,
+            onProgress: (s, p) {
+              if (mounted) setState(() { _stage = s; _progress = p; });
+            },
+          );
+        case Ai2dInputMode.voiceTo2d:
+          draft = await svc.createFull2dFromVideoVoice(
+            sourcePath: _videoPath!,
+            templateId: _selectedTemplateId,
+            prompt: prompt,
+            aspect: _aspect,
+            projectId: projectId,
+            onProgress: (s, p) {
+              if (mounted) setState(() { _stage = s; _progress = p; });
+            },
+          );
+        case Ai2dInputMode.editVideo:
+          draft = await svc.enhanceUploadedVideo(
+            sourcePath: _videoPath!,
+            prompt: prompt,
+            templateId: _selectedTemplateId,
+            projectId: projectId,
+            onProgress: (s, p) {
+              if (mounted) setState(() { _stage = s; _progress = p; });
+            },
+          );
+      }
 
       await ref.read(studioDraftsProvider.notifier).save(draft);
       if (!mounted) return;
@@ -177,27 +198,32 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                   MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.xxl,
                 ),
                 children: [
-                  // 2 Modes: Prompt-Only vs Edit Uploaded Video
-                  SegmentedButton<bool>(
+                  // 3 Modes: Prompt-Only vs Video Voice -> Full 2D vs Edit Video
+                  SegmentedButton<Ai2dInputMode>(
                     key: const Key('ai2d.modeSelector'),
                     segments: const [
                       ButtonSegment(
-                        value: false,
-                        icon: Icon(Icons.auto_awesome_rounded, size: 16),
-                        label: Text('From Prompt'),
+                        value: Ai2dInputMode.promptOnly,
+                        icon: Icon(Icons.auto_awesome_rounded, size: 15),
+                        label: Text('From Prompt', style: TextStyle(fontSize: 12)),
                       ),
                       ButtonSegment(
-                        value: true,
-                        icon: Icon(Icons.video_file_rounded, size: 16),
-                        label: Text('Edit My Video'),
+                        value: Ai2dInputMode.voiceTo2d,
+                        icon: Icon(Icons.graphic_eq_rounded, size: 15),
+                        label: Text('Voice → 2D', style: TextStyle(fontSize: 12)),
+                      ),
+                      ButtonSegment(
+                        value: Ai2dInputMode.editVideo,
+                        icon: Icon(Icons.video_file_rounded, size: 15),
+                        label: Text('Edit Video', style: TextStyle(fontSize: 12)),
                       ),
                     ],
-                    selected: {_fromVideoMode},
-                    onSelectionChanged: _generating ? null : (v) => setState(() => _fromVideoMode = v.first),
+                    selected: {_mode},
+                    onSelectionChanged: _generating ? null : (v) => setState(() => _mode = v.first),
                   ),
                   const SizedBox(height: 12),
 
-                  if (_fromVideoMode) ...[
+                  if (_mode != Ai2dInputMode.promptOnly) ...[
                     SectionCard(
                       padding: const EdgeInsets.all(12),
                       onTap: _generating ? null : _pickVideo,
@@ -207,7 +233,11 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                             width: 40,
                             height: 40,
                             decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
-                            child: Icon(Icons.video_library_rounded, color: AppTheme.primary, size: 20),
+                            child: Icon(
+                              _mode == Ai2dInputMode.voiceTo2d ? Icons.record_voice_over_rounded : Icons.video_library_rounded,
+                              color: AppTheme.primary,
+                              size: 20,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -216,14 +246,18 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                               children: [
                                 Text(
                                   _videoPath == null
-                                      ? 'Select Source Video'
+                                      ? (_mode == Ai2dInputMode.voiceTo2d ? 'Select Video (Voice Only)' : 'Select Source Video')
                                       : _videoPath!.split(RegExp(r'[/\\]')).last,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                                 ),
                                 Text(
-                                  _videoPath == null ? 'Tap to choose clip from gallery' : 'Tap to replace video',
+                                  _videoPath == null
+                                      ? (_mode == Ai2dInputMode.voiceTo2d
+                                          ? 'Extracts voice & builds full 2D animation'
+                                          : 'Tap to choose clip from gallery')
+                                      : 'Tap to replace video',
                                   style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
                                 ),
                               ],
@@ -234,7 +268,9 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                  ] else ...[
+                  ],
+
+                  if (_mode != Ai2dInputMode.editVideo) ...[
                     Row(
                       children: [
                         Expanded(
@@ -252,23 +288,25 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                             onChanged: _generating ? null : (v) => setState(() => _aspect = v ?? '9:16'),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: DropdownButtonFormField<int>(
-                            key: const Key('ai2d.durationDropdown'),
-                            initialValue: _durationSec,
-                            isExpanded: true,
-                            dropdownColor: AppTheme.surfaceElevated,
-                            decoration: fieldDecoration('Duration'),
-                            items: const [
-                              DropdownMenuItem(value: 12, child: Text('12s')),
-                              DropdownMenuItem(value: 16, child: Text('16s')),
-                              DropdownMenuItem(value: 24, child: Text('24s')),
-                              DropdownMenuItem(value: 30, child: Text('30s')),
-                            ],
-                            onChanged: _generating ? null : (v) => setState(() => _durationSec = v ?? 16),
+                        if (_mode == Ai2dInputMode.promptOnly) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: DropdownButtonFormField<int>(
+                              key: const Key('ai2d.durationDropdown'),
+                              initialValue: _durationSec,
+                              isExpanded: true,
+                              dropdownColor: AppTheme.surfaceElevated,
+                              decoration: fieldDecoration('Duration'),
+                              items: const [
+                                DropdownMenuItem(value: 12, child: Text('12s')),
+                                DropdownMenuItem(value: 16, child: Text('16s')),
+                                DropdownMenuItem(value: 24, child: Text('24s')),
+                                DropdownMenuItem(value: 30, child: Text('30s')),
+                              ],
+                              onChanged: _generating ? null : (v) => setState(() => _durationSec = v ?? 16),
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -411,10 +449,19 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                     minLines: 3,
                     maxLines: 5,
                     decoration: fieldDecoration(
-                      _fromVideoMode ? 'How should AI edit this video in 2D?' : 'Describe your 2D video',
-                      hint: _fromVideoMode
-                          ? 'Add top split-screen checklist at 4s, animated retention chart, punch zooms & word captions'
-                          : 'Explain compounding with animated growth bars, clear takeaways & voiceover',
+                      switch (_mode) {
+                        Ai2dInputMode.editVideo => 'How should AI edit this video in 2D?',
+                        Ai2dInputMode.voiceTo2d => 'Creative focus (optional)',
+                        Ai2dInputMode.promptOnly => 'Describe your 2D video',
+                      },
+                      hint: switch (_mode) {
+                        Ai2dInputMode.editVideo =>
+                          'Add top split-screen checklist at 4s, animated retention chart, punch zooms & word captions',
+                        Ai2dInputMode.voiceTo2d =>
+                          'Optional: emphasize data charts & comparisons in sync with the video voice',
+                        Ai2dInputMode.promptOnly =>
+                          'Explain compounding with animated growth bars, clear takeaways & voiceover',
+                      },
                     ),
                   ),
 

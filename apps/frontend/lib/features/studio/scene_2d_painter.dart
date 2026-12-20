@@ -420,8 +420,8 @@ class Scene2DPainter extends CustomPainter {
     final maxVal = items.map((e) => e.value).fold(1.0, math.max);
     final slotW = bw / items.length;
     final barW = slotW * 0.54;
-    final topPad = 30 * scalePx;
-    final bottomPad = 42 * scalePx;
+    final topPad = 48 * scalePx;
+    final bottomPad = 44 * scalePx;
     final usableH = math.max(24.0, bh - topPad - bottomPad);
     final baseFill = (parseCssColor2D(node.fill) ?? const Color(0xFF334155)).withValues(alpha: alpha);
     final rad = math.min(14 * scalePx, node.radiusPx * scalePx);
@@ -450,15 +450,46 @@ class Scene2DPainter extends CustomPainter {
   }
 
   void _paintLineChart(Canvas canvas, double bw, double bh, double scalePx, Node2D node, double progress, Color accentCol) {
+    final rr = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset.zero, width: bw, height: bh),
+      Radius.circular(math.max(10 * scalePx, node.radiusPx * scalePx)),
+    );
+    final fillCol = parseCssColor2D(node.fill);
+    final strokeBox = parseCssColor2D(node.stroke);
+    if (fillCol != null) canvas.drawRRect(rr, Paint()..color = fillCol);
+    if (strokeBox != null && node.strokeWidthPx > 0) {
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1 * scalePx, node.strokeWidthPx * scalePx)
+          ..color = strokeBox,
+      );
+    }
     final pts = node.points;
     if (pts.length < 2) return;
+    final padX = 34 * scalePx;
+    final padY = 28 * scalePx;
+    final uw = math.max(20.0, bw - padX * 2);
+    final uh = math.max(20.0, bh - padY * 2);
+    final leftX = -bw / 2 + padX;
+    final bottomY = bh / 2 - padY;
+
+    final gridPaint = Paint()
+      ..color = (parseCssColor2D(node.textColor) ?? const Color(0xFFA1A1AA)).withValues(alpha: 0.14)
+      ..strokeWidth = math.max(1.0, 1.5 * scalePx);
+    for (var g = 0; g <= 2; g++) {
+      final gy = bottomY - (uh * g / 2);
+      canvas.drawLine(Offset(leftX, gy), Offset(leftX + uw, gy), gridPaint);
+    }
+
     final maxV = pts.reduce(math.max);
     final minV = pts.reduce(math.min);
     final span = math.max(1e-3, maxV - minV);
     final path = Path();
     for (var i = 0; i < pts.length; i++) {
-      final px = -bw / 2 + (i / (pts.length - 1)) * bw;
-      final py = bh / 2 - ((pts[i] - minV) / span) * bh;
+      final px = leftX + (i / (pts.length - 1)) * uw;
+      final py = bottomY - ((pts[i] - minV) / span) * uh;
       if (i == 0) {
         path.moveTo(px, py);
       } else {
@@ -471,7 +502,26 @@ class Scene2DPainter extends CustomPainter {
       ..strokeWidth = math.max(4 * scalePx, node.strokeWidthPx * scalePx)
       ..color = accentCol;
     for (final metric in path.computeMetrics()) {
-      canvas.drawPath(metric.extractPath(0, metric.length * progress), paint);
+      final targetLen = metric.length * progress;
+      final seg = metric.extractPath(0, targetLen);
+      final tangent = metric.getTangentForOffset(targetLen);
+      final endPt = tangent?.position ?? Offset(leftX, bottomY);
+      final area = Path.from(seg)
+        ..lineTo(endPt.dx, bottomY)
+        ..lineTo(leftX, bottomY)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(0, bottomY - uh),
+            Offset(0, bottomY),
+            [accentCol.withValues(alpha: 0.28), accentCol.withValues(alpha: 0)],
+          ),
+      );
+      canvas.drawPath(seg, paint);
+      canvas.drawCircle(endPt, 13 * scalePx, Paint()..color = accentCol.withValues(alpha: 0.25));
+      canvas.drawCircle(endPt, 6.5 * scalePx, Paint()..color = accentCol);
     }
   }
 
@@ -616,9 +666,10 @@ class Scene2DPainter extends CustomPainter {
             fontWeight: row.highlight ? FontWeight.w700 : FontWeight.w600,
           ),
         ),
+        textAlign: TextAlign.center,
         textDirection: TextDirection.ltr,
-        maxLines: 1,
-      )..layout(maxWidth: math.max(20, boxW - 24 * scalePx));
+        maxLines: 2,
+      )..layout(maxWidth: math.max(20, boxW - 28 * scalePx));
       tp.paint(canvas, Offset(-tp.width / 2, cy - tp.height / 2));
 
       if (i < rows.length - 1) {

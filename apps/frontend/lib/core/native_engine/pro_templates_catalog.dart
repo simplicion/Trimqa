@@ -1,5 +1,35 @@
 import 'scene_2d.dart';
 
+class StoryBeat2D {
+  const StoryBeat2D({
+    required this.startMs,
+    required this.endMs,
+    required this.visualType,
+    this.kicker,
+    required this.headline,
+    this.subline,
+    this.value,
+    this.items = const [],
+    this.points = const [],
+    this.iconConcept,
+    this.leftLabel,
+    this.rightLabel,
+  });
+
+  final int startMs;
+  final int endMs;
+  final String visualType;
+  final String? kicker;
+  final String headline;
+  final String? subline;
+  final String? value;
+  final List<String> items;
+  final List<double> points;
+  final String? iconConcept;
+  final String? leftLabel;
+  final String? rightLabel;
+}
+
 class ProTemplate2D {
   const ProTemplate2D({
     required this.id,
@@ -934,5 +964,762 @@ abstract final class ProTemplatesCatalog {
         ],
       ),
     ];
+  }
+
+  static const svgIconPaths = <String, String>{
+    'shield': 'M 50 10 L 82 24 V 50 C 82 70 68 84 50 92 C 32 84 18 70 18 50 V 24 Z M 36 52 L 46 62 L 66 40',
+    'growth': 'M 10 78 L 36 54 L 56 64 L 88 20 M 70 20 L 88 20 L 88 38',
+    'target': 'M 50 14 A 36 36 0 1 0 50 86 A 36 36 0 1 0 50 14 Z M 50 30 A 20 20 0 1 0 50 70 A 20 20 0 1 0 50 30 Z M 50 44 A 6 6 0 1 0 50 56 A 6 6 0 1 0 50 44 Z',
+    'funnel': 'M 14 20 H 86 L 60 52 V 82 L 40 74 V 52 Z',
+    'rocket': 'M 50 12 C 66 24 72 44 68 68 L 50 86 L 32 68 C 28 44 34 24 50 12 Z M 40 68 L 28 82 M 60 68 L 72 82 M 44 38 A 6 6 0 1 0 56 38 A 6 6 0 1 0 44 38',
+    'check': 'M 20 52 L 42 74 L 82 28',
+    'lock': 'M 26 46 H 74 V 84 H 26 Z M 34 46 V 34 A 16 16 0 0 1 66 34 V 46',
+    'bolt': 'M 56 10 L 24 54 H 48 L 42 90 L 76 46 H 52 Z',
+    'chart': 'M 18 80 H 86 M 24 62 H 36 V 80 H 24 Z M 44 44 H 56 V 80 H 44 Z M 64 24 H 76 V 80 H 64 Z',
+    'spark': 'M 50 12 L 58 42 L 88 50 L 58 58 L 50 88 L 42 58 L 12 50 L 42 42 Z',
+  };
+
+  /// Builds a rhythmic, multi-scene full-2D motion graphic timeline from AI [StoryBeat2D] items.
+  /// Adapts proportions across 9:16 portrait, 16:9 widescreen, 1:1 square, and 4:5 formats.
+  static String _compactLabel2d(String raw, int maxLen) {
+    final s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (s.length <= maxLen) return s;
+    final words = s.split(' ');
+    var acc = '';
+    for (final w in words) {
+      final next = acc.isEmpty ? w : '$acc $w';
+      if (next.length <= maxLen) {
+        acc = next;
+      } else {
+        break;
+      }
+    }
+    return acc.isNotEmpty ? acc : s.substring(0, maxLen);
+  }
+
+  static List<Scene2D> buildBeatDrivenFull2dScenes({
+    required String templateId,
+    String aspect = '9:16',
+    required List<StoryBeat2D> beats,
+  }) {
+    final tpl = byId(templateId);
+    final isWide = aspect == '16:9';
+    final isSquare = aspect == '1:1';
+    final cardW = isWide ? 0.68 : (isSquare ? 0.80 : 0.86);
+    final textW = cardW - 0.08;
+    final scaleF = isWide ? 0.94 : (isSquare ? 0.94 : 1.0);
+
+    final out = <Scene2D>[];
+    for (var idx = 0; idx < beats.length; idx++) {
+      final b = beats[idx];
+      final dur = (b.endMs - b.startMs) < 1200 ? 1200 : (b.endMs - b.startMs);
+      final kickerRaw = ((b.kicker ?? '').trim().isNotEmpty ? b.kicker! : tpl.name).toUpperCase();
+      final kickerText = _compactLabel2d(kickerRaw, 24);
+      final iconD = svgIconPaths[(b.iconConcept ?? 'spark').toLowerCase()] ?? svgIconPaths['spark']!;
+
+      final nodes = <Node2D>[
+        Node2D(
+          id: 'b${idx}_kicker',
+          type: 'pillBadge',
+          x: 0.5,
+          y: isWide ? 0.13 : 0.125,
+          width: isWide ? 0.26 : 0.44,
+          height: isWide ? 0.072 : 0.044,
+          startMs: 40,
+          enter: tpl.defaultEasing,
+          enterDurationMs: 260,
+          enterOffsetY: 0.02,
+          fill: tpl.surface,
+          stroke: tpl.accent,
+          strokeWidthPx: tpl.borderWidthPx,
+          radiusPx: tpl.cardRadiusPx > 0 ? 99 : 0,
+          text: kickerText,
+          textColor: tpl.accent,
+          fontFamily: tpl.fontMono,
+          fontSizePx: (23 * scaleF).roundToDouble(),
+        ),
+      ];
+
+      switch (b.visualType) {
+        case 'hook':
+          final hasHookSub = (b.subline ?? '').trim().isNotEmpty;
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_card',
+              type: 'card',
+              x: 0.5,
+              y: 0.40,
+              width: cardW,
+              height: isWide ? 0.36 : 0.29,
+              startMs: 90,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              enterOffsetY: 0.03,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 24,
+              shadowColor: 'rgba(0,0,0,0.18)',
+            ),
+            Node2D(
+              id: 'b${idx}_headline',
+              type: 'text',
+              x: 0.5,
+              y: hasHookSub ? 0.36 : 0.40,
+              width: textW,
+              height: isWide ? 0.20 : 0.16,
+              startMs: 140,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              enterOffsetY: 0.02,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 800,
+              fontSizePx: (52 * scaleF).roundToDouble(),
+            ),
+            if (hasHookSub)
+              Node2D(
+                id: 'b${idx}_subline',
+                type: 'text',
+                x: 0.5,
+                y: isWide ? 0.48 : 0.47,
+                width: textW,
+                height: 0.07,
+                startMs: 210,
+                enter: tpl.defaultEasing,
+                enterDurationMs: 320,
+                enterOffsetY: 0.015,
+                text: b.subline!.trim(),
+                textColor: tpl.inkMuted,
+                fontFamily: tpl.fontBody,
+                fontWeight: 600,
+                fontSizePx: (28 * scaleF).roundToDouble(),
+              ),
+            Node2D(
+              id: 'b${idx}_arc',
+              type: 'arc',
+              x: 0.5,
+              y: isWide ? 0.72 : 0.65,
+              width: isWide ? 0.12 : 0.18,
+              height: isWide ? 0.21 : 0.105,
+              startMs: 220,
+              enter: 'spring',
+              enterDurationMs: 650,
+              enterOffsetY: 0.02,
+              stroke: tpl.accent,
+              strokeWidthPx: 10,
+              sweepAngleDeg: 300,
+            ),
+            Node2D(
+              id: 'b${idx}_svg',
+              type: 'svgPath',
+              x: 0.5,
+              y: isWide ? 0.72 : 0.65,
+              width: isWide ? 0.06 : 0.09,
+              height: isWide ? 0.105 : 0.052,
+              startMs: 280,
+              enter: 'easeOutCubic',
+              enterDurationMs: 520,
+              enterOffsetY: 0,
+              pathData: iconD,
+              stroke: tpl.ink,
+              strokeWidthPx: 6,
+            ),
+          ]);
+          break;
+        case 'counter':
+          final rawVal = b.value ?? '3.2x';
+          final m = RegExp(r'[-+]?\d+(?:\.\d+)?').firstMatch(rawVal);
+          final toNum = m != null ? (double.tryParse(m.group(0)!) ?? 3.2) : 3.2;
+          final prefix = m != null ? rawVal.substring(0, m.start) : '';
+          final suffix = m != null ? rawVal.substring(m.end) : '';
+          final decimals = m != null && (m.group(0)?.contains('.') ?? false)
+              ? m.group(0)!.split('.').last.length
+              : 0;
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_card',
+              type: 'card',
+              x: 0.5,
+              y: 0.46,
+              width: cardW,
+              height: isWide ? 0.48 : 0.42,
+              startMs: 70,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 320,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 22,
+              shadowColor: 'rgba(0,0,0,0.16)',
+            ),
+            Node2D(
+              id: 'b${idx}_ring',
+              type: 'arc',
+              x: 0.5,
+              y: 0.39,
+              width: isWide ? 0.19 : 0.34,
+              height: isWide ? 0.34 : 0.19,
+              opacity: 0.35,
+              startMs: 120,
+              enter: 'easeOutCubic',
+              enterDurationMs: 850,
+              enterOffsetY: 0,
+              stroke: tpl.accent,
+              strokeWidthPx: 8,
+              sweepAngleDeg: 320,
+            ),
+            Node2D(
+              id: 'b${idx}_counter',
+              type: 'counter',
+              x: 0.5,
+              y: 0.39,
+              width: textW,
+              height: 0.14,
+              startMs: 140,
+              enter: 'easeOutCubic',
+              enterDurationMs: 950,
+              fromValue: 0,
+              toValue: toNum,
+              decimals: decimals,
+              prefix: prefix,
+              suffix: suffix,
+              textColor: tpl.accent,
+              subtext: _compactLabel2d((b.subline ?? kickerText).toUpperCase(), 16),
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 900,
+              fontSizePx: (78 * scaleF).roundToDouble(),
+            ),
+            Node2D(
+              id: 'b${idx}_headline',
+              type: 'text',
+              x: 0.5,
+              y: isWide ? 0.61 : 0.58,
+              width: textW,
+              height: 0.12,
+              startMs: 260,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 360,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontBody,
+              fontWeight: 700,
+              fontSizePx: (38 * scaleF).roundToDouble(),
+            ),
+          ]);
+          break;
+        case 'barChart':
+          final labels = b.items.length >= 2 ? b.items.take(4).toList() : const ['Claim', 'Audit', 'Creative', 'Scale'];
+          final vals = b.points.length >= labels.length ? b.points : const [26.0, 48.0, 72.0, 96.0];
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_card',
+              type: 'card',
+              x: 0.5,
+              y: 0.46,
+              width: cardW,
+              height: isWide ? 0.54 : 0.48,
+              startMs: 60,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 22,
+              shadowColor: 'rgba(0,0,0,0.16)',
+            ),
+            Node2D(
+              id: 'b${idx}_headline',
+              type: 'text',
+              x: 0.5,
+              y: isWide ? 0.28 : 0.30,
+              width: textW,
+              height: 0.1,
+              startMs: 120,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 320,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 800,
+              fontSizePx: (42 * scaleF).roundToDouble(),
+            ),
+            Node2D(
+              id: 'b${idx}_bars',
+              type: 'barChart',
+              x: 0.5,
+              y: isWide ? 0.55 : 0.53,
+              width: textW,
+              height: isWide ? 0.31 : 0.27,
+              startMs: 220,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 750,
+              fill: tpl.bg,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: 1,
+              accentColor: tpl.accent,
+              textColor: tpl.inkMuted,
+              radiusPx: tpl.cardRadiusPx > 14 ? 14 : tpl.cardRadiusPx,
+              items: [
+                for (var i = 0; i < labels.length; i++)
+                  ChartBarItem2D(
+                    label: _compactLabel2d(labels[i], 13),
+                    value: vals[i],
+                    displayValue: vals[i].round().toString(),
+                    highlight: i == labels.length - 1,
+                  ),
+              ],
+            ),
+          ]);
+          break;
+        case 'lineChart':
+          final rawPts = b.points.length >= 2 ? b.points : const [18.0, 26.0, 22.0, 48.0, 66.0, 94.0];
+          final pts = rawPts.length == 2
+              ? [
+                  rawPts[0],
+                  rawPts[0] + (rawPts[1] - rawPts[0]) * 0.24,
+                  rawPts[0] + (rawPts[1] - rawPts[0]) * 0.15,
+                  rawPts[0] + (rawPts[1] - rawPts[0]) * 0.62,
+                  rawPts[1],
+                ]
+              : rawPts.length == 3
+                  ? [
+                      rawPts[0],
+                      rawPts[0] + (rawPts[1] - rawPts[0]) * 0.45,
+                      (rawPts[1] - (rawPts[2] - rawPts[0]) * 0.08).clamp(0.0, 9999.0).toDouble(),
+                      (rawPts[1] + rawPts[2]) * 0.56,
+                      rawPts[2],
+                    ]
+                  : rawPts;
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_card',
+              type: 'card',
+              x: 0.5,
+              y: 0.46,
+              width: cardW,
+              height: isWide ? 0.54 : 0.48,
+              startMs: 60,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 22,
+              shadowColor: 'rgba(0,0,0,0.16)',
+            ),
+            Node2D(
+              id: 'b${idx}_headline',
+              type: 'text',
+              x: 0.5,
+              y: isWide ? 0.28 : 0.30,
+              width: textW,
+              height: 0.1,
+              startMs: 110,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 320,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 800,
+              fontSizePx: (42 * scaleF).roundToDouble(),
+            ),
+            Node2D(
+              id: 'b${idx}_linechart',
+              type: 'lineChart',
+              x: 0.5,
+              y: isWide ? 0.54 : 0.52,
+              width: textW,
+              height: isWide ? 0.28 : 0.24,
+              startMs: 220,
+              enter: 'easeOutCubic',
+              enterDurationMs: (dur * 0.55).round().clamp(500, 1300),
+              fill: tpl.bg,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: 5,
+              accentColor: tpl.accent,
+              textColor: tpl.inkMuted,
+              radiusPx: tpl.cardRadiusPx > 14 ? 14 : tpl.cardRadiusPx,
+              points: pts,
+            ),
+          ]);
+          if (b.subline != null && b.subline!.isNotEmpty) {
+            nodes.add(
+              Node2D(
+                id: 'b${idx}_sub',
+                type: 'text',
+                x: 0.5,
+                y: isWide ? 0.72 : 0.67,
+                width: textW,
+                height: 0.06,
+                startMs: 340,
+                enter: tpl.defaultEasing,
+                enterDurationMs: 320,
+                text: b.subline,
+                textColor: tpl.inkMuted,
+                fontFamily: tpl.fontBody,
+                fontWeight: 600,
+                fontSizePx: (28 * scaleF).roundToDouble(),
+              ),
+            );
+          }
+          break;
+        case 'flowchart':
+        case 'checklist':
+          final rowsList = (b.items.length >= 2
+                  ? b.items
+                  : const ['Spot policy triggers first', 'Design smart compliant creative', 'Align destination landing page'])
+              .take(3)
+              .toList();
+          final panelH = b.visualType == 'checklist'
+              ? (rowsList.length == 2 ? (isWide ? 0.34 : 0.255) : (isWide ? 0.42 : 0.315))
+              : (rowsList.length == 2 ? (isWide ? 0.40 : 0.33) : (isWide ? 0.52 : 0.44));
+          nodes.add(
+            Node2D(
+              id: 'b${idx}_panel',
+              type: b.visualType == 'flowchart' ? 'flowchart' : 'checklist',
+              x: 0.5,
+              y: 0.45,
+              width: cardW,
+              height: panelH,
+              startMs: 70,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 360,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              textColor: tpl.ink,
+              accentColor: tpl.accent,
+              kicker: b.headline,
+              fontFamily: tpl.fontBody,
+              fontSizePx: (33 * scaleF).roundToDouble(),
+              rows: [
+                for (var rIdx = 0; rIdx < rowsList.length; rIdx++)
+                  ChecklistRow2D(
+                    label: rowsList[rIdx],
+                    atMs: 140 + rIdx * 360,
+                    highlight: rIdx == rowsList.length - 1,
+                  ),
+              ],
+            ),
+          );
+          break;
+        case 'comparison':
+          final leftTxt = b.leftLabel ?? (b.items.isNotEmpty ? b.items[0] : 'Hard claims trigger bans');
+          final rightTxt = b.rightLabel ?? (b.items.length > 1 ? b.items[1] : 'Smart creative passes review');
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_headline',
+              type: 'text',
+              x: 0.5,
+              y: isWide ? 0.25 : 0.24,
+              width: cardW,
+              height: 0.09,
+              startMs: 80,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 300,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 800,
+              fontSizePx: (44 * scaleF).roundToDouble(),
+            ),
+            Node2D(
+              id: 'b${idx}_left_card',
+              type: 'card',
+              x: isWide ? 0.30 : 0.295,
+              y: 0.50,
+              width: isWide ? 0.31 : 0.39,
+              height: isWide ? 0.36 : 0.28,
+              opacity: 0.86,
+              startMs: 140,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              fill: tpl.bg,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+            ),
+            Node2D(
+              id: 'b${idx}_left_txt',
+              type: 'text',
+              x: isWide ? 0.30 : 0.295,
+              y: 0.50,
+              width: isWide ? 0.26 : 0.33,
+              height: 0.22,
+              startMs: 200,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 320,
+              text: leftTxt,
+              textColor: tpl.inkMuted,
+              fontFamily: tpl.fontBody,
+              fontWeight: 600,
+              fontSizePx: (32 * scaleF).roundToDouble(),
+            ),
+            Node2D(
+              id: 'b${idx}_right_card',
+              type: 'card',
+              x: isWide ? 0.70 : 0.705,
+              y: 0.50,
+              width: isWide ? 0.31 : 0.39,
+              height: isWide ? 0.36 : 0.28,
+              startMs: 260,
+              enter: 'spring',
+              enterDurationMs: 420,
+              fill: tpl.surface,
+              stroke: tpl.accent,
+              strokeWidthPx: tpl.borderWidthPx < 2 ? 2 : tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 22,
+              shadowColor: 'rgba(0,0,0,0.18)',
+            ),
+            Node2D(
+              id: 'b${idx}_right_txt',
+              type: 'text',
+              x: isWide ? 0.70 : 0.705,
+              y: 0.50,
+              width: isWide ? 0.26 : 0.33,
+              height: 0.22,
+              startMs: 340,
+              enter: 'spring',
+              enterDurationMs: 380,
+              text: rightTxt,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontBody,
+              fontWeight: 800,
+              fontSizePx: (34 * scaleF).roundToDouble(),
+            ),
+          ]);
+          break;
+        case 'waveform':
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_card',
+              type: 'card',
+              x: 0.5,
+              y: 0.45,
+              width: cardW,
+              height: isWide ? 0.48 : 0.38,
+              startMs: 70,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 22,
+              shadowColor: 'rgba(0,0,0,0.16)',
+            ),
+            Node2D(
+              id: 'b${idx}_wave',
+              type: 'waveform',
+              x: 0.5,
+              y: 0.36,
+              width: textW * 0.85,
+              height: isWide ? 0.14 : 0.095,
+              startMs: 120,
+              enter: 'easeOutCubic',
+              enterDurationMs: 320,
+              enterOffsetY: 0,
+              accentColor: tpl.accent,
+              barsCount: 24,
+            ),
+            Node2D(
+              id: 'b${idx}_headline',
+              type: 'text',
+              x: 0.5,
+              y: isWide ? 0.56 : 0.53,
+              width: textW,
+              height: 0.14,
+              startMs: 180,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 800,
+              fontSizePx: (44 * scaleF).roundToDouble(),
+            ),
+          ]);
+          break;
+        case 'cta':
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_card',
+              type: 'card',
+              x: 0.5,
+              y: 0.45,
+              width: cardW,
+              height: isWide ? 0.36 : 0.28,
+              startMs: 40,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 280,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 26,
+              shadowColor: 'rgba(0,0,0,0.18)',
+            ),
+            Node2D(
+              id: 'b${idx}_heading',
+              type: 'text',
+              x: 0.5,
+              y: 0.39,
+              width: textW,
+              height: 0.11,
+              startMs: 90,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 280,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 800,
+              fontSizePx: (48 * scaleF).roundToDouble(),
+            ),
+            Node2D(
+              id: 'b${idx}_typewriter',
+              type: 'typewriter',
+              x: 0.5,
+              y: isWide ? 0.53 : 0.51,
+              width: textW * 0.9,
+              height: isWide ? 0.09 : 0.064,
+              startMs: 180,
+              enter: 'linear',
+              enterDurationMs: 850,
+              enterOffsetY: 0,
+              fill: tpl.bg,
+              stroke: tpl.accent,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx > 0 ? 14 : 0,
+              text: b.value ?? b.subline ?? 'FOLLOW FOR PART 2',
+              textColor: tpl.accent,
+              fontFamily: tpl.fontMono,
+              fontWeight: 700,
+              fontSizePx: (28 * scaleF).roundToDouble(),
+            ),
+          ]);
+          break;
+        case 'concept':
+        case 'callout':
+        default:
+          nodes.addAll([
+            Node2D(
+              id: 'b${idx}_card',
+              type: 'card',
+              x: 0.5,
+              y: 0.45,
+              width: cardW,
+              height: isWide ? 0.46 : 0.36,
+              startMs: 70,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              fill: tpl.surface,
+              stroke: tpl.surfaceBorder,
+              strokeWidthPx: tpl.borderWidthPx,
+              radiusPx: tpl.cardRadiusPx,
+              shadowBlurPx: 22,
+              shadowColor: 'rgba(0,0,0,0.16)',
+            ),
+            Node2D(
+              id: 'b${idx}_svg',
+              type: 'svgPath',
+              x: 0.5,
+              y: isWide ? 0.32 : 0.33,
+              width: isWide ? 0.065 : 0.11,
+              height: isWide ? 0.115 : 0.065,
+              startMs: 140,
+              enter: 'spring',
+              enterDurationMs: 520,
+              enterOffsetY: 0,
+              pathData: iconD,
+              stroke: tpl.accent,
+              strokeWidthPx: 6,
+            ),
+            Node2D(
+              id: 'b${idx}_headline',
+              type: 'text',
+              x: 0.5,
+              y: 0.47,
+              width: textW,
+              height: 0.15,
+              startMs: 190,
+              enter: tpl.defaultEasing,
+              enterDurationMs: 340,
+              text: b.headline,
+              textColor: tpl.ink,
+              fontFamily: tpl.fontDisplay,
+              fontWeight: 800,
+              fontSizePx: (44 * scaleF).roundToDouble(),
+            ),
+            Node2D(
+              id: 'b${idx}_wave',
+              type: 'cubicWave',
+              x: 0.5,
+              y: isWide ? 0.61 : 0.58,
+              width: textW * 0.72,
+              height: 0.028,
+              opacity: 0.85,
+              startMs: 280,
+              enter: 'easeOutCubic',
+              enterDurationMs: 650,
+              enterOffsetY: 0,
+              stroke: tpl.accent,
+              strokeWidthPx: 4,
+            ),
+          ]);
+          if (b.subline != null && b.subline!.isNotEmpty) {
+            nodes.add(
+              Node2D(
+                id: 'b${idx}_sub',
+                type: 'text',
+                x: 0.5,
+                y: isWide ? 0.72 : 0.69,
+                width: textW,
+                height: 0.08,
+                startMs: 320,
+                enter: tpl.defaultEasing,
+                enterDurationMs: 320,
+                text: b.subline,
+                textColor: tpl.inkMuted,
+                fontFamily: tpl.fontBody,
+                fontWeight: 600,
+                fontSizePx: (28 * scaleF).roundToDouble(),
+              ),
+            );
+          }
+          break;
+      }
+
+      out.add(
+        Scene2D(
+          id: '${tpl.id}_beat_${idx + 1}_${b.visualType}',
+          startMs: b.startMs,
+          endMs: b.endMs,
+          templateId: tpl.id,
+          role: b.visualType == 'cta' ? 'cta_outro' : b.visualType,
+          backdrop: Backdrop2D(
+            mode: tpl.backdropMode,
+            primaryColor: tpl.bg,
+            secondaryColor: tpl.surface,
+            accentColor: tpl.accent,
+            glowX: idx.isEven ? 0.5 : 0.28,
+            glowY: idx.isEven ? 0.28 : 0.62,
+            glowRadius: 0.65,
+            gridSpacingPx: 52,
+            gridOpacity: 0.13,
+          ),
+          enter: {'type': idx == 0 ? 'fade' : 'slide_up', 'durationMs': 240},
+          nodes: nodes,
+        ),
+      );
+    }
+    return out;
   }
 }

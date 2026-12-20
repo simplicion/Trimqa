@@ -108,18 +108,21 @@ class LocalModelManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> ensureReady() async {
+    if (_initialized) return;
+    await refresh();
+  }
+
   Future<void> refresh({bool forceEligibility = false}) async {
     if (_state.checkingEligibility && !forceEligibility) return;
     _setState(_state.copyWith(checkingEligibility: true, clearError: true));
     try {
       final report = await _capabilityService.evaluate();
       List<InstalledLocalModel> installed = const [];
-      if (report.hasAnyEligibleTier) {
-        try {
-          installed = await _backend.listInstalled();
-        } catch (e) {
-          debugPrint('[LocalModelManager] listInstalled skipped: $e');
-        }
+      try {
+        installed = await _backend.listInstalled();
+      } catch (e) {
+        debugPrint('[LocalModelManager] listInstalled skipped: $e');
       }
       final savedTierRaw = await _store.read(_selectedTierKey);
       final savedTier = savedTierRaw == LocalModelTier.proDirector.name
@@ -217,7 +220,13 @@ class LocalModelManager extends ChangeNotifier {
       );
       await _store.write(_selectedTierKey, tier.name);
       await markOnboardingPrompted();
-      final installed = await _backend.listInstalled();
+      var installed = await _backend.listInstalled();
+      if (installed.isNotEmpty && !installed.any((m) => m.isActive)) {
+        final match = installed.where((m) => m.spec.tier == tier).firstOrNull ?? installed.first;
+        await _backend.activate(match.installationId);
+        installed = await _backend.listInstalled();
+      }
+      _initialized = true;
       _cancelToken = null;
       _setState(_state.copyWith(
         installed: installed,

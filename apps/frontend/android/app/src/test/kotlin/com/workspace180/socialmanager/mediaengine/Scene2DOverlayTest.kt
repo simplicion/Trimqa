@@ -129,4 +129,33 @@ class Scene2DOverlayTest {
             assertTrue("$mood must stay within [-0.95, 0.95]", music.all { it in -0.95f..0.95f })
         }
     }
+
+    @Test
+    fun parsesLineChartAndWrappedChecklistFlowchartNodesCleanly() {
+        val lineNode = sampleNode().copy(
+            id = "lc_1",
+            type = "lineChart",
+            points = listOf(18.0, 34.0, 52.0, 76.0, 96.0),
+            strokeWidthPx = 5f,
+            accentColor = parseColor2D("#10B981"),
+        )
+        assertEquals(5, lineNode.points.size)
+        assertEquals(18.0, lineNode.points.first(), 1e-6)
+        assertEquals(96.0, lineNode.points.last(), 1e-6)
+
+        val checklistNode = sampleNode().copy(
+            id = "chk_1",
+            type = "checklist",
+            kicker = "2-Step Fix",
+            rows = listOf(
+                IrChecklistRow2D(label = "Step 1: Audit banned claims & build winning creative", detail = null, checked = true, atMs = 120L, highlight = false),
+                IrChecklistRow2D(label = "Step 2: Align compliant destination landing page", detail = null, checked = true, atMs = 480L, highlight = true),
+            ),
+        )
+        val flowchartNode = checklistNode.copy(id = "flow_1", type = "flowchart")
+        assertEquals(2, checklistNode.rows.size)
+        assertEquals(2, flowchartNode.rows.size)
+        assertTrue(checklistNode.rows.last().highlight)
+        assertTrue(checklistNode.rows.first().label.length > 35)
+    }
 }

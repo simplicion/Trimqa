@@ -766,8 +766,8 @@ class Scene2DOverlay(
         val count = items.size
         val slotW = bw / count
         val barW = slotW * 0.54f
-        val topPad = 30f * scalePx
-        val bottomPad = 42f * scalePx
+        val topPad = 48f * scalePx
+        val bottomPad = 44f * scalePx
         val usableH = max(24f, bh - topPad - bottomPad)
         val rad = min(14f * scalePx, node.radiusPx * scalePx)
 
@@ -801,25 +801,89 @@ class Scene2DOverlay(
     }
 
     private fun drawLineChart(canvas: Canvas, bw: Float, bh: Float, scalePx: Float, node: IrNode2D, progress: Double, alphaInt: Int) {
+        rectF.set(-bw / 2f, -bh / 2f, bw / 2f, bh / 2f)
+        val rad = max(10f * scalePx, node.radiusPx * scalePx)
+        node.fill?.let {
+            fillPaint.shader = null
+            fillPaint.color = withAlpha(it, alphaInt)
+            canvas.drawRoundRect(rectF, rad, rad, fillPaint)
+        }
+        if (node.stroke != null && node.strokeWidthPx > 0f) {
+            strokePaint.color = withAlpha(node.stroke, alphaInt)
+            strokePaint.strokeWidth = max(1f * scalePx, node.strokeWidthPx * scalePx)
+            strokePaint.pathEffect = null
+            canvas.drawRoundRect(rectF, rad, rad, strokePaint)
+        }
         val pts = node.points
         if (pts.size < 2) return
+        val padX = 34f * scalePx
+        val padY = 28f * scalePx
+        val uw = max(20f, bw - padX * 2)
+        val uh = max(20f, bh - padY * 2)
+        val leftX = -bw / 2f + padX
+        val bottomY = bh / 2f - padY
+
+        // Subtle horizontal baseline guides
+        strokePaint.color = withAlpha(node.textColor ?: 0xFFA1A1AA.toInt(), (alphaInt * 0.14).roundToInt())
+        strokePaint.strokeWidth = max(1f, 1.5f * scalePx)
+        strokePaint.pathEffect = null
+        for (g in 0..2) {
+            val gy = bottomY - (uh * g / 2f)
+            canvas.drawLine(leftX, gy, leftX + uw, gy, strokePaint)
+        }
+
         val maxV = pts.max()
         val minV = pts.min()
         val span = max(1e-3, maxV - minV)
         workPath.reset()
+        var lastPx = leftX
+        var lastPy = bottomY
         pts.forEachIndexed { i, v ->
-            val px = -bw / 2f + (i.toFloat() / (pts.size - 1)) * bw
+            val px = leftX + (i.toFloat() / (pts.size - 1)) * uw
             val normY = ((v - minV) / span).toFloat()
-            val py = bh / 2f - normY * bh
+            val py = bottomY - normY * uh
             if (i == 0) workPath.moveTo(px, py) else workPath.lineTo(px, py)
+            lastPx = px
+            lastPy = py
         }
         measure.setPath(workPath, false)
+        val targetLen = measure.length * progress.toFloat()
         val seg = Path()
-        measure.getSegment(0f, measure.length * progress.toFloat(), seg, true)
-        strokePaint.color = withAlpha(node.accentColor ?: 0xFF3B82F6.toInt(), alphaInt)
+        measure.getSegment(0f, targetLen, seg, true)
+
+        val accent = node.accentColor ?: 0xFF3B82F6.toInt()
+        // Translucent gradient under the progressive curve
+        val pos = FloatArray(2)
+        if (measure.getPosTan(targetLen, pos, null)) {
+            lastPx = pos[0]
+            lastPy = pos[1]
+        }
+        val area = Path(seg)
+        area.lineTo(lastPx, bottomY)
+        area.lineTo(leftX, bottomY)
+        area.close()
+        fillPaint.shader = LinearGradient(
+            0f,
+            bottomY - uh,
+            0f,
+            bottomY,
+            withAlpha(accent, (alphaInt * 0.28).roundToInt()),
+            withAlpha(accent, 0),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(area, fillPaint)
+        fillPaint.shader = null
+
+        strokePaint.color = withAlpha(accent, alphaInt)
         strokePaint.strokeWidth = max(4f * scalePx, node.strokeWidthPx * scalePx)
         strokePaint.pathEffect = null
         canvas.drawPath(seg, strokePaint)
+
+        // Glowing leading endpoint dot
+        fillPaint.color = withAlpha(accent, (alphaInt * 0.25).roundToInt())
+        canvas.drawCircle(lastPx, lastPy, 13f * scalePx, fillPaint)
+        fillPaint.color = withAlpha(accent, alphaInt)
+        canvas.drawCircle(lastPx, lastPy, 6.5f * scalePx, fillPaint)
     }
 
     private fun drawChecklist(canvas: Canvas, bw: Float, bh: Float, scalePx: Float, node: IrNode2D, localMs: Long, alphaInt: Int) {
@@ -848,6 +912,7 @@ class Scene2DOverlay(
         }
         val rows = node.rows
         val rowStep = ((bh - (yCursor + bh / 2f) - pad) / max(1, rows.size)).coerceAtLeast(52f * scalePx)
+        val labelMaxW = max(40, (bw - pad * 2 - 60f * scalePx).roundToInt())
         rows.forEachIndexed { idx, row ->
             val trigger = row.atMs ?: (160L + idx * 380L)
             if (localMs < trigger) return@forEachIndexed
@@ -865,10 +930,17 @@ class Scene2DOverlay(
             canvas.drawLine(dotX - 1f * scalePx, dotY + 5f * scalePx, dotX + 7f * scalePx, dotY - 5f * scalePx, strokePaint)
 
             textPaint.typeface = typefaceFor(node.fontFamily, if (row.highlight) 700 else 500)
-            textPaint.textSize = (node.fontSizePx * scalePx).coerceIn(22f * scalePx, 34f * scalePx)
+            textPaint.textSize = (node.fontSizePx * scalePx).coerceIn(22f * scalePx, 32f * scalePx)
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = withAlpha(node.textColor ?: Color.WHITE, ra)
-            canvas.drawText(row.label, dotX + 34f * scalePx, dotY + 9f * scalePx, textPaint)
+            val rowLayout = StaticLayout.Builder.obtain(row.label, 0, row.label.length, textPaint, labelMaxW)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setMaxLines(2)
+                .build()
+            canvas.save()
+            canvas.translate(dotX + 34f * scalePx, dotY - rowLayout.height / 2f)
+            rowLayout.draw(canvas)
+            canvas.restore()
             yCursor += rowStep
         }
     }
@@ -904,6 +976,7 @@ class Scene2DOverlay(
         val boxH = max(44f * scalePx, (bh - pad * 2 - gapY * max(0, rows.size - 1)) / rows.size)
         val boxW = max(120f * scalePx, bw - pad * 2)
         val rad = max(10f * scalePx, node.radiusPx * scalePx)
+        val textMaxW = max(40, (boxW - 28f * scalePx).roundToInt())
 
         rows.forEachIndexed { idx, row ->
             val trigger = row.atMs ?: (idx * 280L)
@@ -923,11 +996,17 @@ class Scene2DOverlay(
             canvas.drawRoundRect(rectF, rad, rad, strokePaint)
 
             textPaint.typeface = typefaceFor(node.fontFamily, if (row.highlight) 700 else 600)
-            textPaint.textSize = (node.fontSizePx * scalePx).coerceIn(22f * scalePx, 34f * scalePx)
-            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = (node.fontSizePx * scalePx).coerceIn(22f * scalePx, 32f * scalePx)
+            textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = withAlpha(if (row.highlight) (node.accentColor ?: Color.WHITE) else (node.textColor ?: Color.WHITE), ra)
-            val fm = textPaint.fontMetrics
-            canvas.drawText(row.label, 0f, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+            val nodeLayout = StaticLayout.Builder.obtain(row.label, 0, row.label.length, textPaint, textMaxW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setMaxLines(2)
+                .build()
+            canvas.save()
+            canvas.translate(-textMaxW / 2f, cy - nodeLayout.height / 2f)
+            nodeLayout.draw(canvas)
+            canvas.restore()
 
             if (idx < rows.size - 1) {
                 val ay0 = cy + boxH / 2f + 2f * scalePx
