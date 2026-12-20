@@ -965,7 +965,8 @@ function drawNode(ctx, node, sceneRelMs, sceneDurMs, tpl, W, H) {
         ctx.font = fontSpec(row.highlight ? 700 : 500, node.fontSizePx ?? 28, node.fontFamily || tpl.fontBody);
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        const lines = wrapTextLines(ctx, row.label, bw - padX * 2 - 64).slice(0, 2);
+        const cleanLbl = String(row.label || "").replace(/^(?:stage|step|concept|item|rule|point|phase)\s*\d*\s*[:\-]\s*/i, "").trim();
+        const lines = wrapTextLines(ctx, cleanLbl, bw - padX * 2 - 64).slice(0, 2);
         const startTextY = ry - ((lines.length - 1) * 32) / 2;
         for (let li = 0; li < lines.length; li++) {
           ctx.fillText(lines[li], bx + 40, startTextY + li * 32);
@@ -1007,7 +1008,8 @@ function drawNode(ctx, node, sceneRelMs, sceneDurMs, tpl, W, H) {
           ctx.font = fontSpec(row.highlight ? 700 : 600, Math.min(28, node.fontSizePx ?? 28), node.fontFamily || tpl.fontBody);
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          const lines = wrapTextLines(ctx, row.label, boxW - 44).slice(0, 2);
+          const cleanLbl = String(row.label || "").replace(/^(?:stage|step|concept|item|rule|point|phase)\s*\d*\s*[:\-]\s*/i, "").trim();
+          const lines = wrapTextLines(ctx, cleanLbl, boxW - 44).slice(0, 2);
           const startTextY = cy - ((lines.length - 1) * 30) / 2;
           for (let li = 0; li < lines.length; li++) {
             ctx.fillText(lines[li], 0, startTextY + li * 30);
@@ -1046,8 +1048,6 @@ function drawNode(ctx, node, sceneRelMs, sceneDurMs, tpl, W, H) {
 function drawCaptionBand(ctx, captions, tpl, tMs, activeBeatIdx, totalBeats, W, H) {
   const seg = captions.find((c) => tMs >= c.startMs && tMs < c.endMs);
   if (!seg) return;
-  // Hide speech caption overlay during final dedicated CTA card
-  if (activeBeatIdx === totalBeats - 1) return;
 
   const words = seg.text.split(/\s+/).filter(Boolean);
   if (words.length === 0) return;
@@ -1486,9 +1486,21 @@ async function main() {
   console.log(`Done! Rendered ${summary.length} voice-only full-2D videos into ${OUT_DIR}`);
 }
 
-main().catch((err) => {
-  console.error("ERROR:", err?.message || String(err));
-  if (err?.issues) console.error("ISSUES:", JSON.stringify(err.issues, null, 2));
-  if (err?.stack) console.error(err.stack.split("\n").slice(0, 8).join("\n"));
-  process.exit(1);
-});
+export {
+  PRO_2D_TEMPLATES,
+  registerFonts,
+  generateBgmAndSfxWav,
+  renderVoiceFull2dVideo,
+  generateContactSheet,
+  probeMedia,
+  aspectDimensions,
+};
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error("ERROR:", err?.message || String(err));
+    if (err?.issues) console.error("ISSUES:", JSON.stringify(err.issues, null, 2));
+    if (err?.stack) console.error(err.stack.split("\n").slice(0, 8).join("\n"));
+    process.exit(1);
+  });
+}

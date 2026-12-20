@@ -997,6 +997,30 @@ abstract final class ProTemplatesCatalog {
     return acc.isNotEmpty ? acc : s.substring(0, maxLen);
   }
 
+  static String _cleanRowLabel2d(String raw) => raw
+      .trim()
+      .replaceFirst(
+        RegExp(r'^(?:stage|step|concept|item|rule|point|phase)\s*\d*\s*[:\-]\s*', caseSensitive: false),
+        '',
+      )
+      .trim();
+
+  static bool _isUsableCta2d(String? raw) {
+    final s = (raw ?? '').trim();
+    return s.length >= 3 && s.length <= 42 && RegExp(r'[A-Za-z]').allMatches(s).length >= 2;
+  }
+
+  static bool _isGenericComparison2d(String? raw) {
+    final s = (raw ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z0-9\s]'), '').trim();
+    if (s.length < 3) return true;
+    const generic = {
+      'problem', 'solution', 'old', 'new', 'bad', 'good',
+      'before', 'after', 'left', 'right', 'option a', 'option b',
+      'item 1', 'item 2', 'pros', 'cons', 'vs', 'versus',
+    };
+    return generic.contains(s);
+  }
+
   static List<Scene2D> buildBeatDrivenFull2dScenes({
     required String templateId,
     String aspect = '9:16',
@@ -1402,7 +1426,7 @@ abstract final class ProTemplatesCatalog {
               rows: [
                 for (var rIdx = 0; rIdx < rowsList.length; rIdx++)
                   ChecklistRow2D(
-                    label: rowsList[rIdx],
+                    label: _cleanRowLabel2d(rowsList[rIdx]),
                     atMs: 140 + rIdx * 360,
                     highlight: rIdx == rowsList.length - 1,
                   ),
@@ -1411,8 +1435,14 @@ abstract final class ProTemplatesCatalog {
           );
           break;
         case 'comparison':
-          final leftTxt = b.leftLabel ?? (b.items.isNotEmpty ? b.items[0] : 'Hard claims trigger bans');
-          final rightTxt = b.rightLabel ?? (b.items.length > 1 ? b.items[1] : 'Smart creative passes review');
+          final leftCandidate = !_isGenericComparison2d(b.leftLabel)
+              ? b.leftLabel!.trim()
+              : (b.items.isNotEmpty && !_isGenericComparison2d(b.items[0]) ? b.items[0].trim() : 'Current approach');
+          final rightCandidate = !_isGenericComparison2d(b.rightLabel)
+              ? b.rightLabel!.trim()
+              : (b.items.length > 1 && !_isGenericComparison2d(b.items[1]) ? b.items[1].trim() : 'System approach');
+          final leftTxt = leftCandidate;
+          final rightTxt = rightCandidate;
           nodes.addAll([
             Node2D(
               id: 'b${idx}_headline',
@@ -1598,7 +1628,9 @@ abstract final class ProTemplatesCatalog {
               stroke: tpl.accent,
               strokeWidthPx: tpl.borderWidthPx,
               radiusPx: tpl.cardRadiusPx > 0 ? 14 : 0,
-              text: b.value ?? b.subline ?? 'FOLLOW FOR PART 2',
+              text: _isUsableCta2d(b.value)
+                  ? b.value!.trim()
+                  : (_isUsableCta2d(b.subline) ? b.subline!.trim() : 'FOLLOW FOR MORE'),
               textColor: tpl.accent,
               fontFamily: tpl.fontMono,
               fontWeight: 700,

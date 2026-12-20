@@ -1096,6 +1096,30 @@ function compactLabel2D(raw: string, maxLen: number): string {
   return acc || s.slice(0, maxLen);
 }
 
+function cleanRowLabel2D(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(?:stage|step|concept|item|rule|point|phase)\s*\d*\s*[:\-]\s*/i, "")
+    .trim();
+}
+
+function isUsableCta2D(raw?: string | null): boolean {
+  const s = (raw ?? "").trim();
+  const letters = s.match(/[A-Za-z]/g)?.length ?? 0;
+  return s.length >= 3 && s.length <= 42 && letters >= 2;
+}
+
+const GENERIC_COMPARISON_2D = new Set([
+  "problem", "solution", "old", "new", "bad", "good",
+  "before", "after", "left", "right", "option a", "option b",
+  "item 1", "item 2", "pros", "cons", "vs", "versus",
+]);
+
+function isGenericComparison2D(raw?: string | null): boolean {
+  const s = (raw ?? "").toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+  return s.length < 3 || GENERIC_COMPARISON_2D.has(s);
+}
+
 /**
  * Builds a continuous, rhythmic multi-scene full-2D motion graphic timeline from
  * Local LLM `storyBeats[]` synchronized to spoken voiceover segments (no camera footage required).
@@ -1625,7 +1649,7 @@ export function buildBeatDrivenFull2dScenes(params: {
           fontFamily: tpl.fontBody,
           fontSizePx: Math.round(33 * scaleF),
           rows: rowsList.map((label, rIdx) => ({
-            label: label.slice(0, 68),
+            label: cleanRowLabel2D(label).slice(0, 68),
             checked: true,
             atMs: 140 + rIdx * 360,
             highlight: rIdx === rowsList.length - 1,
@@ -1635,8 +1659,16 @@ export function buildBeatDrivenFull2dScenes(params: {
       }
 
       case "comparison": {
-        const leftTxt = b.leftLabel || (b.items && b.items[0]) || "Hard claims trigger bans";
-        const rightTxt = b.rightLabel || (b.items && b.items[1]) || "Smart creative passes review";
+        const leftTxt = !isGenericComparison2D(b.leftLabel)
+          ? b.leftLabel!.trim()
+          : b.items && b.items[0] && !isGenericComparison2D(b.items[0])
+            ? b.items[0].trim()
+            : "Current approach";
+        const rightTxt = !isGenericComparison2D(b.rightLabel)
+          ? b.rightLabel!.trim()
+          : b.items && b.items[1] && !isGenericComparison2D(b.items[1])
+            ? b.items[1].trim()
+            : "System approach";
         nodes.push(
           {
             id: `b${idx}_headline`,
@@ -1883,7 +1915,11 @@ export function buildBeatDrivenFull2dScenes(params: {
             stroke: tpl.accent,
             strokeWidthPx: tpl.borderWidthPx,
             radiusPx: tpl.cardRadiusPx > 0 ? 14 : 0,
-            text: b.value || b.subline || "FOLLOW FOR PART 2",
+            text: isUsableCta2D(b.value)
+              ? b.value!.trim()
+              : isUsableCta2D(b.subline)
+                ? b.subline!.trim()
+                : "FOLLOW FOR MORE",
             textColor: tpl.accent,
             fontFamily: tpl.fontMono,
             fontWeight: 700,

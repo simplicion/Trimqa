@@ -1,10 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/ai/local_script_generator.dart';
 import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/native_engine/scene_2d.dart';
+import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../director/ai_2d_director_service.dart';
@@ -45,6 +49,11 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
 
   final _searchCtl = TextEditingController();
   final _promptCtl = TextEditingController();
+  final _scriptCtl = TextEditingController();
+  bool _showScriptEditor = false;
+  bool _draftingScript = false;
+  String? _draftTitle;
+  String? _draftHook;
 
   bool _generating = false;
   String _stage = '';
@@ -54,7 +63,50 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
   void dispose() {
     _searchCtl.dispose();
     _promptCtl.dispose();
+    _scriptCtl.dispose();
     super.dispose();
+  }
+
+  Future<void> _draftScriptWithAi() async {
+    final topic = _promptCtl.text.trim();
+    if (topic.length < 6) {
+      showError(context, 'Enter your topic or prompt first.');
+      return;
+    }
+    setState(() => _draftingScript = true);
+    try {
+      final router = ref.read(aiInferenceRouterProvider);
+      final gen = LocalScriptGenerator(router);
+      final out = await gen.generateTopicScript(
+        topic: topic,
+        durationSec: _durationSec,
+        platforms: _aspect == '16:9' ? const ['youtube', 'linkedin'] : const ['instagram', 'youtube'],
+      );
+      final piece = out.job.piece;
+      final rawBrief = piece?.videoScriptOrHooks.trim() ?? '';
+      final brief = rawBrief.isNotEmpty
+          ? (jsonDecode(rawBrief) as Map).cast<String, dynamic>()
+          : <String, dynamic>{};
+      final prod = brief['productionScript'];
+      final scenes = prod is Map ? (prod['scenes'] as List? ?? const []) : const [];
+      final lines = [
+        for (final s in scenes)
+          if (s is Map && (s['spokenLine']?.toString().trim().isNotEmpty ?? false))
+            s['spokenLine'].toString().trim(),
+      ];
+      if (!mounted) return;
+      setState(() {
+        _draftTitle = piece?.headline;
+        _draftHook = brief['spokenHook']?.toString();
+        _scriptCtl.text = lines.join('\n\n');
+        _showScriptEditor = true;
+        _draftingScript = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _draftingScript = false);
+      showError(context, 'Script generation failed: $e');
+    }
   }
 
   Future<void> _pickVideo() async {
@@ -96,11 +148,19 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
       final StudioDraft draft;
       switch (_mode) {
         case Ai2dInputMode.promptOnly:
+          final manualLines = _scriptCtl.text
+              .split(RegExp(r'\n+'))
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
           draft = await svc.createFromPromptOnly(
             prompt: prompt,
             templateId: _selectedTemplateId,
             aspect: _aspect,
             targetDurationSec: _durationSec,
+            scriptLines: manualLines,
+            titleOverride: _draftTitle,
+            hookOverride: _draftHook,
             projectId: projectId,
             onProgress: (s, p) {
               if (mounted) setState(() { _stage = s; _progress = p; });
@@ -302,6 +362,11 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                                 DropdownMenuItem(value: 16, child: Text('16s')),
                                 DropdownMenuItem(value: 24, child: Text('24s')),
                                 DropdownMenuItem(value: 30, child: Text('30s')),
+                                DropdownMenuItem(value: 45, child: Text('45s')),
+                                DropdownMenuItem(value: 60, child: Text('60s (1m)')),
+                                DropdownMenuItem(value: 90, child: Text('90s')),
+                                DropdownMenuItem(value: 120, child: Text('120s (2m)')),
+                                DropdownMenuItem(value: 180, child: Text('180s (3m)')),
                               ],
                               onChanged: _generating ? null : (v) => setState(() => _durationSec = v ?? 16),
                             ),
@@ -464,6 +529,43 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                       },
                     ),
                   ),
+
+                  if (_mode == Ai2dInputMode.promptOnly) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('ai2d.draftScriptBtn'),
+                            onPressed: (_generating || _draftingScript) ? null : _draftScriptWithAi,
+                            icon: Icon(_draftingScript ? Icons.hourglass_top_rounded : Icons.description_outlined, size: 16),
+                            label: Text(_draftingScript
+                                ? 'Writing Script...'
+                                : 'Draft ${_durationSec >= 60 ? '${(_durationSec / 60).toStringAsFixed(_durationSec % 60 == 0 ? 0 : 1)}m ' : '${_durationSec}s '}Script First'),
+                          ),
+                        ),
+                        if (_scriptCtl.text.trim().isNotEmpty && !_showScriptEditor)
+                          TextButton(
+                            onPressed: () => setState(() => _showScriptEditor = true),
+                            child: const Text('Show'),
+                          ),
+                      ],
+                    ),
+                    if (_showScriptEditor) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const Key('ai2d.scriptField'),
+                        controller: _scriptCtl,
+                        enabled: !_generating,
+                        minLines: 4,
+                        maxLines: 8,
+                        decoration: fieldDecoration(
+                          'Voiceover Script (each line = spoken beat)',
+                          hint: 'Generated script lines appear here...',
+                        ),
+                      ),
+                    ],
+                  ],
 
                   if (_generating) ...[
                     const SizedBox(height: 14),

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/ai/agent_skill_packs.g.dart';
 import '../../core/ai/ai_inference_router.dart';
+import '../../core/ai/local_script_generator.dart';
 import '../../core/native_engine/media_engine_service.dart';
 import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/network/audio_transcription_service.dart';
@@ -35,6 +37,10 @@ class Ai2dDirectorService {
         'properties': {
           'title': {'type': 'string'},
           'hook': {'type': 'string'},
+          'narrationLines': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
           'metricValue': {'type': 'string'},
           'metricLabel': {'type': 'string'},
           'bullets': {
@@ -107,38 +113,156 @@ class Ai2dDirectorService {
             },
           },
         },
-        'required': ['title', 'hook', 'metricValue', 'metricLabel', 'bullets', 'ctaText', 'storyBeats'],
+        'required': ['title', 'hook', 'narrationLines', 'metricValue', 'metricLabel', 'bullets', 'ctaText', 'storyBeats'],
       };
 
-  /// Mode A: Prompt-Only 2D Video Generation (Voiceover + Music + SFX + Full Free-Hand 2D Scenes).
+  /// Mode A: Prompt-Only / Script-to-2D Video Generation
+  /// (Full Script + Voiceover + Music + SFX + Full Free-Hand 2D Scenes up to 180s).
   Future<StudioDraft> createFromPromptOnly({
     required String prompt,
     required String templateId,
     String aspect = '9:16',
     int targetDurationSec = 16,
+    List<String> scriptLines = const [],
+    List<({String text, int startMs, int endMs})> transcriptSegments = const [],
+    String? voiceAssetPathOverride,
+    String? titleOverride,
+    String? hookOverride,
     String? projectId,
     void Function(String stage, double progress)? onProgress,
   }) async {
     final tpl = ProTemplatesCatalog.byId(templateId);
     final dims = _aspectDimensions(aspect);
-    final durMs = targetDurationSec.clamp(8, 90) * 1000;
+    final clampedSec = targetDurationSec.clamp(8, 180);
+    final durMs = clampedSec * 1000;
 
-    onProgress?.call('Planning free-hand 2D storyboard with AI Director...', 0.15);
-    final plan = await _planWithAi(
+    // 1. Acquire spoken narration script: use caller's scriptLines / transcriptSegments if provided;
+    // otherwise for long-form (>= 45s) draft a full multi-act script via LocalScriptGenerator first.
+    var effectiveScriptLines = [
+      for (final l in scriptLines)
+        if (l.trim().isNotEmpty) l.trim(),
+    ];
+    var effectiveTitle = titleOverride?.trim() ?? '';
+    var effectiveHook = hookOverride?.trim() ?? '';
+
+    if (effectiveScriptLines.isEmpty &&
+        transcriptSegments.isEmpty &&
+        clampedSec >= 45 &&
+        _router.shouldUseDirectLocalOrByok) {
+      onProgress?.call('Writing ${clampedSec}s script with Local AI...', 0.10);
+      try {
+        final scriptGen = LocalScriptGenerator(_router);
+        final scriptOut = await scriptGen.generateTopicScript(
+          topic: prompt,
+          durationSec: clampedSec,
+          projectId: projectId ?? 'ai_2d',
+          platforms: aspect == '16:9' ? const ['youtube', 'linkedin'] : const ['instagram', 'youtube'],
+          format: 'reel',
+        );
+        final piece = scriptOut.job.piece;
+        final rawBrief = piece?.videoScriptOrHooks.trim() ?? '';
+        final brief = rawBrief.isNotEmpty
+            ? (jsonDecode(rawBrief) as Map).cast<String, dynamic>()
+            : <String, dynamic>{};
+        final prod = brief['productionScript'];
+        final scenes = prod is Map ? (prod['scenes'] as List? ?? const []) : const [];
+        effectiveScriptLines = [
+          for (final s in scenes)
+            if (s is Map && (s['spokenLine']?.toString().trim().isNotEmpty ?? false))
+              s['spokenLine'].toString().trim(),
+        ];
+        if (effectiveTitle.isEmpty && piece != null) {
+          effectiveTitle = piece.headline.trim();
+        }
+        if (effectiveHook.isEmpty) {
+          effectiveHook = (brief['spokenHook']?.toString() ?? '').trim();
+        }
+      } catch (e) {
+        debugPrint('[Ai2dDirectorService] Long-form LocalScriptGenerator pre-pass skipped: $e');
+      }
+    }
+
+    // Build initial narration text & optional estimated transcript context for scene choreography
+    var narrationText = transcriptSegments.isNotEmpty
+        ? joinNarrationLines(transcriptSegments.map((s) => s.text))
+        : joinNarrationLines(effectiveScriptLines);
+    var voicePath = (voiceAssetPathOverride != null && voiceAssetPathOverride.isNotEmpty)
+        ? voiceAssetPathOverride
+        : null;
+    var actualVoiceDurMs = transcriptSegments.isNotEmpty
+        ? math.max(durMs, transcriptSegments.last.endMs)
+        : durMs;
+    var voiceSegs = List<({String text, int startMs, int endMs})>.from(transcriptSegments);
+
+    // On Android, synthesize real sentence-chunked WAV audio when caller didn't pre-supply an audio file.
+    if (voicePath == null &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        narrationText.trim().isNotEmpty) {
+      onProgress?.call('Generating on-device studio voiceover...', 0.30);
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        final outWav = '${docs.path}/voiceovers/ai2d_${DateTime.now().millisecondsSinceEpoch}.wav';
+        final tts = await MediaEngineService.synthesizeSpeechSegmented(
+          text: narrationText,
+          outputPath: outWav,
+          rate: 1.02,
+          pitch: 1.0,
+        );
+        voicePath = tts.path;
+        actualVoiceDurMs = math.max(durMs, tts.durationMs + 700);
+        if (tts.segments.isNotEmpty) {
+          voiceSegs = tts.segments;
+        }
+      } catch (_) {}
+    }
+
+    if (voiceSegs.isEmpty && effectiveScriptLines.isNotEmpty) {
+      voiceSegs = _estimateSegmentsFromLines(effectiveScriptLines, actualVoiceDurMs);
+    }
+
+    final transcriptContext = voiceSegs.isNotEmpty
+        ? voiceSegs.map((s) => '[${(s.startMs / 1000).toStringAsFixed(1)}s] ${s.text}').join('\n')
+        : null;
+    final actualDurSec = (actualVoiceDurMs / 1000.0).round().clamp(8, 180);
+
+    onProgress?.call('Planning free-hand 2D storyboard with AI Director...', 0.48);
+    var plan = await _planWithAi(
       prompt: prompt,
       template: tpl,
       aspect: aspect,
-      durationSec: targetDurationSec,
+      durationSec: actualDurSec,
       hasSpeakerVideo: false,
+      transcriptContext: transcriptContext,
+      targetBeatCount: voiceSegs.length >= 4 && voiceSegs.length <= 22 ? voiceSegs.length : null,
     );
 
-    final narrationText = plan.narrationLines.join('. ');
-    String? voicePath;
-    var actualVoiceDurMs = durMs;
-    var voiceSegs = <({String text, int startMs, int endMs})>[];
+    if (effectiveScriptLines.isNotEmpty || voiceSegs.isNotEmpty) {
+      plan = (
+        title: effectiveTitle.isNotEmpty ? effectiveTitle : plan.title,
+        hook: effectiveHook.isNotEmpty ? effectiveHook : plan.hook,
+        narrationLines: effectiveScriptLines.isNotEmpty
+            ? effectiveScriptLines
+            : [for (final s in voiceSegs) s.text],
+        metricValue: plan.metricValue,
+        metricLabel: plan.metricLabel,
+        bullets: plan.bullets,
+        ctaText: plan.ctaText,
+        storyBeats: plan.storyBeats,
+        scenes2d: plan.scenes2d,
+        sfxCues: plan.sfxCues,
+      );
+    }
 
-    onProgress?.call('Generating on-device studio voiceover...', 0.42);
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && narrationText.trim().isNotEmpty) {
+    if (narrationText.trim().isEmpty) {
+      narrationText = joinNarrationLines(plan.narrationLines);
+    }
+
+    if (voicePath == null &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        narrationText.trim().isNotEmpty) {
+      onProgress?.call('Generating on-device studio voiceover...', 0.62);
       try {
         final docs = await getApplicationDocumentsDirectory();
         final outWav = '${docs.path}/voiceovers/ai2d_${DateTime.now().millisecondsSinceEpoch}.wav';
@@ -149,14 +273,12 @@ class Ai2dDirectorService {
           pitch: 1.0,
         );
         voicePath = tts.path;
-        actualVoiceDurMs = math.max(8000, tts.durationMs + 700);
-        voiceSegs = tts.segments;
-      } catch (_) {
-        // If TTS engine unavailable in headless/test environment, continue with visual timing cleanly
-      }
+        actualVoiceDurMs = math.max(actualVoiceDurMs, tts.durationMs + 700);
+        if (tts.segments.isNotEmpty) voiceSegs = tts.segments;
+      } catch (_) {}
     }
 
-    onProgress?.call('Synthesizing procedural soundtrack & SFX...', 0.65);
+    onProgress?.call('Synthesizing procedural soundtrack & SFX...', 0.76);
     var sfxPaths = <String, String>{};
     String? musicPath;
     String baseCanvasPath = '';
@@ -185,7 +307,15 @@ class Ai2dDirectorService {
       rawScenes = ProTemplatesCatalog.buildBeatDrivenFull2dScenes(
         templateId: tpl.id,
         aspect: aspect,
-        beats: _alignBeatsToDuration(plan.storyBeats, actualVoiceDurMs),
+        beats: sanitizeAndAlignBeats(
+          beats: plan.storyBeats,
+          totalMs: actualVoiceDurMs,
+          voiceSegs: voiceSegs,
+          title: plan.title,
+          hook: plan.hook,
+          metricLabel: plan.metricLabel,
+          ctaText: plan.ctaText,
+        ),
       );
     } else {
       rawScenes = ProTemplatesCatalog.buildShowcaseScenes(
@@ -415,6 +545,9 @@ class Ai2dDirectorService {
       durationSec: durSec,
       hasSpeakerVideo: false,
       transcriptContext: transcriptSummary,
+      targetBeatCount: postCutCaptions.length >= 4 && postCutCaptions.length <= 22
+          ? postCutCaptions.length
+          : null,
     );
 
     onProgress?.call('Synthesizing matching BGM & SFX on-device...', 0.72);
@@ -446,15 +579,28 @@ class Ai2dDirectorService {
       scenes = ProTemplatesCatalog.buildBeatDrivenFull2dScenes(
         templateId: tpl.id,
         aspect: aspect,
-        beats: _alignBeatsToDuration(plan.storyBeats, finalDurMs),
+        beats: sanitizeAndAlignBeats(
+          beats: plan.storyBeats,
+          totalMs: finalDurMs,
+          voiceSegs: postCutCaptions,
+          title: plan.title,
+          hook: plan.hook,
+          metricLabel: plan.metricLabel,
+          ctaText: plan.ctaText,
+        ),
       );
     } else {
       scenes = ProTemplatesCatalog.buildBeatDrivenFull2dScenes(
         templateId: tpl.id,
         aspect: aspect,
-        beats: _alignBeatsToDuration(
-          _defaultVoiceBeats(plan: plan, durSec: durSec),
-          finalDurMs,
+        beats: sanitizeAndAlignBeats(
+          beats: _defaultVoiceBeats(plan: plan, durSec: durSec),
+          totalMs: finalDurMs,
+          voiceSegs: postCutCaptions,
+          title: plan.title,
+          hook: plan.hook,
+          metricLabel: plan.metricLabel,
+          ctaText: plan.ctaText,
         ),
       );
     }
@@ -735,12 +881,13 @@ class Ai2dDirectorService {
     required int durationSec,
     required bool hasSpeakerVideo,
     String? transcriptContext,
+    int? targetBeatCount,
   }) async {
     final skillsBlock = AgentSkillPacks.buildPromptBlock(
       format: '2d',
       maxSkills: 5,
     );
-    final beatCount = (durationSec / 7.0).round().clamp(4, 10);
+    final totalBeats = (targetBeatCount ?? (durationSec / 6.5).round()).clamp(4, 22);
     final systemPrompt = '''
 You are a 30-year veteran Motion Graphics & 2D Film Director with FULL creative freedom.
 $skillsBlock
@@ -751,37 +898,92 @@ Fonts: display="${template.fontDisplay}", body="${template.fontBody}", mono="${t
 Design Directives: ${template.promptDirectives}
 
 Root rules:
+- `narrationLines`: spoken sentences when no pre-written script was provided (concise conversational lines).
 - `metricValue`: crisp hero stat like "3.2x" or "92%". `bullets`: 3 concise takeaways (3-6 words each).
-- `storyBeats`: $beatCount non-overlapping beats covering 0..${durationSec * 1000}ms (start with `hook`, end with `cta`, NEVER repeat visualType twice in a row).
-- Populate each beat's matching fields (use "" or [] when unused; keep strings ultra-short <=5 words):
-  * `counter`: numeric `value` (e.g. "92%", "3.1x"), `items=[]`, `points=[]`.
-  * `barChart`: 3 short `items` labels (1-2 words max) + matching `points` (20..98).
+- `storyBeats`: non-overlapping beats covering the requested window:
+  * Beat 1 MUST use `visualType: "hook"` with a punchy 3-6 word headline grounded in the opening line.
+  * Final beat MUST use `visualType: "cta"` with a 2-5 word action phrase in `value` (letters only, e.g. "Start Your Daily System", NEVER a bare number).
+  * NEVER repeat `visualType` consecutively; limit `barChart` and `lineChart` to max 2 per 6 beats by mixing in `concept`, `callout`, `waveform`, `checklist`, `flowchart`, `comparison`, and `counter`.
+- Populate each beat's matching fields (use "" or [] when unused; keep strings crisp <=6 words):
+  * `counter`: real numeric `value` tied to the line (e.g. "1%", "37x", "20m"), `items=[]`, `points=[]`.
+  * `barChart`: 3 complete 1-2 word category labels in `items` (never bare "Low"/"High" or dangling words like "for"/"to"/"of") + matching `points` (20..98) ordered meaningfully.
   * `lineChart`: 5 `points` trend values (15..98).
   * `flowchart`: 3 sequential stage strings in `items` (2-4 words each).
   * `checklist`: 3 crisp rules in `items`.
-  * `comparison`: concise `leftLabel` (Problem) and `rightLabel` (Solution).
-- Keep headlines 3-7 words, kicker 1-2 words max, Latin text only. Return strict compact JSON.
-''';
-
-    final userPrompt = '''
-Creator request: "$prompt"
-Aspect: $aspect | Total Duration: ${durationSec * 1000}ms | Uploaded speaker video: $hasSpeakerVideo.
-${transcriptContext != null && transcriptContext.trim().isNotEmpty ? 'TIMED VOICEOVER SCRIPT:\n$transcriptContext\n' : ''}
-Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and $beatCount varied `storyBeats[]` items synced to the spoken timestamps.
+  * `comparison`: two concrete contrasting phrases drawn from the script in `leftLabel` and `rightLabel` (NEVER copy generic words like "Problem", "Solution", "Old", or "New").
+- Keep headlines 3-7 words, kicker 1-2 words max, Latin text only, no markdown `**`. Return strict compact JSON.
 ''';
 
     if (!_router.shouldUseDirectLocalOrByok) {
       return _fallbackPlan(prompt: prompt, template: template, durationSec: durationSec);
     }
 
+    List<StoryBeat2D> parseBeats(List<dynamic> rawList) => [
+          for (final raw in rawList)
+            if (raw is Map && (raw['headline']?.toString().trim().isNotEmpty ?? false))
+              StoryBeat2D(
+                startMs: (raw['startMs'] as num?)?.toInt() ?? 0,
+                endMs: (raw['endMs'] as num?)?.toInt() ?? 0,
+                visualType: raw['visualType']?.toString() ?? 'concept',
+                kicker: raw['kicker']?.toString(),
+                headline: raw['headline'].toString().trim(),
+                subline: (raw['subline'] ?? raw['description'])?.toString(),
+                value: raw['value']?.toString(),
+                items: [
+                  for (final it in (raw['items'] as List?) ?? const [])
+                    if (it.toString().trim().isNotEmpty) it.toString().trim(),
+                ],
+                points: [
+                  for (final pt in (raw['points'] as List?) ?? const [])
+                    if (pt is num) pt.toDouble(),
+                ],
+                iconConcept: raw['iconConcept']?.toString(),
+                leftLabel: raw['leftLabel']?.toString(),
+                rightLabel: raw['rightLabel']?.toString(),
+              ),
+        ];
+
+    List<({double atSec, String type})> parseBeatSfx(List<dynamic> rawList) => [
+          for (final raw in rawList)
+            if (raw is Map && (raw['sfx']?.toString().trim().isNotEmpty ?? false))
+              (
+                atSec: ((raw['startMs'] as num?)?.toDouble() ?? 0.0) / 1000.0,
+                type: raw['sfx'].toString().trim().toLowerCase(),
+              ),
+        ];
+
     try {
+      // Split long-form (>= 55s, e.g. 2-minute 120s videos) into Act 1 & Act 2 choreography passes
+      // so compact 2B/4B on-device models produce 16-20 varied beats cleanly with zero truncation.
+      final useTwoActs = durationSec >= 55;
+      final act1Count = useTwoActs ? (totalBeats / 2).ceil() : totalBeats;
+      final totalMs = durationSec * 1000;
+      final splitMs = (totalMs * 0.5).round();
+
+      String sliceTranscript(String? full, {required bool firstHalf}) {
+        if (full == null || full.trim().isEmpty) return '';
+        final lines = full.split('\n').where((l) => l.trim().isNotEmpty).toList();
+        if (lines.length <= 2) return full;
+        final mid = (lines.length / 2).ceil();
+        return (firstHalf ? lines.take(mid) : lines.skip(mid)).join('\n');
+      }
+
+      final act1Transcript = useTwoActs ? sliceTranscript(transcriptContext, firstHalf: true) : (transcriptContext ?? '');
+      final act1EndMs = useTwoActs ? splitMs : totalMs;
+
       final res = await _router.complete(
         systemPrompt: systemPrompt,
-        userPrompt: userPrompt,
+        userPrompt: '''
+Creator request: "$prompt"
+Aspect: $aspect | Total Duration: ${totalMs}ms | Uploaded speaker video: $hasSpeakerVideo.
+${useTwoActs ? 'ACT 1 WINDOW: 0ms to ${act1EndMs}ms (start with `hook`, end with proof/comparison — do NOT add CTA yet).' : ''}
+${act1Transcript.trim().isNotEmpty ? 'TIMED VOICEOVER SCRIPT:\n$act1Transcript\n' : ''}
+Output `title`, `hook`, `narrationLines`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and $act1Count varied `storyBeats[]` items covering ${useTwoActs ? '0..${act1EndMs}ms' : '0..${totalMs}ms'} synced to the timestamps.
+''',
         jsonSchema: _plan2dSchema,
         expectJson: true,
         temperature: 0.45,
-        maxOutputTokens: 2600,
+        maxOutputTokens: useTwoActs ? 2400 : 2800,
       );
       final j = AiInferenceRouter.decodeJsonObject(res.text);
       final title = (j['title']?.toString() ?? '').trim();
@@ -794,31 +996,37 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
           .map((e) => e.toString().trim())
           .where((s) => s.isNotEmpty)
           .toList();
-      final rawBeats = (j['storyBeats'] as List?) ?? const [];
-      final beats = <StoryBeat2D>[
-        for (final raw in rawBeats)
-          if (raw is Map && (raw['headline']?.toString().trim().isNotEmpty ?? false))
-            StoryBeat2D(
-              startMs: (raw['startMs'] as num?)?.toInt() ?? 0,
-              endMs: (raw['endMs'] as num?)?.toInt() ?? 0,
-              visualType: raw['visualType']?.toString() ?? 'concept',
-              kicker: raw['kicker']?.toString(),
-              headline: raw['headline'].toString().trim(),
-              subline: (raw['subline'] ?? raw['description'])?.toString(),
-              value: raw['value']?.toString(),
-              items: [
-                for (final it in (raw['items'] as List?) ?? const [])
-                  if (it.toString().trim().isNotEmpty) it.toString().trim(),
-              ],
-              points: [
-                for (final pt in (raw['points'] as List?) ?? const [])
-                  if (pt is num) pt.toDouble(),
-              ],
-              iconConcept: raw['iconConcept']?.toString(),
-              leftLabel: raw['leftLabel']?.toString(),
-              rightLabel: raw['rightLabel']?.toString(),
-            ),
-      ];
+      final rawBeats1 = (j['storyBeats'] as List?) ?? const [];
+      final beats = <StoryBeat2D>[...parseBeats(rawBeats1)];
+      final sfxCollected = <({double atSec, String type})>[...parseBeatSfx(rawBeats1)];
+
+      if (useTwoActs) {
+        final act2Count = math.max(4, totalBeats - beats.length);
+        final act2Transcript = sliceTranscript(transcriptContext, firstHalf: false);
+        try {
+          final res2 = await _router.complete(
+            systemPrompt: systemPrompt,
+            userPrompt: '''
+Continuing the same video ("${title.isNotEmpty ? title : prompt}") into ACT 2 (${splitMs}ms to ${totalMs}ms).
+Aspect: $aspect | Already covered in Act 1: ${beats.map((b) => b.headline).join(' | ')}.
+${act2Transcript.trim().isNotEmpty ? 'TIMED VOICEOVER SCRIPT (ACT 2):\n$act2Transcript\n' : ''}
+Output `storyBeats[]` with $act2Count NEW varied visual beats covering ${splitMs}ms..${totalMs}ms, progressing deeper into examples/frameworks/data and ending cleanly with `visualType: "cta"` (with a 2-5 word action phrase in `value`, NEVER a bare number). Repeat `title`, `hook`, `narrationLines: []`, `metricValue`, `metricLabel`, `bullets`, `ctaText`.
+''',
+            jsonSchema: _plan2dSchema,
+            expectJson: true,
+            temperature: 0.48,
+            maxOutputTokens: 2400,
+          );
+          final j2 = AiInferenceRouter.decodeJsonObject(res2.text);
+          final rawBeats2 = (j2['storyBeats'] as List?) ?? const [];
+          final act2Parsed = parseBeats(rawBeats2);
+          beats.addAll(act2Parsed);
+          sfxCollected.addAll(parseBeatSfx(rawBeats2));
+        } catch (e) {
+          debugPrint('[Ai2dDirectorService] Act 2 choreography notice: $e');
+        }
+      }
+
       final scenes = [
         for (final s in (j['scenes2d'] as List?) ?? const [])
           if (s is Map) Scene2D.fromJson(s.cast<String, dynamic>()),
@@ -831,15 +1039,7 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
               type: (c['type']?.toString() ?? 'pop').toLowerCase(),
             ),
       ];
-      final beatSfx = <({double atSec, String type})>[
-        for (final raw in rawBeats)
-          if (raw is Map && (raw['sfx']?.toString().trim().isNotEmpty ?? false))
-            (
-              atSec: ((raw['startMs'] as num?)?.toDouble() ?? 0.0) / 1000.0,
-              type: raw['sfx'].toString().trim().toLowerCase(),
-            ),
-      ];
-      final sfx = rootSfx.isNotEmpty ? rootSfx : beatSfx;
+      final sfx = rootSfx.isNotEmpty ? rootSfx : sfxCollected;
 
       return (
         title: title.isNotEmpty ? title : _deriveTitle(prompt),
@@ -959,7 +1159,7 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
     }) plan,
     required int durSec,
   }) {
-    final targetCount = (durSec / 5.5).round().clamp(4, 12);
+    final targetCount = (durSec / 6.0).round().clamp(4, 22);
     final seed = <StoryBeat2D>[
       StoryBeat2D(
         startMs: 0,
@@ -984,7 +1184,7 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
         visualType: 'barChart',
         kicker: 'BREAKDOWN',
         headline: 'Impact Across Iterations',
-        items: const ['Raw', 'Audit', 'Reframe', 'Pass'],
+        items: const ['Base', 'Audit', 'Refine', 'Scale'],
         points: const [24, 48, 72, 96],
       ),
       StoryBeat2D(
@@ -1000,7 +1200,7 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
         endMs: 0,
         visualType: 'lineChart',
         kicker: 'TRAJECTORY',
-        headline: 'Retention & Approval Climb',
+        headline: 'Retention & Output Climb',
         subline: plan.metricLabel,
         points: const [18, 28, 34, 58, 76, 94],
       ),
@@ -1009,15 +1209,15 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
         endMs: 0,
         visualType: 'comparison',
         kicker: 'CONTRAST',
-        headline: 'What Fails vs What Passes',
-        leftLabel: 'Direct claims trigger bans',
-        rightLabel: 'Smart creative passes fast',
+        headline: 'Surface Fixes vs Deep Systems',
+        leftLabel: 'Manual hacks stall fast',
+        rightLabel: 'Repeatable loops compound',
       ),
       StoryBeat2D(
         startMs: 0,
         endMs: 0,
         visualType: 'waveform',
-        kicker: 'VOICE INSIGHT',
+        kicker: 'CORE THESIS',
         headline: plan.narrationLines.firstOrNull ?? plan.hook,
       ),
       StoryBeat2D(
@@ -1028,19 +1228,538 @@ Output `title`, `hook`, `metricValue`, `metricLabel`, `bullets`, `ctaText`, and 
         headline: plan.title,
         items: plan.bullets,
       ),
+      StoryBeat2D(
+        startMs: 0,
+        endMs: 0,
+        visualType: 'concept',
+        kicker: 'MECHANISM',
+        headline: 'Why First Principles Win Long-Term',
+        subline: plan.narrationLines.length > 2 ? plan.narrationLines[2] : plan.metricLabel,
+        iconConcept: 'bolt',
+      ),
+      StoryBeat2D(
+        startMs: 0,
+        endMs: 0,
+        visualType: 'callout',
+        kicker: 'KEY INSIGHT',
+        headline: plan.narrationLines.length > 3 ? plan.narrationLines[3] : plan.hook,
+        iconConcept: 'target',
+      ),
     ];
-    final picked = seed.take(math.max(3, targetCount - 1)).toList()
-      ..add(
+    final bodyTarget = math.max(3, targetCount - 1);
+    final picked = <StoryBeat2D>[];
+    for (var i = 0; i < bodyTarget; i++) {
+      picked.add(seed[i % seed.length]);
+    }
+    picked.add(
+      StoryBeat2D(
+        startMs: 0,
+        endMs: 0,
+        visualType: 'cta',
+        kicker: 'NEXT STEP',
+        headline: plan.title,
+        value: plan.ctaText,
+      ),
+    );
+    return _enforceBeatVariety(picked);
+  }
+
+  /// Joins spoken sentences cleanly without producing duplicate punctuation (`..`, `?.`, `!.`).
+  @visibleForTesting
+  static String joinNarrationLines(Iterable<String> lines) {
+    final cleaned = <String>[];
+    for (final raw in lines) {
+      final s = _cleanText(raw);
+      if (s.isEmpty) continue;
+      if (RegExp(r'[.!?…]$').hasMatch(s)) {
+        cleaned.add(s);
+      } else {
+        cleaned.add('$s.');
+      }
+    }
+    return cleaned.join(' ');
+  }
+
+  static String _cleanText(String? raw) {
+    if (raw == null) return '';
+    return raw
+        .replaceAll('**', '')
+        .replaceAll('__', '')
+        .replaceAll('`', '')
+        .replaceAll(RegExp(r'\.{2,}'), '.')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static String _cleanRowLabel(String? raw) {
+    final s = _cleanText(raw).replaceFirst(
+      RegExp(r'^(?:stage|step|concept|item|rule|point|phase)\s*\d*\s*[:\-]\s*', caseSensitive: false),
+      '',
+    );
+    return s.trim();
+  }
+
+  static const _genericComparisonTokens = {
+    'problem',
+    'solution',
+    'old',
+    'new',
+    'bad',
+    'good',
+    'before',
+    'after',
+    'left',
+    'right',
+    'option a',
+    'option b',
+    'item 1',
+    'item 2',
+    'pros',
+    'cons',
+    'vs',
+    'versus',
+  };
+
+  static const _bareBarLabels = {
+    'low',
+    'high',
+    'medium',
+    'med',
+    'more',
+    'less',
+    'yes',
+    'no',
+    'none',
+    'all',
+    'one',
+    'two',
+  };
+
+  static const _danglingEndWords = {
+    'for',
+    'to',
+    'of',
+    'with',
+    'and',
+    'or',
+    'the',
+    'a',
+    'an',
+    'in',
+    'on',
+    'at',
+    'by',
+    'from',
+    'is',
+    'are',
+    'was',
+    'were',
+    'be',
+    'but',
+    'as',
+    'than',
+    'your',
+    'our',
+    'their',
+    'this',
+    'that',
+    'into',
+    'build',
+    'make',
+    'let\'s',
+    'lets',
+  };
+
+  static bool _isUsableCtaLabel(String? raw) {
+    final s = _cleanText(raw);
+    if (s.length < 3 || s.length > 42) return false;
+    final letterCount = RegExp(r'[A-Za-z]').allMatches(s).length;
+    return letterCount >= 2;
+  }
+
+  static bool _isGenericComparisonLabel(String? raw) {
+    final s = _cleanText(raw).toLowerCase().replaceAll(RegExp(r'[^a-z0-9\s]'), '').trim();
+    if (s.length < 3) return true;
+    return _genericComparisonTokens.contains(s);
+  }
+
+  static bool _hasCleanBarLabel(String raw) {
+    final s = _cleanText(raw);
+    if (s.length < 2) return false;
+    if (!RegExp(r'[A-Za-z]').hasMatch(s)) return false;
+    final lower = s.toLowerCase();
+    if (_bareBarLabels.contains(lower)) return false;
+    final words = lower.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return false;
+    if (_danglingEndWords.contains(words.last)) return false;
+    return true;
+  }
+
+  static bool _hasCleanRowItem(String raw) {
+    final s = _cleanText(raw);
+    if (s.length < 3) return false;
+    if (!RegExp(r'[A-Za-z]').hasMatch(s)) return false;
+    final words = s.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty || _danglingEndWords.contains(words.last)) return false;
+    return true;
+  }
+
+  static bool _isValidCounterValue(String? raw) {
+    final s = _cleanText(raw);
+    if (s.isEmpty || s.length > 12) return false;
+    return RegExp(r'^[$€£¥+\-]?\d+(?:[.,]\d+)?\s*[%xXkKmMbB+sSmMhHdD/]*$').hasMatch(s);
+  }
+
+  static bool _isValidLinePoints(List<double> pts) {
+    if (pts.length < 2) return false;
+    final finite = pts.where((p) => p.isFinite).toList();
+    if (finite.length < 2) return false;
+    final minP = finite.reduce(math.min);
+    final maxP = finite.reduce(math.max);
+    return (maxP - minP) >= 5.0;
+  }
+
+  static bool _isValidBarData(List<String> items, List<double> pts) {
+    if (items.length < 2 || pts.length < 2) return false;
+    final count = math.min(items.length, math.min(pts.length, 4));
+    if (count < 2) return false;
+    for (var i = 0; i < count; i++) {
+      if (!_hasCleanBarLabel(items[i])) return false;
+      if (!pts[i].isFinite || pts[i] <= 0) return false;
+    }
+    final slicePts = pts.take(count).toList();
+    final minP = slicePts.reduce(math.min);
+    final maxP = slicePts.reduce(math.max);
+    return (maxP - minP) >= 1.0;
+  }
+
+  static bool _isBeatDataValidForType(String type, StoryBeat2D b) => switch (type) {
+        'hook' => true,
+        'cta' => true,
+        'concept' => true,
+        'callout' => true,
+        'waveform' => true,
+        'counter' => _isValidCounterValue(b.value),
+        'barChart' => _isValidBarData(b.items, b.points),
+        'lineChart' => _isValidLinePoints(b.points),
+        'flowchart' || 'checklist' => b.items.where(_hasCleanRowItem).length >= 2,
+        'comparison' => !_isGenericComparisonLabel(b.leftLabel) && !_isGenericComparisonLabel(b.rightLabel),
+        _ => false,
+      };
+
+  /// Base-level semantic sanitizer, visual-diversity enforcer, and sentence-boundary
+  /// timeline aligner applied before compiling any [StoryBeat2D] list into `Scene2D` nodes.
+  @visibleForTesting
+  static List<StoryBeat2D> sanitizeAndAlignBeats({
+    required List<StoryBeat2D> beats,
+    required int totalMs,
+    List<({String text, int startMs, int endMs})> voiceSegs = const [],
+    String title = '',
+    String hook = '',
+    String metricLabel = '',
+    String ctaText = '',
+  }) {
+    if (beats.isEmpty) return const [];
+    final safeTotalMs = math.max(1200, totalMs);
+    final fallbackTitle = _cleanText(title).isNotEmpty ? _cleanText(title) : 'Key Takeaway';
+    final fallbackHook = _cleanText(hook).isNotEmpty ? _cleanText(hook) : fallbackTitle;
+    final safeCta = _isUsableCtaLabel(ctaText) ? _cleanText(ctaText) : 'FOLLOW FOR MORE';
+
+    final sanitized = <StoryBeat2D>[];
+    for (var i = 0; i < beats.length; i++) {
+      final raw = beats[i];
+      final cleanItems = [
+        for (final it in raw.items)
+          if (_cleanText(it).isNotEmpty) _cleanText(it),
+      ];
+      final cleanPts = [
+        for (final p in raw.points)
+          if (p.isFinite) p,
+      ];
+      var left = _cleanText(raw.leftLabel);
+      var right = _cleanText(raw.rightLabel);
+      if ((_isGenericComparisonLabel(left) || _isGenericComparisonLabel(right)) && cleanItems.length >= 2) {
+        if (!_isGenericComparisonLabel(cleanItems[0]) && !_isGenericComparisonLabel(cleanItems[1])) {
+          left = cleanItems[0];
+          right = cleanItems[1];
+        }
+      }
+      final headline = _cleanText(raw.headline).length >= 3
+          ? _cleanText(raw.headline)
+          : (i == 0 ? fallbackHook : fallbackTitle);
+      final kicker = _cleanText(raw.kicker).isNotEmpty ? _cleanText(raw.kicker) : null;
+      final sublineRaw = _cleanText(raw.subline);
+      final subline = sublineRaw.isNotEmpty ? sublineRaw : null;
+      final valRaw = _cleanText(raw.value);
+
+      final normalized = StoryBeat2D(
+        startMs: raw.startMs,
+        endMs: raw.endMs,
+        visualType: raw.visualType,
+        kicker: kicker,
+        headline: headline,
+        subline: subline,
+        value: valRaw.isNotEmpty ? valRaw : null,
+        items: cleanItems,
+        points: cleanPts,
+        iconConcept: raw.iconConcept,
+        leftLabel: left.isNotEmpty ? left : null,
+        rightLabel: right.isNotEmpty ? right : null,
+      );
+
+      var targetType = normalized.visualType;
+      if (i == 0) {
+        targetType = 'hook';
+      } else if (i == beats.length - 1 && beats.length >= 2) {
+        targetType = 'cta';
+      } else if (targetType == 'hook' || targetType == 'cta') {
+        targetType = 'concept';
+      }
+
+      if (targetType != 'hook' && targetType != 'cta' && !_isBeatDataValidForType(targetType, normalized)) {
+        // Demote cleanly without inventing fake numbers or placeholder labels.
+        targetType = 'concept';
+      }
+
+      // Compute final validated fields per resolved type.
+      String? resolvedValue = normalized.value;
+      String? resolvedSubline = normalized.subline;
+      if (targetType == 'cta') {
+        if (_isUsableCtaLabel(normalized.value)) {
+          resolvedValue = normalized.value;
+        } else if (_isUsableCtaLabel(normalized.subline)) {
+          resolvedValue = normalized.subline;
+        } else {
+          resolvedValue = safeCta;
+        }
+      } else if (targetType == 'counter' && (resolvedSubline == null || resolvedSubline.isEmpty)) {
+        final ml = _cleanText(metricLabel);
+        resolvedSubline = normalized.kicker ?? (ml.isNotEmpty ? ml : null);
+      }
+
+      sanitized.add(
         StoryBeat2D(
-          startMs: 0,
-          endMs: 0,
-          visualType: 'cta',
-          kicker: 'NEXT STEP',
-          headline: plan.title,
-          value: plan.ctaText,
+          startMs: normalized.startMs,
+          endMs: normalized.endMs,
+          visualType: targetType,
+          kicker: targetType == 'hook' ? (normalized.kicker ?? 'START HERE') : normalized.kicker,
+          headline: normalized.headline,
+          subline: resolvedSubline,
+          value: resolvedValue,
+          items: targetType == 'barChart'
+              ? normalized.items.take(4).toList()
+              : (targetType == 'flowchart' || targetType == 'checklist'
+                  ? normalized.items.map(_cleanRowLabel).where(_hasCleanRowItem).take(3).toList()
+                  : normalized.items),
+          points: targetType == 'barChart'
+              ? normalized.points.take(math.min(normalized.items.length, 4)).toList()
+              : normalized.points,
+          iconConcept: normalized.iconConcept,
+          leftLabel: normalized.leftLabel,
+          rightLabel: normalized.rightLabel,
         ),
       );
-    return picked;
+    }
+
+    // Rolling-window visual diversity pass (never repeats adjacent types, caps charts at <=2 per 6 beats,
+    // and never fabricates numeric data when rotating away from an overused chart).
+    const safeTextTypes = ['concept', 'callout', 'waveform'];
+    const richOrder = ['counter', 'comparison', 'checklist', 'flowchart', 'barChart', 'lineChart', 'concept', 'callout', 'waveform'];
+    for (var i = 1; i < sanitized.length - 1; i++) {
+      final cur = sanitized[i];
+      final prevType = sanitized[i - 1].visualType;
+      final nextRawType = sanitized[i + 1].visualType;
+      final windowStart = math.max(0, i - 5);
+      final windowCounts = <String, int>{};
+      for (var w = windowStart; w < i; w++) {
+        final wt = sanitized[w].visualType;
+        windowCounts[wt] = (windowCounts[wt] ?? 0) + 1;
+      }
+      final isChart = cur.visualType == 'barChart' || cur.visualType == 'lineChart';
+      final needsSwap = cur.visualType == prevType ||
+          cur.visualType == nextRawType && i == sanitized.length - 2 ||
+          (isChart && (windowCounts[cur.visualType] ?? 0) >= 2) ||
+          (windowCounts[cur.visualType] ?? 0) >= 2;
+      if (!needsSwap) continue;
+
+      String chosen = safeTextTypes.first;
+      var bestScore = 999;
+      for (final cand in richOrder) {
+        if (cand == prevType) continue;
+        if (i == sanitized.length - 2 && cand == nextRawType) continue;
+        if (!_isBeatDataValidForType(cand, cur)) continue;
+        final recent = windowCounts[cand] ?? 0;
+        if (recent >= 2) continue;
+        // Prefer least-recently/least-frequently used type in the rolling window
+        final globalCount = sanitized.take(i).where((b) => b.visualType == cand).length;
+        final score = recent * 10 + globalCount;
+        if (score < bestScore) {
+          bestScore = score;
+          chosen = cand;
+        }
+      }
+      if (chosen == prevType) {
+        chosen = safeTextTypes.firstWhere((t) => t != prevType, orElse: () => 'callout');
+      }
+      sanitized[i] = StoryBeat2D(
+        startMs: cur.startMs,
+        endMs: cur.endMs,
+        visualType: chosen,
+        kicker: cur.kicker,
+        headline: cur.headline,
+        subline: cur.subline,
+        value: chosen == 'counter' ? cur.value : null,
+        items: chosen == 'barChart'
+            ? cur.items.take(4).toList()
+            : (chosen == 'flowchart' || chosen == 'checklist'
+                ? cur.items.map(_cleanRowLabel).where(_hasCleanRowItem).take(3).toList()
+                : cur.items),
+        points: cur.points,
+        iconConcept: cur.iconConcept,
+        leftLabel: cur.leftLabel,
+        rightLabel: cur.rightLabel,
+      );
+    }
+
+    // Snap contiguous beat boundaries to voiceover sentence segments when available.
+    final validSegs = voiceSegs
+        .where((s) => s.endMs > s.startMs && s.startMs >= 0 && s.startMs < safeTotalMs)
+        .toList()
+      ..sort((a, b) => a.startMs.compareTo(b.startMs));
+
+    final starts = List<int>.filled(sanitized.length, 0);
+    final ends = List<int>.filled(sanitized.length, safeTotalMs);
+
+    if (validSegs.isNotEmpty && sanitized.length <= validSegs.length) {
+      // Partition sentence segments contiguously across beats so zero cuts fall mid-sentence.
+      var cursor = 0;
+      for (var i = 0; i < sanitized.length; i++) {
+        final endSegIdx = ((i + 1) * validSegs.length / sanitized.length).round().clamp(i + 1, validSegs.length) - 1;
+        final clampedEndIdx = math.max(i, math.min(validSegs.length - 1, endSegIdx));
+        final minEnd = math.min(safeTotalMs, cursor + 1200);
+        final maxEnd = math.max(minEnd, safeTotalMs - (sanitized.length - 1 - i) * 1200);
+        final beatEnd = i == sanitized.length - 1
+            ? safeTotalMs
+            : validSegs[clampedEndIdx].endMs.clamp(minEnd, maxEnd);
+        starts[i] = cursor;
+        ends[i] = beatEnd;
+        cursor = beatEnd;
+      }
+    } else {
+      final aligned = _alignBeatsToDuration(sanitized, safeTotalMs);
+      for (var i = 0; i < aligned.length; i++) {
+        starts[i] = aligned[i].startMs;
+        ends[i] = aligned[i].endMs;
+      }
+      if (validSegs.isNotEmpty && sanitized.length > 1) {
+        final boundaries = {
+          for (final s in validSegs) ...[s.startMs, s.endMs],
+        }.toList()
+          ..sort();
+        for (var i = 0; i < sanitized.length - 1; i++) {
+          final rawEnd = ends[i];
+          int? nearest;
+          var bestDist = 1400;
+          for (final b in boundaries) {
+            final d = (b - rawEnd).abs();
+            if (d <= bestDist && b >= starts[i] + 1200 && b <= ends[i + 1] - 1200) {
+              bestDist = d;
+              nearest = b;
+            }
+          }
+          if (nearest != null) {
+            ends[i] = nearest;
+            starts[i + 1] = nearest;
+          }
+        }
+        starts[0] = 0;
+        ends[sanitized.length - 1] = safeTotalMs;
+      }
+    }
+
+    return [
+      for (var i = 0; i < sanitized.length; i++)
+        StoryBeat2D(
+          startMs: starts[i],
+          endMs: i == sanitized.length - 1 ? safeTotalMs : math.max(starts[i] + 1200, ends[i]),
+          visualType: sanitized[i].visualType,
+          kicker: sanitized[i].kicker,
+          headline: sanitized[i].headline,
+          subline: sanitized[i].subline,
+          value: sanitized[i].value,
+          items: sanitized[i].items,
+          points: sanitized[i].points,
+          iconConcept: sanitized[i].iconConcept,
+          leftLabel: sanitized[i].leftLabel,
+          rightLabel: sanitized[i].rightLabel,
+        ),
+    ];
+  }
+
+  static List<StoryBeat2D> _enforceBeatVariety(List<StoryBeat2D> beats) {
+    if (beats.length <= 2) return beats;
+    const cycle = [
+      'concept',
+      'callout',
+      'waveform',
+    ];
+    final out = <StoryBeat2D>[];
+    for (var i = 0; i < beats.length; i++) {
+      final b = beats[i];
+      if (i == 0 || i == beats.length - 1 || b.visualType != out.last.visualType) {
+        out.add(b);
+      } else {
+        final nextType = cycle.firstWhere(
+          (t) => t != out.last.visualType,
+          orElse: () => 'concept',
+        );
+        out.add(StoryBeat2D(
+          startMs: b.startMs,
+          endMs: b.endMs,
+          visualType: nextType,
+          kicker: b.kicker,
+          headline: b.headline,
+          subline: b.subline,
+          value: null,
+          items: b.items,
+          points: b.points,
+          iconConcept: b.iconConcept,
+          leftLabel: b.leftLabel,
+          rightLabel: b.rightLabel,
+        ));
+      }
+    }
+    return out;
+  }
+
+  static List<({String text, int startMs, int endMs})> _estimateSegmentsFromLines(
+    List<String> lines,
+    int totalMs,
+  ) {
+    final clean = [
+      for (final l in lines)
+        if (l.trim().isNotEmpty) l.trim(),
+    ];
+    if (clean.isEmpty) return const [];
+    final wordCounts = [
+      for (final l in clean)
+        math.max(2, l.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length),
+    ];
+    final totalWords = wordCounts.fold<int>(0, (a, b) => a + b);
+    var cursor = 0.0;
+    final out = <({String text, int startMs, int endMs})>[];
+    for (var i = 0; i < clean.length; i++) {
+      final share = (wordCounts[i] / math.max(1, totalWords)) * totalMs;
+      final startMs = cursor.round();
+      cursor += share;
+      final endMs = i == clean.length - 1 ? totalMs : cursor.round();
+      out.add((
+        text: clean[i],
+        startMs: startMs,
+        endMs: math.max(startMs + 400, endMs),
+      ));
+    }
+    return out;
   }
 
   static List<List<int>> _computeSpeechRangesAfterSilenceTrim({

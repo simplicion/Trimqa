@@ -44,16 +44,19 @@ class LocalHookScorer {
   }
 
   static String pickBest(List<String> candidates, String fallback) {
-    var best = fallback;
-    var bestScore = score(fallback);
-    for (final c in candidates) {
+    final valid = candidates.map((c) => c.trim()).where((c) => c.isNotEmpty).toList();
+    if (valid.isEmpty) return fallback;
+    var best = valid.first;
+    var bestScore = score(best);
+    for (final c in valid.skip(1)) {
       final s = score(c);
       if (s > bestScore) {
-        best = c.trim();
+        best = c;
         bestScore = s;
       }
     }
-    return best;
+    if (bestScore >= 55) return best;
+    return score(fallback) > bestScore ? fallback : best;
   }
 }
 
@@ -90,7 +93,7 @@ class LocalScriptGenerator {
       'scenes': {
         'type': 'array',
         'minItems': 3,
-        'maxItems': 8,
+        'maxItems': 24,
         'items': {
           'type': 'object',
           'properties': {
@@ -121,6 +124,98 @@ class LocalScriptGenerator {
     ],
   };
 
+  static const Map<String, Object?> _continuationSchema = {
+    'type': 'object',
+    'properties': {
+      'scenes': {
+        'type': 'array',
+        'minItems': 3,
+        'maxItems': 14,
+        'items': {
+          'type': 'object',
+          'properties': {
+            'purpose': {'type': 'string'},
+            'spokenLine': {'type': 'string'},
+            'onScreenText': {'type': 'string'},
+            'shot': {'type': 'string'},
+            'action': {'type': 'string'},
+          },
+          'required': ['purpose', 'spokenLine', 'onScreenText', 'shot', 'action'],
+        },
+      },
+    },
+    'required': ['scenes'],
+  };
+
+  /// Strips markdown emphasis/formatting tokens so spoken lines and 2D overlays never render raw `**` or `` ` ``.
+  static String _stripMarkdown(String raw) => raw
+      .replaceAll(RegExp(r'\*\*|__|`'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  /// Generates a complete creator script directly from any topic string (without
+  /// requiring a pre-fetched Trend Cluster), sized to [durationSec] (e.g. 120s).
+  Future<LocalScriptOutput> generateTopicScript({
+    required String topic,
+    required int durationSec,
+    String projectId = 'local_studio',
+    List<String> platforms = const ['youtube', 'instagram'],
+    String format = 'reel',
+    String? mood,
+    String? notes,
+  }) {
+    final cleanTopic = topic.trim().isEmpty ? 'Creator productivity systems' : topic.trim();
+    final shortSubject = cleanTopic.split(':').first.trim();
+    const metrics = TrendMetrics(
+      volume: {'youtube': 12},
+      totalItems: 12,
+      engagementIndex: 82,
+      momentumLabel: 'rising',
+      saturationLabel: 'low',
+      sentiment: TrendSentiment(positive: 8, neutral: 3, mixed: 1, n: 12),
+      brandFit: 90,
+      opportunityScore: 86,
+      confidence: 80,
+      verdict: 'create_now',
+      verdictReasons: ['High creator engagement potential'],
+    );
+    final angle = TrendAngle(
+      id: 'ang_topic_1',
+      title: 'First-Principles Playbook: $shortSubject',
+      tension: 'Most advice repeats surface tips instead of showing the underlying mechanism.',
+      draftHook: 'Most creators overlook what actually makes $shortSubject work.',
+      format: format,
+      hookScore: 84,
+      hookGrade: 'STRONG',
+    );
+    final cluster = TrendCluster(
+      id: 'topic_${DateTime.now().millisecondsSinceEpoch}',
+      title: cleanTopic,
+      summary: 'Deep, actionable ${durationSec}s breakdown of $cleanTopic with real examples, counter-intuitive insight, and step-by-step execution.',
+      whyNow: 'Creators and builders are actively searching for practical clarity on $shortSubject.',
+      audienceQuestions: [
+        'What actually moves the needle here?',
+        'What mistake wastes the most effort first?',
+      ],
+      brandFit: 'strong',
+      brandFitReason: 'Direct audience demand',
+      metrics: metrics,
+      items: const [],
+      quotes: const [],
+      angles: [angle],
+    );
+    return generateTrendScript(
+      projectId: projectId,
+      cluster: cluster,
+      angle: angle,
+      platforms: platforms,
+      format: format,
+      durationSec: durationSec,
+      mood: mood ?? 'confident',
+      notes: notes,
+    );
+  }
+
   Future<LocalScriptOutput> generateTrendScript({
     required String projectId,
     required TrendCluster cluster,
@@ -132,20 +227,22 @@ class LocalScriptGenerator {
     String? notes,
   }) async {
     final targetWords = math.max(35, (durationSec * 2.4).round());
+    final targetSceneCount = (durationSec / 7.5).round().clamp(4, 18);
+    final maxTokens = (durationSec * 32).clamp(1500, 3800);
     final skillsBlock = AgentSkillPacks.buildPromptBlock(
       format: format == 'carousel' ? 'carousel' : 'reel',
       platforms: platforms,
       maxSkills: 5,
     );
     final systemPrompt = '''
-You are an elite short-form video script director for creators.
+You are an elite video script director for creators.
 $skillsBlock
-Write punchy, human, non-generic scripts tailored to the active skills above. Never use filler phrases like "Stop scrolling", "Hey guys", or "In today's fast-paced world".
+Write punchy, human, conversational spoken lines (2-3 crisp sentences per scene, ~18-24 words each for longer videos) tailored to the active skills above. Never use filler phrases like "Stop scrolling", "Hey guys", or "In today's fast-paced world".
 Return ONLY valid JSON matching the requested schema.
 ''';
 
     final userPrompt = '''
-Create a $format script (~$durationSec seconds, ~$targetWords words total) for ${platforms.join(', ')}.
+Create a $format script (~$durationSec seconds, ~$targetWords words total across $targetSceneCount distinct scenes) for ${platforms.join(', ')}.
 Topic: ${cluster.title}
 Summary: ${cluster.summary}
 Why now: ${cluster.whyNow}
@@ -156,10 +253,10 @@ ${notes != null && notes.trim().isNotEmpty ? 'Creator notes: ${notes.trim()}' : 
 ${cluster.audienceQuestions.isNotEmpty ? 'Audience asks: ${cluster.audienceQuestions.take(3).join(' | ')}' : ''}
 
 Output JSON with:
-- headline: short title
-- hookCandidates: array of 3 distinct spoken hooks (5-12 words each, concrete, no emojis)
-- onScreenHook: 3-6 word bold text overlay for second 0
-- scenes: 4-6 scenes with purpose (hook|setup|value|proof|cta), spokenLine, onScreenText, shot (talking_head_close|talking_head_medium|b_roll|screen_recording|hands_demo), action
+- headline: short plain-text title (NO markdown asterisks)
+- hookCandidates: array of 3 distinct spoken hooks (5-12 words each, natural spoken English, no colons or emojis)
+- onScreenHook: 3-6 word plain-text overlay for second 0 (NO `**` markdown)
+- scenes: $targetSceneCount scenes with purpose (hook|setup|value|proof|cta), spokenLine (natural spoken voiceover; scene 1 opens directly with a punchy conversational hook rather than repeating the long topic title verbatim; reach ~$targetWords total words), onScreenText (plain text, NO markdown), shot (talking_head_close|talking_head_medium|b_roll|screen_recording|hands_demo|motion_graphic), action
 - retentionLoop: mid-video curiosity line
 - cta: clear final call to action
 - caption: ready-to-post social caption
@@ -172,20 +269,73 @@ Output JSON with:
       jsonSchema: _scriptSchema,
       expectJson: true,
       temperature: 0.75,
-      maxOutputTokens: 1500,
+      maxOutputTokens: maxTokens,
     );
 
     final json = AiInferenceRouter.decodeJsonObject(routed.text);
     final rawHooks = ((json['hookCandidates'] as List?) ?? const [])
-        .map((e) => '$e'.trim())
+        .map((e) => _stripMarkdown('$e'))
         .where((s) => s.isNotEmpty)
         .toList();
-    final bestHook = LocalHookScorer.pickBest(rawHooks, angle.draftHook);
+    final bestHook = _stripMarkdown(LocalHookScorer.pickBest(rawHooks, angle.draftHook));
 
     final rawScenes = ((json['scenes'] as List?) ?? const [])
         .whereType<Map>()
         .map((m) => m.cast<String, dynamic>())
         .toList();
+
+    // Long-form continuation pass: if a 75s–180s script came back under-length
+    // from a compact 2B–4B local model, expand Act 2 cleanly before closing CTA.
+    int countWords(List<Map<String, dynamic>> items) => items.fold<int>(
+          0,
+          (sum, m) =>
+              sum +
+              (m['spokenLine']?.toString() ?? '')
+                  .trim()
+                  .split(RegExp(r'\s+'))
+                  .where((w) => w.isNotEmpty)
+                  .length,
+        );
+
+    if (durationSec >= 75 && rawScenes.isNotEmpty && countWords(rawScenes) < (targetWords * 0.72).round()) {
+      final remainingWords = math.max(80, targetWords - countWords(rawScenes));
+      final extraScenes = math.max(4, (targetSceneCount - rawScenes.length).clamp(4, 10));
+      try {
+        final cont = await _router.complete(
+          systemPrompt: systemPrompt,
+          userPrompt: '''
+Topic: ${cluster.title} (${durationSec}s total video).
+We already wrote the opening ${rawScenes.length} scenes:
+${rawScenes.take(5).map((s) => '- ${s['spokenLine']}').join('\n')}
+
+Write Act 2 ($extraScenes NEW scenes, ~$remainingWords words total, 20-26 words per spokenLine) delivering deeper proof, a real-world example, common mistakes, and the closing CTA without repeating the opening scenes.
+Return JSON `{ "scenes": [...] }`.
+''',
+          jsonSchema: _continuationSchema,
+          expectJson: true,
+          temperature: 0.72,
+          maxOutputTokens: 2600,
+        );
+        final contJson = AiInferenceRouter.decodeJsonObject(cont.text);
+        final extra = ((contJson['scenes'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((m) => m.cast<String, dynamic>())
+            .where((m) => (m['spokenLine']?.toString().trim().isNotEmpty ?? false))
+            .toList();
+        if (extra.isNotEmpty) {
+          // Move prior CTA (if last scene was cta) or append Act 2 seamlessly
+          if ((rawScenes.last['purpose']?.toString().toLowerCase() ?? '') == 'cta' && rawScenes.length > 2) {
+            final lastCta = rawScenes.removeLast();
+            rawScenes.addAll(extra);
+            if ((extra.last['purpose']?.toString().toLowerCase() ?? '') != 'cta') {
+              rawScenes.add(lastCta);
+            }
+          } else {
+            rawScenes.addAll(extra);
+          }
+        }
+      } catch (_) {}
+    }
 
     final bodyBeats = <Map<String, dynamic>>[];
     final prodScenes = <Map<String, dynamic>>[];
@@ -219,7 +369,15 @@ Output JSON with:
 
     for (var i = 0; i < rawScenes.length; i++) {
       final s = rawScenes[i];
-      final spoken = (s['spokenLine']?.toString() ?? '').trim();
+      var spoken = _stripMarkdown(s['spokenLine']?.toString() ?? '');
+      // Ensure Scene 1 never verbatim-pastes the full colon-heavy topic title or synthetic fallback draft
+      if (i == 0 &&
+          (spoken == _stripMarkdown(angle.draftHook) ||
+              (cluster.title.length > 28 && spoken.contains(cluster.title))) &&
+          bestHook.isNotEmpty &&
+          !bestHook.contains(cluster.title)) {
+        spoken = bestHook;
+      }
       final wordsCount =
           spoken.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
       final dur = wordsCount > 0 ? math.max(1.5, wordsCount / 2.5) : 2.0;
@@ -230,7 +388,7 @@ Output JSON with:
       if (i > 0 && i < rawScenes.length - 1) {
         bodyBeats.add({
           'beat': spoken,
-          'visual': s['action']?.toString() ?? 'Cutaway shot',
+          'visual': _stripMarkdown(s['action']?.toString() ?? 'Cutaway shot'),
           'durationSec': dur.round(),
         });
       }
@@ -241,9 +399,9 @@ Output JSON with:
         'startSec': startSec,
         'durationSec': double.parse(dur.toStringAsFixed(1)),
         'spokenLine': spoken,
-        'onScreenText': s['onScreenText']?.toString() ?? '',
+        'onScreenText': _stripMarkdown(s['onScreenText']?.toString() ?? ''),
         'shot': s['shot']?.toString() ?? 'talking_head_medium',
-        'action': s['action']?.toString() ?? '',
+        'action': _stripMarkdown(s['action']?.toString() ?? ''),
         'framing': 'Vertical 9:16',
         'bRoll': '',
         'editCue': i == 0 ? 'Punch in 110%' : 'Clean jump cut',
@@ -257,15 +415,15 @@ Output JSON with:
         .map((e) => '$e'.trim())
         .where((s) => s.isNotEmpty)
         .toList();
-    final captionText = (json['caption']?.toString() ?? cluster.summary).trim();
-    final cta = (json['cta']?.toString() ?? 'Save this and try it today.').trim();
-    final retention = (json['retentionLoop']?.toString() ?? '').trim();
+    final captionText = _stripMarkdown(json['caption']?.toString() ?? cluster.summary);
+    final cta = _stripMarkdown(json['cta']?.toString() ?? 'Save this and try it today.');
+    final retention = _stripMarkdown(json['retentionLoop']?.toString() ?? '');
 
     final bestHookScore = LocalHookScorer.score(bestHook);
     final briefPayload = {
       'format': format == 'carousel' ? 'carousel' : 'reel',
       'spokenHook': bestHook,
-      'onScreenHook': (json['onScreenHook']?.toString() ?? cluster.title).trim(),
+      'onScreenHook': _stripMarkdown(json['onScreenHook']?.toString() ?? cluster.title),
       'hookScore': bestHookScore,
       'script': {
         'hook': bestHook,
@@ -297,7 +455,7 @@ Output JSON with:
       'platform': platforms.firstOrNull ?? 'instagram',
       'contentType': format == 'carousel' ? 'carousel' : 'reel',
       'pillar': cluster.title,
-      'headline': (json['headline']?.toString() ?? angle.title).trim(),
+      'headline': _stripMarkdown(json['headline']?.toString() ?? angle.title),
       'adCopyFull': captionText,
       'videoScriptOrHooks': jsonEncode(briefPayload),
       'callToAction': cta,
