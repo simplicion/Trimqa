@@ -1,12 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_edge_ai/flutter_edge_ai.dart' as edge_ai;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/core/ai/device_capability_service.dart';
-import 'package:social_studio_mobile/core/ai/local_litert_engine.dart';
-import 'package:social_studio_mobile/core/ai/local_model_catalog.dart';
-import 'package:social_studio_mobile/core/ai/local_model_manager.dart';
-import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/core/widgets/ai_brand_icon.dart';
 import 'package:social_studio_mobile/core/widgets/platform_brand_icon.dart';
 import 'package:social_studio_mobile/features/library/save_to_folder_sheet.dart';
@@ -19,93 +13,7 @@ import 'package:social_studio_mobile/features/trend_lab/trend_lab_sheet.dart';
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
 
-class _FakeCapService extends DeviceCapabilityService {
-  @override
-  Future<DeviceEligibilityReport> evaluate() async => const DeviceEligibilityReport(
-        capabilities: DeviceCapabilities(
-          platform: 'android',
-          totalRamBytes: 8 * 1024 * 1024 * 1024,
-          availRamBytes: 4 * 1024 * 1024 * 1024,
-          freeDiskBytes: 12 * 1024 * 1024 * 1024,
-          totalDiskBytes: 64 * 1024 * 1024 * 1024,
-          lowMemory: false,
-          abis: ['arm64-v8a'],
-          deviceModel: 'Pixel',
-        ),
-        tier1: TierEligibility(tier: LocalModelTier.fastCreator, eligible: true, recommended: true, reason: null),
-        tier2: TierEligibility(tier: LocalModelTier.proDirector, eligible: true, recommended: false, reason: null),
-      );
-}
-
-class _FakeLocalBackend implements LocalLlmBackend {
-  bool activated = false;
-
-  @override
-  Future<void> activate(String installationId) async {
-    activated = true;
-  }
-
-  @override
-  Future<void> ensureInitialized() async {}
-
-  @override
-  Future<String> generateText({
-    required LocalModelSpec spec,
-    required String systemPrompt,
-    required String userPrompt,
-    Map<String, Object?>? jsonSchema,
-    double temperature = 0.7,
-    int maxOutputTokens = 1400,
-  }) async {
-    if (!activated) {
-      throw const LocalModelNotActiveException();
-    }
-    return 'local response';
-  }
-
-  @override
-  Future<void> install(
-    LocalModelSpec spec, {
-    required void Function(int percent) onProgress,
-    edge_ai.CancelToken? cancelToken,
-  }) async {
-    onProgress(100);
-  }
-
-  @override
-  Future<List<InstalledLocalModel>> listInstalled() async => [
-        InstalledLocalModel(
-          installationId: 'inst_e2b',
-          spec: LocalModelCatalog.byTier(LocalModelTier.fastCreator),
-          isActive: activated,
-          sizeBytes: 1000,
-        ),
-      ];
-
-  @override
-  Future<void> uninstall(String installationId) async {}
-
-  @override
-  Future<void> unloadModel() async {}
-}
-
 void main() {
-  test('Phase 2: LocalModelManager auto-activates inactive installed model on refresh', () async {
-    final backend = _FakeLocalBackend();
-    final mgr = LocalModelManager(
-      capabilityService: _FakeCapService(),
-      backend: backend,
-      store: InMemoryKeyValueStore(),
-    );
-
-    expect(backend.activated, isFalse);
-    await mgr.refresh();
-    expect(backend.activated, isTrue);
-    expect(mgr.state.hasUsableLocalModel, isTrue);
-    final out = await mgr.generate(systemPrompt: 'sys', userPrompt: 'hi');
-    expect(out, 'local response');
-  });
-
   test('Phase 4: VaultFoldersNotifier enforces max 15 characters for folder names', () {
     expect(VaultFoldersNotifier.normalizeFolderName('VeryLongFolderName12345'), 'VeryLongFolderN');
     expect(VaultFoldersNotifier.normalizeFolderName('  Short  '), 'Short');
@@ -188,9 +96,8 @@ void main() {
 
   appTest('Phase 4: StudioSessionScreen empty state removes Record with teleprompter', (tester) async {
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: testLocalAiOverrides(),
-        child: const MaterialApp(
+      const ProviderScope(
+        child: MaterialApp(
           home: StudioSessionScreen(autoPickGallery: false),
         ),
       ),
@@ -306,9 +213,8 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: testLocalAiOverrides(),
-        child: const MaterialApp(
+      const ProviderScope(
+        child: MaterialApp(
           home: StudioSessionScreen(autoPickGallery: false),
         ),
       ),

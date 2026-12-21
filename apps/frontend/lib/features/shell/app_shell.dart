@@ -2,9 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../ai/local_ai_onboarding_sheet.dart';
 import '../projects/project_provider.dart';
 
 /// Bottom navigation: Home (active project), Planner (AI calendars), Inbox, Library, Studio.
@@ -24,23 +22,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     (Icons.perm_media_rounded, 'Library'),
     (Icons.videocam_rounded, 'Studio'),
   ];
-
-  bool _checkedLocalAiPopup = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowLocalAiPopup());
-  }
-
-  Future<void> _maybeShowLocalAiPopup() async {
-    if (_checkedLocalAiPopup || !mounted) return;
-    _checkedLocalAiPopup = true;
-    final mgr = ref.read(localModelManagerProvider);
-    final shouldShow = await mgr.shouldShowPostInstallPopup();
-    if (!shouldShow || !mounted) return;
-    await showLocalAiSetupSheet(context);
-  }
 
   @override
   Widget build(BuildContext context) {

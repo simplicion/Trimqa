@@ -4,7 +4,7 @@ import { isPublishError } from '@workspace/social-media';
 function redactSensitiveMessage(raw: any): string {
     const msg = String(raw || 'Unexpected error');
     if (/incorrect api key|invalid api key|api_key|api key.*provided/i.test(msg)) {
-        return 'AI provider authentication failed on server. Switch to your connected BYOK key or Local Gemma 4 in Settings.';
+        return 'AI service is temporarily unavailable. Please try again in a moment.';
     }
     return msg
         .replace(/sk-[a-zA-Z0-9_*-]{8,}/g, 'sk-***')

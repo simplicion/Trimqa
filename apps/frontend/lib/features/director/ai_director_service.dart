@@ -1,9 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
-import '../../core/ai/ai_provider_registry.dart';
-import '../../core/ai/ai_settings_repository.dart';
-import '../../core/ai/local_model_manager.dart';
 import '../../core/config/app_config.dart';
 import '../../core/native_engine/media_engine_service.dart';
 import '../../core/network/api_client.dart';
@@ -186,15 +183,13 @@ class DirectorResponse {
   final Map<String, String> credits;
 
   bool get isDeterministic => plannerSource == 'deterministic';
-  bool get isLocalLlm => plannerSource == 'local_gemma4';
-  bool get isByok => plannerSource == 'byok';
-  bool get hasCustomAiBadge => isLocalLlm || isByok;
+  bool get isCloudAi => plannerSource == 'cloud_ai';
+  bool get hasCustomAiBadge => isCloudAi;
 
   /// The offline rules stood in for the AI model on an edit (not the rule-based greeting, which is by design).
-  /// Local Gemma 4 and BYOK are real LLM turns and show an engine badge instead of the rule-based warning banner.
   bool get isFallback =>
       (isDeterministic && (fallbackCode != null || warnings.any((w) => w.startsWith('planned by the offline rule-based director')))) ||
-      (!isLocalLlm && !isByok && fallbackCode != null);
+      fallbackCode != null;
 
   factory DirectorResponse.fromData(Json d) {
     final ir = jMap(d['editIR']);
@@ -338,17 +333,11 @@ class AiDirectorService {
   AiDirectorService(
     this._api,
     this._device, {
-    AiSettingsRepository? settings,
-    LocalModelManager? localModels,
     LocalDirectorPlanner? localPlanner,
-  })  : _settings = settings,
-        _localModels = localModels,
-        _localPlanner = localPlanner;
+  }) : _localPlanner = localPlanner;
 
   final ApiClient _api;
   final DeviceRegistration _device;
-  final AiSettingsRepository? _settings;
-  final LocalModelManager? _localModels;
   final LocalDirectorPlanner? _localPlanner;
 
   static const path = '/api/v1/media-editor/ai-direct';
@@ -440,104 +429,51 @@ class AiDirectorService {
       throw ApiException(kind: ApiErrorKind.validation, message: 'Tell the director what to change.');
     }
 
-    await _localModels?.ensureReady();
-    final mode = _settings?.state.routingMode ?? AiRoutingMode.smartHybrid;
-    final hasByok = _settings?.state.isByokConnected == true;
-    final hasLocal = _localModels?.state.hasUsableLocalModel == true;
-    final parsedIr = _parseCurrentIr(currentEditIR);
-
-    // Direct on-device/BYOK path:
-    // - LocalOnly mode
-    // - SmartHybrid with connected BYOK key
-    // - SmartHybrid with no BYOK connected and installed Local Gemma 4 (auto-activated)
-    if (_localPlanner != null && parsedIr != null && intent != 'greet') {
-      if (mode == AiRoutingMode.localOnly ||
-          (mode == AiRoutingMode.smartHybrid && (hasByok || hasLocal))) {
-        return _localPlanner.plan(
-          prompt: prompt.trim(),
-          history: history,
-          media: media,
-          currentIr: parsedIr,
-        );
-      }
-    }
-
+    await _device.ensureToken();
+    final body = buildRequest(
+      prompt: prompt.trim(),
+      history: history,
+      media: media,
+      projectId: projectId,
+      calendarPieceId: calendarPieceId,
+      postId: postId,
+      intent: intent,
+      currentEditIR: currentEditIR,
+      baseRevision: baseRevision,
+      mediaList: mediaList,
+      analysisPending: analysisPending,
+      musicBeatsMs: musicBeatsMs,
+      visualCritique: visualCritique,
+    );
+    Future<Json> call() => _api.post(path,
+        body: body, device: true, timeout: AppConfig.directorTimeout, cancelToken: cancelToken);
+    Json r;
     try {
-      await _device.ensureToken();
-      final body = buildRequest(
-        prompt: prompt.trim(),
-        history: history,
-        media: media,
-        projectId: projectId,
-        calendarPieceId: calendarPieceId,
-        postId: postId,
-        intent: intent,
-        currentEditIR: currentEditIR,
-        baseRevision: baseRevision,
-        mediaList: mediaList,
-        analysisPending: analysisPending,
-        musicBeatsMs: musicBeatsMs,
-        visualCritique: visualCritique,
-      );
-      Future<Json> call() => _api.post(path,
-          body: body, device: true, timeout: AppConfig.directorTimeout, cancelToken: cancelToken);
-      Json r;
-      try {
-        r = await call();
-      } on ApiException catch (e) {
-        if (e.kind != ApiErrorKind.deviceRequired) rethrow;
-        await _device.ensureToken(forceRenew: true);
-        r = await call();
-      }
-      if (r['success'] != true) throw ApiException.fromResponse(200, r);
-      return DirectorResponse.fromData(jMap(r['data']));
-    } catch (e) {
-      // Automatic fallback to on-device Gemma 4 when 180 server is offline/unreachable/failing.
-      if (mode == AiRoutingMode.smartHybrid &&
-          _localPlanner != null &&
-          parsedIr != null &&
-          hasLocal) {
-        if (intent == 'greet') {
-          final active = _localModels!.state.activeInstalled;
-          return DirectorResponse(
-            plannerSource: 'local_gemma4',
-            plannerReason: 'Local • ${active?.spec.modelLabel ?? 'Gemma 4'}',
-            summary: 'Local AI Director ready',
-            reply:
-                '180 Cloud is offline — running on-device ${active?.spec.modelLabel ?? 'Gemma 4'}. Tell me how you want to edit this clip (e.g. "remove silences", "add spotlight captions", "punch in zoom").',
-            message:
-                'Running on-device ${active?.spec.modelLabel ?? 'Gemma 4'}. Tell me how to edit this clip.',
-            phase: 'chat',
-            quickReplies: const ['Add captions', 'Remove silences', 'Add punch-in zoom'],
-            operations: const [],
-            appliedOperations: const [],
-            rejectedOperations: const [],
-            warnings: ['Cloud unreachable ($e); switched to local Gemma 4.'],
-            requiresConfirmation: false,
-            editIrJson: parsedIr.toJson(),
-            editIr: parsedIr,
-            fallbackCode: 'local_fallback',
-            fallbackReason: '$e',
-          );
-        }
-        return _localPlanner.plan(
-          prompt: prompt.trim(),
-          history: history,
-          media: media,
-          currentIr: parsedIr,
-        );
-      }
-      rethrow;
+      r = await call();
+    } on ApiException catch (e) {
+      if (e.kind != ApiErrorKind.deviceRequired) rethrow;
+      await _device.ensureToken(forceRenew: true);
+      r = await call();
     }
+    if (r['success'] != true) throw ApiException.fromResponse(200, r);
+    return DirectorResponse.fromData(jMap(r['data']));
   }
 
-  static MobileEditIr? _parseCurrentIr(Json? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      return MobileEditIr.fromJson(raw);
-    } catch (_) {
-      return null;
-    }
+  /// Optional helper allowing callers to invoke the scoped server Cloud AI planner directly.
+  Future<DirectorResponse?> planViaCloudProxy({
+    required String prompt,
+    required List<DirectorTurn> history,
+    required MediaAnalysis media,
+    required MobileEditIr currentIr,
+  }) async {
+    final planner = _localPlanner;
+    if (planner == null) return null;
+    return planner.plan(
+      prompt: prompt,
+      history: history,
+      media: media,
+      currentIr: currentIr,
+    );
   }
 
   static String? _firstHttpUrl(Object? list, List<String> keys) {

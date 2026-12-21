@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -206,14 +205,6 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
     }
     setState(() => _starting = true);
     try {
-      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-      await ref.read(localModelManagerProvider).ensureReady();
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-      if (useDirectAi) {
-        await _generateLocalSprint();
-        return;
-      }
-
       final mixPayload = _mixPayload;
 
       final r = await ref.read(socialApiProvider).startAutopilot(
@@ -238,58 +229,15 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
       if (running != null) {
         showInfo(context, 'A calendar is already being written for this project. Showing its progress.');
         _follow(running);
-      } else if (ref.read(aiSettingsRepositoryProvider).state.routingMode !=
-              AiRoutingMode.cloudOnly &&
-          ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-        await _generateLocalSprint();
       } else {
         showError(context, e);
       }
     } catch (e) {
       if (!mounted) return;
-      if (ref.read(aiSettingsRepositoryProvider).state.routingMode !=
-              AiRoutingMode.cloudOnly &&
-          ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-        await _generateLocalSprint();
-      } else {
-        showError(context, e);
-      }
+      showError(context, e);
     } finally {
       if (mounted) setState(() => _starting = false);
     }
-  }
-
-  Future<void> _generateLocalSprint() async {
-    final res = await ref.read(localScriptGeneratorProvider).generateAutopilotSprint(
-          project: widget.project,
-          days: _days,
-          startDate: _start,
-          platforms: _platforms.toList(),
-          goals: splitGoals(_goals.text),
-          dailyReels: _customReels,
-          dailyCarousels: _customCarousels,
-          targetReelDurationSec: _targetReelDurationSec,
-          carouselSlideCount: _carouselSlideCount,
-          name: _name.text.trim().isNotEmpty ? _name.text.trim() : null,
-          directives: _structureDirectives.text.trim().isNotEmpty
-              ? _structureDirectives.text.trim()
-              : null,
-          referenceInspirations: _referenceInspirations.text.trim().isNotEmpty
-              ? _referenceInspirations.text.trim()
-              : null,
-        );
-    final prev = ref.read(localCalendarsProvider);
-    ref.read(localCalendarsProvider.notifier).state = {
-      ...prev,
-      res.calendar.id: res.calendar,
-    };
-    ref.invalidate(calendarsProvider);
-    if (!mounted) return;
-    showInfo(
-      context,
-      'Sprint ready (${res.calendar.totalPieces} pieces • ${res.engineLabel})',
-    );
-    context.pushReplacement('/planner/${res.calendar.id}');
   }
 
   static String? _runningJobId(ApiException e) {

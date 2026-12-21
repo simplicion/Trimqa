@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/ai/ai_inference_router.dart';
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -133,27 +131,10 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
       _improved = null;
     });
     try {
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-
-      Json res;
-      if (useDirectAi) {
-        res = await _scoreLocally(hooks);
-      } else {
-        try {
-          res = await ref.read(socialApiProvider).platformTool(_platform, 'hooks/score', {
-            'hooks': hooks,
-            'spoken': _spoken,
-          });
-        } catch (_) {
-          if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-              ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            res = await _scoreLocally(hooks);
-          } else {
-            rethrow;
-          }
-        }
-      }
+      final res = await ref.read(socialApiProvider).platformTool(_platform, 'hooks/score', {
+        'hooks': hooks,
+        'spoken': _spoken,
+      });
       if (!mounted) return;
       setState(() {
         _ranked = jList(res['ranked'], (m) => m);
@@ -165,17 +146,6 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
     }
   }
 
-  Future<Json> _scoreLocally(List<String> hooks) async {
-    final routed = await ref.read(aiInferenceRouterProvider).complete(
-          systemPrompt:
-              'Score these social media hooks for $_platform (0-100). Return JSON ONLY: '
-              '{"ranked":[{"hook":"...","totalScore":80,"verdict":"strong"}]}',
-          userPrompt: 'Hooks (${_spoken ? 'spoken' : 'text'}):\n${hooks.join('\n')}',
-          expectJson: true,
-        );
-    return AiInferenceRouter.decodeJsonObject(routed.text);
-  }
-
   Future<void> _improve() async {
     final firstLine = _hookCtl.text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).firstOrNull ?? '';
     if (firstLine.isEmpty) {
@@ -184,29 +154,12 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
     }
     setState(() => _improving = true);
     try {
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-
-      Json data;
-      if (useDirectAi) {
-        data = await _improveLocally(firstLine);
-      } else {
-        try {
-          data = await ref.read(socialApiProvider).improveHook(
-                _platform,
-                hook: firstLine,
-                spoken: _spoken,
-                projectId: widget.projectId,
-              );
-        } catch (e) {
-          if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-              ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            data = await _improveLocally(firstLine);
-          } else {
-            rethrow;
-          }
-        }
-      }
+      final data = await ref.read(socialApiProvider).improveHook(
+            _platform,
+            hook: firstLine,
+            spoken: _spoken,
+            projectId: widget.projectId,
+          );
 
       if (!mounted) return;
       setState(() => _improved = data);
@@ -215,26 +168,6 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
     } finally {
       if (mounted) setState(() => _improving = false);
     }
-  }
-
-  Future<Json> _improveLocally(String hook) async {
-    final beforeScore = _ranked.isNotEmpty ? (jInt(_ranked.first['totalScore']) ?? 55) : 55;
-    final routed = await ref.read(aiInferenceRouterProvider).complete(
-          systemPrompt:
-              'You rewrite social media hooks for $_platform. Return JSON ONLY: '
-              '{"afterHook":"...","afterScore":88,"whatChanged":["..."]}',
-          userPrompt: 'Improve this ${_spoken ? 'spoken' : 'text'} hook for $_platform: "$hook"',
-          expectJson: true,
-        );
-    final j = AiInferenceRouter.decodeJsonObject(routed.text);
-    final afterHook = jStrOr(j['afterHook'], hook);
-    final afterScore = jInt(j['afterScore']) ?? 82;
-    return {
-      'before': {'hook': hook, 'totalScore': beforeScore},
-      'after': {'hook': afterHook, 'totalScore': afterScore},
-      'whatChanged': jStrList(j['whatChanged']),
-      'delta': afterScore - beforeScore,
-    };
   }
 
   @override

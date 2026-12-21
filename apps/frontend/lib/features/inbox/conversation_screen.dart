@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/ai/ai_inference_router.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -63,43 +62,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
 
   Future<void> _suggest() async {
     setState(() => _suggesting = true);
-    await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-    await ref.read(localModelManagerProvider).ensureReady();
-    final router = ref.read(aiInferenceRouterProvider);
-    final conv = ref.read(conversationProvider(widget.conversationId)).valueOrNull;
-    if (router.shouldUseDirectLocalOrByok && conv != null && conv.messages.isNotEmpty) {
-      try {
-        final transcript = conv.messages.reversed
-            .take(6)
-            .toList()
-            .reversed
-            .map((m) => '${m.isOutbound ? "US" : conv.participantName}: ${m.content}')
-            .join('\n');
-        final routed = await router.complete(
-          systemPrompt:
-              'Draft 3 short, natural replies (no emojis) for this ${conv.platform.label} DM. '
-              'Return JSON: {"suggestions":[{"tone":"helpful","text":"..."}]}',
-          userPrompt: transcript,
-          expectJson: true,
-          temperature: 0.6,
-          maxOutputTokens: 450,
-        );
-        final decoded = AiInferenceRouter.decodeJsonObject(routed.text);
-        final list = (decoded['suggestions'] as List?)
-                ?.whereType<Map>()
-                .map((m) => ReplySuggestion.fromJson(m.cast<String, dynamic>()))
-                .where((s) => s.text.isNotEmpty)
-                .toList() ??
-            const <ReplySuggestion>[];
-        if (list.isNotEmpty && mounted) {
-          setState(() {
-            _suggesting = false;
-            _suggestions = list;
-          });
-          return;
-        }
-      } catch (_) {}
-    }
 
     final r = await guarded(context, () => ref.read(socialApiProvider).aiSuggestions(widget.conversationId));
     if (!mounted) return;

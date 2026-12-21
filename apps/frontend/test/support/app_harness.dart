@@ -5,10 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_edge_ai/flutter_edge_ai.dart' as edge_ai show CancelToken;
-import 'package:social_studio_mobile/core/ai/device_capability_service.dart';
-import 'package:social_studio_mobile/core/ai/local_litert_engine.dart';
-import 'package:social_studio_mobile/core/ai/local_model_catalog.dart';
 import 'package:social_studio_mobile/core/network/api_client.dart';
 import 'package:social_studio_mobile/core/offline/outbox.dart';
 import 'package:social_studio_mobile/core/providers.dart';
@@ -75,21 +71,6 @@ Future<AppHarness> pumpApp(
   final container = ProviderContainer(overrides: [
     keyValueStoreProvider.overrideWithValue(kv),
     outboxStorageProvider.overrideWithValue(outboxStorage),
-    deviceCapabilityServiceProvider.overrideWithValue(
-      DeviceCapabilityService(
-        fetcher: () async => const DeviceCapabilities(
-          platform: 'android',
-          totalRamBytes: 4 * 1024 * 1024 * 1024,
-          availRamBytes: 2 * 1024 * 1024 * 1024,
-          freeDiskBytes: 24 * 1024 * 1024 * 1024,
-          totalDiskBytes: 128 * 1024 * 1024 * 1024,
-          lowMemory: false,
-          abis: ['arm64-v8a'],
-          deviceModel: 'Test Phone',
-        ),
-      ),
-    ),
-    localLlmBackendProvider.overrideWithValue(_NoopLocalLlmBackend()),
     apiClientProvider.overrideWith((ref) => ApiClient(
           tokens: ref.watch(tokenStoreProvider),
           baseUrl: 'https://api.test',
@@ -151,49 +132,6 @@ Future<void> tapVisible(WidgetTester tester, Finder finder, {Finder? scrollable}
   await settle(tester, frames: 6); // a scrolling list ignores taps until it stops
   await tester.tap(finder);
   await settle(tester);
-}
-
-List<Override> testLocalAiOverrides() => [
-      deviceCapabilityServiceProvider.overrideWithValue(
-        DeviceCapabilityService(
-          fetcher: () async => const DeviceCapabilities(
-            platform: 'android',
-            totalRamBytes: 4 * 1024 * 1024 * 1024,
-            availRamBytes: 2 * 1024 * 1024 * 1024,
-            freeDiskBytes: 24 * 1024 * 1024 * 1024,
-            totalDiskBytes: 128 * 1024 * 1024 * 1024,
-            lowMemory: false,
-            abis: ['arm64-v8a'],
-            deviceModel: 'Test Phone',
-          ),
-        ),
-      ),
-      localLlmBackendProvider.overrideWithValue(_NoopLocalLlmBackend()),
-    ];
-
-class _NoopLocalLlmBackend implements LocalLlmBackend {
-  @override
-  Future<void> activate(String installationId) async {}
-  @override
-  Future<void> ensureInitialized() async {}
-  @override
-  Future<String> generateText({
-    required LocalModelSpec spec,
-    required String systemPrompt,
-    required String userPrompt,
-    Map<String, Object?>? jsonSchema,
-    double temperature = 0.7,
-    int maxOutputTokens = 1400,
-  }) async =>
-      throw const LocalModelNotActiveException();
-  @override
-  Future<void> install(LocalModelSpec spec, {required void Function(int percent) onProgress, edge_ai.CancelToken? cancelToken}) async {}
-  @override
-  Future<List<InstalledLocalModel>> listInstalled() async => const [];
-  @override
-  Future<void> uninstall(String installationId) async {}
-  @override
-  Future<void> unloadModel() async {}
 }
 
 /// No GoRouter "no routes for location" page and no unknown workspace section.

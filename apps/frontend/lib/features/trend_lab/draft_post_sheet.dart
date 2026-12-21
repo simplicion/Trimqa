@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/ai/ai_inference_router.dart';
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -308,42 +306,23 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
     setState(() => _busy = true);
 
     try {
-      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-      await ref.read(localModelManagerProvider).ensureReady();
       final out = <String, Json>{};
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
 
       for (final plat in targetPlatforms) {
-        Json draft;
-        if (useDirectAi) {
-          draft = await _draftLocally(plat, idea, keywords);
-        } else {
-          try {
-            final res = await ref.read(socialApiProvider).platformAi(plat, 'draft', {
-              'idea': idea,
-              'format': _format,
-              'projectId': widget.projectId,
-              if (_format == 'video') 'videoForm': _videoForm,
-              if (_format == 'video') 'durationMinutes': _durationMin,
-              if (_format == 'video') 'targetSeconds': _videoForm == 'short' && _durationMin == 1 ? 45 : _durationMin * 60,
-              if (_format == 'carousel') 'slideCount': _slideCount,
-              if (_format == 'text') 'maxTextChars': _maxChars,
-              if (_format == 'text') 'maxParagraphs': _maxParagraphs,
-              if (_format == 'text') 'maxLines': _maxLines,
-              if (keywords.isNotEmpty) 'keywords': keywords,
-            });
-            draft = jMap(res['draft']);
-          } catch (e) {
-            if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-                ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-              draft = await _draftLocally(plat, idea, keywords);
-            } else {
-              rethrow;
-            }
-          }
-        }
-        out[plat] = draft;
+        final res = await ref.read(socialApiProvider).platformAi(plat, 'draft', {
+          'idea': idea,
+          'format': _format,
+          'projectId': widget.projectId,
+          if (_format == 'video') 'videoForm': _videoForm,
+          if (_format == 'video') 'durationMinutes': _durationMin,
+          if (_format == 'video') 'targetSeconds': _videoForm == 'short' && _durationMin == 1 ? 45 : _durationMin * 60,
+          if (_format == 'carousel') 'slideCount': _slideCount,
+          if (_format == 'text') 'maxTextChars': _maxChars,
+          if (_format == 'text') 'maxParagraphs': _maxParagraphs,
+          if (_format == 'text') 'maxLines': _maxLines,
+          if (keywords.isNotEmpty) 'keywords': keywords,
+        });
+        out[plat] = jMap(res['draft']);
       }
 
       if (!mounted) return;
@@ -356,28 +335,6 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<Json> _draftLocally(String platform, String idea, List<String> keywords) async {
-    final specDetails = switch (_format) {
-      'video' => 'Write a $_videoForm-form video script lasting ~$_durationMin minute(s) (${_durationMin * 60}s) with hooks, timed script beats, teleprompterText, caption, and hashtags.',
-      'carousel' => 'Write a $_slideCount-slide carousel with hooks, slides [{headline, body}], caption, and hashtags.',
-      _ => 'Write a text post under $_maxChars chars, max $_maxParagraphs paragraphs and $_maxLines lines, with hooks, caption, and hashtags.',
-    };
-    final routed = await ref.read(aiInferenceRouterProvider).complete(
-          systemPrompt:
-              'You are a $platform social media strategist. Return JSON ONLY: '
-              '{"hooks":[{"hook":"...","totalScore":85}],"onScreenHook":"...","title":"...",'
-              '"script":{"totalSeconds":${_durationMin * 60},"wpm":145,"teleprompterText":"...","beats":[{"timecode":"0:00","spokenWords":"..."}]},'
-              '"slides":[{"headline":"...","body":"..."}],"caption":"...","hashtags":["#tag"]}',
-          userPrompt:
-              'Idea: $idea\nKeywords: ${keywords.join(', ')}\nRequirements: $specDetails',
-          expectJson: true,
-          temperature: 0.7,
-          maxOutputTokens: 2000,
-        );
-    final decoded = AiInferenceRouter.decodeJsonObject(routed.text);
-    return decoded;
   }
 
   String _formatSaveContent(Json draft) {

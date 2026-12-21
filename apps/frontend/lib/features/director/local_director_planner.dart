@@ -7,8 +7,8 @@ import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/network/audio_transcription_service.dart';
 import 'ai_director_service.dart';
 
-/// Executes AI Director edits locally (via Cloud BYOK or on-device Gemma 4)
-/// using a scoped subset of operations and compiling directly onto [MobileEditIr].
+/// Plans AI Director edits via 180 Cloud AI using a scoped subset of operations
+/// and compiles directly onto [MobileEditIr].
 class LocalDirectorPlanner {
   LocalDirectorPlanner(this._router);
 
@@ -88,7 +88,7 @@ class LocalDirectorPlanner {
       maxSkills: 4,
     );
     final systemPrompt = '''
-You are the 180 Social Studio AI Video Director running on-device.
+You are the 180 Social Studio AI Video Director.
 Do NOT use emojis anywhere in your reply or titles.
 $skillBlock
 Plan clean, creator-ready video edits using ONLY the allowed operations below:
@@ -121,12 +121,13 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
 ''';
 
     final routed = await _router.complete(
+      task: 'director2d',
       systemPrompt: systemPrompt,
       userPrompt: userPrompt,
       jsonSchema: _directorPlanSchema,
       expectJson: true,
       temperature: 0.4,
-      maxOutputTokens: 1200,
+      maxOutputTokens: 1600,
     );
 
     final json = AiInferenceRouter.decodeJsonObject(routed.text);
@@ -149,14 +150,10 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
         .trim();
 
     final replyText = baseReply.isNotEmpty ? baseReply : summary;
-    final plannerSource = routed.source == AiExecutionSource.byokCloud
-        ? 'byok'
-        : 'local_gemma4';
+    const plannerSource = 'cloud_ai';
 
     final warnings = <String>[
       'Planned by ${routed.engineLabel}.',
-      if (routed.fallbackReason != null)
-        'Auto-fallback active: ${routed.fallbackReason}',
     ];
 
     return DirectorResponse(
@@ -174,8 +171,6 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
       autoApplied: true,
       editIrJson: applied.ir.toJson(),
       editIr: applied.ir,
-      fallbackCode: routed.usedFallback ? 'local_fallback' : null,
-      fallbackReason: routed.fallbackReason,
     );
   }
 

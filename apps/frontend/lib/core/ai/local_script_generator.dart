@@ -8,7 +8,7 @@ import 'agent_skill_packs.g.dart';
 import 'ai_inference_router.dart';
 
 /// Lightweight Dart port of `HookScorer` (`packages/domains/ai/src/content/craft/hook-scorer.ts`)
-/// so local 2B-4B models can generate 3 candidate hooks and pick the strongest one.
+/// so scripts can score candidate hooks and keep the strongest opening line.
 class LocalHookScorer {
   static const _cliches = [
     'stop scrolling',
@@ -72,8 +72,7 @@ class LocalScriptOutput {
   final String? fallbackReason;
 }
 
-/// Generates Trend Lab / creator scripts using the active Cloud BYOK model or
-/// on-device Gemma 4 fallback when the backend is unavailable.
+/// Generates Trend Lab / creator scripts via 180 Cloud AI.
 class LocalScriptGenerator {
   LocalScriptGenerator(this._router);
 
@@ -480,7 +479,6 @@ Return JSON `{ "scenes": [...] }`.
     return LocalScriptOutput(
       job: job,
       engineLabel: routed.engineLabel,
-      fallbackReason: routed.fallbackReason,
     );
   }
 
@@ -564,8 +562,7 @@ Return JSON `{ "scenes": [...] }`.
     'required': ['clusters'],
   };
 
-  /// Generates a structured Trend Lab research report via BYOK or on-device Gemma 4
-  /// when the 180 backend is unavailable or configured for local/BYOK mode.
+  /// Generates a structured Trend Lab research report via 180 Cloud AI.
   Future<({TrendReportJob job, String engineLabel})> generateTrendReport({
     required String topic,
     Project? project,
@@ -598,6 +595,7 @@ Generate 2 distinct trend clusters for this topic. Each cluster needs:
 ''';
 
     final routed = await _router.complete(
+      task: 'trend',
       systemPrompt: systemPrompt,
       userPrompt: userPrompt,
       jsonSchema: _trendReportSchema,
@@ -665,7 +663,7 @@ Generate 2 distinct trend clusters for this topic. Each cluster needs:
     return (job: job, engineLabel: routed.engineLabel);
   }
 
-  /// Generates a local/BYOK content sprint calendar when offline or using BYOK.
+  /// Generates a content sprint calendar via 180 Cloud AI.
   Future<({ContentCalendar calendar, String engineLabel, String? fallbackReason})>
       generateAutopilotSprint({
     required Project project,
@@ -828,7 +826,7 @@ Each piece must include 3 concrete spoken hookCandidates, ${math.max(3, carousel
     return (
       calendar: cal,
       engineLabel: routed.engineLabel,
-      fallbackReason: routed.fallbackReason,
+      fallbackReason: null,
     );
   }
 }

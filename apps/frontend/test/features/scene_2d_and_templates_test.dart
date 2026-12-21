@@ -4,17 +4,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/ai/ai_inference_router.dart';
-import 'package:social_studio_mobile/core/ai/ai_settings_repository.dart';
-import 'package:social_studio_mobile/core/ai/cloud_byok_client.dart';
-import 'package:social_studio_mobile/core/ai/device_capability_service.dart';
-import 'package:social_studio_mobile/core/ai/local_litert_engine.dart';
-import 'package:social_studio_mobile/core/ai/local_model_catalog.dart';
-import 'package:social_studio_mobile/core/ai/local_model_manager.dart';
 import 'package:social_studio_mobile/core/ai/local_script_generator.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/core/native_engine/pro_templates_catalog.dart';
 import 'package:social_studio_mobile/core/network/audio_transcription_service.dart';
-import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/features/director/ai_2d_director_service.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
 import 'package:social_studio_mobile/features/director/local_director_planner.dart';
@@ -23,76 +16,29 @@ import 'package:social_studio_mobile/features/studio/scene_2d_painter.dart';
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
 
-class _MemStore implements KeyValueStore {
-  final Map<String, String> data = {};
-  @override
-  Future<void> delete(String key) async => data.remove(key);
-  @override
-  Future<String?> read(String key) async => data[key];
-  @override
-  Future<void> write(String key, String value) async => data[key] = value;
-}
-
-class _FakeBackend implements LocalLlmBackend {
-  InstalledLocalModel? model;
-  String reply = '{"title":"Compound Effect","hook":"Why 1% daily compounds 37x","narrationLines":["Small daily gains look flat at first.","After week four exponential returns kick in."],"scenes2d":[],"summary":"Planned 2D showcase"}';
+class _FakeRouter extends Fake implements AiInferenceRouter {
+  _FakeRouter(this.nextReply);
+  final String Function() nextReply;
 
   @override
-  Future<void> ensureInitialized() async {}
-  @override
-  Future<void> activate(String installationId) async {}
-  @override
-  Future<String> generateText({
-    required LocalModelSpec spec,
+  Future<AiRoutedResult> complete({
     required String systemPrompt,
     required String userPrompt,
+    String task = 'general',
     Map<String, Object?>? jsonSchema,
+    bool expectJson = false,
     double temperature = 0.7,
     int maxOutputTokens = 1400,
+    bool noCache = false,
+    Future<String> Function()? studioServerCall,
   }) async =>
-      reply;
-
-  @override
-  Future<void> install(LocalModelSpec spec, {required void Function(int percent) onProgress, dynamic cancelToken}) async {
-    model = InstalledLocalModel(spec: spec, installationId: spec.id, isActive: true, sizeBytes: spec.sizeBytes);
-  }
-
-  @override
-  Future<List<InstalledLocalModel>> listInstalled() async => model != null ? [model!] : [];
-  @override
-  Future<void> uninstall(String installationId) async => model = null;
-  @override
-  Future<void> unloadModel() async {}
+      AiRoutedResult(text: nextReply());
 }
 
 AiInferenceRouter _testRouter({String? reply}) {
-  final store = _MemStore();
-  final backend = _FakeBackend();
-  if (reply != null) backend.reply = reply;
-  final mgr = LocalModelManager(
-    capabilityService: DeviceCapabilityService(
-      fetcher: () async => const DeviceCapabilities(
-        platform: 'android',
-        totalRamBytes: 16 * 1024 * 1024 * 1024,
-        availRamBytes: 8 * 1024 * 1024 * 1024,
-        freeDiskBytes: 25 * 1024 * 1024 * 1024,
-        totalDiskBytes: 128 * 1024 * 1024 * 1024,
-        lowMemory: false,
-        abis: ['arm64-v8a'],
-        deviceModel: '16GB Flagship',
-      ),
-    ),
-    backend: backend,
-    store: store,
-  );
-  // Seed installed tier so router invokes local backend
-  backend.install(LocalModelCatalog.proDirector, onProgress: (_) {});
-  mgr.downloadAndActivate(LocalModelTier.proDirector);
-  return AiInferenceRouter(
-    settings: AiSettingsRepository(store),
-    byokClient: CloudByokClient(),
-    localModels: mgr,
-  );
+  final text = reply ??
+      '{"title":"Compound Effect","hook":"Why 1% daily compounds 37x","narrationLines":["Small daily gains look flat at first.","After week four exponential returns kick in."],"scenes2d":[],"summary":"Planned 2D showcase"}';
+  return _FakeRouter(() => text);
 }
 
 class _FakeTranscriber extends Fake implements AudioTranscriptionService {
@@ -311,7 +257,6 @@ void main() {
   });
 
   test('LocalScriptGenerator + Ai2dDirectorService support 120s (2-minute) multi-act scripts and 16+ Scene2D beats', () async {
-    final store = _MemStore();
     var callIdx = 0;
     final responses = [
       // 1. LocalScriptGenerator Act 1
@@ -323,34 +268,11 @@ void main() {
       // 4. Ai2dDirectorService Act 2 (60..120s)
       '{"title":"Deep Work Economics","hook":"Why context switching halves output","narrationLines":[],"metricValue":"3.0x","metricLabel":"Weekly Output","bullets":["Batch writing","Lock 90m blocks","Track weekly ships"],"ctaText":"LOCK YOUR BLOCK","storyBeats":[{"visualType":"concept","headline":"Cognitive Residue Loop","iconConcept":"bolt"},{"visualType":"counter","headline":"Weekly Output Lift","value":"3.0x"},{"visualType":"waveform","headline":"Quiet Environment Edge"},{"visualType":"barChart","headline":"Completion by Mode","items":["Adhoc","Fixed"],"points":[32,91]},{"visualType":"checklist","headline":"Daily Rules","items":["Batch Hooks","Edit Once","Publish"]},{"visualType":"lineChart","headline":"4 Week Compound","points":[20,38,59,80,98]},{"visualType":"callout","headline":"Protect Morning Hours"},{"visualType":"cta","headline":"Lock Your First Block","value":"START TOMORROW"}]}',
     ];
-    final backend = _MultiReplyBackend(() {
+    final router = _FakeRouter(() {
       final r = responses[callIdx < responses.length ? callIdx : responses.length - 1];
       callIdx++;
       return r;
     });
-    final mgr = LocalModelManager(
-      capabilityService: DeviceCapabilityService(
-        fetcher: () async => const DeviceCapabilities(
-          platform: 'android',
-          totalRamBytes: 16 * 1024 * 1024 * 1024,
-          availRamBytes: 8 * 1024 * 1024 * 1024,
-          freeDiskBytes: 25 * 1024 * 1024 * 1024,
-          totalDiskBytes: 128 * 1024 * 1024 * 1024,
-          lowMemory: false,
-          abis: ['arm64-v8a'],
-          deviceModel: '16GB Flagship',
-        ),
-      ),
-      backend: backend,
-      store: store,
-    );
-    await backend.install(LocalModelCatalog.proDirector, onProgress: (_) {});
-    await mgr.downloadAndActivate(LocalModelTier.proDirector);
-    final router = AiInferenceRouter(
-      settings: AiSettingsRepository(store),
-      byokClient: CloudByokClient(),
-      localModels: mgr,
-    );
 
     final scriptGen = LocalScriptGenerator(router);
     final scriptOut = await scriptGen.generateTopicScript(
@@ -472,19 +394,4 @@ void main() {
     final panel = flowScenes[0].nodes.firstWhere((n) => n.id.endsWith('_panel'));
     expect(panel.rows.map((r) => r.label).toList(), ['Define Action', 'Set Reminder', 'Build Habit']);
   });
-}
-
-class _MultiReplyBackend extends _FakeBackend {
-  _MultiReplyBackend(this.nextReply);
-  final String Function() nextReply;
-  @override
-  Future<String> generateText({
-    required LocalModelSpec spec,
-    required String systemPrompt,
-    required String userPrompt,
-    Map<String, Object?>? jsonSchema,
-    double temperature = 0.7,
-    int maxOutputTokens = 1400,
-  }) async =>
-      nextReply();
 }

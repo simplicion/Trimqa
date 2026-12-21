@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/ai/ai_inference_router.dart';
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -53,28 +51,11 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
     }
     setState(() => _busy = true);
     try {
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-
-      Json data;
-      if (useDirectAi) {
-        data = await _discoverLocally(text);
-      } else {
-        try {
-          data = await ref.read(socialApiProvider).discoverIdeas(
-                'instagram',
-                input: text,
-                projectId: widget.projectId,
-              );
-        } catch (e) {
-          if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-              ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            data = await _discoverLocally(text);
-          } else {
-            rethrow;
-          }
-        }
-      }
+      final data = await ref.read(socialApiProvider).discoverIdeas(
+            'instagram',
+            input: text,
+            projectId: widget.projectId,
+          );
 
       if (!mounted) return;
       setState(() {
@@ -86,20 +67,6 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<Json> _discoverLocally(String text) async {
-    final routed = await ref.read(aiInferenceRouterProvider).complete(
-          systemPrompt:
-              'You are an editorial content strategist. Return JSON ONLY: '
-              '{"ideas":[{"title":"...","angle":"...","hook":"...","summary":"...","recommendedFormats":["short_video","long_video","carousel","text"]}]}',
-          userPrompt:
-              'Extract 4–5 distinct content ideas across short video, long video, carousel, and text post from:\n$text',
-          expectJson: true,
-          temperature: 0.7,
-          maxOutputTokens: 1600,
-        );
-    return AiInferenceRouter.decodeJsonObject(routed.text);
   }
 
   void _openIdeaFormat(Json idea, String formatChoice) {
@@ -299,45 +266,14 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
     });
     try {
       final platform = widget.format == 'text' ? 'linkedin' : 'instagram';
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-
-      Json d;
-      if (useDirectAi) {
-        final routed = await ref.read(aiInferenceRouterProvider).complete(
-              systemPrompt:
-                  'Create a complete ${widget.format} (${widget.videoForm}) draft in JSON: '
-                  '{"caption":"...","script":{"teleprompterText":"..."},"slides":[{"headline":"...","body":"..."}],"hashtags":["#tag"]}',
-              userPrompt: widget.promptIdea,
-              expectJson: true,
-            );
-        d = AiInferenceRouter.decodeJsonObject(routed.text);
-      } else {
-        try {
-          final res = await ref.read(socialApiProvider).platformAi(platform, 'draft', {
-            'idea': widget.promptIdea,
-            'format': widget.format,
-            'projectId': widget.projectId,
-            if (widget.format == 'video') 'videoForm': widget.videoForm,
-            if (widget.format == 'video') 'durationMinutes': widget.videoForm == 'long' ? 3 : 1,
-          });
-          d = jMap(res['draft']);
-        } catch (e) {
-          if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-              ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            final routed = await ref.read(aiInferenceRouterProvider).complete(
-                  systemPrompt:
-                      'Create a complete ${widget.format} (${widget.videoForm}) draft in JSON: '
-                      '{"caption":"...","script":{"teleprompterText":"..."},"slides":[{"headline":"...","body":"..."}],"hashtags":["#tag"]}',
-                  userPrompt: widget.promptIdea,
-                  expectJson: true,
-                );
-            d = AiInferenceRouter.decodeJsonObject(routed.text);
-          } else {
-            rethrow;
-          }
-        }
-      }
+      final res = await ref.read(socialApiProvider).platformAi(platform, 'draft', {
+        'idea': widget.promptIdea,
+        'format': widget.format,
+        'projectId': widget.projectId,
+        if (widget.format == 'video') 'videoForm': widget.videoForm,
+        if (widget.format == 'video') 'durationMinutes': widget.videoForm == 'long' ? 3 : 1,
+      });
+      final d = jMap(res['draft']);
       if (mounted) {
         setState(() {
           _draft = d;

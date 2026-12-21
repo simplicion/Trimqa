@@ -2,21 +2,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/core/ai/ai_connection_tester.dart';
-import 'package:social_studio_mobile/core/ai/ai_settings_repository.dart';
-import 'package:social_studio_mobile/core/ai/cloud_byok_client.dart';
-import 'package:social_studio_mobile/core/ai/device_capability_service.dart';
-import 'package:social_studio_mobile/core/ai/local_litert_engine.dart';
-import 'package:social_studio_mobile/core/ai/local_model_catalog.dart';
-import 'package:social_studio_mobile/core/ai/local_model_manager.dart';
-import 'package:social_studio_mobile/core/providers.dart';
+import 'package:social_studio_mobile/core/ai/ai_inference_router.dart';
+import 'package:social_studio_mobile/core/ai/local_script_generator.dart';
+import 'package:social_studio_mobile/core/network/api_client.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
-import 'package:social_studio_mobile/features/ai/local_ai_onboarding_sheet.dart';
+import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
-import 'package:social_studio_mobile/features/settings/ai_provider_config_sheet.dart';
 import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 
 class _StubAdapter implements HttpClientAdapter {
@@ -33,245 +25,86 @@ class _StubAdapter implements HttpClientAdapter {
       handler(options);
 }
 
-class _NoopLocalBackend implements LocalLlmBackend {
-  @override
-  Future<void> activate(String installationId) async {}
-  @override
-  Future<void> ensureInitialized() async {}
-  @override
-  Future<String> generateText({
-    required LocalModelSpec spec,
-    required String systemPrompt,
-    required String userPrompt,
-    Map<String, Object?>? jsonSchema,
-    double temperature = 0.7,
-    int maxOutputTokens = 1400,
-  }) async =>
-      '';
-  @override
-  Future<void> install(
-    LocalModelSpec spec, {
-    required void Function(int percent) onProgress,
-    cancelToken,
-  }) async {}
-  @override
-  Future<List<InstalledLocalModel>> listInstalled() async => const [];
-  @override
-  Future<void> uninstall(String installationId) async {}
-  @override
-  Future<void> unloadModel() async {}
-}
-
 void main() {
-  testWidgets('AiProviderConfigSheet gates Connect & Save behind passing Test Connection', (tester) async {
-    var shouldPass = false;
-    final dio = Dio()
-      ..httpClientAdapter = _StubAdapter((_) async {
-        if (!shouldPass) {
-          return ResponseBody.fromString(
-            jsonEncode({'error': {'message': 'Bad API token'}}),
-            401,
-            headers: {Headers.contentTypeHeader: ['application/json']},
-          );
-        }
+  test('Cloud AiInferenceRouter calls server /complete and /status cleanly', () async {
+    final seenPaths = <String>[];
+    final seenBodies = <Map<String, dynamic>>[];
+
+    final adapter = _StubAdapter((opts) async {
+      seenPaths.add(opts.path);
+      if (opts.path.endsWith('/ai/status')) {
         return ResponseBody.fromString(
           jsonEncode({
-            'choices': [
-              {'message': {'content': 'OK'}},
-            ],
+            'success': true,
+            'available': true,
+            'mode': 'managed_cloud',
+            'status': 'ready',
+            'redundancyCount': 2,
           }),
           200,
           headers: {Headers.contentTypeHeader: ['application/json']},
         );
-      });
-
-    final client = CloudByokClient(dio: dio);
-    final store = InMemoryKeyValueStore();
-    final repo = AiSettingsRepository(store);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          keyValueStoreProvider.overrideWithValue(store),
-          cloudByokClientProvider.overrideWithValue(client),
-          aiConnectionTesterProvider.overrideWithValue(AiConnectionTester(client)),
-          aiSettingsRepositoryProvider.overrideWith((_) => repo),
-        ],
-        child: const MaterialApp(
-          home: Scaffold(body: AiProviderConfigSheet()),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Save button starts disabled.
-    FilledButton saveBtn() =>
-        tester.widget<FilledButton>(find.byKey(const Key('ai.config.saveBtn')));
-    expect(saveBtn().onPressed, isNull);
-
-    // Enter failing token and tap Test Connection.
-    await tester.enterText(find.byKey(const Key('ai.config.token')), 'sk-invalid');
-    await tester.tap(find.byKey(const Key('ai.config.testBtn')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const Key('ai.config.testError')), findsOneWidget);
-    expect(find.textContaining('Bad API token'), findsOneWidget);
-    expect(saveBtn().onPressed, isNull);
-    expect(repo.state.isByokConnected, isFalse);
-
-    // Fix token, pass test -> Save unlocks.
-    shouldPass = true;
-    await tester.enterText(find.byKey(const Key('ai.config.token')), 'sk-valid');
-    await tester.tap(find.byKey(const Key('ai.config.testBtn')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const Key('ai.config.testSuccess')), findsOneWidget);
-    expect(saveBtn().onPressed, isNotNull);
-
-    // Editing model resets verification and locks Save again.
-    await tester.enterText(find.byKey(const Key('ai.config.model')), 'gpt-4.1');
-    await tester.pumpAndSettle();
-    expect(saveBtn().onPressed, isNull);
-
-    // Re-test and save.
-    await tester.tap(find.byKey(const Key('ai.config.testBtn')));
-    await tester.pumpAndSettle();
-    expect(saveBtn().onPressed, isNotNull);
-    await tester.tap(find.byKey(const Key('ai.config.saveBtn')));
-    await tester.pumpAndSettle();
-
-    expect(repo.state.isByokConnected, isTrue);
-    expect(repo.state.connectedConfig?.modelId, 'gpt-4.1');
-  });
-
-  testWidgets('LocalAiOnboardingSheet recommends E2B and locks E4B on 8 GB phones', (tester) async {
-    const gb = 1024 * 1024 * 1024;
-    final store = InMemoryKeyValueStore();
-    final mgr = LocalModelManager(
-      capabilityService: DeviceCapabilityService(
-        fetcher: () async => const DeviceCapabilities(
-          platform: 'android',
-          totalRamBytes: 8 * gb,
-          availRamBytes: 4 * gb,
-          freeDiskBytes: 25 * gb,
-          totalDiskBytes: 128 * gb,
-          lowMemory: false,
-          abis: ['arm64-v8a'],
-          deviceModel: 'Galaxy 8GB',
-        ),
-      ),
-      backend: _NoopLocalBackend(),
-      store: store,
-    );
-    await mgr.refresh();
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          localModelManagerProvider.overrideWith((_) => mgr),
-        ],
-        child: const MaterialApp(
-          home: Scaffold(body: LocalAiOnboardingSheet()),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('Fast Creator • Gemma 4 E2B'), findsOneWidget);
-    expect(find.textContaining('Pro Director • Gemma 4 E4B'), findsOneWidget);
-    expect(find.text('RECOMMENDED'), findsOneWidget);
-    expect(find.text('INELIGIBLE'), findsOneWidget);
-  });
-
-  test('DirectorResponse treats local_gemma4 and byok as real AI badges, not deterministic rule fallbacks', () {
-    final ir = TimelineOps.initial(projectId: 'p1', durationMs: 4000, width: 1080, height: 1920);
-    final localResp = DirectorResponse(
-      plannerSource: 'local_gemma4',
-      plannerReason: 'Local • Gemma 4 E4B',
-      summary: 'Added zoom',
-      reply: 'Added zoom',
-      operations: const [],
-      appliedOperations: const ['Added zoom'],
-      rejectedOperations: const [],
-      warnings: const [],
-      requiresConfirmation: false,
-      editIrJson: ir.toJson(),
-      editIr: ir,
-      fallbackCode: 'local_fallback',
-      fallbackReason: 'Server offline',
-    );
-    expect(localResp.isLocalLlm, isTrue);
-    expect(localResp.hasCustomAiBadge, isTrue);
-    expect(localResp.isFallback, isFalse);
-  });
-
-  test('LocalModelCatalog sizes match R2 .generic bundles and downloadAndActivate completes cleanly', () async {
-    expect(LocalModelCatalog.fastCreator.sizeBytes, greaterThan(2 * 1000 * 1000 * 1000));
-    expect(LocalModelCatalog.proDirector.sizeBytes, greaterThan(3 * 1000 * 1000 * 1000));
-    expect(LocalModelCatalog.fastCreator.variantId.contains('gpu'), isFalse);
-
-    const gb = 1024 * 1024 * 1024;
-    final store = InMemoryKeyValueStore();
-    var installedCalled = false;
-    final backend = _FakeDownloadBackend(onInstall: () => installedCalled = true);
-    final mgr = LocalModelManager(
-      capabilityService: DeviceCapabilityService(
-        fetcher: () async => const DeviceCapabilities(
-          platform: 'android',
-          totalRamBytes: 16 * gb,
-          availRamBytes: 8 * gb,
-          freeDiskBytes: 25 * gb,
-          totalDiskBytes: 128 * gb,
-          lowMemory: false,
-          abis: ['arm64-v8a'],
-          deviceModel: 'Pixel Pro 16GB',
-        ),
-      ),
-      backend: backend,
-      store: store,
-    );
-
-    final progressSeen = <int>[];
-    mgr.addListener(() {
-      if (mgr.state.installState == LocalModelInstallState.downloading) {
-        progressSeen.add(mgr.state.downloadPercent);
       }
+      if (opts.data is Map) {
+        seenBodies.add((opts.data as Map).cast<String, dynamic>());
+      }
+      return ResponseBody.fromString(
+        jsonEncode({
+          'success': true,
+          'text': '```json\n{"headline":"Hook","ok":true}\n```',
+          'engineLabel': '180 Cloud AI',
+          'cached': false,
+        }),
+        200,
+        headers: {Headers.contentTypeHeader: ['application/json']},
+      );
     });
 
-    await mgr.downloadAndActivate(LocalModelTier.fastCreator);
-    expect(installedCalled, isTrue);
-    expect(progressSeen, containsAllInOrder([10, 50, 99]));
-    expect(mgr.state.installState, LocalModelInstallState.ready);
-    expect(mgr.state.hasUsableLocalModel, isTrue);
+    final api = ApiClient(
+      tokens: TokenStore(InMemoryKeyValueStore()),
+      baseUrl: 'https://api.test',
+      adapter: adapter,
+    );
+    final router = AiInferenceRouter(api);
+
+    final status = await router.fetchStatus();
+    expect(status.isReady, isTrue);
+    expect(status.redundancyCount, 2);
+
+    final res = await router.complete(
+      task: 'script',
+      systemPrompt: 'sys',
+      userPrompt: 'write a script',
+      expectJson: true,
+    );
+    expect(res.source, AiExecutionSource.studioServer);
+    expect(res.engineLabel, '180 Cloud AI');
+    expect(res.usedFallback, isFalse);
+    expect(AiInferenceRouter.decodeJsonObject(res.text)['headline'], 'Hook');
+    expect(seenBodies.single['task'], 'script');
+    expect(seenBodies.single['expectJson'], isTrue);
+    expect(seenPaths.any((p) => p.endsWith('/ai/status')), isTrue);
+    expect(seenPaths.any((p) => p.endsWith('/ai/complete')), isTrue);
   });
-}
 
-class _FakeDownloadBackend extends _NoopLocalBackend {
-  _FakeDownloadBackend({this.onInstall});
-  final VoidCallback? onInstall;
-  final List<InstalledLocalModel> _items = [];
+  test('LocalHookScorer ranks concise concrete hooks ahead of cliches', () {
+    expect(LocalHookScorer.score('Stop scrolling right now'), lessThan(40));
+    expect(
+      LocalHookScorer.score('3 editing cuts that double your watch time'),
+      greaterThan(75),
+    );
+  });
 
-  @override
-  Future<void> install(
-    LocalModelSpec spec, {
-    required void Function(int percent) onProgress,
-    cancelToken,
-  }) async {
-    onInstall?.call();
-    onProgress(10);
-    onProgress(50);
-    onProgress(99);
-    _items
-      ..clear()
-      ..add(InstalledLocalModel(
-        installationId: 'inst_${spec.id}',
-        spec: spec,
-        isActive: true,
-        sizeBytes: spec.sizeBytes,
-      ));
-    onProgress(100);
-  }
-
-  @override
-  Future<List<InstalledLocalModel>> listInstalled() async => List.of(_items);
+  test('DirectorResponse treats cloud_ai as a real AI badge, not a deterministic rule fallback', () {
+    final ir = TimelineOps.initial(projectId: 'p', durationMs: 5000, width: 1080, height: 1920).toJson();
+    final cloud = DirectorResponse.fromData({
+      'plannerSource': 'cloud_ai',
+      'plannerReason': '180 Cloud AI',
+      'summary': 'Added captions',
+      'editIR': ir,
+    });
+    expect(cloud.isCloudAi, isTrue);
+    expect(cloud.hasCustomAiBadge, isTrue);
+    expect(cloud.isFallback, isFalse);
+  });
 }

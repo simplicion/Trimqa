@@ -6,6 +6,7 @@ import 'package:social_studio_mobile/core/theme/theme_provider.dart';
 import 'package:social_studio_mobile/data/models/social_post.dart';
 
 import '../support/app_harness.dart';
+import '../support/fake_backend.dart';
 import '../support/fixtures.dart';
 
 void main() {
@@ -69,18 +70,22 @@ void main() {
     expect(real.isFailed, isFalse);
   });
 
-  appTest('Settings -> AI Model: compact status card opens 2-button sheet (Cloud BYOK & Local Model)', (tester) async {
+  appTest('Settings -> AI Model: shows read-only managed 180 Cloud AI status (no extra buttons)', (tester) async {
     final b = seededBackend();
+    b.on('GET', '/api/v1/social-media/ai/status', (_) => FakeResponse.json({
+          'success': true,
+          'available': true,
+          'mode': 'managed_cloud',
+          'status': 'ready',
+          'redundancyCount': 2,
+        }));
     await pumpApp(tester, b, location: '/settings');
     await tester.scrollUntilVisible(find.byKey(const Key('settings.ai.statusCard')), 200);
-    expect(find.byKey(const Key('settings.ai.routingMode')), findsNothing);
     expect(find.byKey(const Key('settings.ai.statusCard')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('settings.ai.statusCard')));
-    await settle(tester);
-    expect(find.byKey(const Key('settings.ai.configureByok')), findsOneWidget);
-    expect(find.byKey(const Key('settings.ai.manageLocal')), findsOneWidget);
-    expect(find.text('Connect Cloud AI Model & Key'), findsOneWidget);
-    expect(find.text('Manage Local Model'), findsOneWidget);
+    expect(find.textContaining('180 Cloud AI'), findsOneWidget);
+    expect(find.byKey(const Key('settings.ai.configureByok')), findsNothing);
+    expect(find.byKey(const Key('settings.ai.manageLocal')), findsNothing);
+    expect(find.text('Manage Local Model'), findsNothing);
+    expect(find.text('Connect Cloud AI Model & Key'), findsNothing);
   });
 }

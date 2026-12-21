@@ -2,14 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/ai/ai_inference_router.dart';
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/library.dart';
 import '../library/save_to_folder_sheet.dart';
-import '../projects/project_provider.dart';
 
 /// Opens a sheet inside Trend Lab that generates content ideas grounded in the saved Brand Identity.
 Future<void> showBrandIdeasSheet(BuildContext context, {required String projectId}) {
@@ -48,25 +45,7 @@ class _BrandIdeasSheetState extends ConsumerState<BrandIdeasSheet> {
       _error = null;
     });
     try {
-      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-      await ref.read(localModelManagerProvider).ensureReady();
-      final router = ref.read(aiInferenceRouterProvider);
-      List<ContentIdea> ideas;
-      if (router.shouldUseDirectLocalOrByok) {
-        ideas = await _generateLocalIdeas(router);
-      } else {
-        try {
-          ideas = await ref.read(socialApiProvider).generateIdeas(widget.projectId, count: 5);
-        } catch (e) {
-          final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-          if (aiSettings.routingMode != AiRoutingMode.cloudOnly &&
-              ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            ideas = await _generateLocalIdeas(router);
-          } else {
-            rethrow;
-          }
-        }
-      }
+      final ideas = await ref.read(socialApiProvider).generateIdeas(widget.projectId, count: 5);
       if (!mounted) return;
       setState(() {
         _ideas = ideas;
@@ -79,35 +58,6 @@ class _BrandIdeasSheetState extends ConsumerState<BrandIdeasSheet> {
         _loading = false;
       });
     }
-  }
-
-  Future<List<ContentIdea>> _generateLocalIdeas(AiInferenceRouter router) async {
-    final project = ref.read(activeProjectProvider).valueOrNull;
-    final bv = project?.brandVoice;
-    final brandCtx = project != null
-        ? 'Brand: ${project.name}. Audience: ${(bv?.targetAudience.isNotEmpty ?? false) ? bv!.targetAudience : "creators"}. Pillars: ${(bv?.contentPillars.isNotEmpty ?? false) ? bv!.contentPillars.join(", ") : "growth, systems"}. Tone: ${(bv?.tone.isNotEmpty ?? false) ? bv!.tone : "helpful"}.'
-        : 'Creator brand workspace.';
-    final routed = await router.complete(
-      systemPrompt:
-          'Generate 5 high-retention social media content ideas aligned to this brand identity. '
-          'Return JSON ONLY: {"ideas":[{"title":"...","hook":"...","caption":"...","platform":"instagram","pillar":"..."}]}',
-      userPrompt: brandCtx,
-      expectJson: true,
-      temperature: 0.7,
-      maxOutputTokens: 1200,
-    );
-    final decoded = AiInferenceRouter.decodeJsonObject(routed.text);
-    final raw = (decoded['ideas'] as List?) ?? const [];
-    return [
-      for (final item in raw.whereType<Map>())
-        ContentIdea(
-          title: (item['title']?.toString() ?? 'Content Idea').trim(),
-          hook: item['hook']?.toString().trim(),
-          caption: item['caption']?.toString().trim(),
-          platform: item['platform']?.toString().trim().toLowerCase(),
-          pillar: item['pillar']?.toString().trim(),
-        ),
-    ];
   }
 
   @override

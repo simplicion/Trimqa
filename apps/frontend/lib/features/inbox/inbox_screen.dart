@@ -3,7 +3,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/ai/ai_inference_router.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
@@ -458,56 +457,12 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
       _inReviewStep = true;
     });
     try {
-      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-      await ref.read(localModelManagerProvider).ensureReady();
-      final router = ref.read(aiInferenceRouterProvider);
-
-      Future<List<BatchAiReplySuggestion>> generateLocally() async {
-        final selectedChats = widget.conversations.where((c) => _selectedIds.contains(c.id)).toList();
-        final localDrafts = <BatchAiReplySuggestion>[];
-        for (final c in selectedChats) {
-          final routed = await router.complete(
-            systemPrompt:
-                'Draft 1 concise, helpful ${c.platform.label} DM reply (no emojis, max 2 sentences) for @${c.participantHandle ?? c.participantName}. Return JSON: {"reply":"..."}',
-            userPrompt: c.lastMessageSnippet ?? 'Hello',
-            expectJson: true,
-            temperature: 0.6,
-            maxOutputTokens: 200,
+      final items = await ref.read(socialApiProvider).getAiReplyAllSuggestions(
+            projectId: widget.projectId,
+            platform: widget.platform,
+            limit: _selectedIds.length.clamp(1, 50),
+            conversationIds: _selectedIds.toList(),
           );
-          final parsed = AiInferenceRouter.decodeJsonObjectOrNull(routed.text);
-          final text = parsed?['reply']?.toString().trim() ?? routed.text.trim();
-          localDrafts.add(BatchAiReplySuggestion(
-            conversationId: c.id,
-            platform: c.platform.id,
-            participantHandle: c.participantHandle ?? c.participantName,
-            lastCustomerMessage: c.lastMessageSnippet ?? '',
-            suggestedReply: text,
-            tone: parsed?['tone']?.toString() ?? 'helpful',
-            canSend: true,
-          ));
-        }
-        return localDrafts;
-      }
-
-      List<BatchAiReplySuggestion> items;
-      if (router.shouldUseDirectLocalOrByok) {
-        items = await generateLocally();
-      } else {
-        try {
-          items = await ref.read(socialApiProvider).getAiReplyAllSuggestions(
-                projectId: widget.projectId,
-                platform: widget.platform,
-                limit: _selectedIds.length.clamp(1, 50),
-                conversationIds: _selectedIds.toList(),
-              );
-        } catch (e) {
-          if (ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            items = await generateLocally();
-          } else {
-            rethrow;
-          }
-        }
-      }
       if (!mounted) return;
       setState(() {
         _suggestions = items;

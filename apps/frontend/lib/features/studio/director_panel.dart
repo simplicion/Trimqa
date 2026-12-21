@@ -197,8 +197,7 @@ class _DirectorPanelState extends State<DirectorPanel> {
           ] else if (r != null && r.hasCustomAiBadge) ...[
             _AiEngineBadge(
               label: (r.plannerReason ?? r.plannerSource).trim(),
-              isFallback: r.fallbackCode == 'local_fallback',
-              isByok: r.isByok,
+              isFallback: r.isFallback,
             ),
             const SizedBox(height: 8),
           ],
@@ -362,16 +361,14 @@ class _AiEngineBadge extends StatelessWidget {
   const _AiEngineBadge({
     required this.label,
     required this.isFallback,
-    required this.isByok,
   });
 
   final String label;
   final bool isFallback;
-  final bool isByok;
 
   @override
   Widget build(BuildContext context) {
-    final color = isByok ? AppTheme.success : (isFallback ? AppTheme.warning : AppTheme.primary);
+    final color = isFallback ? AppTheme.warning : AppTheme.primary;
     final text = isFallback && !label.toLowerCase().contains('fallback')
         ? '$label (Fallback)'
         : label;
@@ -387,7 +384,7 @@ class _AiEngineBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            isByok ? Icons.hub_rounded : Icons.memory_rounded,
+            Icons.cloud_done_rounded,
             size: 12,
             color: color,
           ),

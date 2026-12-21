@@ -7,17 +7,13 @@ import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import '../../core/ai/ai_provider_registry.dart';
-import '../../core/ai/local_model_manager.dart';
 import '../../core/providers.dart';
 import '../../core/services/push_notifications.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
-import '../ai/local_ai_onboarding_sheet.dart';
 import '../auth/auth_provider.dart';
 import '../common/feature_lock_view.dart';
-import 'ai_provider_config_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -35,7 +31,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     _calcCacheSize();
-    Future.microtask(() => ref.read(localModelManagerProvider).refresh());
   }
 
   Future<List<Directory>> _cacheDirs() async {
@@ -289,98 +284,63 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _buildAiEnginePanel(BuildContext context) {
-    final aiState = ref.watch(aiSettingsRepositoryProvider).state;
-    final localState = ref.watch(localModelManagerProvider).state;
-    final activeLocal = localState.activeInstalled;
-    final cfg = aiState.connectedConfig;
-    final byokPreset = cfg != null ? AiProviderRegistry.byId(cfg.providerId) : null;
-
+    final statusAsync = ref.watch(cloudAiStatusProvider);
     final String statusTitle;
     final String statusSubtitle;
-    if (aiState.isByokConnected && cfg != null) {
-      statusTitle = 'Cloud API Connected';
-      statusSubtitle = '${byokPreset?.name ?? cfg.providerId} • ${cfg.modelId}';
-    } else if (localState.installState == LocalModelInstallState.downloading) {
-      statusTitle = 'Local Gemma 4 Downloading (${localState.downloadPercent}%)';
-      statusSubtitle = 'Automatic activation ready once download finishes';
-    } else if (localState.hasUsableLocalModel || activeLocal != null) {
-      statusTitle = 'Local Gemma 4 Active';
-      statusSubtitle = activeLocal?.spec.title ?? 'On-Device AI Model';
+    final Color dotColor;
+    if (statusAsync.isLoading) {
+      statusTitle = '180 Cloud AI';
+      statusSubtitle = 'Checking managed cloud status...';
+      dotColor = AppTheme.textMuted;
+    } else if (statusAsync.hasValue && statusAsync.value!.isReady) {
+      final count = statusAsync.value!.redundancyCount;
+      statusTitle = '180 Cloud AI · Active';
+      statusSubtitle = count > 1
+          ? 'Managed cloud with $count-provider automatic failover.'
+          : 'Managed cloud active. Zero device storage or battery drain.';
+      dotColor = AppTheme.success;
     } else {
-      statusTitle = 'Local / Cloud AI';
-      statusSubtitle = 'Tap to manage Local Model or Connect Cloud API';
+      statusTitle = '180 Cloud AI';
+      statusSubtitle = 'Managed server-side AI — no local download or keys needed.';
+      dotColor = AppTheme.warning;
     }
 
     return _card(
       context,
-      Material(
-        color: Colors.transparent,
-        child: ListTile(
-          key: const Key('settings.ai.statusCard'),
-          contentPadding: EdgeInsets.zero,
-          leading: const AiBrandIcon(size: 38, borderRadius: 10),
-          title: Text(statusTitle, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-          subtitle: Text(statusSubtitle, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-          trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
-          onTap: () => _showAiActionSheet(context),
-        ),
-      ),
-    );
-  }
-
-  void _showAiActionSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      backgroundColor: AppTheme.surfaceElevated,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetCtx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
+      Row(
+        key: const Key('settings.ai.statusCard'),
+        children: [
+          const AiBrandIcon(size: 38, borderRadius: 10),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        statusTitle,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                key: const Key('settings.ai.configureByok'),
-                onPressed: () {
-                  Navigator.pop(sheetCtx);
-                  showAiProviderConfigSheet(context);
-                },
-                icon: const Icon(Icons.key_rounded, size: 18),
-                label: const Text('Connect Cloud AI Model & Key'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                const SizedBox(height: 3),
+                Text(
+                  statusSubtitle,
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
-              ),
-              const SizedBox(height: 10),
-              FilledButton.tonalIcon(
-                key: const Key('settings.ai.manageLocal'),
-                onPressed: () {
-                  Navigator.pop(sheetCtx);
-                  showLocalAiSetupSheet(context);
-                },
-                icon: const Icon(Icons.memory_rounded, size: 18),
-                label: const Text('Manage Local Model'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

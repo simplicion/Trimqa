@@ -159,7 +159,7 @@ abstract final class MoreInfoCatalog {
           'Turn a quick bullet idea, pasted article, newsletter, or transcript directly into platform-native Reels, Carousels, or LinkedIn posts.',
       bullets: [
         'Preserves your saved Brand Voice, forbidden words, and positioning.',
-        'Runs on connected BYOK or automatically on Local Gemma 4 offline.',
+        'Powered by 180 Cloud AI with automatic provider failover.',
       ],
       icon: Icons.edit_note_rounded,
       tags: ['idea', 'repurpose', 'draft', 'transcript'],
@@ -194,16 +194,16 @@ abstract final class MoreInfoCatalog {
     MoreInfoTopic(
       id: 'hybrid_ai',
       category: 'AI & Billing',
-      title: 'Hybrid AI Routing (BYOK + Local Gemma 4)',
+      title: '180 Cloud AI & Flexible Billing',
       summary:
-          'Uses your verified cloud API key first when connected; if no API key is connected or cloud is offline, automatically runs downloaded on-device Gemma 4.',
+          'All AI scripts, replies, trend reports, and 2D edits run on 180 managed cloud servers with zero phone heating, zero model downloads, and zero setup.',
       bullets: [
-        'Downloading Gemma 4 (E2B for 8 GB+ or E4B for 16 GB+) automatically activates offline AI.',
-        'Local LLM session automatically frees RAM during Media3 video export and reloads afterward.',
+        'Automatic multi-provider cloud failover keeps generation fast and reliable.',
+        'No API keys or multi-GB downloads are needed on your device.',
         '1–30 day flexible creator pass auto-upgrades to the \$20/mo plan at 28–30 days.',
       ],
-      icon: Icons.memory_rounded,
-      tags: ['gemma', 'local ai', 'byok', 'billing', 'slider'],
+      icon: Icons.cloud_done_rounded,
+      tags: ['cloud ai', 'ai', 'billing', 'slider'],
     ),
     MoreInfoTopic(
       id: 'engagement_target_content',

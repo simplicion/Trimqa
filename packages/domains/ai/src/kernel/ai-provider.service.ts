@@ -653,8 +653,26 @@ export function makeChatCompletionsClient(provider: 'groq' | 'custom', sdk: Open
 
 // ─── Service ─────────────────────────────────────────────────────────────────────────────────────
 
-/** Fallback order when the requested provider has no key (Gemini is no longer first). */
+/** Fallback order when the requested provider has no key. */
 const PROVIDER_FALLBACK_ORDER = ['claude', 'openai', 'gemini', 'groq', 'custom'];
+
+/** Failures that should transparently cascade to the next configured cloud provider. */
+export function isFailoverEligibleError(err: unknown): boolean {
+    if (err instanceof ProviderError) {
+        return ['auth', 'permission', 'not_found', 'rate_limit', 'overloaded', 'timeout', 'network', 'unknown'].includes(err.code);
+    }
+    const status = Number((err as any)?.status ?? (err as any)?.response?.status ?? 0);
+    if ([401, 403, 404, 408, 429].includes(status) || status >= 500) return true;
+    const msg = String((err as any)?.message || '');
+    return /api key|quota|rate limit|timeout|ECONN|ENOTFOUND|overloaded|503|502|429|401/i.test(msg);
+}
+
+export interface FailoverGenerateResult {
+    text: string;
+    provider: string;
+    model: string;
+    attempts: Array<{ provider: string; model: string; error?: string }>;
+}
 
 export class AIProviderService {
     private static instance: AIProviderService;
@@ -725,6 +743,70 @@ export class AIProviderService {
     }
 
     /**
+     * Generates text across an ordered provider failover chain (e.g. OpenAI <-> Gemini).
+     * Retries transparently on auth/quota/rate-limit/5xx/timeout/network failures without exposing keys.
+     */
+    async generateWithFailover(
+        settings: AISettings,
+        prompt: string,
+        options: GenerateOptions = {},
+        opts: { purpose?: ModelPurpose; providerOrder?: string[]; modelOverrides?: Partial<Record<string, string>> } = {},
+    ): Promise<FailoverGenerateResult> {
+        if (!settings) {
+            throw new Error('No AI providers are configured on the server.');
+        }
+        const purpose = opts.purpose ?? 'general';
+        const baseOrder = opts.providerOrder?.length
+            ? opts.providerOrder
+            : [settings.aiProvider || 'openai', ...PROVIDER_FALLBACK_ORDER];
+        const seen = new Set<string>();
+        const ordered: string[] = [];
+        for (const p of baseOrder) {
+            const norm = String(p || '').toLowerCase().trim();
+            if (!norm || norm === 'none' || norm === 'builtin' || seen.has(norm)) continue;
+            seen.add(norm);
+            ordered.push(norm);
+        }
+
+        const attempts: Array<{ provider: string; model: string; error?: string }> = [];
+        let lastErr: unknown = null;
+
+        for (const prov of ordered) {
+            const client = this.instantiateProvider(prov, settings, purpose);
+            if (!client) continue;
+            const primaryModel = opts.modelOverrides?.[prov] || options.model || client.model || resolveModel(prov, purpose, { vaultModels: settings.models });
+            const candidateModels = prov === 'gemini'
+                ? Array.from(new Set([
+                    primaryModel,
+                    ...(purpose === 'director'
+                        ? ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
+                        : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash']),
+                ]))
+                : [primaryModel];
+            for (const model of candidateModels) {
+                try {
+                    const text = await client.generate(prompt, { ...options, model });
+                    attempts.push({ provider: prov, model });
+                    return { text, provider: prov, model, attempts };
+                } catch (err: any) {
+                    const pe = toProviderError(prov, model, err);
+                    attempts.push({ provider: prov, model, error: `${pe.code}${pe.status ? ` ${pe.status}` : ''}` });
+                    console.warn(`[AIProviderService] failover from ${prov}/${model} (${pe.code}${pe.status ? ` ${pe.status}` : ''})`);
+                    lastErr = pe;
+                    if (!isFailoverEligibleError(pe)) {
+                        throw pe;
+                    }
+                    // On auth/permission error there is no point trying another model on the same key.
+                    if (pe.code === 'auth' || pe.code === 'permission') break;
+                }
+            }
+        }
+
+        if (lastErr) throw lastErr;
+        throw new Error('No AI providers with valid API keys are configured on the server.');
+    }
+
+    /**
      * Convenience method: Generate insights using the company's AI provider.
      * Direct port of old `aiService.getInsights()`.
      */
@@ -780,8 +862,8 @@ export class AIProviderService {
         const ping = "Say '180 Workspace AI Connection Successful'";
 
         if (provider === 'gemini') {
-            if (trimmedKey.startsWith('AQ.') || trimmedKey.startsWith('ya29.')) {
-                throw new Error('The key entered appears to be an OAuth Access Token. The Gemini API expects an API Key generated from Google AI Studio (https://aistudio.google.com/app/apikey), which typically starts with "AIzaSy...". If using Vertex/Cloud, select the "Custom (Unified)" provider.');
+            if (trimmedKey.startsWith('ya29.')) {
+                throw new Error('The key entered appears to be an OAuth Access Token. The Gemini API expects an API Key generated from Google AI Studio (https://aistudio.google.com/app/apikey).');
             }
             const model = resolveModel('gemini');
             try {

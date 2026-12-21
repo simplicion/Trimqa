@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/ai/ai_inference_router.dart';
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -13,7 +11,6 @@ import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
-import '../projects/project_provider.dart';
 import '../studio/teleprompter_setup_sheet.dart';
 import 'cc_widgets.dart';
 import 'video_detail_sheet.dart';
@@ -530,89 +527,13 @@ class _CompetitorAnalyzerSheetState extends ConsumerState<_CompetitorAnalyzerShe
       _error = null;
     });
     try {
-      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-      await ref.read(localModelManagerProvider).ensureReady();
-      final router = ref.read(aiInferenceRouterProvider);
-      if (router.shouldUseDirectLocalOrByok) {
-        final localData = await _analyzeWithAiRouter();
-        if (mounted) setState(() => _analysis = localData);
-        return;
-      }
-
-      try {
-        final res = await ref.read(socialApiProvider).analyzeRadarIdeas(widget.platform, widget.projectId);
-        if (mounted) setState(() => _analysis = res);
-      } catch (e) {
-        final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-        if (aiSettings.routingMode != AiRoutingMode.cloudOnly &&
-            (aiSettings.isByokConnected || ref.read(localModelManagerProvider).state.hasUsableLocalModel)) {
-          final fallbackData = await _analyzeWithAiRouter();
-          if (mounted) setState(() => _analysis = fallbackData);
-        } else {
-          rethrow;
-        }
-      }
+      final res = await ref.read(socialApiProvider).analyzeRadarIdeas(widget.platform, widget.projectId);
+      if (mounted) setState(() => _analysis = res);
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _analyzing = false);
     }
-  }
-
-  Future<Json> _analyzeWithAiRouter() async {
-    Json? scan;
-    try {
-      final radarData = await ref.read(socialApiProvider).radar(widget.platform, widget.projectId);
-      scan = radarData['scan'] is Map ? jMap(radarData['scan']) : null;
-    } catch (_) {}
-
-    final topPosts = jList(scan?['top'], (m) => m).take(6).toList();
-    final views = [for (final p in topPosts) ?jInt(p['views'])];
-    final likes = [for (final p in topPosts) ?jInt(p['likes'])];
-    final comments = [for (final p in topPosts) ?jInt(p['comments'])];
-    int? avg(List<int> list) => list.isEmpty ? null : (list.reduce((a, b) => a + b) / list.length).round();
-
-    final benchmarks = <String, dynamic>{
-      'handlesCount': _handles.length,
-      'scannedPostsCount': topPosts.length,
-      'avgViews': avg(views),
-      'avgLikes': avg(likes),
-      'avgComments': avg(comments),
-      'dataSource': topPosts.isNotEmpty ? 'scanned_competitors' : 'handles_configured',
-    };
-
-    final project = ref.read(activeProjectProvider).valueOrNull;
-    final evidence = topPosts.isNotEmpty
-        ? topPosts
-            .map((p) => '- @${p['account']} (${p['outlierMultiple']}x): ${p['hook']}')
-            .join('\n')
-        : 'Watched competitor accounts: ${_handles.map((h) => '@$h').join(', ')}';
-
-    final prompt = '''
-Generate 3 top viral content ideas and complete ready-to-shoot scripts for ${platformLabel(widget.platform)}.
-Brand: ${project?.name ?? 'Creator Studio'}
-Competitors:
-$evidence
-
-Return ONLY JSON:
-{"ideas":[{"title":"...","hook":"...","script":"full spoken teleprompter script","cta":"...","expectedViews":${benchmarks['avgViews'] ?? 'null'},"expectedEngagementRate":"","whyItBeatsCompetitors":"..."}]}
-''';
-
-    final res = await ref.read(aiInferenceRouterProvider).complete(
-          systemPrompt: 'You are a viral content strategist returning concise JSON.',
-          userPrompt: prompt,
-          expectJson: true,
-          maxOutputTokens: 1200,
-        );
-    final decoded = AiInferenceRouter.decodeJsonObject(res.text);
-    final rawIdeas = decoded['ideas'] is List ? decoded['ideas'] as List : const [];
-    return {
-      'platform': widget.platform,
-      'handles': _handles,
-      'benchmarks': benchmarks,
-      'ideas': rawIdeas.take(3).toList(),
-      'engineLabel': res.engineLabel,
-    };
   }
 
   @override

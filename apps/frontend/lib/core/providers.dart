@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,13 +6,7 @@ import '../data/models/trend_report.dart';
 import '../features/director/ai_director_service.dart';
 import '../features/director/local_director_planner.dart';
 import '../features/director/vision_service.dart';
-import 'ai/ai_connection_tester.dart';
 import 'ai/ai_inference_router.dart';
-import 'ai/ai_settings_repository.dart';
-import 'ai/cloud_byok_client.dart';
-import 'ai/device_capability_service.dart';
-import 'ai/local_litert_engine.dart';
-import 'ai/local_model_manager.dart';
 import 'ai/local_script_generator.dart';
 import 'network/api_client.dart';
 import 'network/audio_transcription_service.dart';
@@ -65,42 +58,11 @@ final transcriptionServiceProvider = Provider<AudioTranscriptionService>(
 final shotLogServiceProvider = Provider<ShotLogService>(
     (ref) => ShotLogService(ref.watch(apiClientProvider), ref.watch(deviceRegistrationProvider)));
 
-final deviceCapabilityServiceProvider = Provider<DeviceCapabilityService>(
-    (ref) => DeviceCapabilityService());
+final aiInferenceRouterProvider = Provider<AiInferenceRouter>(
+    (ref) => AiInferenceRouter(ref.watch(apiClientProvider)));
 
-final localLlmBackendProvider = Provider<LocalLlmBackend>(
-    (ref) => FlutterEdgeAiLitertBackend());
-
-final localModelManagerProvider = ChangeNotifierProvider<LocalModelManager>((ref) {
-  final mgr = LocalModelManager(
-    capabilityService: ref.watch(deviceCapabilityServiceProvider),
-    backend: ref.watch(localLlmBackendProvider),
-    store: ref.watch(keyValueStoreProvider),
-  );
-  unawaited(mgr.refresh());
-  return mgr;
-});
-
-final cloudByokClientProvider = Provider<CloudByokClient>((ref) => CloudByokClient());
-
-final aiConnectionTesterProvider = Provider<AiConnectionTester>(
-    (ref) => AiConnectionTester(ref.watch(cloudByokClientProvider)));
-
-final aiSettingsRepositoryProvider = ChangeNotifierProvider<AiSettingsRepository>((ref) {
-  final repo = AiSettingsRepository(ref.watch(keyValueStoreProvider));
-  repo.load();
-  return repo;
-});
-
-final aiInferenceRouterProvider = Provider<AiInferenceRouter>((ref) {
-  // Watch settings & local models so downstream services stay updated on state changes.
-  final settings = ref.watch(aiSettingsRepositoryProvider);
-  final localModels = ref.watch(localModelManagerProvider);
-  return AiInferenceRouter(
-    settings: settings,
-    byokClient: ref.watch(cloudByokClientProvider),
-    localModels: localModels,
-  );
+final cloudAiStatusProvider = FutureProvider.autoDispose<CloudAiStatus>((ref) async {
+  return ref.read(aiInferenceRouterProvider).fetchStatus();
 });
 
 final localScriptGeneratorProvider = Provider<LocalScriptGenerator>(
@@ -109,23 +71,21 @@ final localScriptGeneratorProvider = Provider<LocalScriptGenerator>(
 final localDirectorPlannerProvider = Provider<LocalDirectorPlanner>(
     (ref) => LocalDirectorPlanner(ref.watch(aiInferenceRouterProvider)));
 
-/// Stores locally generated Trend Lab reports (BYOK or Local Gemma 4 fallback).
+/// Stores generated Trend Lab reports returned during the active session.
 final localTrendReportsProvider =
     StateProvider<Map<String, TrendReportJob>>((ref) => const {});
 
-/// Stores locally generated Trend Lab scripts (BYOK or Local Gemma 4 fallback).
+/// Stores generated Trend Lab scripts returned during the active session.
 final localTrendScriptsProvider =
     StateProvider<Map<String, TrendScriptJob>>((ref) => const {});
 
-/// Stores locally generated Autopilot sprint calendars (BYOK or Local Gemma 4 fallback).
+/// Stores generated Autopilot sprint calendars returned during the active session.
 final localCalendarsProvider =
     StateProvider<Map<String, ContentCalendar>>((ref) => const {});
 
 final aiDirectorServiceProvider = Provider<AiDirectorService>((ref) => AiDirectorService(
       ref.watch(apiClientProvider),
       ref.watch(deviceRegistrationProvider),
-      settings: ref.watch(aiSettingsRepositoryProvider),
-      localModels: ref.watch(localModelManagerProvider),
       localPlanner: ref.watch(localDirectorPlannerProvider),
     ));
 

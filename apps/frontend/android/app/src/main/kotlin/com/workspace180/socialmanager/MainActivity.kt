@@ -20,7 +20,6 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(MediaEnginePlugin())
-        DeviceCapabilityPlugin.register(flutterEngine, applicationContext)
         // Stable install key for device-slot reuse after a reinstall. ANDROID_ID (API 26+) is scoped to this app's
         // signing key + user + device and survives uninstall/reinstall; the server stores it only hashed per user.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/device")

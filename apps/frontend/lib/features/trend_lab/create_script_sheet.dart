@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -114,36 +113,17 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
     }
     setState(() => _busy = true);
     try {
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final isLocalReport = widget.reportId.startsWith('local_trend_');
-      final useDirectAi = isLocalReport ||
-          ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-      String pieceId;
-
-      if (useDirectAi) {
-        pieceId = await _generateViaRouter(platforms);
-      } else {
-        try {
-          pieceId = await ref.read(socialApiProvider).createTrendScript(
-                widget.projectId,
-                widget.reportId,
-                clusterId: widget.cluster.id,
-                angleId: _angleId!,
-                platforms: platforms,
-                format: _format,
-                durationSec: _format == 'video' ? _duration : null,
-                mood: _mood,
-                notes: _notes.text,
-              );
-        } catch (e) {
-          if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-              ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            pieceId = await _generateViaRouter(platforms);
-          } else {
-            rethrow;
-          }
-        }
-      }
+      final pieceId = await ref.read(socialApiProvider).createTrendScript(
+            widget.projectId,
+            widget.reportId,
+            clusterId: widget.cluster.id,
+            angleId: _angleId!,
+            platforms: platforms,
+            format: _format,
+            durationSec: _format == 'video' ? _duration : null,
+            mood: _mood,
+            notes: _notes.text,
+          );
 
       if (!mounted) return;
       final router = GoRouter.of(context);
@@ -172,29 +152,6 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<String> _generateViaRouter(List<String> platforms) async {
-    final angle = widget.cluster.angles.firstWhere(
-      (a) => a.id == _angleId,
-      orElse: () => widget.cluster.angles.first,
-    );
-    final res = await ref.read(localScriptGeneratorProvider).generateTrendScript(
-          projectId: widget.projectId,
-          cluster: widget.cluster,
-          angle: angle,
-          platforms: platforms,
-          format: _format,
-          durationSec: _duration,
-          mood: _mood,
-          notes: _notes.text,
-        );
-    final existing = ref.read(localTrendScriptsProvider);
-    ref.read(localTrendScriptsProvider.notifier).state = {
-      ...existing,
-      res.job.pieceId: res.job,
-    };
-    return res.job.pieceId;
   }
 
   @override

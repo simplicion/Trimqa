@@ -3,6 +3,7 @@ export * from './kernel/ai-provider.service';
 export * from './kernel/ai-company-config.service';
 export * from './kernel/ai-credit-meter.service';
 export * from './kernel/platform-ai-vault.service';
+export * from './kernel/model-config';
 
 // Agent run event log (AgentStarted … AgentFailed) for every agent
 export * from './agent-runs';

@@ -1,0 +1,288 @@
+import crypto from 'node:crypto';
+import { Router, Request, Response } from 'express';
+import { AICompanyConfigService, aiProviderService, estimateCallCostUsd, ModelPurpose } from '@workspace/ai';
+import { redis } from '../../../../config/redis';
+import { SocialBillingService } from '../billing/social-billing.service';
+import { sendRouteError } from '../route-errors';
+
+export type CloudAiTask = 'reply' | 'script' | 'trend' | 'ideas' | 'director2d' | 'copilot' | 'general';
+
+interface TaskPolicy {
+    purpose: ModelPurpose;
+    providerOrder: string[];
+    maxOutputTokens: number;
+    cacheTtlSec: number;
+}
+
+const TASK_POLICIES: Record<CloudAiTask, TaskPolicy> = {
+    reply: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 600, cacheTtlSec: 0 },
+    general: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 1600, cacheTtlSec: 0 },
+    copilot: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 1800, cacheTtlSec: 0 },
+    ideas: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 1800, cacheTtlSec: 6 * 3600 },
+    trend: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 2400, cacheTtlSec: 6 * 3600 },
+    script: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 4096, cacheTtlSec: 0 },
+    director2d: { purpose: 'director', providerOrder: ['gemini', 'openai', 'claude', 'groq'], maxOutputTokens: 6144, cacheTtlSec: 0 },
+};
+
+const MAX_SYSTEM_CHARS = 18_000;
+const MAX_USER_CHARS = 48_000;
+const RATE_LIMIT_WINDOW_SEC = 60;
+const RATE_LIMIT_MAX_REQ = Math.max(5, Number(process.env.AI_RATE_LIMIT_PER_MIN || 20));
+const PAID_MONTHLY_CAP_USD = Math.max(0.25, Number(process.env.AI_USER_MONTHLY_CAP_USD || 2.0));
+const TRIAL_CAP_USD = Math.max(0.05, Number(process.env.AI_TRIAL_CAP_USD || 0.15));
+
+// Lightweight in-memory fallback when Redis is absent (tests / local dev).
+const memStore = new Map<string, { value: string; expiresAt: number }>();
+
+async function storeGet(key: string): Promise<string | null> {
+    if (redis) {
+        try {
+            return await redis.get(key);
+        } catch {}
+    }
+    const entry = memStore.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt > 0 && entry.expiresAt < Date.now()) {
+        memStore.delete(key);
+        return null;
+    }
+    return entry.value;
+}
+
+async function storeSet(key: string, value: string, ttlSec: number): Promise<void> {
+    if (redis) {
+        try {
+            await redis.set(key, value, 'EX', ttlSec);
+            return;
+        } catch {}
+    }
+    memStore.set(key, { value, expiresAt: Date.now() + ttlSec * 1000 });
+}
+
+async function storeIncrWithTtl(key: string, ttlSec: number): Promise<number> {
+    if (redis) {
+        try {
+            const count = await redis.incr(key);
+            if (count === 1) await redis.expire(key, ttlSec);
+            return count;
+        } catch {}
+    }
+    const now = Date.now();
+    const cur = memStore.get(key);
+    if (!cur || cur.expiresAt < now) {
+        memStore.set(key, { value: '1', expiresAt: now + ttlSec * 1000 });
+        return 1;
+    }
+    const next = (Number(cur.value) || 0) + 1;
+    memStore.set(key, { value: String(next), expiresAt: cur.expiresAt });
+    return next;
+}
+
+async function storeIncrFloatWithTtl(key: string, delta: number, ttlSec: number): Promise<number> {
+    if (redis) {
+        try {
+            const next = await redis.incrbyfloat(key, delta);
+            await redis.expire(key, ttlSec);
+            return Number(next);
+        } catch {}
+    }
+    const cur = Number((await storeGet(key)) || '0');
+    const next = cur + delta;
+    await storeSet(key, String(next), ttlSec);
+    return next;
+}
+
+function approxTokens(text: string): number {
+    return Math.ceil((text || '').length / 4);
+}
+
+function monthBucket(): string {
+    const d = new Date();
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export interface CloudAiRouterDeps {
+    getSettings?: (companyId?: string, purpose?: ModelPurpose) => Promise<any>;
+    generate?: typeof aiProviderService.generateWithFailover;
+    checkBilling?: typeof SocialBillingService.checkAccess;
+    cacheGet?: (key: string) => Promise<string | null>;
+    cacheSet?: (key: string, val: string, ttlSec: number) => Promise<void>;
+    incrRate?: (key: string, ttlSec: number) => Promise<number>;
+    incrSpend?: (key: string, delta: number, ttlSec: number) => Promise<number>;
+    getSpend?: (key: string) => Promise<number>;
+}
+
+export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
+    const router = Router();
+    const getSettings = deps.getSettings ?? ((companyId, purpose) =>
+        AICompanyConfigService.getCompanyAISettings(companyId, { purpose }).then((r) => r.settings));
+    const runGenerate = deps.generate ?? aiProviderService.generateWithFailover.bind(aiProviderService);
+    const checkBilling = deps.checkBilling ?? SocialBillingService.checkAccess.bind(SocialBillingService);
+    const cacheGet = deps.cacheGet ?? storeGet;
+    const cacheSet = deps.cacheSet ?? storeSet;
+    const incrRate = deps.incrRate ?? storeIncrWithTtl;
+    const incrSpend = deps.incrSpend ?? storeIncrFloatWithTtl;
+    const getSpend = deps.getSpend ?? (async (k: string) => Number((await storeGet(k)) || '0'));
+
+    router.get('/status', async (req: Request, res: Response) => {
+        try {
+            const companyId = (req as any).user?.companyId;
+            const settings = await getSettings(companyId, 'general');
+            const providers: string[] = [];
+            if (settings?.openaiKey) providers.push('openai');
+            if (settings?.geminiKey) providers.push('gemini');
+            if (settings?.claudeKey) providers.push('claude');
+            if (settings?.groqKey) providers.push('groq');
+            return res.json({
+                success: true,
+                available: providers.length > 0,
+                mode: 'managed_cloud',
+                status: providers.length > 0 ? 'ready' : 'unconfigured',
+                redundancyCount: providers.length,
+            });
+        } catch (err) {
+            return sendRouteError(res, err, 'ai-status');
+        }
+    });
+
+    router.post('/complete', async (req: Request, res: Response) => {
+        try {
+            const user = (req as any).user || {};
+            const userId = String(user.id || user.email || 'anonymous');
+            const companyId = user.companyId ? String(user.companyId) : undefined;
+
+            const rawTask = String(req.body?.task || 'general').toLowerCase().trim();
+            const task: CloudAiTask = (rawTask in TASK_POLICIES ? rawTask : 'general') as CloudAiTask;
+            const policy = TASK_POLICIES[task];
+
+            const systemPrompt = String(req.body?.systemPrompt || '').trim();
+            const userPrompt = String(req.body?.userPrompt || '').trim();
+            if (!userPrompt) {
+                return res.status(400).json({ success: false, code: 'PROMPT_REQUIRED', error: 'userPrompt is required.' });
+            }
+            if (systemPrompt.length > MAX_SYSTEM_CHARS || userPrompt.length > MAX_USER_CHARS) {
+                return res.status(413).json({ success: false, code: 'PROMPT_TOO_LARGE', error: 'Prompt exceeds allowed length.' });
+            }
+
+            // Burst rate limiting per user.
+            const rateKey = `ai:rl:${userId}`;
+            const reqCount = await incrRate(rateKey, RATE_LIMIT_WINDOW_SEC);
+            if (reqCount > RATE_LIMIT_MAX_REQ) {
+                return res.status(429).json({
+                    success: false,
+                    code: 'RATE_LIMITED',
+                    error: 'Too many AI requests. Please wait a moment and try again.',
+                });
+            }
+
+            // Fair-use monthly spend cap (trial vs active paid plan).
+            const billing = await checkBilling(userId, companyId, user.email).catch(() => null);
+            const isTrial = Boolean(billing && (billing as any).status === 'trial' && !(billing as any).hasActiveSubscription);
+            const budgetCapUsd = isTrial ? TRIAL_CAP_USD : PAID_MONTHLY_CAP_USD;
+            const spendKey = `ai:spend:${userId}:${monthBucket()}`;
+            const currentSpendUsd = await getSpend(spendKey);
+            if (currentSpendUsd >= budgetCapUsd) {
+                return res.status(429).json({
+                    success: false,
+                    code: 'BUDGET_EXCEEDED',
+                    error: isTrial
+                        ? 'Your free-trial AI allowance has been reached. Upgrade your plan to continue.'
+                        : 'Monthly AI fair-use allowance reached. Allowance resets next billing month.',
+                });
+            }
+
+            const requestedMax = Number(req.body?.maxOutputTokens || policy.maxOutputTokens);
+            const maxTokens = Math.max(64, Math.min(policy.maxOutputTokens, Number.isFinite(requestedMax) ? Math.floor(requestedMax) : policy.maxOutputTokens));
+            const expectJson = Boolean(req.body?.expectJson);
+            const temperatureRaw = Number(req.body?.temperature);
+            const temperature = Number.isFinite(temperatureRaw) ? Math.max(0, Math.min(1.2, temperatureRaw)) : undefined;
+
+            // Optional Redis response cache for repeatable tasks (trend / ideas).
+            const allowCache = policy.cacheTtlSec > 0 && req.body?.noCache !== true;
+            const cacheHash = allowCache
+                ? `ai:cache:${task}:${crypto.createHash('sha256').update(`${companyId || ''}\n${expectJson}\n${systemPrompt}\n${userPrompt}`).digest('hex')}`
+                : null;
+            if (cacheHash) {
+                const cached = await cacheGet(cacheHash);
+                if (cached) {
+                    return res.json({
+                        success: true,
+                        text: cached,
+                        cached: true,
+                        engineLabel: '180 Cloud AI',
+                        task,
+                    });
+                }
+            }
+
+            const settings = await getSettings(companyId, policy.purpose);
+            const effectiveSystem = expectJson
+                ? `${systemPrompt}\n\nIMPORTANT: Return ONLY valid JSON matching the requested schema. No markdown fences or commentary.`.trim()
+                : systemPrompt;
+
+            const configuredPrimary = String(process.env.AI_PROVIDER || '').toLowerCase().trim();
+            const providerOrder =
+                configuredPrimary && policy.providerOrder.includes(configuredPrimary) && task !== 'director2d'
+                    ? [configuredPrimary, ...policy.providerOrder.filter((p) => p !== configuredPrimary)]
+                    : policy.providerOrder;
+
+            const result = await runGenerate(
+                settings,
+                userPrompt,
+                {
+                    system: effectiveSystem || undefined,
+                    max_tokens: maxTokens,
+                    temperature,
+                    timeoutMs: task === 'director2d' || task === 'script' ? 45_000 : 25_000,
+                },
+                {
+                    purpose: policy.purpose,
+                    providerOrder,
+                },
+            );
+
+            const estCost = estimateCallCostUsd(
+                result.model,
+                approxTokens(effectiveSystem + userPrompt),
+                approxTokens(result.text),
+            );
+            await incrSpend(spendKey, estCost, 40 * 24 * 3600);
+
+            if (cacheHash && result.text.trim()) {
+                await cacheSet(cacheHash, result.text, policy.cacheTtlSec);
+            }
+
+            return res.json({
+                success: true,
+                text: result.text,
+                cached: false,
+                engineLabel: '180 Cloud AI',
+                task,
+                provider: result.provider,
+                model: result.model,
+                failoverUsed: result.attempts.length > 1,
+            });
+        } catch (err: any) {
+            const peCode = err?.code;
+            if (peCode === 'auth' || peCode === 'permission' || peCode === 'rate_limit' || peCode === 'overloaded' || peCode === 'timeout' || peCode === 'network') {
+                return res.status(502).json({
+                    success: false,
+                    code: 'AI_PROVIDER_ERROR',
+                    error: 'AI service is temporarily unavailable. Please try again in a moment.',
+                });
+            }
+            if (/no ai providers/i.test(String(err?.message || ''))) {
+                return res.status(503).json({
+                    success: false,
+                    code: 'AI_NOT_CONFIGURED',
+                    error: 'AI service is not configured on the server yet.',
+                });
+            }
+            return sendRouteError(res, err, 'cloud-ai-complete');
+        }
+    });
+
+    return router;
+}
+
+export default createCloudAiRouter();

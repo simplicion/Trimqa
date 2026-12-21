@@ -47,13 +47,6 @@ class AppConfig {
     return 'https://app.180workspace.com';
   }
 
-  /// Cloudflare R2 CDN base URL mirroring `.litertlm` weights (strong ETag + HTTP Range resume).
-  /// Falls back cleanly to pinned Hugging Face `litert-community` repos if unreachable.
-  static const String localModelMirrorBaseUrl = String.fromEnvironment(
-    'LOCAL_MODEL_MIRROR_BASE_URL',
-    defaultValue: 'https://pub-73622b8ffeaa436d83a676e27d5739a6.r2.dev/models/litertlm',
-  );
-
   /// Google OAuth *web* client id used as `serverClientId` so the native SDK mints an ID token
   /// the backend accepts. A public identifier, not a secret.
   static const String googleServerClientId = String.fromEnvironment(

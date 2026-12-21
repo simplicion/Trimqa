@@ -2,12 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/ai/ai_provider_registry.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/trend_report.dart';
-import '../projects/project_provider.dart';
 import 'trend_lab_providers.dart';
 import 'trend_report_screen.dart';
 
@@ -52,25 +50,7 @@ class _TrendTopicSheetState extends ConsumerState<TrendTopicSheet> {
     }
     setState(() => _busy = true);
     try {
-      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-      await ref.read(localModelManagerProvider).ensureReady();
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
-      String id;
-      if (useDirectAi) {
-        id = await _generateViaRouter(topic);
-      } else {
-        try {
-          id = await ref.read(socialApiProvider).startTrendReport(widget.projectId, topic);
-        } catch (e) {
-          if (aiSettings.routingMode == AiRoutingMode.smartHybrid &&
-              ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
-            id = await _generateViaRouter(topic);
-          } else {
-            rethrow;
-          }
-        }
-      }
+      final id = await ref.read(socialApiProvider).startTrendReport(widget.projectId, topic);
       if (!mounted) return;
       Navigator.of(context).pop();
       showModalBottomSheet<void>(
@@ -92,20 +72,6 @@ class _TrendTopicSheetState extends ConsumerState<TrendTopicSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<String> _generateViaRouter(String topic) async {
-    final project = ref.read(activeProjectProvider).valueOrNull;
-    final res = await ref.read(localScriptGeneratorProvider).generateTrendReport(
-          topic: topic,
-          project: project,
-        );
-    final existing = ref.read(localTrendReportsProvider);
-    ref.read(localTrendReportsProvider.notifier).state = {
-      ...existing,
-      res.job.reportId: res.job,
-    };
-    return res.job.reportId;
   }
 
   void _open(TrendReportSummary r) {

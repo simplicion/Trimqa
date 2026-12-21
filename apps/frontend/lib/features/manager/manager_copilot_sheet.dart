@@ -1,17 +1,12 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/ai/ai_inference_router.dart';
-import '../../core/ai/ai_provider_registry.dart';
-import '../../core/ai/local_litert_engine.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/manager_chat.dart';
-import '../ai/local_ai_onboarding_sheet.dart';
 import '../projects/project_provider.dart';
 
 /// Helper to show the 180 Manager AI Copilot from any screen.
@@ -129,18 +124,6 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
 
     final effectiveProjectId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
     try {
-      await ref.read(localModelManagerProvider).ensureReady();
-      final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
-      final localModels = ref.read(localModelManagerProvider).state;
-      final useDirectLocalOrByok = aiSettings.isByokConnected ||
-          localModels.hasUsableLocalModel ||
-          aiSettings.routingMode == AiRoutingMode.localOnly;
-
-      if (useDirectLocalOrByok) {
-        await _replyViaRouter(query, effectiveProjectId);
-        return;
-      }
-
       final res = await ref.read(socialApiProvider).chatWithManager(
             message: query,
             projectId: effectiveProjectId,
@@ -168,28 +151,13 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
       }
     } catch (e) {
       if (mounted) {
-        final isLocalModelErr = e is LocalModelNotActiveException ||
-            '$e'.contains('No active inference model') ||
-            '$e'.contains('installModel');
-        final rawErr = isLocalModelErr
-            ? 'Local AI model is not installed or active yet. You can set up Local AI below or switch to Cloud AI in Settings.'
-            : errorText(e);
         setState(() {
           _thinking = false;
           _messages.add(
             ManagerChatMessage(
               senderType: 'manager',
-              content: rawErr,
-              suggestedActions: isLocalModelErr
-                  ? [
-                      ManagerActionModel(
-                        id: 'setup_local_ai',
-                        label: 'Set up Local AI',
-                        type: 'setup_local_ai',
-                        payload: const {},
-                      ),
-                    ]
-                  : const [],
+              content: errorText(e),
+              suggestedActions: const [],
             ),
           );
         });
@@ -198,109 +166,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     }
   }
 
-  String _buildChunkedMemory(String query) {
-    final history = _messages.where((m) => m.senderType == 'user' || m.senderType == 'manager').toList();
-    if (history.length <= 1) return '';
-    final recentStart = math.max(0, history.length - 6);
-    final recent = history.skip(recentStart).map((m) => '${m.senderType.toUpperCase()}: ${m.content}').join('\n');
-    if (recentStart == 0) return recent;
-
-    final qTokens = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.length >= 3).toSet();
-    final older = history.take(recentStart).toList();
-    final scored = <({int score, String line})>[];
-    for (final m in older) {
-      final line = '${m.senderType.toUpperCase()}: ${m.content.replaceAll(RegExp(r'\s+'), ' ').trim()}';
-      final clipped = line.length > 220 ? '${line.substring(0, 220)}...' : line;
-      final overlap = qTokens.where((t) => clipped.toLowerCase().contains(t)).length;
-      scored.add((score: overlap, line: clipped));
-    }
-    scored.sort((a, b) => b.score.compareTo(a.score));
-    final topOlder = scored.take(4).map((e) => e.line).join('\n');
-    return [if (topOlder.isNotEmpty) 'EARLIER MEMORY:\n$topOlder', 'RECENT:\n$recent'].join('\n\n');
-  }
-
-  Future<void> _replyViaRouter(String query, String? projectId) async {
-    final project = projectId != null
-        ? ref.read(allProjectsProvider).valueOrNull?.where((p) => p.id == projectId).firstOrNull
-        : null;
-    final projectName = project?.name ?? 'Active Project';
-    final channels = project?.socialAccounts.map((a) => a.platform.label).join(', ') ?? 'none linked';
-    final dash = projectId != null ? ref.read(projectDashboardProvider(projectId)).valueOrNull : null;
-    final statsLine = dash == null
-        ? ''
-        : 'Published=${dash.metric('postsPublishedThisMonth')}, Scheduled=${dash.metric('postsScheduledThisWeek')}, Drafts=${dash.metric('postsDraftCount')}, UnreadInquiries=${dash.metric('unreadInboxCount')}. ';
-    final milestones = projectId != null ? (ref.read(projectMilestonesProvider(projectId)).valueOrNull ?? const []) : const [];
-    final memoryBlock = _buildChunkedMemory(query);
-
-    final routed = await ref.read(aiInferenceRouterProvider).complete(
-          systemPrompt:
-              'You are 180 Manager, an expert social media strategist for "$projectName" (channels: $channels). '
-              '$statsLine'
-              'Do NOT use emojis anywhere. '
-              'Active milestones (max 3): ${milestones.map((m) => '${m['title']} (${m['currentCount']}/${m['targetCount']} ${m['unit']})').join('; ')}. '
-              '${memoryBlock.isNotEmpty ? '\n\nCONVERSATION MEMORY:\n$memoryBlock' : ''}\n\n'
-              'If the user asks to create/delete/complete a milestone, include one JSON line at the very end: '
-              'MILESTONE_CMD:{"op":"create"|"delete"|"update","title":"...","targetCount":30,"unit":"videos","cadence":"1 video per day","milestoneId":"..."}. '
-              'Max 3 active milestones allowed; if 3 already exist, tell the user to finish or delete one first.',
-          userPrompt: query,
-          temperature: 0.7,
-          maxOutputTokens: 900,
-        );
-    var replyText = AiInferenceRouter.decodeJsonObjectOrNull(routed.text)?['reply']?.toString() ?? routed.text;
-    final cmdMatch = RegExp(r'MILESTONE_CMD:(\{[^\n]+\})').firstMatch(replyText);
-    if (cmdMatch != null && projectId != null) {
-      replyText = replyText.replaceFirst(cmdMatch.group(0)!, '').trim();
-      final cmd = AiInferenceRouter.decodeJsonObjectOrNull(cmdMatch.group(1)!);
-      if (cmd != null) {
-        try {
-          final api = ref.read(socialApiProvider);
-          final op = '${cmd['op'] ?? ''}';
-          if (op == 'create' && cmd['title'] != null) {
-            final created = await api.createMilestone(
-              projectId,
-              title: '${cmd['title']}',
-              targetCount: (cmd['targetCount'] as num?)?.toInt() ?? 30,
-              unit: '${cmd['unit'] ?? 'videos'}',
-              cadence: cmd['cadence'] as String?,
-            );
-            replyText = '$replyText\n\nMilestone added: **${created['title']}** (${created['targetCount']} ${created['unit']}).';
-          } else if (op == 'delete' && cmd['milestoneId'] != null) {
-            await api.deleteMilestone(projectId, '${cmd['milestoneId']}');
-            replyText = '$replyText\n\nMilestone removed.';
-          } else if (op == 'update' && cmd['milestoneId'] != null) {
-            await api.updateMilestone(projectId, '${cmd['milestoneId']}', completed: cmd['completed'] as bool?);
-          }
-          ref.invalidate(projectMilestonesProvider(projectId));
-        } catch (e) {
-          replyText = '$replyText\n\nNote: ${errorText(e)}';
-        }
-      }
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _thinking = false;
-      _messages.add(
-        ManagerChatMessage(
-          senderType: 'manager',
-          content: replyText,
-          engineLabel: routed.engineLabel,
-          usedFallback: routed.usedFallback,
-          suggestedActions: const [],
-        ),
-      );
-    });
-    _scrollToBottom();
-  }
-
   Future<void> _handleAction(ManagerActionModel act) async {
-    
-
-    if (act.type == 'setup_local_ai') {
-      await showLocalAiSetupSheet(context);
-      return;
-    }
-
     if (act.type == 'quick_reply') {
       final prompt = act.payload['text'] as String? ?? act.label;
       await _sendMessage(prompt);

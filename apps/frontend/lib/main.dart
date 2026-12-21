@@ -45,8 +45,6 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    MediaEngineService.beforeRenderHook = () => ref.read(localModelManagerProvider).unloadForExport();
-    MediaEngineService.afterRenderHook = () => ref.read(localModelManagerProvider).markExportFinished();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(deepLinksProvider).start((location) {
         final router = ref.read(routerProvider);
@@ -71,12 +69,6 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
-  }
-
-  @override
-  void didHaveMemoryPressure() {
-    super.didHaveMemoryPressure();
-    unawaited(ref.read(localModelManagerProvider).handleMemoryPressure());
   }
 
   @override

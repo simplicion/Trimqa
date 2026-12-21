@@ -17,6 +17,7 @@ import managerRoutes from './manager/manager.routes';
 import studioLibraryRoutes from './library/studio-library.routes';
 import socialBillingRoutes from './billing/social-billing.routes';
 import platformTeamRoutes from './platform-team/platform-team.routes';
+import cloudAiRoutes from './ai/cloud-ai.routes';
 import authRoutes from '../../../routes/auth.routes';
 import { requireActiveSubscriptionOrPass } from '../../../middleware/creator-access-guard';
 
@@ -57,5 +58,6 @@ router.use('/inbox', socialInboxRoutes);
 router.use('/engagement', engagementRoutes);
 router.use('/manager', managerRoutes);
 router.use('/library', studioLibraryRoutes);
+router.use('/ai', cloudAiRoutes);
 
 export default router;

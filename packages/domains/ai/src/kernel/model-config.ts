@@ -15,26 +15,51 @@
 export type ModelPurpose = "director" | "general";
 export type ProviderName = "claude" | "openai" | "gemini" | "groq" | "custom";
 
-/** Best edit quality: the AI Director plans every edit with the provider's most capable tool-calling model. */
+/** Best edit quality: the AI Director plans every edit with a capable tool-calling model (env overrides win). */
 export const DIRECTOR_DEFAULTS: Record<ProviderName, string> = {
   claude: "claude-opus-5-5",
-  openai: "gpt-6-astra",
+  openai: "gpt-6.1-terra",
   gemini: "gemini-3.8-flash",
   groq: "llama-3.3-70b-versatile",
   custom: "default-model",
 };
 
 /**
- * Every other AI feature (chat, autopilot, captions ...). Claude moves from the retired 3.5 Sonnet to the current
- * Sonnet; OpenAI stays on gpt-4o (evals are baselined on it; served until 2027-01-14, then move to gpt-6-luna).
+ * Every other AI feature (chat, autopilot, captions, replies, scripts).
+ * OpenAI defaults to gpt-6-luna ahead of the 2027-01-14 gpt-4o shutdown ($0.10 in / $0.50 out per 1M tokens).
  */
 export const GENERAL_DEFAULTS: Record<ProviderName, string> = {
   claude: "claude-sonnet-5-5",
-  openai: "gpt-4o",
-  gemini: "gemini-3.8-flash",
+  openai: "gpt-6-luna",
+  gemini: "gemini-3.5-flash-lite",
   groq: "llama-3.3-70b-versatile",
   custom: "default-model",
 };
+
+/** Estimated standard pricing per 1M tokens (USD, post-Jan 1 2027 floor) for fair-use spend metering. */
+export const MODEL_PRICING_PER_MTOK_USD: Record<string, { input: number; output: number }> = {
+  "gpt-6-luna": { input: 0.1, output: 0.5 },
+  "gpt-6.1-luna": { input: 0.1, output: 0.5 },
+  "gpt-6.1-terra": { input: 1.0, output: 5.0 },
+  "gpt-6-sol": { input: 2.0, output: 10.0 },
+  "gpt-6.1-sol": { input: 2.0, output: 10.0 },
+  "gpt-6-astra": { input: 8.0, output: 40.0 },
+  "gpt-4o": { input: 2.5, output: 10.0 },
+  "gpt-4o-mini": { input: 0.15, output: 0.6 },
+  "gemini-3.8-flash": { input: 1.5, output: 7.5 },
+  "gemini-3.5-flash-lite": { input: 0.25, output: 1.5 },
+  "gemini-3.1-flash-lite": { input: 0.25, output: 1.5 },
+  "gemini-2.5-flash": { input: 0.3, output: 2.5 },
+  "gemini-2.5-flash-lite": { input: 0.1, output: 0.4 },
+  "claude-sonnet-5-5": { input: 3.0, output: 15.0 },
+  "claude-opus-5-5": { input: 15.0, output: 75.0 },
+  "llama-3.3-70b-versatile": { input: 0.59, output: 0.79 },
+};
+
+export function estimateCallCostUsd(model: string, inputTokens: number, outputTokens: number): number {
+  const rate = MODEL_PRICING_PER_MTOK_USD[(model || "").toLowerCase().trim()] ?? { input: 1.5, output: 7.5 };
+  return (Math.max(0, inputTokens) / 1_000_000) * rate.input + (Math.max(0, outputTokens) / 1_000_000) * rate.output;
+}
 
 /** Models the providers have shut down or are about to: never used from saved settings. */
 const RETIRED: RegExp[] = [

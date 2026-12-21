@@ -147,9 +147,8 @@ class Ai2dDirectorService {
 
     if (effectiveScriptLines.isEmpty &&
         transcriptSegments.isEmpty &&
-        clampedSec >= 45 &&
-        _router.shouldUseDirectLocalOrByok) {
-      onProgress?.call('Writing ${clampedSec}s script with Local AI...', 0.10);
+        clampedSec >= 45) {
+      onProgress?.call('Writing ${clampedSec}s script with 180 Cloud AI...', 0.10);
       try {
         final scriptGen = LocalScriptGenerator(_router);
         final scriptOut = await scriptGen.generateTopicScript(
@@ -913,10 +912,6 @@ Root rules:
   * `comparison`: two concrete contrasting phrases drawn from the script in `leftLabel` and `rightLabel` (NEVER copy generic words like "Problem", "Solution", "Old", or "New").
 - Keep headlines 3-7 words, kicker 1-2 words max, Latin text only, no markdown `**`. Return strict compact JSON.
 ''';
-
-    if (!_router.shouldUseDirectLocalOrByok) {
-      return _fallbackPlan(prompt: prompt, template: template, durationSec: durationSec);
-    }
 
     List<StoryBeat2D> parseBeats(List<dynamic> rawList) => [
           for (final raw in rawList)

@@ -9,7 +9,7 @@ import { ModelPurpose, modelDisplay, normalizeProvider, resolveModel } from './m
  * - Director: AI_DIRECTOR_PROVIDER if it has a key, else the configured default (AI_PROVIDER / DEFAULT_AI_PROVIDER /
  *   vault default) if it has a key, else the first provider with a key in quality order: Claude, OpenAI, Gemini,
  *   Groq, custom. A director provider without a key is logged.
- * - Everything else (unchanged): the configured default if it has a key, else Gemini, OpenAI, Claude, Groq, custom.
+ * - Everything else: the configured default if it has a key, else Gemini, OpenAI, Claude, Groq, custom.
  */
 export function chooseAiProvider(p: { purpose?: ModelPurpose; configured: string; director?: string; hasKeyFor: (prov: string) => boolean }): string {
     const configured = normalizeProvider(p.configured);
@@ -40,8 +40,8 @@ export interface CompanyAIStatus {
 export class AICompanyConfigService {
     /**
      * Resolves the company AI configuration and returns typed AISettings.
-     * All AI keys are sourced natively and exclusively from server environment variables (.env)
-     * or the secure platform vault. Tenant metadata BYOK overrides are removed.
+     * All AI keys are sourced exclusively from server environment variables (.env)
+     * or the encrypted platform admin vault. No client-side/user keys are accepted.
      */
     static async getCompanyAISettings(companyId?: string, opts: { purpose?: ModelPurpose } = {}): Promise<{ settings: AISettings; companyName: string; metadata: any }> {
         let metadata: any = {};

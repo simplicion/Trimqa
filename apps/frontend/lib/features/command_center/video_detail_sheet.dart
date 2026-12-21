@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/ai/ai_inference_router.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -192,28 +191,7 @@ class _VideoDetailSheetState extends ConsumerState<VideoDetailSheet> {
     setState(() => _draftingAi = true);
     try {
       final author = jStrOr(comment['authorName'], 'user');
-      final text = jStrOr(comment['text'], '');
       final videoTitle = jStrOr(widget.video['title'], '');
-      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
-      await ref.read(localModelManagerProvider).ensureReady();
-      final router = ref.read(aiInferenceRouterProvider);
-      if (router.shouldUseDirectLocalOrByok) {
-        final routed = await router.complete(
-          systemPrompt:
-              'Write 1 warm, concise ${platformLabel(widget.platform)} public comment reply (no emojis, max 2 sentences) '
-              'under the video "$videoTitle". Reply directly to @$author.',
-          userPrompt: text,
-          temperature: 0.6,
-          maxOutputTokens: 160,
-        );
-        if (mounted) {
-          setState(() {
-            _replyCtl.text = AiInferenceRouter.decodeJsonObjectOrNull(routed.text)?['reply']?.toString() ?? routed.text.trim();
-            _draftingAi = false;
-          });
-        }
-        return;
-      }
       final res = await ref.read(socialApiProvider).platformAi(
         widget.platform,
         'humanize',
