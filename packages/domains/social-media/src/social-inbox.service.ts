@@ -292,7 +292,48 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
             // ── 1. INSTAGRAM ──────────────────────────────────────────────────────────
             if (plat === 'instagram') {
-                // 1A. Direct Conversations & Message Thread History
+                // 1A. Resolve both IG app-scoped id and messaging user_id (e.g. 2820... vs 1784...) so we never treat ourselves as the customer.
+                const accMeta = (acc.metadata && typeof acc.metadata === 'object' ? acc.metadata : {}) as Record<string, any>;
+                const selfIds = new Set<string>([String(platformAccountId)]);
+                if (accMeta.igMessagingId) selfIds.add(String(accMeta.igMessagingId));
+                if (accMeta.igUserId) selfIds.add(String(accMeta.igUserId));
+                let selfHandle = String(acc.username || '').replace(/^@/, '').trim().toLowerCase();
+
+                try {
+                    const meUrl = metaGraphUrl('me?fields=id,user_id,username', token, 'instagram');
+                    const meRes = await providerFetch('instagram', meUrl, {
+                        headers: { Authorization: `Bearer ${token}` },
+                        timeoutMs: 10_000,
+                    });
+                    const meBody = await readBody(meRes);
+                    if (meRes.ok && meBody) {
+                        if (meBody.id) selfIds.add(String(meBody.id));
+                        if (meBody.user_id) {
+                            const messagingId = String(meBody.user_id);
+                            selfIds.add(messagingId);
+                            if (accMeta.igMessagingId !== messagingId) {
+                                await db.socialAccount.update({
+                                    where: { id: acc.id },
+                                    data: { metadata: { ...accMeta, igMessagingId: messagingId } },
+                                }).catch(() => null);
+                            }
+                        }
+                        if (!selfHandle && meBody.username) {
+                            selfHandle = String(meBody.username).replace(/^@/, '').trim().toLowerCase();
+                        }
+                    }
+                } catch (_) {}
+
+                const isSelfParticipant = (p: any): boolean => {
+                    if (!p) return false;
+                    const pid = p.id ? String(p.id) : '';
+                    const pUser = p.username ? String(p.username).replace(/^@/, '').trim().toLowerCase() : '';
+                    if (pid && selfIds.has(pid)) return true;
+                    if (selfHandle && pUser && pUser === selfHandle) return true;
+                    return false;
+                };
+
+                // 1B. Direct Conversations & Message Thread History
                 try {
                     const convUrl = metaGraphUrl(
                         `${encodeURIComponent(platformAccountId)}/conversations?platform=instagram&fields=id,updated_time,participants{id,username,name,profile_pic},messages{id,created_time,from,message,to}&limit=50`,
@@ -306,33 +347,67 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                     const body = await readBody(res);
                     if (res.ok && Array.isArray(body?.data)) {
                         for (const thread of body.data) {
-                            const threadId = String(thread.id || '');
-                            if (!threadId) continue;
+                            const metaThreadId = String(thread.id || '');
+                            if (!metaThreadId) continue;
                             const participants = Array.isArray(thread.participants?.data) ? thread.participants.data : [];
-                            const other = participants.find((p: any) => String(p.id) !== platformAccountId) || participants[0];
-                            const participantName = other?.name || other?.username || (other?.id ? `User ${String(other.id).slice(-4)}` : 'Instagram User');
-                            const participantHandle = other?.username || other?.id || 'anonymous';
-                            const participantAvatar = other?.profile_pic || (participantHandle && participantHandle !== 'anonymous' ? `https://unavatar.io/instagram/${participantHandle}?fallback=https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(participantHandle)}` : null);
+                            const other = participants.find((p: any) => !isSelfParticipant(p));
+                            if (!other?.id) {
+                                // Only self present in participants; inspect messages to find real counterparty
+                                const msgsTmp = Array.isArray(thread.messages?.data) ? thread.messages.data : [];
+                                const fromOther = msgsTmp.find((m: any) => m?.from && !isSelfParticipant(m.from))?.from;
+                                if (!fromOther?.id) continue;
+                                participants.push(fromOther);
+                            }
+                            const resolvedOther = participants.find((p: any) => !isSelfParticipant(p));
+                            if (!resolvedOther?.id) continue;
+
+                            const recipientIgsid = String(resolvedOther.id);
+                            const participantHandle = resolvedOther.username
+                                ? String(resolvedOther.username).replace(/^@/, '').trim()
+                                : recipientIgsid;
+                            const participantName = resolvedOther.name || resolvedOther.username || `User ${recipientIgsid.slice(-4)}`;
+                            const participantAvatar =
+                                resolvedOther.profile_pic ||
+                                (participantHandle && !/^\d+$/.test(participantHandle)
+                                    ? `https://unavatar.io/instagram/${participantHandle}?fallback=https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(participantHandle)}`
+                                    : `https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(participantName)}`);
 
                             const msgs = Array.isArray(thread.messages?.data) ? thread.messages.data : [];
                             const latest = msgs[0];
-                            const snippet = latest?.message || (latest?.from?.id === platformAccountId ? '[Sent attachment]' : '[Direct Message]');
+                            const latestIsFromMe = Boolean(latest?.from && isSelfParticipant(latest.from));
+                            const snippet = latest?.message || (latestIsFromMe ? '[Sent attachment]' : '[Direct Message]');
                             const lastTime = thread.updated_time ? new Date(thread.updated_time) : (latest?.created_time ? new Date(latest.created_time) : new Date());
+
+                            // Migrate any legacy row that saved the Base64 Meta thread ID (`aWdfZAG06...`) instead of the recipient IGSID.
+                            const legacyConv = await db.socialConversation.findFirst({
+                                where: { companyId, platform: 'instagram', platformThreadId: metaThreadId },
+                            });
+                            const existingTarget = await db.socialConversation.findFirst({
+                                where: { companyId, platform: 'instagram', platformThreadId: recipientIgsid },
+                            });
+                            if (legacyConv && !existingTarget) {
+                                await db.socialConversation.update({
+                                    where: { id: legacyConv.id },
+                                    data: { platformThreadId: recipientIgsid },
+                                }).catch(() => null);
+                            } else if (legacyConv && existingTarget && legacyConv.id !== existingTarget.id) {
+                                await db.socialConversation.delete({ where: { id: legacyConv.id } }).catch(() => null);
+                            }
 
                             const conversation = await db.socialConversation.upsert({
                                 where: {
                                     companyId_platform_platformThreadId: {
                                         companyId,
                                         platform: 'instagram',
-                                        platformThreadId: threadId,
+                                        platformThreadId: recipientIgsid,
                                     },
                                 },
                                 update: {
                                     lastMessageSnippet: snippet.substring(0, 120),
                                     lastMessageAt: lastTime,
-                                    ...(participantName ? { participantName } : {}),
-                                    ...(participantHandle ? { participantHandle } : {}),
-                                    ...(participantAvatar ? { participantAvatar } : {}),
+                                    participantName,
+                                    participantHandle,
+                                    participantAvatar,
                                     ...(targetProjectId ? { projectId: targetProjectId } : {}),
                                 },
                                 create: {
@@ -340,9 +415,9 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                                     projectId: targetProjectId ?? null,
                                     socialAccountId: acc.id,
                                     platform: 'instagram',
-                                    platformThreadId: threadId,
-                                    participantName: participantName || participantHandle || 'Participant',
-                                    participantHandle: participantHandle || 'anonymous',
+                                    platformThreadId: recipientIgsid,
+                                    participantName,
+                                    participantHandle,
                                     participantAvatar,
                                     lastMessageSnippet: snippet.substring(0, 120),
                                     lastMessageAt: lastTime,
@@ -365,10 +440,17 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                             const newMessages = [];
                             for (const m of chronological) {
                                 const pmid = String(m.id || '');
-                                if (!pmid || existingSet.has(pmid)) continue;
-
-                                const isFromMe = String(m.from?.id) === platformAccountId;
+                                if (!pmid) continue;
+                                const isFromMe = Boolean(m.from && isSelfParticipant(m.from));
                                 const senderType = isFromMe ? 'agent' : 'participant';
+                                if (existingSet.has(pmid)) {
+                                    // Repair senderType on previously misclassified outbound messages.
+                                    await db.socialMessage.updateMany({
+                                        where: { conversationId: conversation.id, platformMessageId: pmid, senderType: { not: senderType } },
+                                        data: { senderType },
+                                    }).catch(() => null);
+                                    continue;
+                                }
                                 const content = m.message || (isFromMe ? '[Sent attachment]' : '[Received message]');
                                 const createdAt = m.created_time ? new Date(m.created_time) : new Date();
 
@@ -391,8 +473,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
                             // Autonomous AI Engagement Agent if enabled on account
                             if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conversation.isHumanTakeover) {
-                                const latestIsUser = latest?.from?.id !== platformAccountId;
-                                if (latestIsUser && snippet) {
+                                if (!latestIsFromMe && snippet) {
                                     AiEngagementAgent.handleIncomingDm(conversation.id, snippet, companyId).catch((err: any) => {
                                         console.warn(`[SyncAiAgent] IG DM auto-reply failed for ${conversation.id}:`, err?.message);
                                     });
@@ -439,31 +520,48 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                     }
                     if (res.ok && Array.isArray(body?.data)) {
                         for (const thread of body.data) {
-                            const threadId = String(thread.id || '');
-                            if (!threadId) continue;
+                            const metaThreadId = String(thread.id || '');
+                            if (!metaThreadId) continue;
                             const participants = Array.isArray(thread.participants?.data) ? thread.participants.data : [];
-                            const other = participants.find((p: any) => String(p.id) !== platformAccountId) || participants[0];
+                            const other = participants.find((p: any) => String(p.id) !== platformAccountId);
+                            if (!other?.id) continue;
+                            const recipientPsid = String(other.id);
                             const participantName = other?.name || 'Facebook User';
-                            const participantHandle = other?.name ? String(other.name).toLowerCase().replace(/\s+/g, '.') : other?.id || 'facebook.user';
-                            const participantAvatar = other?.id ? `https://graph.facebook.com/${other.id}/picture?type=square` : `https://unavatar.io/facebook/${participantHandle}?fallback=https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(participantName)}`;
+                            const participantHandle = other?.name ? String(other.name).toLowerCase().replace(/\s+/g, '.') : recipientPsid;
+                            const participantAvatar = `https://graph.facebook.com/${recipientPsid}/picture?type=square`;
 
                             const msgs = Array.isArray(thread.messages?.data) ? thread.messages.data : [];
                             const latest = msgs[0];
                             const snippet = latest?.message || '[Messenger Message]';
                             const lastTime = thread.updated_time ? new Date(thread.updated_time) : (latest?.created_time ? new Date(latest.created_time) : new Date());
 
+                            const legacyFb = await db.socialConversation.findFirst({
+                                where: { companyId, platform: 'facebook', platformThreadId: metaThreadId },
+                            });
+                            const existingFb = await db.socialConversation.findFirst({
+                                where: { companyId, platform: 'facebook', platformThreadId: recipientPsid },
+                            });
+                            if (legacyFb && !existingFb) {
+                                await db.socialConversation.update({
+                                    where: { id: legacyFb.id },
+                                    data: { platformThreadId: recipientPsid },
+                                }).catch(() => null);
+                            }
+
                             const conversation = await db.socialConversation.upsert({
                                 where: {
                                     companyId_platform_platformThreadId: {
                                         companyId,
                                         platform: 'facebook',
-                                        platformThreadId: threadId,
+                                        platformThreadId: recipientPsid,
                                     },
                                 },
                                 update: {
                                     lastMessageSnippet: snippet.substring(0, 120),
                                     lastMessageAt: lastTime,
-                                    ...(participantName ? { participantName } : {}),
+                                    participantName,
+                                    participantHandle,
+                                    participantAvatar,
                                     ...(targetProjectId ? { projectId: targetProjectId } : {}),
                                 },
                                 create: {
@@ -471,7 +569,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                                     projectId: targetProjectId ?? null,
                                     socialAccountId: acc.id,
                                     platform: 'facebook',
-                                    platformThreadId: threadId,
+                                    platformThreadId: recipientPsid,
                                     participantName,
                                     participantHandle,
                                     participantAvatar,

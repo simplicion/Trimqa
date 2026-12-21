@@ -16,12 +16,17 @@ export interface SocialBillingStatus {
     monthlyRate: number;
     lockReason?: string;
     message?: string;
+    cancelAtPeriodEnd?: boolean;
+    cancelledAt?: string | null;
+    refundPolicy?: 'no_refund';
     passDetails?: {
         type: 'monthly' | 'recharge';
         days: number;
         startsAt: string;
         expiresAt: string;
         hoursRemaining: number;
+        cancelAtPeriodEnd?: boolean;
+        cancelledAt?: string | null;
     } | null;
 }
 
@@ -160,6 +165,8 @@ export class SocialBillingService {
                 const passDaysRemaining = Math.max(1, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)));
                 const isMonthly = pass.type === 'monthly';
 
+                const isCancelled = Boolean(pass.cancelAtPeriodEnd || pass.status === 'CANCELLED');
+
                 return {
                     canAccess: true,
                     isTrial: false,
@@ -173,13 +180,20 @@ export class SocialBillingService {
                     planName: isMonthly ? 'Monthly Creator Subscription ($20/mo)' : `Recharge Pass (${passDaysRemaining}d remaining)`,
                     dailyRate: 0.71,
                     monthlyRate: 20.0,
-                    message: `Active ${isMonthly ? 'monthly subscription' : 'pass'}: ${hoursRemaining} hours remaining.`,
+                    cancelAtPeriodEnd: isCancelled,
+                    cancelledAt: pass.cancelledAt || null,
+                    refundPolicy: 'no_refund',
+                    message: isCancelled
+                        ? `Plan cancelled (no refund). Access remains until ${new Date(expiresAtMs).toISOString().slice(0, 10)}.`
+                        : `Active ${isMonthly ? 'monthly subscription' : 'pass'}: ${hoursRemaining} hours remaining.`,
                     passDetails: {
                         type: pass.type,
                         days: pass.days || passDaysRemaining,
                         startsAt: pass.startsAt || new Date().toISOString(),
                         expiresAt: new Date(expiresAtMs).toISOString(),
                         hoursRemaining: hoursRemaining,
+                        cancelAtPeriodEnd: isCancelled,
+                        cancelledAt: pass.cancelledAt || null,
                     },
                 };
             }
@@ -564,6 +578,86 @@ export class SocialBillingService {
         }
 
         return { received: true, status: 'processed', eventType: eventType || 'legacy' };
+    }
+
+    /**
+     * Cancels an active creator subscription or daily pass (strictly non-refundable).
+     * Marks autoRenew=false and cancelAtPeriodEnd=true so no future charges occur.
+     */
+    static async cancelSubscription(
+        userId: string,
+        companyId: string | undefined,
+        userEmail?: string,
+        reason?: string
+    ) {
+        const db = prisma as any;
+        const company = await this.resolveCompany(companyId, userId, userEmail);
+        const currentMeta = (typeof company?.metadata === 'object' && company?.metadata) ? company.metadata : {};
+        const existingPass = currentMeta.creatorPass;
+        const now = Date.now();
+
+        if (!existingPass?.expiresAt || new Date(existingPass.expiresAt).getTime() <= now) {
+            throw Object.assign(
+                new Error('No active subscription or pass found to cancel.'),
+                { statusCode: 400, code: 'NO_ACTIVE_PLAN' }
+            );
+        }
+
+        if (existingPass.cancelAtPeriodEnd || existingPass.status === 'CANCELLED') {
+            return {
+                cancelled: true,
+                alreadyCancelled: true,
+                refundIssued: false,
+                refundPolicy: 'no_refund' as const,
+                status: await this.getBillingStatus(userId, company.id, userEmail),
+            };
+        }
+
+        const cancelledAt = new Date(now).toISOString();
+        const updatedPass = {
+            ...existingPass,
+            status: 'CANCELLED',
+            autoRenew: false,
+            cancelAtPeriodEnd: true,
+            cancelledAt,
+            cancelledBy: userId,
+            cancelReason: typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 300) : null,
+            refundIssued: false,
+            refundPolicy: 'no_refund',
+        };
+
+        await db.company.update({
+            where: { id: company.id },
+            data: {
+                metadata: {
+                    ...currentMeta,
+                    creatorPass: updatedPass,
+                },
+                subscriptionStatus: 'cancelled',
+            },
+        });
+
+        // Best-effort remote cancellation if a 180 Core subscription id is stored.
+        const remoteSubId = existingPass.remoteSubscriptionId || existingPass.subscriptionId;
+        if (remoteSubId) {
+            const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
+            const clientId = process.env['180_CLIENT_ID'] || process.env.ONE_EIGHTY_CLIENT_ID;
+            const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.ONE_EIGHTY_CLIENT_SECRET;
+            fetch(`${identityServer}/api/v1/subscriptions/${encodeURIComponent(String(remoteSubId))}/cancel`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, cancelAtPeriodEnd: true, refund: false }),
+            }).catch((err: any) => console.warn('[SocialBillingService] Remote cancel notify warning:', err?.message));
+        }
+
+        return {
+            cancelled: true,
+            alreadyCancelled: false,
+            refundIssued: false,
+            refundPolicy: 'no_refund' as const,
+            message: 'Subscription cancelled. No refund will be issued; access remains until the end of your current period.',
+            status: await this.getBillingStatus(userId, company.id, userEmail),
+        };
     }
 
     /**

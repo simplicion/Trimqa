@@ -122,4 +122,46 @@ void main() {
     expect(find.text('Slide for Monthly — \$20/mo'), findsOneWidget);
     expect(h.container.read(sessionProvider).value!.entitlement.hasSocial, isFalse);
   });
+
+  appTest('active plan hides slider and Cancel requires explicit no-refund checkbox confirmation', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'hasActiveSubscription': true,
+        'hasActivePass': false,
+        'passDaysRemaining': 30,
+        'subscriptionEndDate': '2027-02-17T07:50:21.729Z',
+      })
+      ..json('POST', '$sm/billing/cancel', {
+        'success': true,
+        'cancelled': true,
+        'refundIssued': false,
+      });
+    await pumpApp(tester, b, location: '/home');
+    await tester.tap(find.byTooltip('Profile & Accounts'));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('profile.planTile')));
+    await settle(tester);
+
+    expect(find.byKey(const ValueKey('active_plan_card')), findsOneWidget);
+    expect(find.byKey(const Key('lock.daysSlider')), findsNothing);
+    expect(find.textContaining('NOT receive any refund'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('billing.cancel.openSheetButton')));
+    await settle(tester);
+
+    final confirmBtn = tester.widget<FilledButton>(find.byKey(const Key('billing.cancel.confirmButton')));
+    expect(confirmBtn.onPressed, isNull, reason: 'Cancel must stay disabled until no-refund checkbox is checked');
+
+    await tester.tap(find.byKey(const Key('billing.cancel.noRefundCheckbox')));
+    await settle(tester);
+    final enabledBtn = tester.widget<FilledButton>(find.byKey(const Key('billing.cancel.confirmButton')));
+    expect(enabledBtn.onPressed, isNotNull);
+
+    await tester.tap(find.byKey(const Key('billing.cancel.confirmButton')));
+    await settle(tester);
+    expect(b.requests.where((r) => r.method == 'POST' && r.path == '$sm/billing/cancel'), hasLength(1));
+  });
 }

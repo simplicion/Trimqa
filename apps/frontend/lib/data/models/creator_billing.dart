@@ -10,10 +10,13 @@ class CreatorBillingStatus {
     required this.hasActiveSubscription,
     required this.hasActivePass,
     required this.passDaysRemaining,
+    this.hoursRemaining = 0,
     this.subscriptionEndDate,
     this.planName,
     this.dailyRate = 0.71,
     this.monthlyRate = 20.00,
+    this.cancelAtPeriodEnd = false,
+    this.cancelledAt,
     this.lockReason,
     this.message,
   });
@@ -25,12 +28,17 @@ class CreatorBillingStatus {
   final bool hasActiveSubscription;
   final bool hasActivePass;
   final int passDaysRemaining;
+  final int hoursRemaining;
   final DateTime? subscriptionEndDate;
   final String? planName;
   final double dailyRate;
   final double monthlyRate;
+  final bool cancelAtPeriodEnd;
+  final DateTime? cancelledAt;
   final String? lockReason;
   final String? message;
+
+  bool get hasActivePlan => hasActiveSubscription || hasActivePass;
 
   factory CreatorBillingStatus.fromJson(Json j) {
     return CreatorBillingStatus(
@@ -41,10 +49,13 @@ class CreatorBillingStatus {
       hasActiveSubscription: jBool(j['hasActiveSubscription']),
       hasActivePass: jBool(j['hasActivePass']),
       passDaysRemaining: jInt(j['passDaysRemaining']) ?? 0,
+      hoursRemaining: jInt(j['hoursRemaining']) ?? 0,
       subscriptionEndDate: jDate(j['subscriptionEndDate']),
       planName: jStr(j['planName']),
       dailyRate: (j['dailyRate'] as num?)?.toDouble() ?? 0.71,
       monthlyRate: (j['monthlyRate'] as num?)?.toDouble() ?? 20.00,
+      cancelAtPeriodEnd: jBool(j['cancelAtPeriodEnd']),
+      cancelledAt: jDate(j['cancelledAt']),
       lockReason: jStr(j['lockReason']),
       message: jStr(j['message']),
     );

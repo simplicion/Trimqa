@@ -36,14 +36,13 @@ class AutopilotGenerator extends ConsumerStatefulWidget {
 
 class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
   static const _platformIds = BrandConsciousness.platforms;
-  static const _presetDays = [7, 14, 30, 60, 90];
 
   late final _name = TextEditingController(
     text: widget.extendFrom != null
         ? '${widget.extendFrom!.brandName} (Continued Sprint)'
         : '${widget.project.name} Content Sprint',
   );
-  final _structureDirectives = TextEditingController();
+  final _creativeDirection = TextEditingController();
   final _referenceInspirations = TextEditingController();
   final _goals = TextEditingController();
 
@@ -66,8 +65,6 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
 
   int _customReels = 1;
   int _customCarousels = 1;
-  int _targetReelDurationSec = 60;
-  int _carouselSlideCount = 5;
 
   bool _starting = false;
   String? _jobId;
@@ -92,7 +89,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
   void dispose() {
     _timer?.cancel();
     _name.dispose();
-    _structureDirectives.dispose();
+    _creativeDirection.dispose();
     _referenceInspirations.dispose();
     _goals.dispose();
     super.dispose();
@@ -102,99 +99,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
         'mode': 'custom',
         'dailyReels': _customReels,
         'dailyCarousels': _customCarousels,
-        'targetReelDurationSec': _targetReelDurationSec,
-        'carouselSlideCount': _carouselSlideCount,
       };
-
-  Future<void> _pickCustomDuration() async {
-    final ctl = TextEditingController(text: '$_days');
-    final result = await showDialog<int>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Custom Duration'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter the number of days for this calendar sprint (1–90):',
-              style: TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctl,
-              keyboardType: TextInputType.number,
-              autofocus: true,
-              decoration: fieldDecoration('Duration (Days)', hint: 'e.g. 21, 45, 75'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final val = int.tryParse(ctl.text.trim());
-              if (val != null && val >= 1 && val <= 90) {
-                Navigator.pop(ctx, val);
-              } else {
-                showError(ctx, 'Please enter a valid number of days between 1 and 90.');
-              }
-            },
-            child: const Text('Set Duration'),
-          ),
-        ],
-      ),
-    );
-    ctl.dispose();
-    if (result != null && mounted) {
-      setState(() => _days = result);
-    }
-  }
-
-  Future<void> _pickCustomCarouselSlides() async {
-    final ctl = TextEditingController(text: '$_carouselSlideCount');
-    final result = await showDialog<int>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Custom Carousel Slides'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter number of slides per carousel (3–12):',
-              style: TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctl,
-              keyboardType: TextInputType.number,
-              autofocus: true,
-              decoration: fieldDecoration('Slide Count', hint: 'e.g. 6, 8, 10'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final val = int.tryParse(ctl.text.trim());
-              if (val != null && val >= 3 && val <= 12) {
-                Navigator.pop(ctx, val);
-              } else {
-                showError(ctx, 'Please enter between 3 and 12 slides.');
-              }
-            },
-            child: const Text('Set Slides'),
-          ),
-        ],
-      ),
-    );
-    ctl.dispose();
-    if (result != null && mounted) {
-      setState(() => _carouselSlideCount = result);
-    }
-  }
 
   Future<void> _start_() async {
     if (_platforms.isEmpty) return showError(context, 'Choose at least one platform.');
@@ -214,12 +119,10 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
             platforms: _platforms.toList(),
             goals: splitGoals(_goals.text),
             name: _name.text.trim().isNotEmpty ? _name.text.trim() : null,
-            structureDirectives: _structureDirectives.text.trim().isNotEmpty ? _structureDirectives.text.trim() : null,
+            structureDirectives: _creativeDirection.text.trim().isNotEmpty ? _creativeDirection.text.trim() : null,
             referenceInspirations: _referenceInspirations.text.trim().isNotEmpty ? _referenceInspirations.text.trim() : null,
             contentMix: mixPayload,
-            targetReelDurationSec: _targetReelDurationSec,
-            carouselSlideCount: _carouselSlideCount,
-            fallbackToBuiltin: true,
+            fallbackToBuiltin: false,
           );
       if (!mounted) return;
       _follow(r.jobId);
@@ -295,8 +198,6 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
   Widget build(BuildContext context) {
     if (_jobId != null) return _progress(context);
 
-    final isCustomDays = !_presetDays.contains(_days);
-
     return Column(
       children: [
         Expanded(
@@ -344,32 +245,9 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
                   controller: _name,
                   decoration: fieldDecoration('Campaign Name', hint: 'e.g. October 2026 AI Growth Campaign'),
                 ),
-                SectionHeader('Length & Date Range'),
-                DropdownButtonFormField<int>(
-                  key: const Key('planner.durationDropdown'),
-                  initialValue: isCustomDays ? -1 : _days,
-                  isExpanded: true,
-                  dropdownColor: AppTheme.surfaceElevated,
-                  decoration: fieldDecoration('Sprint Length'),
-                  items: [
-                    for (final d in _presetDays)
-                      DropdownMenuItem(value: d, child: Text('$d days')),
-                    DropdownMenuItem(
-                      value: -1,
-                      child: Text(isCustomDays ? 'Custom ($_days days)' : 'Custom...'),
-                    ),
-                  ],
-                  onChanged: (val) {
-                    if (val == null) return;
-                    if (val == -1) {
-                      _pickCustomDuration();
-                    } else {
-                      setState(() => _days = val);
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
+                SectionHeader('Date Range (Default 30 Days)'),
                 OutlinedButton.icon(
+                  key: const Key('planner.dateRangePicker'),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     alignment: Alignment.centerLeft,
@@ -475,67 +353,16 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
                     ]),
                   ]),
                 ),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<int>(
-                  initialValue: _targetReelDurationSec,
-                  isExpanded: true,
-                  dropdownColor: AppTheme.surfaceElevated,
-                  decoration: fieldDecoration('Target Reel Duration', helper: 'Recommended duration for generated reel scripts & hooks'),
-                  items: const [
-                    DropdownMenuItem(value: 15, child: Text('15s (Micro Hook)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 30, child: Text('30s (Fast Hook)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 45, child: Text('45s (Punchy Story)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 60, child: Text('60s (1 min — Standard)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 90, child: Text('90s (1.5 min — In-depth)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 120, child: Text('120s (2 min — Extended)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 150, child: Text('150s (2.5 min — Long-form)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 180, child: Text('180s (3 min — Deep Dive)', overflow: TextOverflow.ellipsis)),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) setState(() => _targetReelDurationSec = val);
-                  },
-                ),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<int>(
-                  key: const Key('planner.slidesDropdown'),
-                  initialValue: (_carouselSlideCount == 5 || _carouselSlideCount == 7)
-                      ? _carouselSlideCount
-                      : -1,
-                  isExpanded: true,
-                  dropdownColor: AppTheme.surfaceElevated,
-                  decoration: fieldDecoration(
-                    'Target Carousel Slides',
-                    helper: 'Slide structure per generated carousel post',
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: 5, child: Text('5 slides (Standard SOP)')),
-                    const DropdownMenuItem(value: 7, child: Text('7 slides (Deep Dive)')),
-                    DropdownMenuItem(
-                      value: -1,
-                      child: Text(
-                        (_carouselSlideCount != 5 && _carouselSlideCount != 7)
-                            ? 'Custom ($_carouselSlideCount slides)'
-                            : 'Custom...',
-                      ),
-                    ),
-                  ],
-                  onChanged: (val) {
-                    if (val == null) return;
-                    if (val == -1) {
-                      _pickCustomCarouselSlides();
-                    } else {
-                      setState(() => _carouselSlideCount = val);
-                    }
-                  },
-                ),
-                SectionHeader('Structure & Weekly Themes (Optional)'),
+                SectionHeader('Creative Direction (Optional)'),
                 TextField(
-                  controller: _structureDirectives,
-                  minLines: 2,
-                  maxLines: 4,
-                  decoration: fieldDecoration('Structure Directives',
-                      hint: 'e.g. Week 1: Problem awareness, Week 2: Mythbusting, Week 3: Actionable frameworks, Week 4: Case studies & CTA',
-                      helper: 'Guide the narrative sequence across the calendar period.'),
+                  key: const Key('planner.creativeDirectionField'),
+                  controller: _creativeDirection,
+                  minLines: 3,
+                  maxLines: 5,
+                  decoration: fieldDecoration(
+                    'Instructions for AI',
+                    hint: 'Tell AI anything: reel length, carousel slide count, weekly themes, tone, pacing — or leave blank and let AI decide.',
+                  ),
                 ),
                 SectionHeader('Reference / Inspirations Box (Optional)'),
                 TextField(

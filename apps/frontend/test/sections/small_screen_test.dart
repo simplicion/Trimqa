@@ -24,7 +24,6 @@ void main() {
     '/projects/p1/leads',
     '/projects/p1/brand',
     '/projects/p1/accounts',
-    '/settings',
     '/more-info',
   ];
 

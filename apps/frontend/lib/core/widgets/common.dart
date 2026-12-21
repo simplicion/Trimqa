@@ -214,9 +214,9 @@ class ErrorView extends StatelessWidget {
           OutlinedButton.icon(onPressed: onRetry, icon: Icon(Icons.refresh_rounded), label: Text('Try again')),
         if (isAiConfigError && GoRouter.maybeOf(context) != null)
           FilledButton.icon(
-            onPressed: () => context.push('/settings'),
-            icon: Icon(Icons.tune_rounded, size: 18),
-            label: Text('Open AI Settings'),
+            onPressed: () => context.push('/more-info'),
+            icon: Icon(Icons.info_outline_rounded, size: 18),
+            label: Text('View guide'),
           ),
         if (!compact && _canGoHome(context))
           TextButton.icon(onPressed: () => context.go('/home'), icon: Icon(Icons.home_rounded), label: Text('Go to Home')),

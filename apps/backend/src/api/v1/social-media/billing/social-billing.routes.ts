@@ -271,6 +271,39 @@ router.get('/pay-modal', (req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/v1/social-media/billing/cancel
+ * Cancels the active plan/subscription (no refund issued; requires explicit confirmation flag).
+ */
+router.post('/cancel', protect, async (req: Request, res: Response) => {
+    try {
+        const user = extractUserFromRequest(req);
+        const companyId = user.companyId || (req as any).companyId;
+        if (req.body?.confirmNoRefund !== true) {
+            return res.status(400).json({
+                success: false,
+                error: 'NO_REFUND_CONFIRMATION_REQUIRED',
+                message: 'Please confirm that you understand cancelling does not issue any refund.',
+            });
+        }
+        const result = await SocialBillingService.cancelSubscription(
+            user.id,
+            companyId,
+            user.email,
+            typeof req.body?.reason === 'string' ? req.body.reason : undefined
+        );
+        return res.json({ success: true, ...result });
+    } catch (error: any) {
+        const status = Number(error?.statusCode);
+        const httpStatus = Number.isInteger(status) && status >= 400 && status < 600 ? status : 500;
+        return res.status(httpStatus).json({
+            success: false,
+            error: error?.code || 'CANCEL_FAILED',
+            message: error?.message || 'Failed to cancel subscription',
+        });
+    }
+});
+
+/**
  * GET /api/v1/social-media/billing/sessions/:sessionId/status
  * Poll or verify a 180 Pay checkout session and unlock creator pass once settled.
  */

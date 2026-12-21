@@ -7,7 +7,8 @@ import { createBuiltinViralAutopilotLLM } from './builtin-viral-llm';
  * company has no usable key the caller gets AutopilotError('AI_NOT_CONFIGURED', 503) before any work starts.
  */
 import { AICompanyConfigService } from '../../kernel/ai-company-config.service';
-import { aiProviderService, AIClient } from '../../kernel/ai-provider.service';
+import { aiProviderService, AIClient, AISettings } from '../../kernel/ai-provider.service';
+import { GENERAL_DEFAULTS } from '../../kernel/model-config';
 
 export type AutopilotErrorCode =
     | 'AI_NOT_CONFIGURED'
@@ -87,7 +88,7 @@ export function resolveAutopilotModels(provider: string, env: NodeJS.ProcessEnv 
         return { bulk, strategy: env.AUTOPILOT_CLAUDE_STRATEGY_MODEL || bulk };
     }
     if (provider === 'openai') {
-        const bulk = env.AUTOPILOT_OPENAI_BULK_MODEL || 'gpt-4o';
+        const bulk = env.AUTOPILOT_OPENAI_BULK_MODEL || GENERAL_DEFAULTS.openai;
         return { bulk, strategy: env.AUTOPILOT_OPENAI_STRATEGY_MODEL || bulk };
     }
     const bulk = env.AUTOPILOT_BULK_MODEL || '';
@@ -105,13 +106,13 @@ export function sanitizeProviderErrorMessage(err: any, provider = 'ai'): string 
         .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
         .replace(/https?:\/\/platform\.openai\.com\/account\/api-keys/gi, 'provider console');
     if (/\b401\b|incorrect api key|invalid[_ ]api[_ ]key|authentication/i.test(raw)) {
-        return `AI provider (${provider}) authentication failed. Please check or reconnect your AI API key in Settings.`;
+        return `AI provider (${provider}) authentication failed on the server.`;
     }
     if (/\b402\b|insufficient_quota|exceeded your current quota|billing/i.test(raw)) {
         return `AI provider (${provider}) quota exhausted or billing inactive.`;
     }
     if (/\b429\b|rate[_ ]limit/i.test(raw)) {
-        return `AI provider (${provider}) rate limit reached. Please retry or use Local Gemma 4.`;
+        return `AI provider (${provider}) rate limit reached. Please retry shortly.`;
     }
     return `AI provider (${provider}) request failed: ${redacted.slice(0, 220)}`;
 }
@@ -154,12 +155,53 @@ export function builtinEngineAllowed(env: NodeJS.ProcessEnv = process.env): bool
 
 function builtinOrRefuse(reason: string, env: NodeJS.ProcessEnv = process.env): AutopilotLLM {
     if (builtinEngineAllowed(env)) return createBuiltinViralAutopilotLLM();
-    throw new AutopilotError('AI_NOT_CONFIGURED', `${reason} Add an AI provider key in Settings → AI provider.`);
+    throw new AutopilotError('AI_NOT_CONFIGURED', `${reason} Please contact support or retry in a moment.`);
+}
+
+function hasAnyProviderKey(settings?: AISettings): boolean {
+    if (!settings) return false;
+    return Boolean(
+        settings.geminiKey ||
+        settings.openaiKey ||
+        settings.claudeKey ||
+        settings.groqKey ||
+        (settings.customAiKey && settings.customAiUrl),
+    );
+}
+
+/** Wraps AISettings in the autopilot interface with cross-provider & intra-Gemini failover. */
+export function createFailoverAutopilotLLM(settings: AISettings): AutopilotLLM {
+    return {
+        provider: settings.aiProvider || 'gemini',
+        async complete(req: LlmRequest): Promise<LlmResponse> {
+            const fullPrompt = `${req.system}\n\n${req.prompt}`;
+            const purpose = req.role === 'strategist' || req.role === 'trend_analyst' ? 'director' : 'general';
+            const preferredOrder = settings.aiProvider && settings.aiProvider !== 'builtin'
+                ? [settings.aiProvider, 'gemini', 'openai', 'claude', 'groq', 'custom']
+                : ['gemini', 'openai', 'claude', 'groq', 'custom'];
+            try {
+                const res = await aiProviderService.generateWithFailover(
+                    settings,
+                    fullPrompt,
+                    { max_tokens: req.maxTokens, temperature: 0.6 },
+                    { purpose, providerOrder: preferredOrder },
+                );
+                const text = res.text || '';
+                return {
+                    text,
+                    model: res.model || res.provider,
+                    usage: { inputTokens: estimateTokens(fullPrompt), outputTokens: estimateTokens(text), estimated: true },
+                };
+            } catch (err: any) {
+                throw new AutopilotError('AI_PROVIDER_ERROR', sanitizeProviderErrorMessage(err, settings.aiProvider || 'ai'));
+            }
+        },
+    };
 }
 
 /**
- * Resolves the company's AI provider. Throws AI_NOT_CONFIGURED when there is no usable key (unless the built-in
- * engine is allowed, see builtinEngineAllowed).
+ * Resolves the company's AI provider with automatic failover across all configured server keys.
+ * `fallbackToBuiltin` NEVER bypasses real AI providers — only explicit `requestedProvider: 'builtin'` selects it.
  */
 export async function createCompanyAutopilotLLM(
     companyId: string,
@@ -167,12 +209,15 @@ export async function createCompanyAutopilotLLM(
 ): Promise<AutopilotLLM> {
     if (!companyId) throw new AutopilotError('INVALID_INPUT', 'companyId is required');
     const env = options?.env ?? process.env;
-    if (options?.requestedProvider === 'builtin' || options?.fallbackToBuiltin) {
+    if (options?.requestedProvider === 'builtin') {
         return builtinOrRefuse('The built-in template engine is disabled on this server.', env);
     }
     const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
-    if (settings?.aiProvider === 'builtin') {
+    if (settings?.aiProvider === 'builtin' && !hasAnyProviderKey(settings)) {
         return builtinOrRefuse('The built-in template engine is disabled on this server.', env);
+    }
+    if (hasAnyProviderKey(settings)) {
+        return createFailoverAutopilotLLM(settings);
     }
     let client = await aiProviderService.getClient(settings);
 
@@ -191,7 +236,7 @@ export async function createCompanyAutopilotLLM(
     }
 
     if (!client) {
-        return builtinOrRefuse('No AI provider key is configured for this company.', env);
+        return builtinOrRefuse('No AI provider key is configured on this server.', env);
     }
     return wrapAiClient(client, resolveAutopilotModels(client.provider));
 }

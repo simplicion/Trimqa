@@ -42,8 +42,165 @@ class FeatureLockView extends ConsumerStatefulWidget {
 class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
   int _selectedDays = 7;
   bool _isLoadingCheckout = false;
+  bool _isCancelling = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final reason = ref.read(sessionProvider).valueOrNull?.entitlement.lockReason;
+      if (reason == LockReason.appNotEnabled ||
+          reason == LockReason.companySuspended ||
+          reason == LockReason.adminDisabled) {
+        return;
+      }
+      ref.read(sessionProvider.notifier).refreshEntitlement();
+    });
+  }
 
   bool get _isMonthlyTier => _selectedDays >= 28;
+
+  String _formatDate(DateTime dt) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
+  }
+
+  Future<void> _showCancelConfirmation(String planLabel, DateTime? expiresAt) async {
+    bool confirmedNoRefund = false;
+    final shouldCancel = await showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: AppTheme.error, size: 24),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Cancel $planLabel?',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
+                      onPressed: () => Navigator.of(sheetCtx).pop(false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.error.withValues(alpha: 0.35)),
+                  ),
+                  child: Text(
+                    'No Refund Policy: If you cancel now, your money will NOT be refunded or returned.'
+                    '${expiresAt != null ? ' You will keep access until ${_formatDate(expiresAt)}, and no future renewal will be charged.' : ''}',
+                    style: TextStyle(fontSize: 13, color: AppTheme.textPrimary, height: 1.4),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => setSheetState(() => confirmedNoRefund = !confirmedNoRefund),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Checkbox(
+                          key: const Key('billing.cancel.noRefundCheckbox'),
+                          value: confirmedNoRefund,
+                          activeColor: AppTheme.error,
+                          onChanged: (v) => setSheetState(() => confirmedNoRefund = v == true),
+                        ),
+                        Expanded(
+                          child: Text(
+                            'I understand I will not get any refund if I cancel this plan.',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(sheetCtx).pop(false),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                        child: const Text('Keep Plan'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        key: const Key('billing.cancel.confirmButton'),
+                        onPressed: confirmedNoRefund ? () => Navigator.of(sheetCtx).pop(true) : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.error,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                        child: const Text('Confirm Cancel'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (shouldCancel != true || !mounted) return;
+    setState(() => _isCancelling = true);
+    try {
+      await ref.read(socialApiProvider).cancelBillingSubscription();
+      await ref.read(sessionProvider.notifier).refreshEntitlement();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Plan cancelled. No refund will be issued.'),
+            backgroundColor: AppTheme.warning,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not cancel plan: $e'), backgroundColor: AppTheme.error),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isCancelling = false);
+    }
+  }
 
   double _calculateRechargeAmount(int days) {
     if (days >= 28) return 20.0;
@@ -156,41 +313,59 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
     final billing = ent?.creatorBilling;
     final (defaultTitle, defaultBody) = FeatureLockView.copyFor(ent?.lockReason);
 
-    final title = billing?.isTrial == true && billing?.trialDaysRemaining != 0
-        ? '3-Day Free Trial'
-        : defaultTitle;
-    final body = ent?.message ?? defaultBody;
+    final hasActivePlan = billing?.hasActivePlan == true;
+    final title = hasActivePlan
+        ? (billing?.hasActiveSubscription == true ? 'Monthly Creator Plan' : 'Active Daily Pass')
+        : (billing?.isTrial == true && billing?.trialDaysRemaining != 0
+            ? '3-Day Free Trial'
+            : defaultTitle);
+    final body = hasActivePlan
+        ? (billing?.cancelAtPeriodEnd == true
+            ? 'Cancellation is scheduled with no refund.'
+            : 'You are currently on an active plan.')
+        : (ent?.message ?? defaultBody);
 
     final rechargeCost = _calculateRechargeAmount(_selectedDays);
+    final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: SafeArea(
         child: Column(
           children: [
-            // Top Header: Sign out action
+            // Top Header: Back button when opened from Profile, Sign out when locked
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  TextButton.icon(
-                    onPressed: () => ref.read(sessionProvider.notifier).logout(),
-                    icon: Icon(Icons.logout_rounded, size: 16, color: AppTheme.textMuted),
-                    label: Text(
-                      'Sign out',
-                      style: TextStyle(
-                        color: AppTheme.textMuted,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                  if (canPop)
+                    IconButton(
+                      icon: Icon(Icons.arrow_back_rounded, color: AppTheme.textPrimary),
+                      onPressed: () => Navigator.of(context).pop(),
+                    )
+                  else
+                    const SizedBox(width: 40),
+                  if (!canPop)
+                    TextButton.icon(
+                      onPressed: () => ref.read(sessionProvider.notifier).logout(),
+                      icon: Icon(Icons.logout_rounded, size: 16, color: AppTheme.textMuted),
+                      label: Text(
+                        'Sign out',
+                        style: TextStyle(
+                          color: AppTheme.textMuted,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    )
+                  else
+                    const SizedBox(width: 40),
                 ],
               ),
             ),
@@ -295,8 +470,11 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
 
                 const SizedBox(height: 18),
 
-                // Single Unified Recharge & Monthly Slider Card
-                _buildUnifiedPlanCard(rechargeCost),
+                // Active plan summary + Cancel (no refund) OR 1–30 day slider when inactive
+                if (hasActivePlan && billing != null)
+                  _buildActivePlanCard(billing)
+                else
+                  _buildUnifiedPlanCard(rechargeCost),
                 const SizedBox(height: 24),
               ],
             ),
@@ -307,6 +485,104 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
   ),
 ),
 );
+  }
+
+  Widget _buildActivePlanCard(dynamic billing) {
+    final isMonthly = billing.hasActiveSubscription == true;
+    final isCancelled = billing.cancelAtPeriodEnd == true;
+    final accentColor = isCancelled ? AppTheme.warning : AppTheme.success;
+    final planLabel = isMonthly ? 'Monthly Plan (\$20/mo)' : 'Daily Pass';
+    final DateTime? expiresAt = billing.subscriptionEndDate as DateTime?;
+    final int daysLeft = billing.passDaysRemaining as int;
+
+    return Container(
+      key: const ValueKey('active_plan_card'),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: accentColor.withValues(alpha: 0.65), width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: accentColor.withValues(alpha: 0.45)),
+                ),
+                child: Text(
+                  isCancelled ? 'CANCELLED' : 'CURRENT PLAN',
+                  style: TextStyle(color: accentColor, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                isMonthly ? '\$20 / mo' : '$daysLeft day${daysLeft == 1 ? '' : 's'} left',
+                style: TextStyle(color: accentColor, fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            planLabel,
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            expiresAt != null
+                ? '${isCancelled ? 'Access ends' : 'Current period ends'} on ${_formatDate(expiresAt)}.'
+                : 'Your creator access is active.',
+            style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.35),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceElevated,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.borderSubtle),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 17, color: AppTheme.textMuted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isCancelled
+                        ? 'Your plan is cancelled and will not renew. No refund is issued.'
+                        : 'If you cancel this plan, you will NOT receive any refund.',
+                    style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!isCancelled) ...[
+            const SizedBox(height: 18),
+            OutlinedButton.icon(
+              key: const Key('billing.cancel.openSheetButton'),
+              onPressed: _isCancelling ? null : () => _showCancelConfirmation(planLabel, expiresAt),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.error,
+                side: BorderSide(color: AppTheme.error.withValues(alpha: 0.7)),
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: _isCancelling
+                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.error))
+                  : const Icon(Icons.cancel_outlined, size: 18),
+              label: Text(_isCancelling ? 'Cancelling...' : 'Cancel Plan'),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildUnifiedPlanCard(double rechargeCost) {

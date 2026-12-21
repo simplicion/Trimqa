@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -262,16 +261,10 @@ class _ToolRunnerState extends State<ToolRunner> {
         ),
       if (!_busy && _error != null) ...[
         ErrorView(error: _error!, onRetry: _go, compact: true),
-        if (widget.ai)
-          TextButton(
-            onPressed: () => context.push('/settings'),
-            child: Text('Check AI settings'),
-          )
-        else
-          TextButton(
-            onPressed: () => setState(() => _error = null),
-            child: Text('Dismiss'),
-          ),
+        TextButton(
+          onPressed: () => setState(() => _error = null),
+          child: Text('Dismiss'),
+        ),
       ],
       if (!_busy && _error == null && _data != null)
         Padding(

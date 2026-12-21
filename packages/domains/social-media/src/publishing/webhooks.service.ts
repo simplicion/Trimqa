@@ -250,7 +250,19 @@ export class MetaWebhooksService {
         for (const entry of entries) {
             const platformAccountId = String(entry.id || '');
             if (!platformAccountId) continue;
-            const accounts = await db.socialAccount.findMany({ where: { platformAccountId, platform: { in: platforms }, isActive: true } });
+            // Instagram Login accounts have a separate app-scoped `platformAccountId` (e.g. 2820...) vs webhook `entry.id` / `user_id` (e.g. 1784...).
+            let accounts = await db.socialAccount.findMany({ where: { platformAccountId, platform: { in: platforms }, isActive: true } });
+            if (!accounts.length) {
+                const candidates = await db.socialAccount.findMany({ where: { platform: { in: platforms }, isActive: true } });
+                accounts = candidates.filter((a: any) => {
+                    const meta = (a?.metadata && typeof a.metadata === 'object' ? a.metadata : {}) as Record<string, any>;
+                    return (
+                        String(meta.igMessagingId || '') === platformAccountId ||
+                        String(meta.igUserId || '') === platformAccountId ||
+                        String(meta.pageId || '') === platformAccountId
+                    );
+                });
+            }
 
             for (const account of accounts) {
                 const claim = (id: string) => EngagementRateLimiter.claim(`wh:${account.id}:${id}`, 24 * 3_600_000);

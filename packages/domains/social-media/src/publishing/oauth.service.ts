@@ -363,6 +363,60 @@ export class SocialOAuthService {
             ? await db.socialAccount.update({ where: { id: existing.id }, data: base })
             : await db.socialAccount.create({ data: { companyId, platform: c.platform, platformAccountId: c.platformAccountId, scopes: c.tokens.scopes || [], ...base } });
         await SocialTokenVault.saveTokens(account.id, companyId, c.tokens);
+        // Best-effort Meta webhook subscription & IG messaging user_id capture so automations and DMs receive real-time events.
+        if (c.platform === 'instagram' || c.platform === 'facebook') {
+            this.subscribeMetaWebhooks(account, c.tokens.accessToken).catch((err: any) => {
+                console.warn(`[OAuth] Meta webhook subscribe notice for ${c.platform}/${account.id}:`, err?.message);
+            });
+        }
         return account;
+    }
+
+    static async subscribeMetaWebhooks(account: any, accessToken: string): Promise<void> {
+        const { metaGraphUrl } = require('./config');
+        const { providerFetch, readBody } = require('./http');
+        const db = getDb();
+        const plat = String(account.platform).toLowerCase();
+        if (plat === 'instagram') {
+            // Capture IG messaging user_id (differs from app-scoped id on Instagram Login).
+            let targetId = String(account.platformAccountId || '');
+            const meRes = await providerFetch('instagram', metaGraphUrl('me?fields=id,user_id,username', accessToken, 'instagram'), {
+                headers: { Authorization: `Bearer ${accessToken}` },
+                timeoutMs: 10_000,
+            });
+            const meBody = await readBody(meRes);
+            if (meRes.ok && meBody?.user_id) {
+                const msgId = String(meBody.user_id);
+                const curMeta = (account.metadata && typeof account.metadata === 'object' ? account.metadata : {}) as Record<string, any>;
+                if (curMeta.igMessagingId !== msgId) {
+                    await db.socialAccount.update({
+                        where: { id: account.id },
+                        data: { metadata: { ...curMeta, igMessagingId: msgId } },
+                    }).catch(() => null);
+                }
+            }
+            const subUrl = metaGraphUrl(`${encodeURIComponent(targetId)}/subscribed_apps?subscribed_fields=comments,messages`, accessToken, 'instagram');
+            const subRes = await providerFetch('instagram', subUrl, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${accessToken}` },
+                timeoutMs: 10_000,
+            });
+            const subBody = await readBody(subRes);
+            if (!subRes.ok) {
+                console.warn(`[OAuth] IG subscribed_apps failed (${subRes.status}):`, subBody?.error?.message || subBody);
+            }
+        } else if (plat === 'facebook') {
+            const pageId = String(account.platformAccountId || '');
+            const subUrl = metaGraphUrl(`${encodeURIComponent(pageId)}/subscribed_apps?subscribed_fields=feed,messages,messaging_postbacks`, accessToken, 'facebook');
+            const subRes = await providerFetch('facebook', subUrl, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${accessToken}` },
+                timeoutMs: 10_000,
+            });
+            const subBody = await readBody(subRes);
+            if (!subRes.ok) {
+                console.warn(`[OAuth] FB subscribed_apps failed (${subRes.status}):`, subBody?.error?.message || subBody);
+            }
+        }
     }
 }

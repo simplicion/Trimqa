@@ -1163,6 +1163,14 @@ class SocialApi {
     return await _api.get('$base/billing/sessions/${Uri.encodeComponent(sessionId)}/status');
   }
 
+  /// Cancels the active subscription/pass (strictly non-refundable).
+  Future<Map<String, dynamic>> cancelBillingSubscription({String? reason}) async {
+    return await _api.post('$base/billing/cancel', body: compact({
+      'confirmNoRefund': true,
+      'reason': reason,
+    }));
+  }
+
   // ── Project Milestones (AI-managed, max 3 active) ──────────────────────────
 
   Future<List<Json>> listMilestones(String projectId, {bool includeCompleted = false}) async {

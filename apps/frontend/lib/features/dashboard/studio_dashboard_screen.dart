@@ -17,6 +17,7 @@ import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
 import '../auth/auth_provider.dart';
 import '../command_center/channel_analytics_sheet.dart';
+import '../common/feature_lock_view.dart';
 import '../manager/manager_copilot_sheet.dart';
 import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
@@ -92,8 +93,8 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
   );
 }
 
-/// Bottom sheet displaying the logged-in user profile, inline theme toggle icons,
-/// live sync status, and workspace navigation options.
+/// Bottom sheet displaying the logged-in user profile, active plan, guide link,
+/// inline theme toggle icons, live sync status, and workspace navigation options.
 void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
   showModalBottomSheet(
     context: context,
@@ -187,6 +188,19 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         ),
                       ),
                       IconButton(
+                        key: const Key('profile.moreInfo'),
+                        tooltip: 'More Info & Guide',
+                        icon: Icon(
+                          Icons.info_outline_rounded,
+                          size: 20,
+                          color: AppTheme.textSecondary,
+                        ),
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          context.push('/more-info');
+                        },
+                      ),
+                      IconButton(
                         key: const Key('profile.theme.dark'),
                         tooltip: 'Dark mode',
                         icon: Icon(
@@ -216,6 +230,82 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                   const SizedBox(height: 14),
                   Divider(color: AppTheme.border, height: 1),
                   const SizedBox(height: 10),
+
+                  // Current Creator Plan Card (replaces standalone Settings screen)
+                  Builder(builder: (_) {
+                    final billing = session?.entitlement.creatorBilling;
+                    String planTitle = 'No Active Plan';
+                    String badgeText = 'Subscribe';
+                    Color badgeColor = AppTheme.warning;
+                    String planSub = 'Tap to choose custom days or \$20/mo';
+                    if (billing?.hasActiveSubscription == true) {
+                      planTitle = 'Monthly Plan';
+                      badgeText = billing!.cancelAtPeriodEnd ? 'Cancelled' : '\$20/mo';
+                      badgeColor = billing.cancelAtPeriodEnd ? AppTheme.warning : AppTheme.success;
+                      final end = billing.subscriptionEndDate;
+                      planSub = end != null
+                          ? '${billing.cancelAtPeriodEnd ? 'No refund · Ends' : 'Active until'} ${DateFormat.yMMMd().format(end)}'
+                          : 'Active monthly subscription';
+                    } else if (billing?.hasActivePass == true) {
+                      planTitle = 'Daily Pass';
+                      badgeText = '${billing!.passDaysRemaining}d left';
+                      badgeColor = billing.cancelAtPeriodEnd ? AppTheme.warning : AppTheme.primary;
+                      final end = billing.subscriptionEndDate;
+                      planSub = end != null
+                          ? '${billing.cancelAtPeriodEnd ? 'No refund · Ends' : 'Active until'} ${DateFormat.yMMMd().format(end)}'
+                          : '${billing.passDaysRemaining} days remaining';
+                    } else if (billing?.isTrial == true && (billing?.trialDaysRemaining ?? 0) > 0) {
+                      planTitle = 'Free Trial';
+                      badgeText = '${billing!.trialDaysRemaining}d left';
+                      badgeColor = AppTheme.warning;
+                      planSub = 'Tap to upgrade or add custom days';
+                    }
+                    return Material(
+                      key: const Key('profile.planTile'),
+                      color: Colors.transparent,
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        leading: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: AppDecorations.iconBadge(badgeColor, radius: 10),
+                          child: Icon(Icons.workspace_premium_rounded, color: badgeColor, size: 20),
+                        ),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                planTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: AppDecorations.statusBanner(badgeColor, radius: 999),
+                              child: Text(
+                                badgeText,
+                                style: TextStyle(color: badgeColor, fontSize: 10.5, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
+                        subtitle: Text(
+                          planSub,
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        ),
+                        trailing: Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const FeatureLockView()),
+                          );
+                        },
+                      ),
+                    );
+                  }),
 
                   if (project != null) ...[
                     Material(
@@ -276,16 +366,6 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                     onTap: () {
                       Navigator.of(sheetContext).pop();
                       context.push('/projects');
-                    },
-                  ),
-                  _ProfileSheetTile(
-                    icon: Icons.tune_rounded,
-                    iconColor: AppTheme.accent,
-                    title: 'Settings',
-                    subtitle: 'Notifications, storage cache, plan & AI',
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      context.push('/settings');
                     },
                   ),
                   const SizedBox(height: 8),

@@ -105,7 +105,7 @@ export function planEngagementActions(
     else out.push({ action: 'reply', run: true });
 
     // private reply / DM
-    if (!rule.actionSendDm || !rule.actionDmTemplate) out.push({ action: 'dm', run: false, skipReason: 'not_configured_on_rule' });
+    if (!rule.actionSendDm) out.push({ action: 'dm', run: false, skipReason: 'not_configured_on_rule' });
     else if (!caps.dm) out.push({ action: 'dm', run: false, skipReason: 'unsupported_on_platform', detail: caps.note });
     else if (isComment) {
         const ageMs = ctx.commentAtMs ? ctx.nowMs - ctx.commentAtMs : 0;

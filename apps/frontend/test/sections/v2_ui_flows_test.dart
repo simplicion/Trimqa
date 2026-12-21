@@ -86,8 +86,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Master SOP Creative Studio'), findsNothing);
-    expect(find.byKey(const Key('planner.durationDropdown')), findsOneWidget);
-    expect(find.byKey(const Key('planner.slidesDropdown')), findsOneWidget);
+    expect(find.byKey(const Key('planner.durationDropdown')), findsNothing);
+    expect(find.byKey(const Key('planner.slidesDropdown')), findsNothing);
+    expect(find.byKey(const Key('planner.dateRangePicker')), findsOneWidget);
+    expect(find.byKey(const Key('planner.creativeDirectionField')), findsOneWidget);
+    expect(find.text('Generate 30-Day Calendar'), findsOneWidget);
 
     final platRow = find.byKey(const Key('planner.platformsRow'));
     expect(platRow, findsOneWidget);

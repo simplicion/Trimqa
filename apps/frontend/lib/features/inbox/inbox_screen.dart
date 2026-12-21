@@ -313,33 +313,15 @@ class _ConversationListState extends ConsumerState<ConversationList> {
                       }
                       context.push('/inbox/${c.id}');
                     },
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        CircleAvatar(
-                          radius: 22,
-                          backgroundColor: c.platform.color.withValues(alpha: 0.15),
-                          backgroundImage: NetworkImage(c.displayAvatarUrl),
-                          onBackgroundImageError: (_, __) {},
-                          child: Text(
-                            c.participantName.isNotEmpty ? c.participantName[0].toUpperCase() : '?',
-                            style: TextStyle(fontWeight: FontWeight.bold, color: c.platform.color),
-                          ),
-                        ),
-                        Positioned(
-                          right: -2,
-                          bottom: -2,
-                          child: Container(
-                            padding: const EdgeInsets.all(1.5),
-                            decoration: BoxDecoration(color: AppTheme.surface, shape: BoxShape.circle),
-                            child: Container(
-                              padding: const EdgeInsets.all(2.5),
-                              decoration: BoxDecoration(color: c.platform.color, shape: BoxShape.circle),
-                              child: Icon(c.platform.icon, color: Colors.white, size: 9),
-                            ),
-                          ),
-                        ),
-                      ],
+                    child: CircleAvatar(
+                      radius: 22,
+                      backgroundColor: c.platform.color.withValues(alpha: 0.15),
+                      backgroundImage: NetworkImage(c.displayAvatarUrl),
+                      onBackgroundImageError: (_, _) {},
+                      child: Text(
+                        c.participantName.isNotEmpty ? c.participantName[0].toUpperCase() : '?',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: c.platform.color),
+                      ),
                     ),
                   ),
                   title: Row(
@@ -646,7 +628,12 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
                                 CircleAvatar(
                                   radius: 18,
                                   backgroundColor: c.platform.color.withValues(alpha: 0.15),
-                                  child: Icon(c.platform.icon, size: 16, color: c.platform.color),
+                                  backgroundImage: NetworkImage(c.displayAvatarUrl),
+                                  onBackgroundImageError: (_, _) {},
+                                  child: Text(
+                                    c.participantName.isNotEmpty ? c.participantName[0].toUpperCase() : '?',
+                                    style: TextStyle(fontWeight: FontWeight.bold, color: c.platform.color),
+                                  ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(

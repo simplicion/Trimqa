@@ -679,16 +679,23 @@ export class PlatformVideosService {
         });
 
         const comments: VideoCommentItem[] = [];
+        let commentsError: string | null = null;
         if (account) {
             try {
                 const token = await SocialTokenVault.getAccessToken(account);
                 if (platform === 'instagram') {
+                    // Instagram Login API rejects `profile_picture_url` inside `from{...}` with HTTP 400 code 100.
                     const url = metaGraphUrl(
-                        `${encodeURIComponent(mediaId)}/comments?fields=id,text,timestamp,username,from{id,username,profile_picture_url},like_count,replies{id,text,timestamp,username,from}&limit=50`,
+                        `${encodeURIComponent(mediaId)}/comments?fields=id,text,timestamp,username,from{id,username},like_count,replies{id,text,timestamp,username,from}&limit=50`,
                         token,
                         'instagram',
                     );
-                    const body = await safeJson(await providerFetch('instagram', url, { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 12_000 }));
+                    const res = await providerFetch('instagram', url, { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 12_000 });
+                    const body = await safeJson(res);
+                    if (!res.ok || body?.error) {
+                        commentsError = String(body?.error?.message || `Instagram comments HTTP ${res.status}`);
+                        console.warn(`[PlatformVideos] IG comments error for ${mediaId}:`, commentsError);
+                    }
                     for (const c of Array.isArray(body?.data) ? body.data : []) {
                         const cid = String(c.id || '');
                         if (!cid) continue;
@@ -706,7 +713,7 @@ export class PlatformVideosService {
                             id: cid,
                             authorName: handle,
                             authorHandle: handle,
-                            authorAvatar: c.from?.profile_picture_url ?? null,
+                            authorAvatar: `https://unavatar.io/instagram/${handle}?fallback=https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(handle)}`,
                             profileUrl: buildCommenterProfileUrl('instagram', handle),
                             text,
                             likeCount: Number(c.like_count) || 0,
@@ -808,6 +815,7 @@ export class PlatformVideosService {
                     }
                 }
             } catch (err: any) {
+                commentsError = String(err?.message || err);
                 console.warn(`[PlatformVideos] Comments fetch notice for ${platform}/${mediaId}:`, err?.message);
             }
         }
@@ -832,6 +840,7 @@ export class PlatformVideosService {
             unreadCount,
             bucketCounts,
             comments,
+            ...(commentsError ? { commentsError } : {}),
         };
     }
 

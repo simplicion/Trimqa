@@ -16,7 +16,6 @@ import '../posts/post_composer_screen.dart';
 import '../posts/post_detail_screen.dart';
 import '../projects/create_project_screen.dart';
 import '../projects/projects_list_screen.dart';
-import '../settings/settings_screen.dart';
 import '../studio/camera_screen.dart';
 import '../studio/studio_drafts_service.dart';
 import '../studio/studio_screen.dart';
@@ -59,7 +58,6 @@ List<StatefulShellBranch> shellBranches() => [
 
 /// Full-screen routes outside the bottom navigation.
 List<RouteBase> extraRoutes() => [
-      GoRoute(path: '/settings', builder: (_, _) => SettingsScreen()),
       GoRoute(path: '/more-info', builder: (_, s) => MoreInfoScreen(initialTopicId: _q(s, 'topic'))),
       // Trend Lab: the project comes from ?projectId= (deep links) or the active project.
       GoRoute(

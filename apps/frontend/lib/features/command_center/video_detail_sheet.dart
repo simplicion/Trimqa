@@ -518,8 +518,13 @@ class _VideoDetailSheetState extends ConsumerState<VideoDetailSheet> {
                           if (filtered.isEmpty)
                             SectionCard(
                               child: Text(
-                                'No comments match this filter yet.',
-                                style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                                jStr(data['commentsError']) != null
+                                    ? 'Could not load comments: ${jStr(data['commentsError'])}'
+                                    : 'No comments match this filter yet.',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: jStr(data['commentsError']) != null ? AppTheme.warning : AppTheme.textSecondary,
+                                ),
                               ),
                             )
                           else

@@ -6,11 +6,10 @@ import 'package:social_studio_mobile/core/theme/theme_provider.dart';
 import 'package:social_studio_mobile/data/models/social_post.dart';
 
 import '../support/app_harness.dart';
-import '../support/fake_backend.dart';
 import '../support/fixtures.dart';
 
 void main() {
-  appTest('Profile bottom sheet: user name only, Dark/Light icon toggles, Social Accounts count, inline Sync & Sign out', (tester) async {
+  appTest('Profile bottom sheet: user name, guide icon, active plan card, Dark/Light icons, Social Accounts count, inline Sync & Sign out (no Settings tile)', (tester) async {
     final b = seededBackend();
     final h = await pumpApp(tester, b, location: '/home');
 
@@ -20,6 +19,9 @@ void main() {
     expect(find.text('Riya Agent'), findsOneWidget);
     expect(find.text('Northwind Agency'), findsNothing, reason: 'studio badge must not appear beside user name');
     expect(find.text('Connected Channels'), findsNothing);
+    expect(find.byKey(const Key('profile.moreInfo')), findsOneWidget);
+    expect(find.byKey(const Key('profile.planTile')), findsOneWidget);
+    expect(find.text('Settings'), findsNothing);
     expect(find.text('Social Accounts'), findsOneWidget);
     expect(find.text('1'), findsWidgets);
     expect(find.textContaining('Sync status'), findsOneWidget);
@@ -37,23 +39,16 @@ void main() {
     expect(h.container.read(themeModeProvider), ThemeMode.dark);
   });
 
-  appTest('Settings: clean Notifications, Cache, More Info & Guide navigation, Sign out; omits Devices/Appearance/Delete Account/Project Settings', (tester) async {
+  appTest('Profile bottom sheet guide icon opens More Info', (tester) async {
     final b = seededBackend();
-    final h = await pumpApp(tester, b, location: '/settings');
-    await h.container.read(pushServiceProvider.notifier).enable();
+    final h = await pumpApp(tester, b, location: '/home');
+
+    await tester.tap(find.byTooltip('Profile & Accounts'));
     await settle(tester);
 
-    expect(find.textContaining('Active Mobile Devices'), findsNothing);
-    expect(find.text('Appearance'), findsNothing);
-    expect(find.text('Project Settings'), findsNothing);
-    expect(find.text('Delete Account & Data'), findsNothing);
-    expect(find.text('Feature Guide & Updates'), findsNothing);
-    expect(find.text('Push not configured on the server'), findsNothing);
-
-    await tester.scrollUntilVisible(find.byKey(const Key('settings.moreInfo')), 200);
-    expect(find.text('More Info & Guide'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Sign out'), 200);
-    expect(find.text('Sign out'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('profile.moreInfo')));
+    await settle(tester);
+    expect(h.router.state.uri.path, '/more-info');
   });
 
   test('push tap -> post location (data.link or postId)', () {
@@ -70,22 +65,23 @@ void main() {
     expect(real.isFailed, isFalse);
   });
 
-  appTest('Settings -> AI Model: shows read-only managed 180 Cloud AI status (no extra buttons)', (tester) async {
-    final b = seededBackend();
-    b.on('GET', '/api/v1/social-media/ai/status', (_) => FakeResponse.json({
-          'success': true,
-          'available': true,
-          'mode': 'managed_cloud',
-          'status': 'ready',
-          'redundancyCount': 2,
-        }));
-    await pumpApp(tester, b, location: '/settings');
-    await tester.scrollUntilVisible(find.byKey(const Key('settings.ai.statusCard')), 200);
-    expect(find.byKey(const Key('settings.ai.statusCard')), findsOneWidget);
-    expect(find.textContaining('180 Cloud AI'), findsOneWidget);
-    expect(find.byKey(const Key('settings.ai.configureByok')), findsNothing);
-    expect(find.byKey(const Key('settings.ai.manageLocal')), findsNothing);
-    expect(find.text('Manage Local Model'), findsNothing);
-    expect(find.text('Connect Cloud AI Model & Key'), findsNothing);
+  appTest('Profile bottom sheet shows active plan and removes cache/notification controls', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'hasActiveSubscription': true,
+        'hasActivePass': false,
+        'passDaysRemaining': 30,
+        'subscriptionEndDate': '2027-02-17T07:50:21.729Z',
+      });
+    await pumpApp(tester, b, location: '/home');
+    await tester.tap(find.byTooltip('Profile & Accounts'));
+    await settle(tester);
+    expect(find.byKey(const Key('profile.planTile')), findsOneWidget);
+    expect(find.text('Monthly Plan'), findsOneWidget);
+    expect(find.text('Media & Storage Cache'), findsNothing);
+    expect(find.text('Enable notifications'), findsNothing);
   });
 }

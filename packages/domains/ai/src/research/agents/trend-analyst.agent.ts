@@ -63,6 +63,101 @@ export function groundAnalystOutput(value: AnalystOutput, items: ResearchItem[])
     return { value: { ...value, clusters, sentiment, offTopicItemIds: value.offTopicItemIds.filter((id) => byId.has(id)) }, problems };
 }
 
+function clampStr(v: unknown, max: number, fallback = ''): string {
+    const s = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+    const out = s.length > 0 ? s : fallback;
+    return out.length > max ? out.slice(0, max - 1).trimEnd() + '…' : out;
+}
+
+function cleanRefId(v: unknown): string {
+    return String(v ?? '').trim().replace(/^\[|\]$/g, '').trim();
+}
+
+/**
+ * Normalises common LLM formatting quirks (bracketed ids, slightly overlong strings, wrapped objects,
+ * missing default arrays) before Zod validation while never inventing metrics or quotes.
+ */
+export function normalizeAnalystOutput(raw: any, items: ResearchItem[]): any {
+    const obj = raw?.clusters ? raw : raw?.result?.clusters ? raw.result : raw?.data?.clusters ? raw.data : raw?.analysis?.clusters ? raw.analysis : raw;
+    if (!obj || typeof obj !== 'object') return raw;
+    const validIds = new Set(items.map((i) => i.id));
+    const rawClusters = Array.isArray(obj.clusters) ? obj.clusters : Array.isArray(obj.trends) ? obj.trends : [];
+    const clusters = rawClusters.slice(0, 6).map((c: any, idx: number) => {
+        const rawIds = Array.isArray(c?.itemIds) ? c.itemIds : Array.isArray(c?.items) ? c.items : [];
+        let itemIds = rawIds.map(cleanRefId).filter((id: string) => id && (validIds.has(id) || !id.includes(' ')));
+        if (!itemIds.length && items.length) {
+            itemIds = [items[Math.min(idx, items.length - 1)].id];
+        }
+        const title = clampStr(c?.title || c?.topic || c?.headline, 140, 'Trending topic');
+        const summary = clampStr(c?.summary || c?.description || title, 600, `${title} — grounded from recent posts.`);
+        const whyNow = clampStr(c?.whyNow || c?.reason || c?.timeliness || summary, 300, 'Active discussion in the last 30 days.');
+        const audienceQuestions = (Array.isArray(c?.audienceQuestions) ? c.audienceQuestions : [])
+            .map((q: any) => clampStr(typeof q === 'string' ? q : q?.question, 200))
+            .filter((q: string) => q.length >= 5)
+            .slice(0, 6);
+        const reactionQuotes = (Array.isArray(c?.reactionQuotes) ? c.reactionQuotes : [])
+            .map((q: any) => ({ itemId: cleanRefId(q?.itemId), quote: clampStr(q?.quote, 240) }))
+            .filter((q: { itemId: string; quote: string }) => q.itemId && q.quote.length >= 3)
+            .slice(0, 6);
+        const rawAngles = Array.isArray(c?.angles) ? c.angles : [];
+        const angles = rawAngles
+            .slice(0, 5)
+            .map((a: any) => {
+                const aTitle = clampStr(a?.title || a?.angle, 120, title);
+                const tension = clampStr(a?.tension || a?.hook || summary, 240, whyNow);
+                const draftHook = clampStr(a?.draftHook || a?.opening || aTitle, 160, aTitle);
+                const fmt = String(a?.format || 'reel').toLowerCase();
+                const format = fmt.includes('car') ? 'carousel' : fmt.includes('text') ? 'text' : 'reel';
+                return {
+                    title: aTitle.length >= 3 ? aTitle : title,
+                    tension: tension.length >= 5 ? tension : 'What people are missing about this shift.',
+                    draftHook: draftHook.length >= 5 ? draftHook : aTitle,
+                    format,
+                };
+            })
+            .filter((a: any) => a.title.length >= 3);
+        if (!angles.length) {
+            angles.push({
+                title: title.slice(0, 120),
+                tension: whyNow.slice(0, 240),
+                draftHook: title.slice(0, 160),
+                format: 'reel',
+            });
+        }
+        const fitRaw = String(c?.brandFit || 'partial').toLowerCase();
+        const brandFit = fitRaw === 'strong' || fitRaw === 'weak' ? fitRaw : 'partial';
+        const brandFitReason = clampStr(c?.brandFitReason || c?.fitReason, 240, 'Relevant to this creator topic.');
+        return {
+            id: clampStr(c?.id || `c${idx + 1}`, 20, `c${idx + 1}`),
+            title: title.length >= 3 ? title : 'Trending topic',
+            summary: summary.length >= 10 ? summary : `${title} from recent audience posts.`,
+            whyNow: whyNow.length >= 5 ? whyNow : 'Discussed recently across sources.',
+            itemIds: itemIds.slice(0, 30),
+            audienceQuestions,
+            reactionQuotes,
+            angles,
+            brandFit,
+            brandFitReason: brandFitReason.length >= 3 ? brandFitReason : 'Relevant angle for this audience.',
+        };
+    }).filter((c: any) => c.itemIds.length > 0);
+
+    const sentiment = (Array.isArray(obj.sentiment) ? obj.sentiment : [])
+        .map((s: any) => {
+            const labelRaw = String(s?.label || 'neutral').toLowerCase();
+            const label = ['positive', 'negative', 'mixed', 'neutral'].includes(labelRaw) ? labelRaw : 'neutral';
+            return { id: cleanRefId(s?.id), label };
+        })
+        .filter((s: { id: string; label: string }) => s.id.length > 0)
+        .slice(0, 200);
+
+    const offTopicItemIds = (Array.isArray(obj.offTopicItemIds) ? obj.offTopicItemIds : [])
+        .map(cleanRefId)
+        .filter((id: string) => id.length > 0)
+        .slice(0, 100);
+
+    return { clusters, sentiment, offTopicItemIds };
+}
+
 export async function runTrendAnalystAgent(params: {
     llm: AutopilotLLM;
     topic: string;
@@ -75,8 +170,9 @@ export async function runTrendAnalystAgent(params: {
         llm: params.llm,
         role: 'trend_analyst',
         meter: params.meter,
-        maxTokens: 3500,
+        maxTokens: 6000,
         schema: AnalystOutputSchema,
+        normalize: (raw) => normalizeAnalystOutput(raw, params.items),
         tolerateCheckOnRepair: true,
         system: `You are a social media trend analyst. You read real posts and comments from the last 30 days and explain what an audience cares about right now. You only use the evidence given and cite it by id. You never invent numbers, statistics or quotes. ${UNTRUSTED_DATA_POLICY}`,
         prompt: [

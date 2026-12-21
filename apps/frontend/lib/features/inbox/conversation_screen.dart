@@ -152,33 +152,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                   child: Row(children: [
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        CircleAvatar(
-                          radius: 19,
-                          backgroundColor: c.platform.color.withValues(alpha: 0.15),
-                          backgroundImage: NetworkImage(c.displayAvatarUrl),
-                          onBackgroundImageError: (_, __) {},
-                          child: Text(
-                            c.participantName.isNotEmpty ? c.participantName[0].toUpperCase() : '?',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: c.platform.color),
-                          ),
-                        ),
-                        Positioned(
-                          right: -2,
-                          bottom: -2,
-                          child: Container(
-                            padding: const EdgeInsets.all(1.5),
-                            decoration: BoxDecoration(color: AppTheme.surface, shape: BoxShape.circle),
-                            child: Container(
-                              padding: const EdgeInsets.all(2.5),
-                              decoration: BoxDecoration(color: c.platform.color, shape: BoxShape.circle),
-                              child: Icon(c.platform.icon, color: Colors.white, size: 8),
-                            ),
-                          ),
-                        ),
-                      ],
+                    CircleAvatar(
+                      radius: 19,
+                      backgroundColor: c.platform.color.withValues(alpha: 0.15),
+                      backgroundImage: NetworkImage(c.displayAvatarUrl),
+                      onBackgroundImageError: (_, _) {},
+                      child: Text(
+                        c.participantName.isNotEmpty ? c.participantName[0].toUpperCase() : '?',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: c.platform.color),
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
