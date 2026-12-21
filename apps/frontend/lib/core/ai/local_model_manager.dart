@@ -29,6 +29,7 @@ class LocalModelState {
     this.downloadPercent = 0,
     this.errorMessage,
     this.exportBusy = false,
+    this.preStagedTiers = const {},
   });
 
   final DeviceEligibilityReport? eligibility;
@@ -40,6 +41,7 @@ class LocalModelState {
   final int downloadPercent;
   final String? errorMessage;
   final bool exportBusy;
+  final Set<LocalModelTier> preStagedTiers;
 
   InstalledLocalModel? get activeInstalled {
     if (installed.isEmpty) return null;
@@ -52,6 +54,8 @@ class LocalModelState {
 
   bool isTierInstalled(LocalModelTier tier) =>
       installed.any((m) => m.spec.tier == tier);
+
+  bool isTierPreStaged(LocalModelTier tier) => preStagedTiers.contains(tier);
 
   bool get hasUsableLocalModel => activeInstalled != null && activeInstalled!.isActive && !exportBusy;
 
@@ -68,6 +72,7 @@ class LocalModelState {
     String? errorMessage,
     bool clearError = false,
     bool? exportBusy,
+    Set<LocalModelTier>? preStagedTiers,
   }) {
     return LocalModelState(
       eligibility: eligibility ?? this.eligibility,
@@ -79,6 +84,7 @@ class LocalModelState {
       downloadPercent: downloadPercent ?? this.downloadPercent,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       exportBusy: exportBusy ?? this.exportBusy,
+      preStagedTiers: preStagedTiers ?? this.preStagedTiers,
     );
   }
 }
@@ -169,10 +175,24 @@ class LocalModelManager extends ChangeNotifier {
         }
       }
 
+      final preStaged = <LocalModelTier>{};
+      if (_backend is PreStagedLocalLlmBackend) {
+        final staging = _backend as PreStagedLocalLlmBackend;
+        for (final spec in LocalModelCatalog.all) {
+          if (installed.any((m) => m.spec.tier == spec.tier)) continue;
+          try {
+            if (await staging.hasPreStaged(spec).timeout(const Duration(seconds: 3))) {
+              preStaged.add(spec.tier);
+            }
+          } catch (_) {}
+        }
+      }
+
       _setState(_state.copyWith(
         eligibility: report,
         checkingEligibility: false,
         installed: installed,
+        preStagedTiers: preStaged,
         selectedTier: activeTier,
         clearSelectedTier: activeTier == null,
         installState: installed.isNotEmpty
@@ -219,6 +239,8 @@ class LocalModelManager extends ChangeNotifier {
     }
 
     final spec = LocalModelCatalog.byTier(tier);
+    final isPreStaged = _state.isTierPreStaged(tier);
+    final actionVerb = isPreStaged ? 'Importing' : 'Downloading';
     final token = CancelToken();
     _cancelToken = token;
     _setState(_state.copyWith(
@@ -237,7 +259,7 @@ class LocalModelManager extends ChangeNotifier {
         }
       } catch (_) {}
       unawaited(MediaEngineService.showTaskProgressNotification(
-        title: 'Downloading ${spec.modelLabel}',
+        title: '$actionVerb ${spec.modelLabel}',
         text: '${spec.title} (${spec.downloadSizeLabel}) · 0%',
         progressPercent: 0,
       ));
@@ -260,7 +282,7 @@ class LocalModelManager extends ChangeNotifier {
                 (clamped >= lastNotifiedPct + 2 || clamped >= 97)) {
               lastNotifiedPct = clamped;
               unawaited(MediaEngineService.showTaskProgressNotification(
-                title: 'Downloading ${spec.modelLabel}',
+                title: '$actionVerb ${spec.modelLabel}',
                 text: clamped >= 97
                     ? 'Verifying ${spec.modelLabel} on device...'
                     : '${spec.title} (${spec.downloadSizeLabel}) · $clamped%',
@@ -280,8 +302,10 @@ class LocalModelManager extends ChangeNotifier {
       }
       _initialized = true;
       _cancelToken = null;
+      final remainingPreStaged = Set<LocalModelTier>.from(_state.preStagedTiers)..remove(tier);
       _setState(_state.copyWith(
         installed: installed,
+        preStagedTiers: remainingPreStaged,
         selectedTier: tier,
         installState: LocalModelInstallState.ready,
         clearDownloadingTier: true,

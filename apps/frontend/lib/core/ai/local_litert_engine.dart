@@ -60,12 +60,18 @@ abstract class LocalLlmBackend {
   });
 }
 
+/// Optional capability for backends that detect pre-staged `.litertlm` bundles
+/// copied into app-specific external storage (e.g. via USB / `adb push`).
+abstract class PreStagedLocalLlmBackend {
+  Future<bool> hasPreStaged(LocalModelSpec spec);
+}
+
 /// Production LiteRT-LM backend backed by `flutter_edge_ai` + `flutter_edge_ai_litertlm`.
 ///
 /// Uses a direct byte-resumable HTTP Range downloader (`Dio`) instead of
 /// `background_downloader`'s 9-minute WorkManager slice loop (which drops weak-ETag
 /// Hugging Face downloads and can exhaust mobile data or crash on Android 14/15).
-class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
+class FlutterEdgeAiLitertBackend implements LocalLlmBackend, PreStagedLocalLlmBackend {
   FlutterEdgeAiLitertBackend({Dio? http})
       : _dio = http ??
             Dio(BaseOptions(
@@ -153,6 +159,82 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
     ];
   }
 
+  Future<File?> _preStagedFile(LocalModelSpec spec) async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      final extDir = await getExternalStorageDirectory();
+      if (extDir == null) return null;
+      final candidate = File(
+        '${extDir.path}${Platform.pathSeparator}local_models${Platform.pathSeparator}${spec.variant.file.installFilename}',
+      );
+      if (!await candidate.exists()) return null;
+      final expectedSize = spec.variant.file.sizeBytes;
+      if (expectedSize > 0 && await candidate.length() != expectedSize) {
+        return null;
+      }
+      return candidate;
+    } catch (e) {
+      debugPrint('[LocalLitertEngine] pre-staged check skipped: $e');
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> hasPreStaged(LocalModelSpec spec) async =>
+      (await _preStagedFile(spec)) != null;
+
+  Future<void> _importPreStaged({
+    required File sourceFile,
+    required File partFile,
+    required File finalFile,
+    required int expectedSize,
+    required void Function(int percent) onProgress,
+    edge_ai.CancelToken? cancelToken,
+  }) async {
+    final totalBytes = expectedSize > 0 ? expectedSize : await sourceFile.length();
+    var copied = 0;
+    var lastPct = -1;
+    IOSink? sink;
+    try {
+      if (await partFile.exists()) await partFile.delete();
+      sink = partFile.openWrite(mode: FileMode.write);
+      await for (final chunk in sourceFile.openRead()) {
+        cancelToken?.throwIfCancelled();
+        sink.add(chunk);
+        copied += chunk.length;
+        if (totalBytes > 0) {
+          final pct = ((copied * 96) ~/ totalBytes).clamp(0, 96);
+          if (pct != lastPct) {
+            lastPct = pct;
+            onProgress(pct);
+          }
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      if (expectedSize > 0 && copied != expectedSize) {
+        throw StateError('Pre-staged copy incomplete ($copied / $expectedSize bytes).');
+      }
+      if (await finalFile.exists()) await finalFile.delete();
+      await partFile.rename(finalFile.path);
+      // Reclaim duplicate staging storage only after verifying the permanent bundle.
+      try {
+        if (await finalFile.exists() &&
+            (expectedSize <= 0 || await finalFile.length() == expectedSize)) {
+          await sourceFile.delete();
+        }
+      } catch (e) {
+        debugPrint('[LocalLitertEngine] staging cleanup skipped: $e');
+      }
+    } catch (_) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
   @override
   Future<void> install(
     LocalModelSpec spec, {
@@ -190,19 +272,32 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
       }
     }
 
-    // 1. Download into a resumable .part file if not already complete on disk.
+    // 1. Import from pre-staged USB/sideload file or download into a resumable .part file.
     final alreadyComplete = await finalFile.exists() &&
         (expectedSize <= 0 || await finalFile.length() == expectedSize);
 
     if (!alreadyComplete) {
-      await _downloadWithRangeResume(
-        urls: _candidateUrls(spec),
-        partFile: partFile,
-        finalFile: finalFile,
-        expectedSize: expectedSize,
-        onProgress: (pct) => onProgress(pct.clamp(0, 96)),
-        cancelToken: cancelToken,
-      );
+      final stagedFile = await _preStagedFile(spec);
+      if (stagedFile != null) {
+        debugPrint('[LocalLitertEngine] Importing pre-staged bundle from ${stagedFile.path}');
+        await _importPreStaged(
+          sourceFile: stagedFile,
+          partFile: partFile,
+          finalFile: finalFile,
+          expectedSize: expectedSize,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
+      } else {
+        await _downloadWithRangeResume(
+          urls: _candidateUrls(spec),
+          partFile: partFile,
+          finalFile: finalFile,
+          expectedSize: expectedSize,
+          onProgress: (pct) => onProgress(pct.clamp(0, 96)),
+          cancelToken: cancelToken,
+        );
+      }
     } else {
       onProgress(96);
     }

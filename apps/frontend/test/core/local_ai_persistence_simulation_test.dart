@@ -164,4 +164,46 @@ void main() {
     expect(rule.logs.first.commentLiked, isTrue);
     expect(rule.logs.first.followStatus, 'verified');
   });
+
+  test('LocalModelManager detects pre-staged USB bundle and clears flag after import', () async {
+    final store = InMemoryKeyValueStore();
+    final backend = _PreStagedFakeBackend();
+    final mgr = LocalModelManager(
+      capabilityService: DeviceCapabilityService(
+        fetcher: () async => const DeviceCapabilities(
+          platform: 'android',
+          totalRamBytes: 8 * 1024 * 1024 * 1024,
+          availRamBytes: 5 * 1024 * 1024 * 1024,
+          freeDiskBytes: 26 * 1024 * 1024 * 1024,
+          totalDiskBytes: 128 * 1024 * 1024 * 1024,
+          lowMemory: false,
+          abis: ['arm64-v8a'],
+          deviceModel: 'OnePlus CPH2467',
+        ),
+      ),
+      backend: backend,
+      store: store,
+    );
+
+    await mgr.refresh();
+    expect(mgr.state.isTierPreStaged(LocalModelTier.fastCreator), isTrue);
+    expect(mgr.state.hasUsableLocalModel, isFalse);
+
+    await mgr.downloadAndActivate(LocalModelTier.fastCreator);
+    expect(mgr.state.installState, LocalModelInstallState.ready);
+    expect(mgr.state.hasUsableLocalModel, isTrue);
+    expect(mgr.state.isTierPreStaged(LocalModelTier.fastCreator), isFalse);
+  });
+}
+
+class _PreStagedFakeBackend extends _SlowHydratingBackend
+    implements PreStagedLocalLlmBackend {
+  _PreStagedFakeBackend() {
+    installed = false;
+    active = false;
+  }
+
+  @override
+  Future<bool> hasPreStaged(LocalModelSpec spec) async =>
+      !installed && spec.tier == LocalModelTier.fastCreator;
 }

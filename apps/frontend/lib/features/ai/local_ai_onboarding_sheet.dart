@@ -122,6 +122,7 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
                 spec: spec,
                 elig: report?.forTier(spec.tier),
                 installed: st.isTierInstalled(spec.tier),
+                preStaged: st.isTierPreStaged(spec.tier),
                 isActive: st.activeInstalled?.spec.tier == spec.tier,
                 selected: effectiveSelected == spec.tier,
                 isDownloadingThis: isDownloading && st.downloadingTier == spec.tier,
@@ -159,7 +160,11 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
                       ),
                       onPressed: mgr.cancelDownload,
                       icon: const Icon(Icons.close_rounded, size: 18),
-                      label: Text('Cancel Download (${st.downloadPercent}%)'),
+                      label: Text(
+                        st.downloadingTier != null && st.isTierPreStaged(st.downloadingTier!)
+                            ? 'Cancel Import (${st.downloadPercent}%)'
+                            : 'Cancel Download (${st.downloadPercent}%)',
+                      ),
                     ),
                   ),
                 ],
@@ -168,23 +173,26 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
               Row(
                 children: [
                   Expanded(
+                    flex: 3,
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       onPressed: () async {
                         await mgr.markOnboardingPrompted();
                         if (context.mounted) Navigator.of(context).pop();
                       },
-                      child: const Text('Not Now'),
+                      child: const Text('Not Now', maxLines: 1, softWrap: false),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    flex: 2,
+                    flex: 5,
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
                       onPressed: effectiveSelected == null ||
                               report?.forTier(effectiveSelected).eligible != true
@@ -201,10 +209,12 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
                                   Navigator.of(context).pop();
                                 }
                               } else {
-                                final canProceed = await _confirmCellularIfNeeded(
-                                  context,
-                                  LocalModelCatalog.byTier(effectiveSelected),
-                                );
+                                final canProceed = st.isTierPreStaged(effectiveSelected)
+                                    ? true
+                                    : await _confirmCellularIfNeeded(
+                                        context,
+                                        LocalModelCatalog.byTier(effectiveSelected),
+                                      );
                                 if (!canProceed || !context.mounted) return;
                                 await mgr.downloadAndActivate(effectiveSelected);
                                 if (context.mounted &&
@@ -222,14 +232,22 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
                         effectiveSelected != null &&
                                 st.isTierInstalled(effectiveSelected)
                             ? Icons.check_circle_outline_rounded
-                            : Icons.download_rounded,
+                            : (effectiveSelected != null &&
+                                    st.isTierPreStaged(effectiveSelected)
+                                ? Icons.file_download_done_rounded
+                                : Icons.download_rounded),
                         size: 18,
                       ),
                       label: Text(
                         effectiveSelected != null &&
                                 st.isTierInstalled(effectiveSelected)
                             ? 'Use Selected Tier'
-                            : 'Download & Enable',
+                            : (effectiveSelected != null &&
+                                    st.isTierPreStaged(effectiveSelected)
+                                ? 'Import & Enable'
+                                : 'Download & Enable'),
+                        maxLines: 1,
+                        softWrap: false,
                       ),
                     ),
                   ),
@@ -271,6 +289,7 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
     required LocalModelSpec spec,
     required TierEligibility? elig,
     required bool installed,
+    bool preStaged = false,
     required bool isActive,
     required bool selected,
     required bool isDownloadingThis,
@@ -315,6 +334,8 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
                     _badge('ACTIVE', AppTheme.success)
                   else if (installed)
                     _badge('INSTALLED', AppTheme.primary)
+                  else if (preStaged)
+                    _badge('PRE-LOADED', AppTheme.success)
                   else if (recommended)
                     _badge('RECOMMENDED', AppTheme.primary)
                   else if (!eligible)
@@ -352,7 +373,9 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
                 LinearProgressIndicator(value: downloadPercent / 100.0),
                 const SizedBox(height: 4),
                 Text(
-                  'Downloading ${spec.modelLabel}... $downloadPercent%',
+                  preStaged
+                      ? 'Importing ${spec.modelLabel} from device... $downloadPercent%'
+                      : 'Downloading ${spec.modelLabel}... $downloadPercent%',
                   style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                 ),
               ],
