@@ -44,7 +44,7 @@ void showDraftOrRepurposeChoiceSheet(BuildContext context, {required String proj
             ),
             const SizedBox(height: 6),
             Text(
-              'Choose whether to write a post from your idea or discover content ideas from long-form text, news, or research.',
+              'Pick how you want to start.',
               style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 16),
@@ -52,7 +52,7 @@ void showDraftOrRepurposeChoiceSheet(BuildContext context, {required String proj
               icon: Icons.auto_fix_high_rounded,
               color: AppTheme.primary,
               title: 'Draft a Post',
-              subtitle: 'Video script (1–10 min), carousel slides, or text post across selected platforms',
+              subtitle: 'Video, carousel, or text post',
               onTap: () {
                 final hostCtx = Navigator.of(ctx, rootNavigator: true).context;
                 Navigator.of(ctx).pop();
@@ -64,7 +64,7 @@ void showDraftOrRepurposeChoiceSheet(BuildContext context, {required String proj
               icon: Icons.travel_explore_rounded,
               color: AppTheme.accent,
               title: 'Repurpose Long Content',
-              subtitle: 'Find video, carousel & post ideas from articles, launches, research, or topics using web search',
+              subtitle: 'Turn articles or notes into posts',
               onTap: () {
                 final hostCtx = Navigator.of(ctx, rootNavigator: true).context;
                 Navigator.of(ctx).pop();

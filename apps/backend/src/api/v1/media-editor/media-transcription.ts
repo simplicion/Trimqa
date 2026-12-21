@@ -37,7 +37,7 @@ export interface WordTimestamp {
   speaker?: string;
 }
 
-export const STT_PROVIDERS = ["groq", "openai"] as const;
+export const STT_PROVIDERS = ["groq", "openai", "gemini"] as const;
 export type SttProvider = (typeof STT_PROVIDERS)[number];
 
 export interface TranscriptionResponse {
@@ -218,6 +218,7 @@ export async function transcribeWithSpeakers(
 export interface SttCredentials {
   groqKey?: string;
   openaiKey?: string;
+  geminiKey?: string;
 }
 
 /** Let the provider detect the spoken language. */
@@ -272,15 +273,16 @@ const OPENAI_STT_URL = "https://api.openai.com/v1/audio/transcriptions";
 export function requireSttCredentials(override?: SttCredentials): SttCredentials {
   const groqKey = override?.groqKey || process.env.GROQ_API_KEY;
   const openaiKey = override?.openaiKey || process.env.OPENAI_API_KEY;
-  if (!groqKey && !openaiKey) {
-    throw new TranscriptionUnavailableError("No STT key configured on server (set GROQ_API_KEY or OPENAI_API_KEY).");
+  const geminiKey = override?.geminiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!groqKey && !openaiKey && !geminiKey) {
+    throw new TranscriptionUnavailableError("No STT key configured on server (set GROQ_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY).");
   }
-  return { groqKey, openaiKey };
+  return { groqKey, openaiKey, geminiKey };
 }
 
 /**
  * Providers to try, in order, limited to those with a key. STT_PROVIDER_ORDER (comma list, e.g.
- * "openai,groq") overrides the default groq → openai.
+ * "openai,groq,gemini") overrides the default groq → openai → gemini.
  */
 export function sttProviderOrder(creds: SttCredentials, envOrder: string | undefined = process.env.STT_PROVIDER_ORDER): SttProvider[] {
   const asked = (envOrder || "")
@@ -288,7 +290,7 @@ export function sttProviderOrder(creds: SttCredentials, envOrder: string | undef
     .map((x) => x.trim().toLowerCase())
     .filter((x): x is SttProvider => (STT_PROVIDERS as readonly string[]).includes(x));
   const order = asked.length ? Array.from(new Set(asked)) : [...STT_PROVIDERS];
-  const has: Record<SttProvider, boolean> = { groq: !!creds.groqKey, openai: !!creds.openaiKey };
+  const has: Record<SttProvider, boolean> = { groq: !!creds.groqKey, openai: !!creds.openaiKey, gemini: !!creds.geminiKey };
   return order.filter((p) => has[p]);
 }
 
@@ -342,6 +344,69 @@ async function whisperTranscribe(provider: "groq" | "openai", key: string, c: St
   return toResult(provider, c, text, words, data?.language, data?.duration);
 }
 
+/** Gemini multimodal audio transcription fallback with word-level timestamps. */
+async function geminiTranscribe(key: string, c: SttCall): Promise<TranscriptionResponse | null> {
+  const base64Audio = c.audio.toString("base64");
+  const langHint = c.language === AUTO_LANGUAGE
+    ? "Detect the spoken language and return its ISO-639-1 two-letter code."
+    : `The spoken language is "${c.language}".`;
+  const prompt = [
+    `Transcribe this audio verbatim. ${langHint}`,
+    `Return ONLY valid JSON with this exact shape:`,
+    `{"language":"en","durationMs":0,"text":"full transcript","words":[{"text":"word","startMs":0,"endMs":300}]}`,
+    `Every spoken word must appear in order with best-estimate millisecond startMs and endMs timings.`,
+  ].join("\n");
+
+  const models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"];
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+      const res = await c.fetchImpl(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { inlineData: { mimeType: c.mimeType || "audio/wav", data: base64Audio } },
+                { text: prompt },
+              ],
+            },
+          ],
+          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!res.ok) {
+        console.warn(`[Transcribe] gemini/${model} error status ${res.status}`);
+        if (res.status === 401 || res.status === 403) return null;
+        continue;
+      }
+      const payload: any = await res.json();
+      const rawText: string = payload?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || "").join("").trim() || "";
+      if (!rawText) continue;
+      const clean = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+      const parsed: any = JSON.parse(clean);
+      const rawWords: any[] = Array.isArray(parsed?.words) ? parsed.words : [];
+      const words: WordTimestamp[] = rawWords
+        .filter((w) => typeof w?.text === "string" && typeof w?.startMs === "number" && typeof w?.endMs === "number")
+        .map((w) => ({
+          text: String(w.text).trim(),
+          startMs: Math.max(0, Math.round(w.startMs)),
+          endMs: Math.max(0, Math.round(w.endMs)),
+        }))
+        .filter((w) => w.text.length > 0 && w.endMs >= w.startMs);
+      const text = typeof parsed?.text === "string" ? parsed.text.trim() : words.map((w) => w.text).join(" ");
+      const durSec = typeof parsed?.durationMs === "number" && parsed.durationMs > 0 ? parsed.durationMs / 1000 : undefined;
+      const out = toResult("gemini", c, text, words, parsed?.language, durSec);
+      if (out) return out;
+    } catch (err: any) {
+      console.warn(`[Transcribe] gemini/${model} notice:`, err?.message || err);
+    }
+  }
+  return null;
+}
+
 /** One provider, no fallback (used by the bake-off). Null when it failed or returned no word timings. */
 export async function transcribeWithProvider(
   provider: SttProvider,
@@ -353,6 +418,10 @@ export async function transcribeWithProvider(
   fetchImpl: typeof fetch = fetch
 ): Promise<TranscriptionResponse | null> {
   const call: SttCall = { audio, filename, mimeType, language, fetchImpl };
+  if (provider === "gemini") {
+    if (!creds.geminiKey) return null;
+    return geminiTranscribe(creds.geminiKey, call);
+  }
   const key = provider === "groq" ? creds.groqKey : creds.openaiKey;
   if (!key) return null;
   try {
@@ -418,6 +487,7 @@ export async function transcribeHandler(req: Request, res: Response) {
   // Resolve STT keys directly from the Super Admin Panel AI Vault / Company Settings
   let resolvedOpenaiKey: string | undefined = process.env.OPENAI_API_KEY;
   let resolvedGroqKey: string | undefined = process.env.GROQ_API_KEY;
+  let resolvedGeminiKey: string | undefined = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   try {
     const { PlatformAiVaultService, AICompanyConfigService } = require("@workspace/ai");
     const companyId = (req as any).user?.companyId || (req as any).companyId;
@@ -425,11 +495,13 @@ export async function transcribeHandler(req: Request, res: Response) {
       const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
       if (settings?.openaiKey) resolvedOpenaiKey = settings.openaiKey;
       if (settings?.groqKey) resolvedGroqKey = settings.groqKey;
+      if (settings?.geminiKey) resolvedGeminiKey = settings.geminiKey;
     }
-    if (!resolvedOpenaiKey || !resolvedGroqKey) {
+    if (!resolvedOpenaiKey || !resolvedGroqKey || !resolvedGeminiKey) {
       const vault = await PlatformAiVaultService.getDecryptedPlatformAiSettings();
       if (!resolvedOpenaiKey && vault?.openaiKey) resolvedOpenaiKey = vault.openaiKey;
       if (!resolvedGroqKey && vault?.groqKey) resolvedGroqKey = vault.groqKey;
+      if (!resolvedGeminiKey && vault?.geminiKey) resolvedGeminiKey = vault.geminiKey;
     }
   } catch (err: any) {
     // Non-fatal, fallback to environment keys
@@ -442,7 +514,7 @@ export async function transcribeHandler(req: Request, res: Response) {
       file.mimetype,
       language,
       fetch,
-      { openaiKey: resolvedOpenaiKey, groqKey: resolvedGroqKey }
+      { openaiKey: resolvedOpenaiKey, groqKey: resolvedGroqKey, geminiKey: resolvedGeminiKey }
     );
     return res.status(200).json({ success: true, data });
   } catch (err: any) {

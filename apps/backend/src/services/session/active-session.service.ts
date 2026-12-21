@@ -13,7 +13,7 @@ export async function setActiveSession(userId: string, sid: string): Promise<voi
   if (!userId || !sid) return;
   const key = `${KEY_PREFIX}${userId}`;
   memorySessions.set(userId, sid);
-  if (redis) {
+  if (redis && redis.status === 'ready') {
     try {
       await redis.set(key, sid, 'EX', TTL_SECONDS);
     } catch (err: any) {
@@ -26,7 +26,7 @@ export async function isSessionActive(userId: string, sid?: string): Promise<boo
   if (!sid) return true;
   if (!userId) return false;
   let active: string | null = null;
-  if (redis) {
+  if (redis && redis.status === 'ready') {
     try {
       active = await redis.get(`${KEY_PREFIX}${userId}`);
     } catch {
@@ -48,7 +48,7 @@ export async function clearActiveSession(userId: string, sid?: string): Promise<
   if (!userId) return;
   const cur = memorySessions.get(userId);
   if (!sid || cur === sid) memorySessions.delete(userId);
-  if (redis) {
+  if (redis && redis.status === 'ready') {
     try {
       if (!sid) {
         await redis.del(`${KEY_PREFIX}${userId}`);

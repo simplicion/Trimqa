@@ -63,13 +63,15 @@ void main() {
     // Tapping Create with incomplete mandatory fields surfaces clear validation without crashing.
     await tester.drag(find.byType(Stepper), const Offset(0, -800));
     await settle(tester);
-    await tester.ensureVisible(find.byKey(const Key('project.createBtn')));
-    await tester.tap(find.byKey(const Key('project.createBtn')));
+    final btn = find.byKey(const Key('project.createBtn'));
+    await tester.ensureVisible(btn);
+    await tester.pumpAndSettle();
+    await tester.tap(btn);
     await settle(tester);
     expect(find.byType(BrandVoiceForm), findsOneWidget);
   });
 
-  testWidgets('AutopilotGenerator removes Master SOP card, uses dropdowns and single-row platforms', (tester) async {
+  testWidgets('AutopilotGenerator removes Master SOP card and dropdowns, uses 30-day picker and single Creative Direction field', (tester) async {
     final project = Project.fromJson(projectJson());
     await tester.pumpWidget(
       ProviderScope(
@@ -115,7 +117,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Connect AI to continue'), findsOneWidget);
+    expect(find.text('AI temporarily unavailable'), findsOneWidget);
     expect(find.textContaining('sk-proj'), findsNothing);
   });
 }

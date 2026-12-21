@@ -170,10 +170,28 @@ export interface IdeasAi {
     generate: (prompt: string, options?: any) => Promise<string>;
 }
 
-/** The company's configured LLM client (same resolution as the rest of the platform's AI features), or null. */
+/** The company's configured LLM with automatic cross-provider & intra-Gemini failover, or null. */
 async function companyAiClient(companyId: string): Promise<IdeasAi | null> {
     const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
-    return aiProviderService.getClient(settings);
+    const hasAnyKey = Boolean(
+        settings?.geminiKey ||
+        settings?.openaiKey ||
+        settings?.claudeKey ||
+        settings?.groqKey ||
+        (settings?.customAiKey && settings?.customAiUrl),
+    );
+    if (!hasAnyKey) return null;
+    return {
+        async generate(prompt: string, options?: any): Promise<string> {
+            const res = await aiProviderService.generateWithFailover(
+                settings,
+                prompt,
+                options || {},
+                { purpose: 'general' },
+            );
+            return res.text;
+        },
+    };
 }
 
 export const MAX_IDEAS = 10;

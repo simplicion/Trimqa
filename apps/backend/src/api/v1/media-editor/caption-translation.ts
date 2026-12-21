@@ -63,7 +63,26 @@ export async function translateCaptionsHandler(req: Request, res: Response) {
   try {
     const { AICompanyConfigService, AIProviderService } = require("@workspace/ai");
     const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
-    client = await AIProviderService.getInstance().getClient(settings);
+    const hasAnyKey = Boolean(
+      settings?.geminiKey ||
+      settings?.openaiKey ||
+      settings?.claudeKey ||
+      settings?.groqKey ||
+      (settings?.customAiKey && settings?.customAiUrl)
+    );
+    if (hasAnyKey) {
+      client = {
+        async generate(prompt: string, options?: any): Promise<string> {
+          const out = await AIProviderService.getInstance().generateWithFailover(
+            settings,
+            prompt,
+            options || {},
+            { purpose: "general" }
+          );
+          return out.text;
+        },
+      };
+    }
   } catch (err: any) {
     console.error("[CaptionTranslate] AI settings:", err?.message || err);
   }

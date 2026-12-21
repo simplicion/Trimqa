@@ -439,7 +439,7 @@ class Ai2dDirectorService {
   }
 
   /// Mode C: Video Voice -> Full 2D Motion Graphic Video (uses ONLY the uploaded video's speech audio,
-  /// strips speaker camera frames cleanly behind an animated full-screen 2D canvas driven by Local Gemma 4).
+  /// strips speaker camera frames cleanly behind an animated full-screen 2D canvas directed by 180 Cloud AI).
   Future<StudioDraft> createFull2dFromVideoVoice({
     required String sourcePath,
     required String templateId,
@@ -483,7 +483,7 @@ class Ai2dDirectorService {
     }
 
     // Auto-transcribe extracted voice when the caller did not supply segments.
-    // Fails gracefully when offline so 100% on-device Gemma 4 workflows never block.
+    // Fails gracefully if transcription is temporarily unavailable so 2D authoring never blocks.
     var effectiveTranscriptSegments = transcriptSegments;
     if (effectiveTranscriptSegments.isEmpty &&
         _transcriber != null &&
@@ -533,7 +533,7 @@ class Ai2dDirectorService {
         ? postCutCaptions.map((s) => '[${(s.startMs / 1000).toStringAsFixed(1)}s] ${s.text}').join('\n')
         : (prompt.trim().isNotEmpty ? prompt.trim() : 'Creator voiceover explainer reel');
 
-    onProgress?.call('Choreographing full 2D motion scenes with Local AI...', 0.45);
+    onProgress?.call('Choreographing full 2D motion scenes with 180 Cloud AI...', 0.45);
     final effectivePrompt = prompt.trim().isNotEmpty
         ? prompt.trim()
         : 'Create a rhythmic, dynamic full 2D motion graphic video synchronized strictly to this voiceover';

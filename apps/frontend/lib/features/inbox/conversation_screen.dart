@@ -133,7 +133,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
         if (mounted) showError(context, 'Could not open profile: $e');
       }
     } else {
-      showInfo(context, 'No external profile found for @${c.participantHandle ?? c.participantName}');
+      if (mounted) {
+        showInfo(context, 'No external profile found for @${c.participantHandle ?? c.participantName}');
+      }
     }
   }
 

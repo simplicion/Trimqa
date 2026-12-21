@@ -170,7 +170,6 @@ class ErrorView extends StatelessWidget {
     final msg = errorText(error).toLowerCase();
     final isAiConfigError = msg.contains('cloud ai key') ||
         msg.contains('ai provider') ||
-        msg.contains('local gemma') ||
         msg.contains('api key') ||
         msg.contains('ai_not_configured') ||
         msg.contains('authentication failed');
@@ -194,7 +193,7 @@ class ErrorView extends StatelessWidget {
         offline
             ? 'You are offline'
             : isAiConfigError
-                ? 'Connect AI to continue'
+                ? 'AI temporarily unavailable'
                 : isWorkspaceNotFound
                     ? 'Workspace not found'
                     : isRouteNotFound

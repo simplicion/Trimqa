@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../network/device_registration.dart';
 import '../providers.dart';
 
-/// What Settings shows for push notifications.
+/// Push notification status tracked in app state.
 enum PushState {
   /// Not checked yet.
   unknown,
@@ -93,7 +93,7 @@ class PushNotificationService extends StateNotifier<PushStatus> {
     if (loc != null) navigate(loc);
   }
 
-  /// Asks for permission (only when [prompt]) and registers the token. Call after sign-in and from Settings.
+  /// Asks for permission (only when [prompt]) and registers the token. Call after sign-in.
   Future<void> enable({bool prompt = true}) async {
     if (_initFuture != null) await _initFuture;
     if (!_firebaseReady) {

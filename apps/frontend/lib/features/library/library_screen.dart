@@ -108,7 +108,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             leading: const Icon(Icons.folder_off_rounded, color: Colors.white70),
-            title: const Text('Vault Root (No folder)'),
+            title: const Text('No folder'),
             selected: item.folderId == null,
             selectedTileColor: AppTheme.primary.withValues(alpha: 0.15),
             onTap: () => Navigator.pop(ctx, ''),

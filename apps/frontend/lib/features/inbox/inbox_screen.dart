@@ -311,7 +311,7 @@ class _ConversationListState extends ConsumerState<ConversationList> {
                           return;
                         } catch (_) {}
                       }
-                      context.push('/inbox/${c.id}');
+                      if (context.mounted) context.push('/inbox/${c.id}');
                     },
                     child: CircleAvatar(
                       radius: 22,

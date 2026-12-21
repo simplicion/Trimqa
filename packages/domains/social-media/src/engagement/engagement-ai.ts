@@ -16,7 +16,25 @@ type Resolver = (companyId: string) => Promise<EngagementLlm | null>;
 
 const defaultResolver: Resolver = async (companyId) => {
     const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
-    return ((await aiProviderService.getClient(settings)) as unknown) as EngagementLlm | null;
+    const hasAnyKey = Boolean(
+        settings?.geminiKey ||
+        settings?.openaiKey ||
+        settings?.claudeKey ||
+        settings?.groqKey ||
+        (settings?.customAiKey && settings?.customAiUrl),
+    );
+    if (!hasAnyKey) return null;
+    return {
+        async generate(prompt: string, options?: any): Promise<string> {
+            const res = await aiProviderService.generateWithFailover(
+                settings,
+                prompt,
+                { max_tokens: options?.max_tokens, temperature: options?.temperature ?? 0.5 },
+                { purpose: 'general' },
+            );
+            return res.text;
+        },
+    };
 };
 let resolver: Resolver = defaultResolver;
 
