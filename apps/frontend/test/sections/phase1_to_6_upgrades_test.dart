@@ -179,16 +179,18 @@ void main() {
     expect(find.text('Jamie Doe'), findsWidgets);
     expect(find.text('Auto-Reply (1)'), findsOneWidget);
 
-    // Navigate directly to conversation screen and check AI toggle beside reply input
+    // Navigate directly to conversation screen and check clean unboxed AI toggle in AppBar & reply field
     await pumpApp(tester, b, location: '/inbox/c1');
-    expect(find.text('AI'), findsOneWidget);
+    expect(find.byTooltip('Enable AI for this chat'), findsOneWidget);
+    expect(find.text('Take over'), findsNothing);
     expect(find.widgetWithText(TextField, 'Reply'), findsOneWidget);
   });
 
   appTest('Phase 4: StudioSessionScreen empty state removes Record with teleprompter', (tester) async {
     await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(
+      ProviderScope(
+        overrides: testLocalAiOverrides(),
+        child: const MaterialApp(
           home: StudioSessionScreen(autoPickGallery: false),
         ),
       ),
@@ -276,7 +278,7 @@ void main() {
     expect(find.byType(SaveToFolderSheet), findsOneWidget);
   });
 
-  appTest('DraftPostSheet supports 1m-10m video chips and custom Text Post sliders', (tester) async {
+  appTest('DraftPostSheet uses clean 1m-10m video slider (no duplicate chip boxes) and Text Post sliders', (tester) async {
     await pumpApp(tester, seededBackend());
     await tester.tap(find.text('Trend Lab'));
     await settle(tester);
@@ -285,10 +287,9 @@ void main() {
     await tester.tap(find.text('Draft a Post'));
     await settle(tester);
 
-    expect(find.text('10m'), findsOneWidget);
-    await tester.tap(find.text('10m'));
-    await settle(tester);
-    expect(find.text('10 min'), findsOneWidget);
+    expect(find.text('10m'), findsNothing);
+    expect(find.byType(Slider), findsOneWidget);
+    expect(find.text('1 min'), findsOneWidget);
 
     await tester.tap(find.text('Text Post'));
     await settle(tester);
@@ -306,8 +307,9 @@ void main() {
     });
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: const StudioSessionScreen(autoPickGallery: false),
+        overrides: testLocalAiOverrides(),
+        child: const MaterialApp(
+          home: StudioSessionScreen(autoPickGallery: false),
         ),
       ),
     );

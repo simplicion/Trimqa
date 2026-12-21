@@ -206,6 +206,8 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
     }
     setState(() => _starting = true);
     try {
+      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
+      await ref.read(localModelManagerProvider).ensureReady();
       final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
       if (useDirectAi) {
         await _generateLocalSprint();
@@ -236,8 +238,8 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
       if (running != null) {
         showInfo(context, 'A calendar is already being written for this project. Showing its progress.');
         _follow(running);
-      } else if (ref.read(aiSettingsRepositoryProvider).state.routingMode ==
-              AiRoutingMode.smartHybrid &&
+      } else if (ref.read(aiSettingsRepositoryProvider).state.routingMode !=
+              AiRoutingMode.cloudOnly &&
           ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
         await _generateLocalSprint();
       } else {
@@ -245,8 +247,8 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
       }
     } catch (e) {
       if (!mounted) return;
-      if (ref.read(aiSettingsRepositoryProvider).state.routingMode ==
-              AiRoutingMode.smartHybrid &&
+      if (ref.read(aiSettingsRepositoryProvider).state.routingMode !=
+              AiRoutingMode.cloudOnly &&
           ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
         await _generateLocalSprint();
       } else {

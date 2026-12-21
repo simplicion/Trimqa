@@ -123,13 +123,50 @@ export class EngagementRuleService {
         if (filters?.postId) whereClause.postId = filters.postId;
         if (filters?.status) whereClause.status = filters.status;
 
-        return db.socialEngagementRule.findMany({
+        const rules = await db.socialEngagementRule.findMany({
             where: whereClause,
             orderBy: { createdAt: 'desc' },
             include: {
                 socialAccount: { select: { id: true, accountName: true, username: true, platform: true } },
                 socialPost: { select: { id: true, title: true, content: true } },
             },
+        });
+
+        if (!rules.length) return [];
+        const ruleIds = rules.map((r: any) => r.id);
+        const logs = await db.socialInteractionLog.findMany({
+            where: { companyId, ruleId: { in: ruleIds } },
+            select: {
+                ruleId: true,
+                publicReplySent: true,
+                commentLiked: true,
+                dmSent: true,
+                followStatus: true,
+            },
+        });
+        const agg = new Map<string, { replies: number; likes: number; dms: number; followVerified: number }>();
+        for (const l of logs) {
+            const cur = agg.get(l.ruleId) ?? { replies: 0, likes: 0, dms: 0, followVerified: 0 };
+            if (l.publicReplySent && String(l.publicReplySent).trim().length > 0) cur.replies++;
+            if (l.commentLiked) cur.likes++;
+            if (l.dmSent && String(l.dmSent).trim().length > 0) cur.dms++;
+            if (l.followStatus === 'verified') cur.followVerified++;
+            agg.set(l.ruleId, cur);
+        }
+
+        return rules.map((r: any) => {
+            const a = agg.get(r.id) ?? { replies: 0, likes: 0, dms: 0, followVerified: 0 };
+            const postTitle = r.socialPost?.title?.trim()
+                || (r.socialPost?.content ? String(r.socialPost.content).split(/\r?\n/)[0].slice(0, 90) : null);
+            return {
+                ...r,
+                targetPostTitle: postTitle,
+                totalTriggered: r.statsTriggeredCount ?? 0,
+                totalDmsSent: Math.max(r.statsDmsSentCount ?? 0, a.dms),
+                totalLiked: Math.max(r.statsCommentsLiked ?? 0, a.likes),
+                totalCommentReplies: a.replies,
+                totalFollowVerified: a.followVerified,
+            };
         });
     }
 
@@ -146,7 +183,7 @@ export class EngagementRuleService {
                 socialPost: true,
                 logs: {
                     orderBy: { createdAt: 'desc' },
-                    take: 25,
+                    take: 50,
                 },
             },
         });
@@ -155,7 +192,24 @@ export class EngagementRuleService {
             throw notFound('Engagement rule');
         }
 
-        return rule;
+        const replyCount = await db.socialInteractionLog.count({
+            where: { companyId, ruleId, publicReplySent: { not: null } },
+        });
+        const followVerifiedCount = await db.socialInteractionLog.count({
+            where: { companyId, ruleId, followStatus: 'verified' },
+        });
+        const postTitle = rule.socialPost?.title?.trim()
+            || (rule.socialPost?.content ? String(rule.socialPost.content).split(/\r?\n/)[0].slice(0, 90) : null);
+
+        return {
+            ...rule,
+            targetPostTitle: postTitle,
+            totalTriggered: rule.statsTriggeredCount ?? 0,
+            totalDmsSent: rule.statsDmsSentCount ?? 0,
+            totalLiked: rule.statsCommentsLiked ?? 0,
+            totalCommentReplies: replyCount,
+            totalFollowVerified: followVerifiedCount,
+        };
     }
 
     /**
@@ -189,12 +243,12 @@ export class EngagementRuleService {
                 ...(dto.name ? { name: dto.name.trim() } : {}),
                 ...(dto.status ? { status: dto.status } : {}),
                 ...(dto.triggerType ? { triggerType: dto.triggerType } : {}),
-                ...(dto.triggerKeywords ? { triggerKeywords: dto.triggerKeywords } : {}),
+                ...(dto.triggerKeywords !== undefined ? { triggerKeywords: dto.triggerKeywords } : {}),
                 ...(dto.matchMode ? { matchMode: dto.matchMode } : {}),
                 ...(dto.actionAutoLike !== undefined ? { actionAutoLike: dto.actionAutoLike } : {}),
-                ...(dto.actionPublicReplies ? { actionPublicReplies: dto.actionPublicReplies } : {}),
+                ...(dto.actionPublicReplies !== undefined ? { actionPublicReplies: dto.actionPublicReplies } : {}),
                 ...(dto.actionSendDm !== undefined ? { actionSendDm: dto.actionSendDm } : {}),
-                ...(dto.actionDmTemplate ? { actionDmTemplate: dto.actionDmTemplate.trim() } : {}),
+                ...(dto.actionDmTemplate !== undefined ? { actionDmTemplate: String(dto.actionDmTemplate).trim() } : {}),
                 ...(dto.actionDmDeliverableUrl !== undefined ? { actionDmDeliverableUrl: dto.actionDmDeliverableUrl } : {}),
                 ...(dto.actionDmButtons !== undefined ? { actionDmButtons: dto.actionDmButtons } : {}),
                 ...(dto.requireFollow !== undefined ? { requireFollow: dto.requireFollow } : {}),

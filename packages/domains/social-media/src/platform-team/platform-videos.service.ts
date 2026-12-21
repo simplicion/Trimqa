@@ -28,6 +28,7 @@ export interface PlatformVideoItem {
     views: number;
     likes: number;
     commentsCount: number;
+    sharesCount?: number;
     inquiries: number;
     conversions: number;
     unread: number;
@@ -38,7 +39,13 @@ export interface PlatformHomeSummary {
     platform: CraftPlatform;
     connected: boolean;
     totalViews: number;
+    totalLikes: number;
+    totalComments: number;
+    totalShares: number;
     totalVideosUploaded: number;
+    followersCount: number;
+    engagementRate: number;
+    growthRatePct: number | null;
     latestVideo: PlatformVideoItem | null;
 }
 
@@ -101,6 +108,119 @@ export class PlatformVideosService {
         return db;
     }
 
+    private static async fetchAccountFollowers(
+        acc: any,
+        token: string,
+        platform: CraftPlatform,
+    ): Promise<number> {
+        const id = encodeURIComponent(acc.platformAccountId || '');
+        if (!id) return 0;
+        try {
+            if (platform === 'instagram') {
+                const url = metaGraphUrl(`${id}?fields=followers_count,media_count`, token, 'instagram');
+                const body = await safeJson(await providerFetch('instagram', url, {
+                    headers: { Authorization: `Bearer ${token}` },
+                    timeoutMs: 8_000,
+                }));
+                return Number(body?.followers_count) || 0;
+            }
+            if (platform === 'facebook') {
+                const url = metaGraphUrl(`${id}?fields=followers_count,fan_count`, token, 'facebook');
+                const body = await safeJson(await providerFetch('facebook', url, {
+                    headers: { Authorization: `Bearer ${token}` },
+                    timeoutMs: 8_000,
+                }));
+                return Number(body?.followers_count) || Number(body?.fan_count) || 0;
+            }
+            if (platform === 'youtube') {
+                const body = await safeJson(await providerFetch(
+                    'youtube',
+                    'https://www.googleapis.com/youtube/v3/channels?part=statistics&mine=true',
+                    { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 8_000 },
+                ));
+                return Number(body?.items?.[0]?.statistics?.subscriberCount) || 0;
+            }
+        } catch {}
+        return 0;
+    }
+
+    private static async enrichInstagramInsights(
+        items: Array<Partial<PlatformVideoItem> & { id: string }>,
+        token: string,
+    ): Promise<void> {
+        const slice = items.slice(0, 20);
+        for (let i = 0; i < slice.length; i += 5) {
+            const batch = slice.slice(i, i + 5);
+            await Promise.all(batch.map(async (it) => {
+                try {
+                    const url = metaGraphUrl(
+                        `${encodeURIComponent(it.id)}/insights?metric=views,reach,saved,shares`,
+                        token,
+                        'instagram',
+                    );
+                    let body = await safeJson(await providerFetch('instagram', url, {
+                        headers: { Authorization: `Bearer ${token}` },
+                        timeoutMs: 6_000,
+                    }));
+                    if (!Array.isArray(body?.data)) {
+                        const fallbackUrl = metaGraphUrl(
+                            `${encodeURIComponent(it.id)}/insights?metric=impressions,reach,saved,shares`,
+                            token,
+                            'instagram',
+                        );
+                        body = await safeJson(await providerFetch('instagram', fallbackUrl, {
+                            headers: { Authorization: `Bearer ${token}` },
+                            timeoutMs: 6_000,
+                        }));
+                    }
+                    if (!Array.isArray(body?.data)) return;
+                    let bestViews = it.views || 0;
+                    let shares = it.sharesCount || 0;
+                    for (const row of body.data) {
+                        const v = Number(row?.values?.[0]?.value ?? row?.total_value?.value ?? 0) || 0;
+                        if (row?.name === 'views' || row?.name === 'plays' || row?.name === 'impressions' || row?.name === 'reach') {
+                            bestViews = Math.max(bestViews, v);
+                        } else if (row?.name === 'shares') {
+                            shares = Math.max(shares, v);
+                        }
+                    }
+                    it.views = bestViews;
+                    it.sharesCount = shares;
+                } catch {}
+            }));
+        }
+    }
+
+    private static async enrichFacebookInsights(
+        items: Array<Partial<PlatformVideoItem> & { id: string }>,
+        token: string,
+    ): Promise<void> {
+        const slice = items.slice(0, 15);
+        for (let i = 0; i < slice.length; i += 5) {
+            const batch = slice.slice(i, i + 5);
+            await Promise.all(batch.map(async (it) => {
+                try {
+                    const url = metaGraphUrl(
+                        `${encodeURIComponent(it.id)}/insights?metric=post_impressions_unique,post_video_views`,
+                        token,
+                        'facebook',
+                    );
+                    const body = await safeJson(await providerFetch('facebook', url, {
+                        headers: { Authorization: `Bearer ${token}` },
+                        timeoutMs: 6_000,
+                    }));
+                    if (!Array.isArray(body?.data)) return;
+                    let bestViews = it.views || 0;
+                    for (const row of body.data) {
+                        const v = Number(row?.values?.[0]?.value ?? 0) || 0;
+                        if (v > bestViews) bestViews = v;
+                    }
+                    it.views = bestViews;
+                } catch {}
+            }));
+        }
+    }
+
     private static async fetchAccountMediaItems(
         acc: any,
         token: string,
@@ -119,7 +239,7 @@ export class PlatformVideosService {
                 });
                 const body = await safeJson(res);
                 if (!res.ok || !Array.isArray(body?.data)) return [];
-                return body.data.map((m: any) => {
+                const items: Array<Partial<PlatformVideoItem> & { id: string }> = body.data.map((m: any) => {
                     const caption = typeof m.caption === 'string' ? m.caption : '';
                     const isVideo = m.media_type === 'VIDEO' || m.media_product_type === 'REELS';
                     return {
@@ -138,6 +258,8 @@ export class PlatformVideosService {
                         commentsCount: typeof m.comments_count === 'number' ? m.comments_count : 0,
                     };
                 });
+                await this.enrichInstagramInsights(items, token);
+                return items;
             }
 
             if (platform === 'facebook') {
@@ -149,7 +271,7 @@ export class PlatformVideosService {
                 });
                 const body = await safeJson(res);
                 if (!res.ok || !Array.isArray(body?.data)) return [];
-                return body.data.map((p: any) => {
+                const items: Array<Partial<PlatformVideoItem> & { id: string }> = body.data.map((p: any) => {
                     const caption = typeof p.message === 'string' ? p.message : '';
                     const att = Array.isArray(p.attachments?.data) ? p.attachments.data[0] : null;
                     const mediaType = String(att?.media_type || 'POST').toUpperCase();
@@ -169,6 +291,8 @@ export class PlatformVideosService {
                         commentsCount: typeof p.comments?.summary?.total_count === 'number' ? p.comments.summary.total_count : 0,
                     };
                 });
+                await this.enrichFacebookInsights(items, token);
+                return items;
             }
 
             if (platform === 'youtube') {
@@ -352,11 +476,16 @@ export class PlatformVideosService {
             }
         }
 
-        // 2. Merge live platform media so videos uploaded directly on platform also show with real counts
+        // 2. Merge live platform media + real follower counts so analytics reflect actual platform insights
+        let followersCount = 0;
         for (const acc of accounts) {
             try {
                 const token = await SocialTokenVault.getAccessToken(acc);
-                const live = await this.fetchAccountMediaItems(acc, token, platform);
+                const [live, followers] = await Promise.all([
+                    this.fetchAccountMediaItems(acc, token, platform),
+                    this.fetchAccountFollowers(acc, token, platform),
+                ]);
+                followersCount += followers;
                 for (const item of live) {
                     const prev = byId.get(item.id);
                     const logStats = logsByMedia.get(item.id) ?? { inquiries: 0, conversions: 0, unread: 0 };
@@ -375,6 +504,7 @@ export class PlatformVideosService {
                         views: Math.max(Number(item.views) || 0, prev?.views || 0),
                         likes: Math.max(Number(item.likes) || 0, prev?.likes || 0),
                         commentsCount: Math.max(Number(item.commentsCount) || 0, prev?.commentsCount || 0),
+                        sharesCount: Math.max(Number(item.sharesCount) || 0, prev?.sharesCount || 0),
                         inquiries: prev?.inquiries ?? logStats.inquiries,
                         conversions: prev?.conversions ?? logStats.conversions,
                         unread: prev?.unread ?? logStats.unread,
@@ -392,6 +522,29 @@ export class PlatformVideosService {
         });
 
         const totalViews = items.reduce((s, it) => s + (it.views || 0), 0);
+        const totalLikes = items.reduce((s, it) => s + (it.likes || 0), 0);
+        const totalComments = items.reduce((s, it) => s + (it.commentsCount || 0), 0);
+        const totalShares = items.reduce((s, it) => s + (it.sharesCount || 0), 0);
+        const engagementBase = totalViews > 0 ? totalViews : 0;
+        const engagementRate = engagementBase > 0
+            ? Math.round((((totalLikes + totalComments + totalShares) / engagementBase) * 100) * 10) / 10
+            : 0;
+
+        // Honest 30-day growth comparison using real published post timestamps (null when no prior period data).
+        const nowMs = now.getTime();
+        const d30 = 30 * 86_400_000;
+        let cur30Views = 0;
+        let prev30Views = 0;
+        for (const it of items) {
+            const ts = it.publishedAt ? Date.parse(it.publishedAt) : NaN;
+            if (!Number.isFinite(ts)) continue;
+            if (nowMs - ts <= d30) cur30Views += it.views || 0;
+            else if (nowMs - ts <= d30 * 2) prev30Views += it.views || 0;
+        }
+        const growthRatePct = prev30Views > 0
+            ? Math.round((((cur30Views - prev30Views) / prev30Views) * 100) * 10) / 10
+            : null;
+
         const totalVideosUploaded = items.length;
         const latestVideo = items[0] ?? null;
 
@@ -416,6 +569,12 @@ export class PlatformVideosService {
             scheduledCount,
             pendingTasksCount,
             totalViews,
+            totalLikes,
+            totalComments,
+            totalShares,
+            followersCount,
+            engagementRate,
+            growthRatePct,
             totalVideosUploaded,
             latestVideo,
             items,
@@ -440,7 +599,13 @@ export class PlatformVideosService {
                         platform: plat,
                         connected: data.connected,
                         totalViews: data.totalViews,
+                        totalLikes: data.totalLikes,
+                        totalComments: data.totalComments,
+                        totalShares: data.totalShares,
                         totalVideosUploaded: data.totalVideosUploaded,
+                        followersCount: data.followersCount,
+                        engagementRate: data.engagementRate,
+                        growthRatePct: data.growthRatePct,
                         latestVideo: data.latestVideo,
                     };
                 } catch {
@@ -448,7 +613,13 @@ export class PlatformVideosService {
                         platform: plat,
                         connected: false,
                         totalViews: 0,
+                        totalLikes: 0,
+                        totalComments: 0,
+                        totalShares: 0,
                         totalVideosUploaded: 0,
+                        followersCount: 0,
+                        engagementRate: 0,
+                        growthRatePct: null,
                         latestVideo: null,
                     };
                 }

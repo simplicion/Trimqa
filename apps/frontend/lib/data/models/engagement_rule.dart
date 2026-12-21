@@ -29,6 +29,10 @@ class EngagementRule {
     this.totalTriggered = 0,
     this.totalDmsSent = 0,
     this.totalLiked = 0,
+    this.totalCommentReplies = 0,
+    this.totalFollowVerified = 0,
+    this.targetPostTitle,
+    this.logs = const [],
     this.createdAt,
     this.updatedAt,
   });
@@ -61,6 +65,10 @@ class EngagementRule {
   final int totalTriggered;
   final int totalDmsSent;
   final int totalLiked;
+  final int totalCommentReplies;
+  final int totalFollowVerified;
+  final String? targetPostTitle;
+  final List<EngagementInteractionLog> logs;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -91,9 +99,14 @@ class EngagementRule {
         actionEnableAiAgent: jBool(j['actionEnableAiAgent']),
         aiAgentGoal: jStrOr(j['aiAgentGoal'], 'qualify_lead'),
         aiAgentPromptOverride: jStr(j['aiAgentPromptOverride']),
-        totalTriggered: jInt(j['totalTriggered']) ?? 0,
-        totalDmsSent: jInt(j['totalDmsSent']) ?? 0,
-        totalLiked: jInt(j['totalLiked']) ?? 0,
+        totalTriggered: jInt(j['totalTriggered']) ?? jInt(j['statsTriggeredCount']) ?? 0,
+        totalDmsSent: jInt(j['totalDmsSent']) ?? jInt(j['statsDmsSentCount']) ?? 0,
+        totalLiked: jInt(j['totalLiked']) ?? jInt(j['statsCommentsLiked']) ?? 0,
+        totalCommentReplies: jInt(j['totalCommentReplies']) ?? 0,
+        totalFollowVerified: jInt(j['totalFollowVerified']) ?? 0,
+        targetPostTitle: jStr(j['targetPostTitle']) ??
+            (j['socialPost'] is Map ? jStr((j['socialPost'] as Map)['title']) : null),
+        logs: jList(j['logs'], EngagementInteractionLog.fromJson),
         createdAt: jDate(j['createdAt']),
         updatedAt: jDate(j['updatedAt']),
       );
@@ -231,5 +244,50 @@ class AccountMediaItem {
         permalink: jStr(j['permalink']),
         timestamp: DateTime.tryParse(jStrOr(j['timestamp'], '')),
         commentsCount: (j['commentsCount'] as num?)?.toInt(),
+      );
+}
+
+class EngagementInteractionLog {
+  EngagementInteractionLog({
+    required this.id,
+    required this.recipientHandle,
+    this.platform = 'instagram',
+    this.platformCommentId,
+    this.platformMediaId,
+    this.status = 'success',
+    this.followStatus,
+    this.commentLiked = false,
+    this.publicReplySent,
+    this.dmSent,
+    this.errorMessage,
+    this.createdAt,
+  });
+
+  final String id;
+  final String recipientHandle;
+  final String platform;
+  final String? platformCommentId;
+  final String? platformMediaId;
+  final String status;
+  final String? followStatus;
+  final bool commentLiked;
+  final String? publicReplySent;
+  final String? dmSent;
+  final String? errorMessage;
+  final DateTime? createdAt;
+
+  factory EngagementInteractionLog.fromJson(Json j) => EngagementInteractionLog(
+        id: jStrOr(j['id'], ''),
+        recipientHandle: jStrOr(j['recipientHandle'], 'user'),
+        platform: jStrOr(j['platform'], 'instagram'),
+        platformCommentId: jStr(j['platformCommentId']),
+        platformMediaId: jStr(j['platformMediaId']),
+        status: jStrOr(j['status'], 'success'),
+        followStatus: jStr(j['followStatus']),
+        commentLiked: jBool(j['commentLiked']),
+        publicReplySent: jStr(j['publicReplySent']),
+        dmSent: jStr(j['dmSent']),
+        errorMessage: jStr(j['errorMessage']),
+        createdAt: jDate(j['createdAt']),
       );
 }

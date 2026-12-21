@@ -308,6 +308,8 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
     setState(() => _busy = true);
 
     try {
+      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
+      await ref.read(localModelManagerProvider).ensureReady();
       final out = <String, Json>{};
       final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
       final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
@@ -560,22 +562,10 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
                       max: 10,
                       divisions: 9,
                       label: '$_durationMin min',
-                      onChanged: (v) => setState(() => _durationMin = v.round()),
-                    ),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final m in [1, 2, 3, 5, 7, 10])
-                          ChoiceChip(
-                            label: Text('${m}m', style: const TextStyle(fontSize: 12)),
-                            selected: _durationMin == m,
-                            onSelected: (_) => setState(() {
-                              _durationMin = m;
-                              _videoForm = m <= 1 ? 'short' : 'long';
-                            }),
-                          ),
-                      ],
+                      onChanged: (v) => setState(() {
+                        _durationMin = v.round();
+                        _videoForm = _durationMin <= 1 ? 'short' : 'long';
+                      }),
                     ),
                   ],
                 ),

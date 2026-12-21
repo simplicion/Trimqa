@@ -458,10 +458,11 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
       _inReviewStep = true;
     });
     try {
-      final router = ref.read(aiInferenceRouterProvider);
+      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
       await ref.read(localModelManagerProvider).ensureReady();
-      List<BatchAiReplySuggestion> items;
-      if (router.shouldUseDirectLocalOrByok) {
+      final router = ref.read(aiInferenceRouterProvider);
+
+      Future<List<BatchAiReplySuggestion>> generateLocally() async {
         final selectedChats = widget.conversations.where((c) => _selectedIds.contains(c.id)).toList();
         final localDrafts = <BatchAiReplySuggestion>[];
         for (final c in selectedChats) {
@@ -485,14 +486,27 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
             canSend: true,
           ));
         }
-        items = localDrafts;
+        return localDrafts;
+      }
+
+      List<BatchAiReplySuggestion> items;
+      if (router.shouldUseDirectLocalOrByok) {
+        items = await generateLocally();
       } else {
-        items = await ref.read(socialApiProvider).getAiReplyAllSuggestions(
-              projectId: widget.projectId,
-              platform: widget.platform,
-              limit: _selectedIds.length.clamp(1, 50),
-              conversationIds: _selectedIds.toList(),
-            );
+        try {
+          items = await ref.read(socialApiProvider).getAiReplyAllSuggestions(
+                projectId: widget.projectId,
+                platform: widget.platform,
+                limit: _selectedIds.length.clamp(1, 50),
+                conversationIds: _selectedIds.toList(),
+              );
+        } catch (e) {
+          if (ref.read(localModelManagerProvider).state.hasUsableLocalModel) {
+            items = await generateLocally();
+          } else {
+            rethrow;
+          }
+        }
       }
       if (!mounted) return;
       setState(() {

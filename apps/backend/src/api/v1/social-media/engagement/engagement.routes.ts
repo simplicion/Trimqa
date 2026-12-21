@@ -154,9 +154,13 @@ router.post('/test-match', async (req: Request, res: Response) => {
         const companyId = getCompanyId(req);
         const event: InboundEngagementEvent = {
             ...req.body,
+            eventType: req.body?.eventType || 'comment',
             companyId,
         };
-        const matchingRule = await EngagementMatcher.findMatchingRule(event);
+        const matchingRule = await EngagementMatcher.findMatchingRule(event, {
+            isSimulation: true,
+            projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+        });
         res.json({
             success: true,
             matched: Boolean(matchingRule),

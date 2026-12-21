@@ -17,7 +17,6 @@ import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
 import '../auth/auth_provider.dart';
 import '../command_center/channel_analytics_sheet.dart';
-import '../command_center/video_detail_sheet.dart';
 import '../manager/manager_copilot_sheet.dart';
 import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
@@ -457,8 +456,11 @@ class _Overview extends ConsumerWidget {
               final filteredAttention = d.attentionItems.where((item) =>
                   item.type != 'approval_required' &&
                   item.type != 'overdue_task' &&
+                  item.type != 'unread_inbox' &&
                   !item.type.toLowerCase().contains('approval') &&
-                  !item.type.toLowerCase().contains('overdue')).toList();
+                  !item.type.toLowerCase().contains('overdue') &&
+                  !item.type.toLowerCase().contains('unread') &&
+                  !item.title.toLowerCase().contains('inquir')).toList();
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -856,37 +858,34 @@ class _Overview extends ConsumerWidget {
     };
 
     const ordered = [
+      SocialPlatform.youtube,
       SocialPlatform.facebook,
       SocialPlatform.instagram,
       SocialPlatform.linkedin,
-      SocialPlatform.youtube,
     ];
 
-    return Column(
+    // All 4 platforms side-by-side in ONE non-scrollable equal-width row.
+    return Row(
       children: [
-        for (final plat in ordered) ...[
-          _ElongatedPlatformCard(
-            platform: plat,
-            summary: summaryByPlat[plat.id],
-            fallbackViews: liveViewsByPlat[plat.id] ?? 0,
-            connected: summaryByPlat[plat.id] != null
-                ? jBool(summaryByPlat[plat.id]!['connected'])
-                : accounts.any((a) => a.platform == plat && a.isActive),
-            loading: summariesAsync.isLoading && summaryByPlat.isEmpty,
-            onTapCard: () => showChannelAnalyticsSheet(
-              context,
-              platform: plat.id,
-              projectId: project.id,
-              projectName: project.name,
-            ),
-            onTapLatestVideo: (video) => showVideoDetailSheet(
-              context,
-              platform: plat.id,
-              projectId: project.id,
-              video: video,
+        for (var i = 0; i < ordered.length; i++) ...[
+          Expanded(
+            child: _CompactPlatformCard(
+              platform: ordered[i],
+              summary: summaryByPlat[ordered[i].id],
+              fallbackViews: liveViewsByPlat[ordered[i].id] ?? 0,
+              connected: summaryByPlat[ordered[i].id] != null
+                  ? jBool(summaryByPlat[ordered[i].id]!['connected'])
+                  : accounts.any((a) => a.platform == ordered[i] && a.isActive),
+              loading: summariesAsync.isLoading && summaryByPlat.isEmpty,
+              onTapCard: () => showChannelAnalyticsSheet(
+                context,
+                platform: ordered[i].id,
+                projectId: project.id,
+                projectName: project.name,
+              ),
             ),
           ),
-          if (plat != ordered.last) const SizedBox(height: 8),
+          if (i < ordered.length - 1) const SizedBox(width: 6),
         ],
       ],
     );
@@ -974,15 +973,14 @@ class _Overview extends ConsumerWidget {
       };
 }
 
-class _ElongatedPlatformCard extends StatelessWidget {
-  const _ElongatedPlatformCard({
+class _CompactPlatformCard extends StatelessWidget {
+  const _CompactPlatformCard({
     required this.platform,
     required this.summary,
     required this.fallbackViews,
     required this.connected,
     required this.loading,
     required this.onTapCard,
-    required this.onTapLatestVideo,
   });
 
   final SocialPlatform platform;
@@ -991,100 +989,80 @@ class _ElongatedPlatformCard extends StatelessWidget {
   final bool connected;
   final bool loading;
   final VoidCallback onTapCard;
-  final void Function(Json video) onTapLatestVideo;
+
+  String _shortName() => switch (platform) {
+        SocialPlatform.youtube => 'YouTube',
+        SocialPlatform.facebook => 'Facebook',
+        SocialPlatform.instagram => 'Instagram',
+        SocialPlatform.linkedin => 'LinkedIn',
+        _ => platform.label,
+      };
+
+  String _lastAge(DateTime? dt) {
+    if (dt == null) return '—';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inDays >= 30) return '${(diff.inDays / 30).floor()}mo ago';
+    if (diff.inDays >= 1) return '${diff.inDays}d ago';
+    if (diff.inHours >= 1) return '${diff.inHours}h ago';
+    return 'Today';
+  }
 
   @override
   Widget build(BuildContext context) {
     final views = jInt(summary?['totalViews']) ?? fallbackViews;
     final uploaded = jInt(summary?['totalVideosUploaded']) ?? 0;
-    final latest = summary?['latestVideo'] is Map
-        ? jMap(summary!['latestVideo'])
-        : null;
-    final thumb = latest == null ? null : jStr(latest['thumbnailUrl']);
-    final latestTitle = latest == null ? null : jStr(latest['title']);
+    final engRate = (summary?['engagementRate'] as num?)?.toDouble() ?? 0.0;
+    final latest = summary?['latestVideo'] is Map ? jMap(summary!['latestVideo']) : null;
+    final latestDate = latest == null ? null : jDate(latest['publishedAt']);
 
     return SectionCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      borderColor: connected ? platform.color.withValues(alpha: 0.35) : AppTheme.borderSubtle,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+      borderColor: connected ? platform.color.withValues(alpha: 0.4) : AppTheme.borderSubtle,
       onTap: onTapCard,
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          PlatformBrandIcon(platform: platform, size: 28),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        platform.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppTheme.textPrimary),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${_formatCompact(views)} views',
-                      maxLines: 1,
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppTheme.textPrimary),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  loading
-                      ? 'Syncing uploads...'
-                      : '$uploaded ${uploaded == 1 ? 'video' : 'videos'} uploaded',
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                ),
-                if (latest != null && latestTitle != null && latestTitle.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => onTapLatestVideo(latest),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: AppTheme.surfaceElevated,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppTheme.borderSubtle),
-                      ),
-                      child: Row(
-                        children: [
-                          if (thumb != null && thumb.isNotEmpty) ...[
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: Image.network(
-                                thumb,
-                                width: 32,
-                                height: 22,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Icon(Icons.play_circle_outline_rounded, size: 16, color: platform.color),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ] else ...[
-                            Icon(Icons.play_circle_outline_rounded, size: 16, color: platform.color),
-                            const SizedBox(width: 6),
-                          ],
-                          Expanded(
-                            child: Text(
-                              'Latest: $latestTitle',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                            ),
-                          ),
-                          Icon(Icons.chevron_right_rounded, size: 15, color: AppTheme.textMuted),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+          PlatformBrandIcon(platform: platform, size: 20),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              _shortName(),
+              maxLines: 1,
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 10.5, color: AppTheme.textPrimary),
+            ),
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              loading ? '…' : _formatCompact(views),
+              maxLines: 1,
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: connected ? AppTheme.textPrimary : AppTheme.textMuted),
+            ),
+          ),
+          Text(
+            'views',
+            style: TextStyle(fontSize: 8.5, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 5),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '$uploaded ${uploaded == 1 ? 'post' : 'posts'}',
+              style: TextStyle(fontSize: 9.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              engRate > 0 ? '${engRate.toStringAsFixed(1)}% ER' : _lastAge(latestDate),
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w700,
+                color: engRate > 0 ? AppTheme.success : AppTheme.textMuted,
+              ),
             ),
           ),
         ],

@@ -125,7 +125,11 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
       final spec = LocalModelCatalog.matchVariant(
         info.catalogVariant,
         info.displayName,
-      );
+      ) ??
+          LocalModelCatalog.matchVariant(
+            null,
+            info.files.isNotEmpty ? info.files.first : null,
+          );
       if (spec == null) continue;
       out.add(InstalledLocalModel(
         installationId: info.installationId,
@@ -159,18 +163,32 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
     cancelToken?.throwIfCancelled();
 
     final supportDir = await getApplicationSupportDirectory();
-    final downloadDir = Directory(
-      '${supportDir.path}${Platform.pathSeparator}local_models${Platform.pathSeparator}downloads',
+    final modelsDir = Directory(
+      '${supportDir.path}${Platform.pathSeparator}local_models',
     );
-    if (!await downloadDir.exists()) {
-      await downloadDir.create(recursive: true);
+    if (!await modelsDir.exists()) {
+      await modelsDir.create(recursive: true);
     }
 
+    // Store downloaded weights at a PERMANENT path because `FlutterEdgeAi.installModel().fromFile(...)`
+    // registers FileSource IN PLACE and never copies the multi-GB bundle!
     final finalFile = File(
-      '${downloadDir.path}${Platform.pathSeparator}${spec.variant.file.installFilename}',
+      '${modelsDir.path}${Platform.pathSeparator}${spec.variant.file.installFilename}',
+    );
+    final legacyFile = File(
+      '${modelsDir.path}${Platform.pathSeparator}downloads${Platform.pathSeparator}${spec.variant.file.installFilename}',
     );
     final partFile = File('${finalFile.path}.part');
     final expectedSize = spec.variant.file.sizeBytes;
+
+    // Migrate an intact file from the legacy downloads/ folder if present.
+    if (!await finalFile.exists() && await legacyFile.exists()) {
+      try {
+        await legacyFile.rename(finalFile.path);
+      } catch (e) {
+        debugPrint('[LocalLitertEngine] Legacy model migration notice: $e');
+      }
+    }
 
     // 1. Download into a resumable .part file if not already complete on disk.
     final alreadyComplete = await finalFile.exists() &&
@@ -191,7 +209,7 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
 
     cancelToken?.throwIfCancelled();
 
-    // 2. Register and verify the local artifact with LiteRT-LM V2 storage.
+    // 2. Register and verify the local artifact with LiteRT-LM V2 storage (in-place FileSource).
     onProgress(97);
     final builder = FlutterEdgeAi.installModel(
       modelType: spec.variant.modelType,
@@ -218,14 +236,15 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
       debugPrint('[LocalLitertEngine] Post-install activation notice: $e');
     }
 
-    onProgress(100);
-
-    // Clean up temporary staging file now that V2 storage owns the verified bundle.
+    // CRITICAL: Do NOT delete `finalFile`! FlutterEdgeAi FileSource reads `finalFile.path` in place.
+    // Clean up only stale `.part` temp files if left behind.
     try {
-      if (await finalFile.exists()) {
-        await finalFile.delete();
+      if (await partFile.exists()) {
+        await partFile.delete();
       }
     } catch (_) {}
+
+    onProgress(100);
   }
 
   Future<void> _downloadWithRangeResume({
@@ -371,7 +390,35 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
   Future<void> uninstall(String installationId) async {
     await unloadModel();
     await ensureInitialized();
+    // Lookup matching spec filenames before uninstalling so we reclaim the in-place FileSource weights.
+    final filenamesToRemove = <String>[];
+    try {
+      final infos = await FlutterEdgeAi.listInstallations(type: ModelManagementType.inference);
+      for (final info in infos) {
+        if (info.installationId == installationId) {
+          final spec = LocalModelCatalog.matchVariant(info.catalogVariant, info.displayName) ??
+              LocalModelCatalog.matchVariant(null, info.files.isNotEmpty ? info.files.first : null);
+          if (spec != null) filenamesToRemove.add(spec.variant.file.installFilename);
+        }
+      }
+    } catch (_) {}
+
     await FlutterEdgeAi.uninstallModel(installationId);
+
+    // Remove in-place permanent file and any stale downloads copy to reclaim multi-GB disk space.
+    try {
+      final supportDir = await getApplicationSupportDirectory();
+      for (final fname in filenamesToRemove) {
+        for (final rel in [
+          'local_models${Platform.pathSeparator}$fname',
+          'local_models${Platform.pathSeparator}$fname.part',
+          'local_models${Platform.pathSeparator}downloads${Platform.pathSeparator}$fname',
+        ]) {
+          final f = File('${supportDir.path}${Platform.pathSeparator}$rel');
+          if (await f.exists()) await f.delete();
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -406,17 +453,28 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
       await FlutterEdgeAi.activateModel(target.installationId);
     }
 
-    Future<InferenceModel> openActive() => FlutterEdgeAi.getActiveModel(
+    Future<InferenceModel> openActive(PreferredBackend backend) => FlutterEdgeAi.getActiveModel(
           defaults: target.spec.variant.runtimeDefaults,
           maxTokens: 4096,
-          preferredBackend: PreferredBackend.gpu,
+          preferredBackend: backend,
           supportImage: false,
           supportAudio: false,
           maxConcurrentSessions: 1,
         );
 
     try {
-      final model = await openActive();
+      // Try GPU first; automatically fall back to CPU on chipsets without working Vulkan/OpenCL delegation.
+      InferenceModel model;
+      try {
+        model = await openActive(PreferredBackend.gpu);
+      } catch (gpuErr) {
+        final gpuMsg = '$gpuErr';
+        if (gpuMsg.contains('No active inference model') || gpuMsg.contains('installModel')) {
+          rethrow;
+        }
+        debugPrint('[LocalLitertEngine] GPU init failed, falling back to CPU: $gpuErr');
+        model = await openActive(PreferredBackend.cpu);
+      }
       _loadedModel = model;
       _loadedModelId = target.spec.id;
       return model;
@@ -426,7 +484,7 @@ class FlutterEdgeAiLitertBackend implements LocalLlmBackend {
         // Retry once after explicitly re-activating the installation ID
         try {
           await FlutterEdgeAi.activateModel(target.installationId);
-          final model = await openActive();
+          final model = await openActive(PreferredBackend.cpu);
           _loadedModel = model;
           _loadedModelId = target.spec.id;
           return model;

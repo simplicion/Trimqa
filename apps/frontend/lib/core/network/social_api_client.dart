@@ -889,6 +889,11 @@ class SocialApi {
     return (items: jList(r['items'], AccountMediaItem.fromJson), nextCursor: jStr(r['nextCursor']));
   }
 
+  Future<EngagementRule> getEngagementRule(String ruleId) async {
+    final r = await _api.get('$base/engagement/rules/$ruleId');
+    return EngagementRule.fromJson(jMap(r['rule']));
+  }
+
   Future<EngagementRule> createEngagementRule(Map<String, dynamic> data) async {
     final r = await _api.post('$base/engagement/rules', body: data);
     return EngagementRule.fromJson(jMap(r['rule']));

@@ -49,6 +49,13 @@ class AiSettingsRepository extends ChangeNotifier {
 
   AiSettingsState _state = const AiSettingsState();
   AiSettingsState get state => _state;
+  bool _loaded = false;
+  Future<void>? _loadInFlight;
+
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future.value();
+    return _loadInFlight ??= load();
+  }
 
   Future<void> load() async {
     final modeRaw = await _store.read(_routingModeKey);
@@ -74,6 +81,8 @@ class AiSettingsRepository extends ChangeNotifier {
       connectedConfig: cfg,
       hasToken: token != null && token.trim().isNotEmpty,
     );
+    _loaded = true;
+    _loadInFlight = null;
     notifyListeners();
   }
 

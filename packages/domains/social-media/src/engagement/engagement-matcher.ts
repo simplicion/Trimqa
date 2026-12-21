@@ -109,36 +109,55 @@ export class EngagementMatcher {
      * Evaluates an inbound event against all active rules in the company.
      * Returns the highest-priority matching rule, or null if no rule applies.
      */
-    static async findMatchingRule(event: InboundEngagementEvent): Promise<any | null> {
+    static async findMatchingRule(
+        event: InboundEngagementEvent,
+        options?: { isSimulation?: boolean; projectId?: string },
+    ): Promise<any | null> {
         const db = getDb();
-        const expectedTriggerType: EngagementTriggerType = event.eventType === 'dm' ? 'dm_inbound' : 'comment_keyword';
+        const isSim = Boolean(options?.isSimulation);
+        const eventType = event.eventType || 'comment';
+        const expectedTriggerType: EngagementTriggerType = eventType === 'dm' ? 'dm_inbound' : 'comment_keyword';
+
+        const where: any = {
+            companyId: event.companyId,
+            status: 'active',
+            OR: [
+                { triggerType: expectedTriggerType },
+                ...(eventType === 'comment' ? [{ triggerType: 'comment_any' }] : []),
+            ],
+        };
+        if (options?.projectId) {
+            where.projectId = options.projectId;
+        }
+        if (!isSim) {
+            where.AND = [
+                {
+                    OR: [
+                        { socialAccountId: null },
+                        { socialAccountId: event.socialAccountId },
+                    ],
+                },
+                {
+                    // Account-wide rules, rules on a 180 Workspace post, and rules on an existing platform post.
+                    OR: [
+                        { postId: null, platformMediaId: null },
+                        ...(event.postId ? [{ postId: event.postId }] : []),
+                        ...(event.mediaId ? [{ platformMediaId: event.mediaId }] : []),
+                    ],
+                },
+            ];
+        } else if (event.socialAccountId) {
+            where.AND = [
+                { OR: [{ socialAccountId: null }, { socialAccountId: event.socialAccountId }] },
+            ];
+        }
 
         // Find candidate active rules for this company and account
         const candidateRules = await db.socialEngagementRule.findMany({
-            where: {
-                companyId: event.companyId,
-                status: 'active',
-                OR: [
-                    { triggerType: expectedTriggerType },
-                    ...(event.eventType === 'comment' ? [{ triggerType: 'comment_any' }] : []),
-                ],
-                AND: [
-                    {
-                        OR: [
-                            { socialAccountId: null },
-                            { socialAccountId: event.socialAccountId },
-                        ],
-                    },
-                    {
-                        // Account-wide rules, rules on a 180 Workspace post, and rules on an existing platform post.
-                        OR: [
-                            { postId: null, platformMediaId: null },
-                            ...(event.postId ? [{ postId: event.postId }] : []),
-                            ...(event.mediaId ? [{ platformMediaId: event.mediaId }] : []),
-                        ],
-                    },
-                ],
-            },
+            where,
+            include: isSim
+                ? { socialAccount: { select: { id: true, platform: true, username: true } } }
+                : undefined,
             orderBy: { createdAt: 'desc' },
         });
 
@@ -148,14 +167,23 @@ export class EngagementMatcher {
         const ordered = [...candidateRules].sort((a: any, b: any) => specificity(b) - specificity(a));
 
         for (const rule of ordered) {
+            // In dry-run simulation without an explicit socialAccountId, match by platform when rule is bound to an account.
+            if (isSim && !event.socialAccountId && event.platform && rule.socialAccount?.platform) {
+                if (String(rule.socialAccount.platform).toLowerCase() !== String(event.platform).toLowerCase()) {
+                    continue;
+                }
+            }
+
             // Check specific target account matching
             if (rule.socialAccountId && event.socialAccountId && rule.socialAccountId !== event.socialAccountId) {
                 continue;
             }
 
-            // A post-scoped rule only fires for comments on that post (app post id or platform media id).
-            if (rule.postId && !(event.postId && rule.postId === event.postId)) continue;
-            if (rule.platformMediaId && !(event.mediaId && rule.platformMediaId === event.mediaId)) continue;
+            // A post-scoped rule only fires for comments on that post (unless simulating globally without a mediaId/postId).
+            if (!isSim || event.postId || event.mediaId) {
+                if (rule.postId && !(event.postId && rule.postId === event.postId)) continue;
+                if (rule.platformMediaId && !(event.mediaId && rule.platformMediaId === event.mediaId)) continue;
+            }
 
             // If triggerType is comment_any or dm_inbound without keywords, it matches
             if (rule.triggerType === 'comment_any' || (rule.triggerType === 'dm_inbound' && !rule.triggerKeywords?.length)) {

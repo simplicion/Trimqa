@@ -105,6 +105,7 @@ class LocalModelManager extends ChangeNotifier {
 
   CancelToken? _cancelToken;
   bool _initialized = false;
+  Future<void>? _refreshInFlight;
 
   void _setState(LocalModelState next) {
     _state = next;
@@ -113,17 +114,38 @@ class LocalModelManager extends ChangeNotifier {
 
   Future<void> ensureReady() async {
     if (_initialized) return;
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
     await refresh();
   }
 
-  Future<void> refresh({bool forceEligibility = false}) async {
+  Future<void> refresh({bool forceEligibility = false}) {
+    if (_refreshInFlight != null && !forceEligibility) {
+      return _refreshInFlight!;
+    }
+    final fut = _doRefresh(forceEligibility: forceEligibility);
+    _refreshInFlight = fut;
+    fut.whenComplete(() {
+      if (identical(_refreshInFlight, fut)) _refreshInFlight = null;
+    });
+    return fut;
+  }
+
+  Future<void> _doRefresh({bool forceEligibility = false}) async {
     if (_state.checkingEligibility && !forceEligibility) return;
     _setState(_state.copyWith(checkingEligibility: true, clearError: true));
     try {
-      final report = await _capabilityService.evaluate();
+      final report = await _capabilityService
+          .evaluate()
+          .timeout(const Duration(seconds: 8));
       List<InstalledLocalModel> installed = const [];
       try {
-        installed = await _backend.listInstalled();
+        installed = await _backend
+            .listInstalled()
+            .timeout(const Duration(seconds: 8));
       } catch (e) {
         debugPrint('[LocalModelManager] listInstalled skipped: $e');
       }

@@ -213,6 +213,26 @@ class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> 
     final publishedCount = jInt(o['publishedCount']) ?? 0;
     final scheduledCount = jInt(o['scheduledCount']) ?? 0;
     final pendingTasksCount = jInt(o['pendingTasksCount']) ?? 0;
+    final totalViews = jInt(o['totalViews']) ?? items.fold<int>(0, (s, it) => s + (jInt(it['views']) ?? 0));
+    final totalLikes = jInt(o['totalLikes']) ?? items.fold<int>(0, (s, it) => s + (jInt(it['likes']) ?? 0));
+    final totalComments = jInt(o['totalComments']) ?? items.fold<int>(0, (s, it) => s + (jInt(it['commentsCount']) ?? 0));
+    final followersCount = jInt(o['followersCount']) ?? 0;
+    final engRate = (o['engagementRate'] as num?)?.toDouble() ??
+        (totalViews > 0 ? ((totalLikes + totalComments) / totalViews * 100) : 0.0);
+    final growthPct = (o['growthRatePct'] as num?)?.toDouble();
+    final growthLabel = growthPct == null
+        ? '—'
+        : '${growthPct >= 0 ? '+' : ''}${growthPct.toStringAsFixed(1)}%';
+    final growthColor = growthPct == null
+        ? AppTheme.textMuted
+        : (growthPct >= 0 ? AppTheme.success : AppTheme.error);
+
+    String fmtNum(num n) {
+      if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+      if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
+      return '${n.round()}';
+    }
+
     final q = _searchQuery.trim().toLowerCase();
     final filtered = q.isEmpty
         ? items
@@ -227,21 +247,58 @@ class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> 
       controller: scrollCtl,
       padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xxl),
       children: [
-        // Top 4 Pipeline & Post KPIs
+        // Real Creator Performance KPIs (3x2 grid)
         Row(
           children: [
-            Expanded(child: StatTile(label: 'Total Posts', value: '$totalPosts')),
+            Expanded(child: StatTile(label: 'Views', value: fmtNum(totalViews), color: AppTheme.primary)),
             const SizedBox(width: 8),
-            Expanded(child: StatTile(label: 'Published', value: '$publishedCount', color: AppTheme.success)),
+            Expanded(child: StatTile(label: 'Likes', value: fmtNum(totalLikes), color: AppTheme.accent)),
+            const SizedBox(width: 8),
+            Expanded(child: StatTile(label: 'Comments', value: fmtNum(totalComments), color: AppTheme.accentBlue)),
           ],
         ),
         const SizedBox(height: 8),
         Row(
           children: [
-            Expanded(child: StatTile(label: 'Scheduled', value: '$scheduledCount', color: AppTheme.primary)),
+            Expanded(child: StatTile(label: 'Followers', value: followersCount > 0 ? fmtNum(followersCount) : '—')),
             const SizedBox(width: 8),
-            Expanded(child: StatTile(label: 'Pending Tasks', value: '$pendingTasksCount', color: AppTheme.warning)),
+            Expanded(child: StatTile(label: 'Eng. Rate', value: totalViews > 0 ? '${engRate.toStringAsFixed(1)}%' : '—', color: AppTheme.success)),
+            const SizedBox(width: 8),
+            Expanded(child: StatTile(label: '30d Growth', value: growthLabel, color: growthColor)),
           ],
+        ),
+        const SizedBox(height: 8),
+        // Compact Pipeline Status Strip (zero-overflow on narrow screens)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: AppDecorations.card(
+            color: AppTheme.surfaceElevated,
+            borderColor: AppTheme.borderSubtle,
+            radius: 10,
+          ),
+          child: Row(
+            children: [
+              for (final stat in [
+                ('Total $totalPosts', AppTheme.textSecondary, FontWeight.w600),
+                ('Published $publishedCount', AppTheme.success, FontWeight.w700),
+                ('Scheduled $scheduledCount', AppTheme.primary, FontWeight.w700),
+                ('Tasks $pendingTasksCount', AppTheme.warning, FontWeight.w700),
+              ])
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Text(
+                        stat.$1,
+                        maxLines: 1,
+                        style: TextStyle(fontSize: 11, fontWeight: stat.$3, color: stat.$2),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: 12),
 
@@ -473,6 +530,8 @@ class _CompetitorAnalyzerSheetState extends ConsumerState<_CompetitorAnalyzerShe
       _error = null;
     });
     try {
+      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
+      await ref.read(localModelManagerProvider).ensureReady();
       final router = ref.read(aiInferenceRouterProvider);
       if (router.shouldUseDirectLocalOrByok) {
         final localData = await _analyzeWithAiRouter();
@@ -508,9 +567,9 @@ class _CompetitorAnalyzerSheetState extends ConsumerState<_CompetitorAnalyzerShe
     } catch (_) {}
 
     final topPosts = jList(scan?['top'], (m) => m).take(6).toList();
-    final views = [for (final p in topPosts) if (jInt(p['views']) case final v?) v];
-    final likes = [for (final p in topPosts) if (jInt(p['likes']) case final v?) v];
-    final comments = [for (final p in topPosts) if (jInt(p['comments']) case final v?) v];
+    final views = [for (final p in topPosts) ?jInt(p['views'])];
+    final likes = [for (final p in topPosts) ?jInt(p['likes'])];
+    final comments = [for (final p in topPosts) ?jInt(p['comments'])];
     int? avg(List<int> list) => list.isEmpty ? null : (list.reduce((a, b) => a + b) / list.length).round();
 
     final benchmarks = <String, dynamic>{

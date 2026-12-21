@@ -392,7 +392,14 @@ class _LocalAiOnboardingSheetState extends ConsumerState<LocalAiOnboardingSheet>
           children: [
             Icon(icon, size: 12, color: AppTheme.textSecondary),
             const SizedBox(width: 4),
-            Text(label, style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+              ),
+            ),
           ],
         ),
       );

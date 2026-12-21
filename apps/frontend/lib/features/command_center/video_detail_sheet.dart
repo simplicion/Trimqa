@@ -194,8 +194,9 @@ class _VideoDetailSheetState extends ConsumerState<VideoDetailSheet> {
       final author = jStrOr(comment['authorName'], 'user');
       final text = jStrOr(comment['text'], '');
       final videoTitle = jStrOr(widget.video['title'], '');
-      final router = ref.read(aiInferenceRouterProvider);
+      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
       await ref.read(localModelManagerProvider).ensureReady();
+      final router = ref.read(aiInferenceRouterProvider);
       if (router.shouldUseDirectLocalOrByok) {
         final routed = await router.complete(
           systemPrompt:
@@ -340,57 +341,95 @@ class _VideoDetailSheetState extends ConsumerState<VideoDetailSheet> {
                   MediaQuery.of(context).viewInsets.bottom + AppSpacing.xxl,
                 ),
                 children: [
-                  // ── Top 50/50 Row: Media/Video Preview Left, Analytics Right ──
+                  // ── Spacious Hero Row (Thumbnail + Title/Caption) ──
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            height: 205,
-                            color: Colors.black87,
-                            child: CompactMediaViewport(
-                              mediaUrl: (videoUrl != null && videoUrl.isNotEmpty && !videoUrl.contains('youtube.com/watch'))
-                                  ? videoUrl
-                                  : null,
-                              thumbnailUrl: thumb,
-                            ),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          width: 96,
+                          height: 120,
+                          color: Colors.black87,
+                          child: CompactMediaViewport(
+                            mediaUrl: (videoUrl != null && videoUrl.isNotEmpty && !videoUrl.contains('youtube.com/watch'))
+                                ? videoUrl
+                                : null,
+                            thumbnailUrl: thumb,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 12),
                       Expanded(
-                        child: commentsAsync.when(
-                          loading: () => _buildAnalyticsGrid(
-                            views: views,
-                            likes: likes,
-                            commentsCount: commentsCount,
-                            inquiries: baseInquiries,
-                            conversions: baseConversions,
-                            unread: baseUnread,
-                          ),
-                          error: (_, _) => _buildAnalyticsGrid(
-                            views: views,
-                            likes: likes,
-                            commentsCount: commentsCount,
-                            inquiries: baseInquiries,
-                            conversions: baseConversions,
-                            unread: baseUnread,
-                          ),
-                          data: (d) => _buildAnalyticsGrid(
-                            views: views,
-                            likes: likes,
-                            commentsCount: commentsCount > 0
-                                ? commentsCount
-                                : jList(d['comments'], (m) => m).length,
-                            inquiries: jInt(d['inquiriesCount']) ?? baseInquiries,
-                            conversions: jInt(d['conversionsCount']) ?? baseConversions,
-                            unread: jInt(d['unreadCount']) ?? baseUnread,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                StatusChip(
+                                  label: jStrOr(widget.video['mediaType'], 'POST'),
+                                  color: AppTheme.primary,
+                                ),
+                                const Spacer(),
+                                if (jDate(widget.video['publishedAt']) case final dt?)
+                                  Text(
+                                    timeAgo(dt),
+                                    style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, height: 1.25),
+                            ),
+                            if (jStrOr(widget.video['caption'], '').isNotEmpty &&
+                                jStrOr(widget.video['caption'], '') != title) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                jStrOr(widget.video['caption'], ''),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.3),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // ── Full-Width 3x2 Analytics Grid (Zero Truncation) ──
+                  commentsAsync.when(
+                    loading: () => _buildAnalyticsGrid(
+                      views: views,
+                      likes: likes,
+                      commentsCount: commentsCount,
+                      inquiries: baseInquiries,
+                      conversions: baseConversions,
+                      unread: baseUnread,
+                    ),
+                    error: (_, _) => _buildAnalyticsGrid(
+                      views: views,
+                      likes: likes,
+                      commentsCount: commentsCount,
+                      inquiries: baseInquiries,
+                      conversions: baseConversions,
+                      unread: baseUnread,
+                    ),
+                    data: (d) => _buildAnalyticsGrid(
+                      views: views,
+                      likes: likes,
+                      commentsCount: commentsCount > 0
+                          ? commentsCount
+                          : jList(d['comments'], (m) => m).length,
+                      inquiries: jInt(d['inquiriesCount']) ?? baseInquiries,
+                      conversions: jInt(d['conversionsCount']) ?? baseConversions,
+                      unread: jInt(d['unreadCount']) ?? baseUnread,
+                    ),
                   ),
                   const SizedBox(height: 14),
 
@@ -529,23 +568,9 @@ class _VideoDetailSheetState extends ConsumerState<VideoDetailSheet> {
     required int conversions,
     required int unread,
   }) {
-    final items = [
-      ('Views', '$views', AppTheme.primary),
-      ('Likes', '$likes', AppTheme.accent),
-      ('Comments', '$commentsCount', AppTheme.accentBlue),
-      ('Inquiries', '$inquiries', AppTheme.warning),
-      ('Conversions', '$conversions', AppTheme.success),
-      ('Unread', '$unread', AppTheme.textSecondary),
-    ];
-
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final it in items)
-          Container(
-            width: 78,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    Widget statBox(String label, String value, Color color) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
             decoration: AppDecorations.card(
               color: AppTheme.surfaceElevated,
               borderColor: AppTheme.borderSubtle,
@@ -554,12 +579,40 @@ class _VideoDetailSheetState extends ConsumerState<VideoDetailSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(it.$2, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: it.$3)),
+                Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color)),
                 const SizedBox(height: 2),
-                Text(it.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: AppTheme.textMuted)),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted, fontWeight: FontWeight.w500),
+                ),
               ],
             ),
           ),
+        );
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            statBox('Views', '$views', AppTheme.primary),
+            const SizedBox(width: 8),
+            statBox('Likes', '$likes', AppTheme.accent),
+            const SizedBox(width: 8),
+            statBox('Comments', '$commentsCount', AppTheme.accentBlue),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            statBox('Inquiries', '$inquiries', AppTheme.warning),
+            const SizedBox(width: 8),
+            statBox('Conversions', '$conversions', AppTheme.success),
+            const SizedBox(width: 8),
+            statBox('Unread', '$unread', AppTheme.textSecondary),
+          ],
+        ),
       ],
     );
   }

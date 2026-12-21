@@ -36,11 +36,14 @@ void main() {
       await pumpApp(tester, b, location: '/home');
 
       expect(find.text('Analytics'), findsNothing);
+      expect(find.text('YouTube'), findsOneWidget);
       expect(find.text('Facebook'), findsOneWidget);
       expect(find.text('Instagram'), findsOneWidget);
-      expect(find.text('5.9K views'), findsOneWidget);
-      expect(find.text('3 videos uploaded'), findsOneWidget);
-      expect(find.text('Latest: Hook Formula Reel'), findsOneWidget);
+      expect(find.text('LinkedIn'), findsOneWidget);
+      expect(find.text('5.9K'), findsOneWidget);
+      expect(find.text('views'), findsNWidgets(4));
+      expect(find.text('3 posts'), findsOneWidget);
+      expect(find.textContaining('Unread Inquiries'), findsNothing);
     });
 
     appTest('tapping Instagram opens Platform Hub bottom sheet with clean disconnected state', (tester) async {
@@ -112,10 +115,16 @@ void main() {
       await pumpApp(tester, b, location: '/home');
       await tapVisible(tester, find.text('LinkedIn'));
 
-      expect(find.text('Total Posts'), findsOneWidget);
-      expect(find.text('Published'), findsOneWidget);
-      expect(find.text('Scheduled'), findsOneWidget);
-      expect(find.text('Pending Tasks'), findsOneWidget);
+      expect(find.text('Views'), findsOneWidget);
+      expect(find.text('Likes'), findsOneWidget);
+      expect(find.text('Comments'), findsOneWidget);
+      expect(find.text('Followers'), findsOneWidget);
+      expect(find.text('Eng. Rate'), findsOneWidget);
+      expect(find.text('30d Growth'), findsOneWidget);
+      expect(find.text('Total 9'), findsOneWidget);
+      expect(find.text('Published 4'), findsOneWidget);
+      expect(find.text('Scheduled 3'), findsOneWidget);
+      expect(find.text('Tasks 2'), findsOneWidget);
       expect(find.text('Dental Hygiene Breakdown'), findsOneWidget);
 
       await tester.tap(find.text('Dental Hygiene Breakdown'));

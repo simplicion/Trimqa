@@ -26,8 +26,6 @@ void showTrendTopicSheet(BuildContext context, {required String projectId}) {
   );
 }
 
-const _examples = ['Creatine for women over 40', 'AI tools for small business', 'Skincare for sensitive skin in winter', 'First-time home buyers'];
-
 class TrendTopicSheet extends ConsumerStatefulWidget {
   const TrendTopicSheet({super.key, required this.projectId});
   final String projectId;
@@ -54,6 +52,8 @@ class _TrendTopicSheetState extends ConsumerState<TrendTopicSheet> {
     }
     setState(() => _busy = true);
     try {
+      await ref.read(aiSettingsRepositoryProvider).ensureLoaded();
+      await ref.read(localModelManagerProvider).ensureReady();
       final aiSettings = ref.read(aiSettingsRepositoryProvider).state;
       final useDirectAi = ref.read(aiInferenceRouterProvider).shouldUseDirectLocalOrByok;
       String id;
@@ -156,10 +156,6 @@ class _TrendTopicSheetState extends ConsumerState<TrendTopicSheet> {
               prefix: const Icon(Icons.search_rounded, size: 18),
             ),
           ),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final ex in _examples)
-              ActionChip(label: Text(ex, style: const TextStyle(fontSize: 12)), onPressed: () => setState(() => _topic.text = ex)),
-          ]),
           if (lanes != null && !lanes.configured) ...[
             const SizedBox(height: 12),
             Text('Trend research is not set up on the server yet.', style: TextStyle(fontSize: 12, color: AppTheme.warning)),
@@ -175,23 +171,16 @@ class _TrendTopicSheetState extends ConsumerState<TrendTopicSheet> {
                 ),
                 child: Row(children: [
                   Container(
-                    padding: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
                       color: Colors.red.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.play_circle_fill_rounded, color: Colors.red, size: 20),
+                    child: const Icon(Icons.play_circle_fill_rounded, color: Colors.red, size: 18),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text('YouTube Research', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Connect your channel to unlock video trends, views, and audience questions for free.',
-                        style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                      ),
-                    ]),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text('YouTube Research', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
                   ),
                   const SizedBox(width: 8),
                   FilledButton.tonal(
