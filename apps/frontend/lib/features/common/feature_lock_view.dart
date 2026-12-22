@@ -380,7 +380,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
                       ],
                     ),
                     child: Image.asset(
-                      'assets/logo/brand_favicon.png',
+                      'assets/logo/brand_favicon_transparent.png',
                       fit: BoxFit.contain,
                       errorBuilder: (context, error, stackTrace) => const Icon(
                         Icons.workspace_premium_rounded,

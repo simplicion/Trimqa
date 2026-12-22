@@ -181,7 +181,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       child: Container(
                         width: 84,
                         height: 84,
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(22),
@@ -194,7 +194,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ],
                         ),
                         child: Image.asset(
-                          'assets/logo/brand_favicon.png',
+                          'assets/logo/brand_favicon_transparent.png',
                           fit: BoxFit.contain,
                         ),
                       ),
@@ -261,14 +261,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     Container(
                                       width: 42,
                                       height: 42,
-                                      padding: const EdgeInsets.all(8),
+                                      padding: const EdgeInsets.all(6),
                                       decoration: BoxDecoration(
                                         color: Colors.white,
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(color: AppTheme.border),
                                       ),
                                       child: Image.asset(
-                                        'assets/logo/brand_favicon.png',
+                                        'assets/logo/brand_favicon_transparent.png',
                                         fit: BoxFit.contain,
                                       ),
                                     ),

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Unified 180 brand mark widget backed solely by `assets/logo/brand_favicon.png`.
+/// Unified Trimqa brand mark widget backed by `assets/logo/brand_favicon_transparent.png` (or white-backed card).
 /// Used consistently for app branding, 180 Manager AI, inbox AI indicators, and notifications.
 class BrandLogoIcon extends StatelessWidget {
   const BrandLogoIcon({
@@ -11,7 +11,7 @@ class BrandLogoIcon extends StatelessWidget {
     this.circular = false,
     this.backgroundColor = Colors.white,
     this.borderColor,
-    this.useTransparentAsset = false,
+    this.useTransparentAsset = true,
   });
 
   final double size;

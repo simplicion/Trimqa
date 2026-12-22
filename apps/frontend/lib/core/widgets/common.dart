@@ -193,7 +193,7 @@ class LoadingView extends StatelessWidget {
                   ],
                 ),
                 child: Image.asset(
-                  'assets/logo/brand_favicon.png',
+                  'assets/logo/brand_favicon_transparent.png',
                   fit: BoxFit.contain,
                 ),
               ),

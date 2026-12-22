@@ -1,15 +1,117 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <style>
-      .brand-black { fill: #000000; fill-rule: evenodd; }
-      .brand-accent { fill: #2563EB; }
-    </style>
+    <linearGradient id="bgDark" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141419"/>
+      <stop offset="100%" stop-color="#07070A"/>
+    </linearGradient>
+    <clipPath id="ribbonClip" clipRule="evenodd">
+      <path d="M 285.2 510.3 C 225.4 504.3 164.1 488.4 118.5 447.2 C 106.4 436.3 96.0 422.8 87.5 409.0 C 79.7 396.2 73.4 382.5 69.1 368.1 C 51.1 307.9 65.2 241.8 101.2 190.9 C 113.0 174.2 127.4 158.9 142.8 145.5 C 182.6 110.8 235.3 87.5 287.7 81.0 C 308.6 78.4 329.4 78.3 350.4 78.3 C 370.8 78.3 391.2 78.3 411.6 78.3 C 498.7 78.3 585.8 78.3 673.0 78.3 C 691.2 78.3 709.5 78.3 727.8 78.3 C 741.1 78.3 754.4 78.1 767.7 79.3 C 807.8 82.8 847.4 96.1 879.7 120.4 C 895.7 132.6 909.6 147.1 921.5 163.3 C 935.1 181.9 946.2 203.4 952.3 225.7 C 966.0 276.0 959.8 330.4 939.0 377.9 C 926.7 405.8 907.9 431.6 886.9 453.5 C 873.8 467.3 858.0 479.5 842.2 489.9 C 821.9 503.2 801.3 515.6 779.5 526.4 C 758.2 537.0 736.0 546.1 714.3 556.0 C 653.0 584.0 593.3 615.4 533.2 646.0 C 529.1 661.0 526.6 676.5 523.3 691.8 C 517.5 719.8 512.5 747.9 506.4 775.9 C 500.7 801.6 494.5 828.0 482.5 851.6 C 475.3 865.7 466.1 878.9 455.5 890.5 C 415.1 935.0 346.5 959.0 289.1 934.7 C 280.2 931.0 272.1 925.9 264.5 920.1 C 256.3 913.9 248.7 906.1 242.8 897.6 C 233.4 884.2 226.7 869.7 222.3 853.9 C 216.2 832.0 214.7 808.8 217.2 786.3 C 218.7 773.5 222.2 760.9 225.4 748.4 C 228.3 736.6 231.2 724.8 234.2 713.1 C 244.0 674.2 253.8 635.3 263.6 596.4 C 270.7 567.7 278.9 539.2 285.2 510.3 Z M 580.2 415.1 C 590.3 408.5 600.2 401.5 610.4 395.1 C 622.3 387.6 634.6 380.6 646.6 373.3 C 655.8 367.7 665.7 363.0 675.1 357.7 C 679.2 355.5 684.3 354.0 688.0 351.2 C 689.0 350.5 689.5 349.4 690.5 348.7 C 675.6 345.9 660.5 343.8 645.4 342.1 C 629.6 340.3 613.9 337.4 598.0 336.1 C 595.0 345.9 593.1 355.9 591.1 366.0 C 590.5 368.7 589.5 371.3 588.8 373.9 C 586.6 382.6 585.1 391.5 583.3 400.2 C 582.3 405.3 580.9 410.0 580.2 415.1 Z" fill-rule="evenodd"/>
+    </clipPath>
+    <!-- Front arch horizontal rainbow sweep (exact pixel samples, rich orange right end) -->
+    <linearGradient id="topArchGrad" x1="67.3" y1="207.7" x2="948.2" y2="233.0" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#005DFF"/>
+      <stop offset="0.08" stop-color="#0273FD"/>
+      <stop offset="0.16" stop-color="#0468FC"/>
+      <stop offset="0.24" stop-color="#1B4FFD"/>
+      <stop offset="0.33" stop-color="#3537FC"/>
+      <stop offset="0.42" stop-color="#4F29FC"/>
+      <stop offset="0.50" stop-color="#6323FD"/>
+      <stop offset="0.59" stop-color="#7F1CFD"/>
+      <stop offset="0.68" stop-color="#A219FB"/>
+      <stop offset="0.76" stop-color="#C81CEE"/>
+      <stop offset="0.83" stop-color="#EA2FBB"/>
+      <stop offset="0.89" stop-color="#FF5258"/>
+      <stop offset="0.95" stop-color="#FF7812"/>
+      <stop offset="1.00" stop-color="#FF8804"/>
+    </linearGradient>
+    <!-- Neutral subtle lower-lip luminance sheen (zero pink wash over orange right side) -->
+    <linearGradient id="topArchLipSheen" x1="438.2" y1="93.9" x2="438.2" y2="325.7" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#FFFFFF" stop-opacity="0.00"/>
+      <stop offset="0.62" stop-color="#FFFFFF" stop-opacity="0.03"/>
+      <stop offset="1.00" stop-color="#FFFFFF" stop-opacity="0.13"/>
+    </linearGradient>
+    <!-- Subtle cyan highlight at far left outer shoulder -->
+    <radialGradient id="leftShoulderGlow" cx="147.4" cy="169.8" r="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#29AEFF" stop-opacity="0.32"/>
+      <stop offset="1.00" stop-color="#0073FF" stop-opacity="0.00"/>
+    </radialGradient>
+    <!-- Back-left dark curl (deep navy fold -> electric cobalt bottom rim) -->
+    <radialGradient id="leftCurlGrad" cx="273.9" cy="342.6" r="225" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#080159"/>
+      <stop offset="0.35" stop-color="#110496"/>
+      <stop offset="0.68" stop-color="#1716D6"/>
+      <stop offset="1.00" stop-color="#0D3DFF"/>
+    </radialGradient>
+    <linearGradient id="leftCurlShadow" x1="227.5" y1="313.1" x2="210.6" y2="422.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#040040" stop-opacity="0.65"/>
+      <stop offset="0.55" stop-color="#07015E" stop-opacity="0.20"/>
+      <stop offset="1.00" stop-color="#07015E" stop-opacity="0.00"/>
+    </linearGradient>
+    <!-- Back-right diagonal leg (deep plum -> crimson -> scarlet-orange outer turn) -->
+    <linearGradient id="rightLegHoriz" x1="560.5" y1="549.1" x2="876.6" y2="414.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#4B0162"/>
+      <stop offset="0.22" stop-color="#76016B"/>
+      <stop offset="0.45" stop-color="#A60354"/>
+      <stop offset="0.66" stop-color="#CE0840"/>
+      <stop offset="0.82" stop-color="#F2292D"/>
+      <stop offset="0.93" stop-color="#FF650F"/>
+      <stop offset="1.00" stop-color="#FF8802"/>
+    </linearGradient>
+    <!-- Vertical shadow darkening top edge of back-right leg under the arch & white triangle -->
+    <linearGradient id="rightLegShadow" x1="729.1" y1="346.8" x2="754.3" y2="498.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#27003A" stop-opacity="0.88"/>
+      <stop offset="0.34" stop-color="#480139" stop-opacity="0.58"/>
+      <stop offset="0.68" stop-color="#8A0232" stop-opacity="0.18"/>
+      <stop offset="1.00" stop-color="#C80830" stop-opacity="0.00"/>
+    </linearGradient>
+    <radialGradient id="rightTurnGlow" cx="906.1" cy="422.6" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#FF8C02" stop-opacity="1.00"/>
+      <stop offset="0.50" stop-color="#FF7406" stop-opacity="0.94"/>
+      <stop offset="0.80" stop-color="#FF4C1C" stop-opacity="0.38"/>
+      <stop offset="1.00" stop-color="#FF3A30" stop-opacity="0.00"/>
+    </radialGradient>
+    <!-- Central tilted stem (diagonal gradient captures both vertical purple shift & horizontal left-blue->right-violet shift!) -->
+    <linearGradient id="stemGrad" x1="383.4" y1="321.5" x2="366.6" y2="920.0" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#14038E"/>
+      <stop offset="0.14" stop-color="#1C0BBF"/>
+      <stop offset="0.28" stop-color="#2517E8"/>
+      <stop offset="0.44" stop-color="#3223FB"/>
+      <stop offset="0.60" stop-color="#4A24FC"/>
+      <stop offset="0.76" stop-color="#6620FD"/>
+      <stop offset="0.90" stop-color="#7B1DFC"/>
+      <stop offset="1.00" stop-color="#861BFB"/>
+    </linearGradient>
+    <linearGradient id="stemHorizTint" x1="252.8" y1="612.3" x2="535.2" y2="570.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#1D55FF" stop-opacity="0.16"/>
+      <stop offset="0.45" stop-color="#4425FC" stop-opacity="0.00"/>
+      <stop offset="1.00" stop-color="#A618FC" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="stemFoldShadow" x1="450.9" y1="313.9" x2="438.2" y2="422.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#090052" stop-opacity="0.72"/>
+      <stop offset="0.45" stop-color="#110185" stop-opacity="0.28"/>
+      <stop offset="1.00" stop-color="#1805B0" stop-opacity="0.00"/>
+    </linearGradient>
   </defs>
-  <!-- Modern Clean White Squircle App Card -->
-  <rect width="512" height="512" rx="116" fill="#FFFFFF"/>
-  <rect x="1" y="1" width="510" height="510" rx="115" fill="none" stroke="#E2E8F0" stroke-width="2"/>
-  <g transform="translate(256, 256) scale(1.22) translate(-753.45, -487.2)">
-    <path class="brand-black" d="M 729.500 347.616 C 685.094 355.587, 647.052 382.844, 627.108 420.981 C 615.901 442.411, 611.365 463.435, 612.325 489.500 C 613.821 530.104, 627.829 562.149, 655.965 589.332 C 682.932 615.386, 716.579 629, 754 629 C 820.474 629, 876.151 585.033, 892.702 519.469 C 895.277 509.268, 895.472 507.064, 895.486 488 C 895.497 471.681, 895.121 465.775, 893.641 459.040 C 887.617 431.618, 875.662 409.021, 856.842 389.481 C 836.120 367.968, 809.877 353.908, 779.499 348.046 C 766.697 345.575, 742.048 345.363, 729.500 347.616 M 735.834 396.504 C 710.640 401.269, 687.306 417.297, 673.637 439.228 C 667.881 448.464, 664.547 456.553, 661.857 467.813 C 658.861 480.358, 659.574 499.863, 663.472 512 C 667.805 525.487, 672.513 533.557, 680.980 542.002 C 694.604 555.592, 709.757 559.909, 721.736 553.613 C 726.275 551.227, 732.687 543.897, 735.830 537.500 C 742.235 524.464, 745.004 513.077, 750.584 476.828 C 751.219 472.705, 753.792 470.995, 755.613 473.486 C 756.255 474.363, 757.078 477.650, 757.442 480.790 C 760.143 504.064, 765.656 526.467, 771.539 538.077 C 783.109 560.910, 806.106 562.435, 826.422 541.717 C 840.880 526.975, 848.013 506.043, 846.709 482.191 C 844.526 442.263, 816.344 408.209, 776.999 397.955 C 766.064 395.105, 746.819 394.427, 735.834 396.504"/>
-    <path class="brand-accent" d="M 747.531 434.750 C 741.002 443.640, 735.917 458.547, 737.399 464.453 C 738.273 467.936, 740.635 467.669, 745.891 463.490 C 751.688 458.882, 755.251 458.885, 761.296 463.500 C 766.807 467.708, 768.739 467.890, 769.643 464.287 C 771.148 458.291, 764.875 440.707, 758.570 433.250 C 754.593 428.546, 751.810 428.924, 747.531 434.750"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="#FFFFFF"/>
+  <g transform="translate(82 82) scale(0.84)">
+  <g clip-path="url(#ribbonClip)">
+    <!-- Base deep indigo field (prevents any bright cyan sliver peeking at edges) -->
+    <rect x="0" y="0" width="1024" height="1024" fill="#1808A8"/>
+    <!-- Back-left dark curl -->
+    <path d="M 54.7 325.7 L 358.2 304.6 L 294.9 515.4 L 54.7 515.4 Z" fill="url(#leftCurlGrad)"/>
+    <path d="M 105.3 321.5 L 345.5 308.8 L 311.8 426.9 L 92.6 418.4 Z" fill="url(#leftCurlShadow)"/>
+    <!-- Back-right diagonal fold -->
+    <path d="M 514.1 329.9 L 965.1 329.9 L 965.1 654.5 L 472.0 713.5 Z" fill="url(#rightLegHoriz)"/>
+    <path d="M 581.5 334.1 L 868.1 363.6 L 851.3 464.8 L 556.3 443.7 Z" fill="url(#rightLegShadow)"/>
+    <path d="M 779.6 355.2 C 830.2 372.1 855.5 397.4 856.3 422.6 C 856.3 453.8 834.4 485.9 794.0 512.8 L 973.5 519.6 L 973.5 313.1 L 779.6 313.1 Z" fill="url(#rightTurnGlow)"/>
+    <!-- Central tilted stem -->
+    <path d="M 337.1 308.8 L 603.5 313.1 L 544.5 578.6 L 547.8 970.6 L 143.2 970.6 L 279.8 485.9 L 298.3 431.1 Z" fill="url(#stemGrad)"/>
+    <path d="M 337.1 308.8 L 603.5 313.1 L 544.5 578.6 L 547.8 970.6 L 143.2 970.6 L 279.8 485.9 L 298.3 431.1 Z" fill="url(#stemHorizTint)"/>
+    <path d="M 328.7 308.8 L 603.5 329.1 L 581.5 431.1 L 301.7 414.2 Z" fill="url(#stemFoldShadow)"/>
+    <!-- Front arched top band -->
+    <path d="M 50.5 443.7 L 97.7 421.0 C 107.8 372.9 128.0 345.9 164.3 329.1 C 212.3 311.4 279.8 308.8 358.2 313.1 C 467.7 319.0 611.0 334.1 737.5 356.1 C 799.0 367.0 841.2 384.7 858.0 414.2 C 869.0 436.1 865.6 469.0 838.6 506.9 L 973.5 506.9 L 973.5 60.2 L 50.5 60.2 Z" fill="url(#topArchGrad)"/>
+    <path d="M 50.5 443.7 L 97.7 421.0 C 107.8 372.9 128.0 345.9 164.3 329.1 C 212.3 311.4 279.8 308.8 358.2 313.1 C 467.7 319.0 611.0 334.1 737.5 356.1 C 799.0 367.0 841.2 384.7 858.0 414.2 C 869.0 436.1 865.6 469.0 838.6 506.9 L 973.5 506.9 L 973.5 60.2 L 50.5 60.2 Z" fill="url(#topArchLipSheen)"/>
+    <path d="M 50.5 443.7 L 97.7 421.0 C 107.8 372.9 128.0 345.9 164.3 329.1 C 212.3 311.4 279.8 308.8 358.2 313.1 C 467.7 319.0 611.0 334.1 737.5 356.1 C 799.0 367.0 841.2 384.7 858.0 414.2 C 869.0 436.1 865.6 469.0 838.6 506.9 L 973.5 506.9 L 973.5 60.2 L 50.5 60.2 Z" fill="url(#leftShoulderGlow)"/>
+  </g>
   </g>
 </svg>
