@@ -1,3 +1,4 @@
+import '../../core/content_languages.dart';
 import '../../core/util/json.dart';
 
 /// Per-project brand identity (`BrandVoiceProfile`).
@@ -27,6 +28,7 @@ class BrandVoice {
     this.industry,
     this.mission,
     this.primaryGoal,
+    this.contentLanguages = ProjectContentLanguages.defaults,
     this.metadata = const {},
   });
 
@@ -50,6 +52,7 @@ class BrandVoice {
   final String? industry;
   final String? mission;
   final String? primaryGoal;
+  final ProjectContentLanguages contentLanguages;
   final Json metadata;
 
   /// True when the server returned its synthetic default (no row yet).
@@ -81,6 +84,7 @@ class BrandVoice {
       industry: jStr(j['industry'] ?? meta['industry'] ?? brand['industry']),
       mission: jStr(j['description'] ?? j['positioning'] ?? meta['mission'] ?? brand['description'] ?? brand['positioning']),
       primaryGoal: jStr(meta['primaryGoal'] ?? objectives['primary']),
+      contentLanguages: ProjectContentLanguages.fromJson(meta['contentLanguages']),
       metadata: meta,
     );
   }
@@ -122,6 +126,7 @@ class BrandVoice {
           if (accentColor != null) 'accentColor': accentColor,
           if (font != null) 'font': font,
           if (captionStylePreset != null) 'captionStylePreset': captionStylePreset,
+          'contentLanguages': contentLanguages.toJson(),
         },
       };
 
@@ -144,6 +149,7 @@ class BrandVoice {
     Object? industry = _keep,
     Object? mission = _keep,
     Object? primaryGoal = _keep,
+    ProjectContentLanguages? contentLanguages,
   }) =>
       BrandVoice(
         id: id,
@@ -166,6 +172,7 @@ class BrandVoice {
         industry: identical(industry, _keep) ? this.industry : industry as String?,
         mission: identical(mission, _keep) ? this.mission : mission as String?,
         primaryGoal: identical(primaryGoal, _keep) ? this.primaryGoal : primaryGoal as String?,
+        contentLanguages: contentLanguages ?? this.contentLanguages,
         metadata: metadata,
       );
 

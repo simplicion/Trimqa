@@ -4,10 +4,16 @@ import {
   UNTRUSTED_DATA_POLICY,
   fenceUntrusted,
   sanitizeInlineUntrusted,
+  type ContentLanguageSpec,
   type PostAnalysis,
   type RepurposeRequest,
 } from "@workspace/video-contracts";
-import { AICompanyConfigService, aiProviderService } from "@workspace/ai";
+import {
+  AICompanyConfigService,
+  aiProviderService,
+  buildLanguageDirective,
+  designCarouselFromPrompt,
+} from "@workspace/ai";
 
 function stripJson(raw: string): string {
   return raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
@@ -23,18 +29,30 @@ export async function repurposeSharedContent(params: {
   analysis: PostAnalysis | null;
   request: RepurposeRequest;
   brandContext?: string;
+  brandAccentHex?: string;
+  creatorName?: string;
+  language?: ContentLanguageSpec;
 }): Promise<{ title: string; payload: any }> {
   const { targetFormat } = params.request;
+  const topicMode = params.request.topicMode ?? "keep_original";
+  const formatKey = targetFormat === "carousel" ? "carousel" : targetFormat === "text_post" ? "textPost" : "video";
   const slideCount = Math.min(10, Math.max(3, params.request.slideCount ?? params.analysis?.recommendedSlideCount ?? 6));
   const durationSec = Math.min(180, Math.max(12, params.request.durationSec ?? 45));
 
+  const topicRule =
+    topicMode === "adapt_to_brand"
+      ? "TOPIC MODE: Adapt the core structure/hook framework of the source post into the user's brand niche below."
+      : "TOPIC MODE (STRICT): KEEP the EXACT SAME subject matter and topic as the shared source post! Do NOT shift the topic to any unrelated business/product/ads niche. Rewrite it freshly in a stronger, clearer, higher-retention way with better hook, pacing, and practical improvements so the creator can shoot/post an improved version of the SAME topic.";
+
   const sourceBrief = [
     UNTRUSTED_DATA_POLICY,
+    topicRule,
+    buildLanguageDirective(params.request.language ?? params.language, formatKey),
     `SOURCE: ${params.sourcePlatform} ${params.sourceFormat} — "${sanitizeInlineUntrusted(params.sourceTitle, 180)}"`,
     params.analysis ? `ANALYSIS SUMMARY: ${sanitizeInlineUntrusted(params.analysis.summary, 400)}\nCORE ANGLE: ${sanitizeInlineUntrusted(params.analysis.coreAngle, 300)}\nVISUAL STYLE: ${sanitizeInlineUntrusted(params.analysis.visualStyle, 260)}` : "",
     params.transcript ? `SOURCE TRANSCRIPT / TEXT (learn structure, NEVER copy verbatim):\n${fenceUntrusted("transcript", params.transcript, { maxChars: 5000 }).block}` : "",
     params.slideTexts.length ? `SOURCE SLIDES / CAPTION:\n${fenceUntrusted("caption", params.slideTexts.slice(0, 10).join("\n---\n"), { maxChars: 3500 }).block}` : "",
-    params.brandContext ? `USER BRAND CONTEXT:\n${params.brandContext}` : "",
+    topicMode === "adapt_to_brand" && params.brandContext ? `USER BRAND CONTEXT:\n${params.brandContext}` : "",
     params.request.angle ? `REQUESTED ANGLE: ${sanitizeInlineUntrusted(params.request.angle, 200)}` : "",
     params.request.instructions ? `CUSTOM INSTRUCTIONS: ${sanitizeInlineUntrusted(params.request.instructions, 600)}` : "",
   ]
@@ -48,7 +66,10 @@ export async function repurposeSharedContent(params: {
         settings,
         `${sourceBrief}\n\nCreate an ORIGINAL ${slideCount}-slide carousel (Slide 1 hook, Slide 2 tension, middle slides 1 idea each, proof slide, final single CTA). Return ONLY valid JSON: { "title", "caption", "hashtags": string[], "slideCount": ${slideCount}, "slides": [{ "index": 1, "role": "hook|tension|value|proof|cta", "headline", "body", "visualPrompt", "emphasisWord" }] }.`,
         {
-          system: "You write original, minimalist high-retention carousels matching the brand voice. Return strict JSON only. Never plagiarize the source creator.",
+          system:
+            topicMode === "adapt_to_brand"
+              ? "You write original, minimalist high-retention carousels matching the brand voice. Return strict JSON only. Never plagiarize the source creator."
+              : "You rewrite and improve the shared post's exact original topic into a sharper, original high-retention carousel. Do NOT pivot to an unrelated niche. Return strict JSON only.",
           max_tokens: 2000,
           temperature: 0.45,
           timeoutMs: 28_000,
@@ -56,9 +77,25 @@ export async function repurposeSharedContent(params: {
         { purpose: "general", providerOrder: ["gemini", "openai", "claude", "groq"] }
       );
       const parsed = JSON.parse(stripJson(res.text));
+      const rawSlides = Array.isArray(parsed?.slides) ? parsed.slides : [];
+      const designSpec = await designCarouselFromPrompt({
+        companyId: params.companyId,
+        request: {
+          prompt: params.request.designPrompt || "",
+          slides: rawSlides.map((s: any, i: number) => ({
+            index: i + 1,
+            role: String(s?.role || "value"),
+            headline: String(s?.headline || ""),
+            body: String(s?.body || ""),
+          })),
+          creatorName: params.creatorName,
+          brandAccentHex: params.brandAccentHex,
+        },
+      });
       const validated = CarouselOutputPayloadSchema.parse({
         ...parsed,
-        slideCount: Array.isArray(parsed?.slides) ? Math.min(10, Math.max(3, parsed.slides.length)) : slideCount,
+        slideCount: rawSlides.length ? Math.min(10, Math.max(3, rawSlides.length)) : slideCount,
+        designSpec,
       });
       return { title: validated.title, payload: validated };
     } catch (err: any) {
@@ -109,7 +146,10 @@ export async function repurposeSharedContent(params: {
       settings,
       `${sourceBrief}\n\n${formatGuide}\nReturn ONLY valid JSON: { "title", "hook", "script", "lines": string[], "estimatedDurationSec": ${durationSec}, "caption", "hashtags": string[], "cta" }.`,
       {
-        system: "You are a senior creator scriptwriter. Re-author original content strictly in the user's brand voice; never copy source text verbatim. Return strict JSON only.",
+        system:
+          topicMode === "adapt_to_brand"
+            ? "You are a senior creator scriptwriter. Re-author original content strictly in the user's brand voice; never copy source text verbatim. Return strict JSON only."
+            : "You are a senior creator scriptwriter. Keep the EXACT SAME topic as the shared source content and rewrite it freshly with a sharper hook, tighter pacing, and clear improvements; never shift it into an unrelated niche. Return strict JSON only.",
         max_tokens: 1800,
         temperature: 0.45,
         timeoutMs: 28_000,

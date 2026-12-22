@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
@@ -74,6 +75,7 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
   static const double _speed = 1.2;
   static const double _fontSize = 22.0;
   bool _saving = false;
+  String? _prevScriptBackup;
 
   @override
   void initState() {
@@ -457,7 +459,37 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
                 ),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
+            if (_scriptCtl.text.trim().isNotEmpty)
+              AiCommandEditBar(
+                projectId: widget.projectId,
+                contentType: 'video_script',
+                hintText: 'Ask AI: "Turn into Hinglish", "Tenglish", "Tighter hook"...',
+                getCurrentContent: () => {
+                  'title': _folderNameCtl.text.trim(),
+                  'script': _scriptCtl.text,
+                  'lines': _scriptCtl.text.split(RegExp(r'\n+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList(),
+                },
+                canUndo: _prevScriptBackup != null,
+                onUndo: () {
+                  if (_prevScriptBackup != null) {
+                    setState(() {
+                      _scriptCtl.text = _prevScriptBackup!;
+                      _prevScriptBackup = null;
+                    });
+                  }
+                },
+                onTransformed: (updated, _) {
+                  final nextScript = updated['script']?.toString().trim();
+                  if (nextScript != null && nextScript.isNotEmpty) {
+                    setState(() {
+                      _prevScriptBackup = _scriptCtl.text;
+                      _scriptCtl.text = nextScript;
+                    });
+                  }
+                },
+              ),
+            const SizedBox(height: 20),
 
             // ── ACTION BUTTON: Launch Teleprompter Camera ──
             ElevatedButton.icon(

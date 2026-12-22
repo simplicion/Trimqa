@@ -1,0 +1,328 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../theme/app_theme.dart';
+import '../widgets/common.dart';
+
+enum ActiveTaskStatus { running, completed, failed }
+
+class ActiveTaskItem {
+  const ActiveTaskItem({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.stage,
+    required this.progress,
+    required this.status,
+    required this.updatedAt,
+    this.route,
+    this.errorMessage,
+  });
+
+  final String id;
+  final String kind; // shared_content | calendar_swarm | carousel_render | video_export
+  final String title;
+  final String stage;
+  final int progress; // 0..100
+  final ActiveTaskStatus status;
+  final DateTime updatedAt;
+  final String? route;
+  final String? errorMessage;
+
+  ActiveTaskItem copyWith({
+    String? title,
+    String? stage,
+    int? progress,
+    ActiveTaskStatus? status,
+    DateTime? updatedAt,
+    String? route,
+    String? errorMessage,
+  }) =>
+      ActiveTaskItem(
+        id: id,
+        kind: kind,
+        title: title ?? this.title,
+        stage: stage ?? this.stage,
+        progress: progress ?? this.progress,
+        status: status ?? this.status,
+        updatedAt: updatedAt ?? this.updatedAt,
+        route: route ?? this.route,
+        errorMessage: errorMessage ?? this.errorMessage,
+      );
+
+  IconData get icon => switch (kind) {
+        'shared_content' => Icons.share_rounded,
+        'calendar_swarm' => Icons.auto_awesome_rounded,
+        'carousel_render' => Icons.view_carousel_rounded,
+        'video_export' => Icons.movie_creation_rounded,
+        _ => Icons.sync_rounded,
+      };
+}
+
+class ActiveTasksNotifier extends StateNotifier<List<ActiveTaskItem>> {
+  ActiveTasksNotifier() : super(const []);
+
+  final Set<String> _notifiedTransitions = {};
+
+  void upsert(ActiveTaskItem item, {bool notify = true}) {
+    final prev = state.where((t) => t.id == item.id).firstOrNull;
+    final next = [
+      item,
+      ...state.where((t) => t.id != item.id),
+    ];
+    // Keep at most 20 items so history stays crisp.
+    state = next.take(20).toList();
+
+    if (notify && prev != null && prev.status == ActiveTaskStatus.running && item.status != ActiveTaskStatus.running) {
+      final token = '${item.id}:${item.status.name}';
+      if (_notifiedTransitions.add(token)) {
+        if (item.status == ActiveTaskStatus.completed) {
+          showGlobalSuccess('${item.title} is ready');
+        } else if (item.status == ActiveTaskStatus.failed) {
+          showGlobalError(item.errorMessage?.isNotEmpty == true ? '${item.title}: ${item.errorMessage}' : '${item.title} failed');
+        }
+      }
+    }
+  }
+
+  void complete(String id, {String? stage, String? route, bool notify = true}) {
+    final existing = state.where((t) => t.id == id).firstOrNull;
+    if (existing == null) return;
+    upsert(
+      existing.copyWith(
+        stage: stage ?? 'Completed',
+        progress: 100,
+        status: ActiveTaskStatus.completed,
+        updatedAt: DateTime.now(),
+        route: route ?? existing.route,
+      ),
+      notify: notify,
+    );
+  }
+
+  void fail(String id, String message, {bool notify = true}) {
+    final existing = state.where((t) => t.id == id).firstOrNull;
+    if (existing == null) return;
+    upsert(
+      existing.copyWith(
+        stage: 'Failed',
+        status: ActiveTaskStatus.failed,
+        errorMessage: message,
+        updatedAt: DateTime.now(),
+      ),
+      notify: notify,
+    );
+  }
+
+  void dismiss(String id) {
+    state = state.where((t) => t.id != id).toList();
+  }
+
+  void clearFinished() {
+    state = state.where((t) => t.status == ActiveTaskStatus.running).toList();
+  }
+}
+
+final activeTasksProvider = StateNotifierProvider<ActiveTasksNotifier, List<ActiveTaskItem>>(
+  (ref) => ActiveTasksNotifier(),
+);
+
+/// Compact live progress pill displayed inside `workspaceAppBar` whenever background tasks are running or failed.
+class LiveTasksAppBarButton extends ConsumerWidget {
+  const LiveTasksAppBarButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tasks = ref.watch(activeTasksProvider);
+    final running = tasks.where((t) => t.status == ActiveTaskStatus.running).toList();
+    final failed = tasks.where((t) => t.status == ActiveTaskStatus.failed).toList();
+    if (running.isEmpty && failed.isEmpty) return const SizedBox.shrink();
+
+    final isRunning = running.isNotEmpty;
+    final avgPct = isRunning
+        ? (running.fold<int>(0, (s, t) => s + t.progress.clamp(0, 100)) / running.length).round()
+        : 0;
+    final color = isRunning ? AppTheme.primary : AppTheme.error;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: InkWell(
+        key: const Key('tasks.appBarPill'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => showActiveTasksSheet(context),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isRunning)
+                SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: color),
+                )
+              else
+                Icon(Icons.error_outline_rounded, size: 14, color: color),
+              const SizedBox(width: 6),
+              Text(
+                isRunning ? (running.length == 1 ? '$avgPct%' : '${running.length} · $avgPct%') : '${failed.length} failed',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showActiveTasksSheet(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => const ActiveTasksSheet(),
+  );
+}
+
+class ActiveTasksSheet extends ConsumerWidget {
+  const ActiveTasksSheet({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tasks = ref.watch(activeTasksProvider);
+    final hasFinished = tasks.any((t) => t.status != ActiveTaskStatus.running);
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('Live Tasks & Progress', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                ),
+                if (hasFinished)
+                  TextButton(
+                    onPressed: () => ref.read(activeTasksProvider.notifier).clearFinished(),
+                    child: const Text('Clear finished'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (tasks.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 28),
+                child: Column(
+                  children: [
+                    Icon(Icons.check_circle_outline_rounded, size: 36, color: AppTheme.textMuted),
+                    const SizedBox(height: 8),
+                    Text('All caught up — no background tasks running.',
+                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 13.5)),
+                  ],
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.55),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: tasks.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, i) {
+                    final t = tasks[i];
+                    final statusColor = switch (t.status) {
+                      ActiveTaskStatus.running => AppTheme.primary,
+                      ActiveTaskStatus.completed => AppTheme.success,
+                      ActiveTaskStatus.failed => AppTheme.error,
+                    };
+                    return Material(
+                      color: AppTheme.surfaceElevated,
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: t.route == null
+                            ? null
+                            : () {
+                                Navigator.of(ctx).pop();
+                                context.push(t.route!);
+                              },
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(t.icon, size: 18, color: statusColor),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      t.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                    ),
+                                  ),
+                                  Text(
+                                    t.status == ActiveTaskStatus.running
+                                        ? '${t.progress.clamp(0, 100)}%'
+                                        : t.status == ActiveTaskStatus.completed
+                                            ? 'Done'
+                                            : 'Failed',
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: statusColor),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                t.status == ActiveTaskStatus.failed && t.errorMessage?.isNotEmpty == true
+                                    ? t.errorMessage!
+                                    : t.stage,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: t.status == ActiveTaskStatus.failed ? AppTheme.error : AppTheme.textSecondary,
+                                ),
+                              ),
+                              if (t.status == ActiveTaskStatus.running) ...[
+                                const SizedBox(height: 8),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(99),
+                                  child: LinearProgressIndicator(
+                                    value: t.progress > 0 ? t.progress / 100.0 : null,
+                                    minHeight: 4,
+                                    backgroundColor: statusColor.withValues(alpha: 0.16),
+                                    color: statusColor,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

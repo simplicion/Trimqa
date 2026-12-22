@@ -12,6 +12,7 @@ import 'core/providers.dart';
 import 'core/routing/app_router.dart';
 import 'core/services/push_notifications.dart';
 import 'core/share/share_intake_service.dart';
+import 'core/widgets/common.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'features/auth/auth_provider.dart';
@@ -70,12 +71,7 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
             'linkedin' => 'LinkedIn',
             _ => 'shared',
           };
-          final navContext = ref.read(routerProvider).routerDelegate.navigatorKey.currentContext;
-          if (navContext != null) {
-            ScaffoldMessenger.maybeOf(navContext)?.showSnackBar(
-              SnackBar(content: Text('Received $label post — analyzing in Shared Content...')),
-            );
-          }
+          showGlobalInfo('Received $label post — analyzing in Shared Content...', icon: Icons.share_rounded);
           ref.read(routerProvider).push('/projects/$projectId/shared_content');
         },
       ));
@@ -116,6 +112,7 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
 
     return MaterialApp.router(
       title: 'Trimqa',
+      scaffoldMessengerKey: appScaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

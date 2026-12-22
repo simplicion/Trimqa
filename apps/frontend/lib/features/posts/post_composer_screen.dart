@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
+import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../data/models/engagement_rule.dart';
@@ -897,6 +898,29 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                     hint: 'Write your post caption or video description...',
                     helper: '${_content.text.characters.length} characters',
                   ),
+                ),
+                const SizedBox(height: 10),
+                AiCommandEditBar(
+                  projectId: widget.project?.id,
+                  contentType: 'text_post',
+                  hintText: 'Ask AI: "Write in Hinglish", "Shorten", "Better hook"...',
+                  getCurrentContent: () => {
+                    'title': _title.text,
+                    'content': _content.text,
+                  },
+                  onTransformed: (updated, _) {
+                    setState(() {
+                      if (updated['title'] != null && updated['title'].toString().isNotEmpty) {
+                        _title.text = updated['title'].toString();
+                      }
+                      if (updated['content'] != null) {
+                        final tags = updated['hashtags'] is List ? (updated['hashtags'] as List).join(' ') : '';
+                        _content.text = tags.isNotEmpty
+                            ? '${updated['content'].toString().trim()}\n\n$tags'
+                            : updated['content'].toString();
+                      }
+                    });
+                  },
                 ),
 
                 if (hits.isNotEmpty) ...[

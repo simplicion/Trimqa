@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/content_languages.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/brand_voice.dart';
@@ -105,6 +106,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
 
   late String? _primaryColorHex = widget.initial.primaryColor;
   late String? _accentColorHex = widget.initial.accentColor;
+  late ProjectContentLanguages _contentLanguages = widget.initial.contentLanguages;
   String? _localLogoPath;
 
   static const _pillarSuggestions = [
@@ -147,6 +149,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
       forbiddenWords: _restrictedTags,
       primaryColor: _primaryColorHex,
       accentColor: _accentColorHex,
+      contentLanguages: _contentLanguages,
     ));
   }
 
@@ -443,6 +446,63 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
               isPrimary: false,
             ),
           ],
+        ),
+        const SizedBox(height: 18),
+
+        // Per-Format Content Languages (app UI stays English; scripts/copy follow these defaults)
+        const SectionHeader('Content Languages'),
+        Container(
+          decoration: BoxDecoration(
+            color: AppTheme.surfaceElevated,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Column(
+            children: [
+              for (final entry in [
+                ('video', 'Videos & Reels', Icons.videocam_rounded, _contentLanguages.video),
+                ('carousel', 'Carousels', Icons.view_carousel_rounded, _contentLanguages.carousel),
+                ('textPost', 'Text Posts', Icons.notes_rounded, _contentLanguages.textPost),
+              ])
+                ListTile(
+                  key: Key('brand.lang.${entry.$1}'),
+                  dense: true,
+                  leading: Icon(entry.$3, size: 19, color: AppTheme.primary),
+                  title: Text(entry.$2, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          entry.$4.displayLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.primary),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
+                    ],
+                  ),
+                  onTap: () async {
+                    final picked = await showContentLanguagePickerSheet(
+                      context,
+                      title: '${entry.$2} Language',
+                      initial: entry.$4,
+                    );
+                    if (picked == null || !mounted) return;
+                    setState(() {
+                      _contentLanguages = switch (entry.$1) {
+                        'video' => _contentLanguages.copyWith(video: picked),
+                        'carousel' => _contentLanguages.copyWith(carousel: picked),
+                        _ => _contentLanguages.copyWith(textPost: picked),
+                      };
+                    });
+                    _emit();
+                  },
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: 18),
 

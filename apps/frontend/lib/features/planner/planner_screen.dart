@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/services/active_tasks_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
@@ -148,6 +149,42 @@ class _CalendarCard extends StatelessWidget {
                   style: Theme.of(context).textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end),
             ),
           ]),
+          if (c.status == CalendarStatus.failed) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppTheme.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.error.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline_rounded, size: 16, color: AppTheme.error),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      (c.raw['errorMessage']?.toString().trim().isNotEmpty == true)
+                          ? c.raw['errorMessage'].toString()
+                          : (c.raw['metadata'] is Map &&
+                                  (c.raw['metadata'] as Map)['autopilot'] is Map &&
+                                  ((c.raw['metadata'] as Map)['autopilot'] as Map)['error'] != null)
+                              ? ((c.raw['metadata'] as Map)['autopilot'] as Map)['error'].toString()
+                              : 'Generation failed — tap Retry to start a fresh sprint.',
+                      style: TextStyle(fontSize: 12, color: AppTheme.error),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => context.push('/planner/new'),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ]),
       ),
     );
@@ -166,6 +203,28 @@ class _ActiveAutopilotBanner extends ConsumerWidget {
 
     final progress = job?.progress ?? 0;
     final stageLabel = job?.stageLabel ?? 'Writing calendar in background…';
+
+    if (job != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(activeTasksProvider.notifier).upsert(
+              ActiveTaskItem(
+                id: 'swarm:$jobId',
+                kind: 'calendar_swarm',
+                title: 'Content Calendar Sprint',
+                stage: stageLabel,
+                progress: progress,
+                status: job.isDone
+                    ? ActiveTaskStatus.completed
+                    : job.isFailed
+                        ? ActiveTaskStatus.failed
+                        : ActiveTaskStatus.running,
+                updatedAt: DateTime.now(),
+                route: '/planner',
+                errorMessage: job.errorMessage,
+              ),
+            );
+      });
+    }
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),

@@ -10,3 +10,4 @@ export * from './story-planner';
 export * from './director-agent';
 export * from './visual-critic';
 export * from './director-2d-choreographer.agent';
+export * from './carousel-designer.agent';

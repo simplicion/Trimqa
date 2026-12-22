@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
+import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/autopilot.dart';
@@ -1249,6 +1250,31 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
               : Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.primary),
           label: Text(_regenerating ? 'AI Autopilot Writing…' : 'AI Autopilot Rewrite Piece'),
+        ),
+        const SizedBox(height: 10),
+        AiCommandEditBar(
+          projectId: projectId,
+          contentType: 'calendar_piece',
+          hintText: 'Ask AI: "Turn into Tenglish", "Hindi native", "Better hook"...',
+          getCurrentContent: () => {
+            'headline': _headline.text,
+            'adCopyFull': _adCopy.text,
+            'videoScriptOrHooks': _script.text,
+            'callToAction': _cta.text,
+            'hashtags': _hashtags.text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList(),
+            'visualAssetsBrief': _visualBrief.text,
+          },
+          onTransformed: (updated, _) async {
+            setState(() {
+              if (updated['headline'] != null) _headline.text = updated['headline'].toString();
+              if (updated['adCopyFull'] != null) _adCopy.text = updated['adCopyFull'].toString();
+              if (updated['videoScriptOrHooks'] != null) _script.text = updated['videoScriptOrHooks'].toString();
+              if (updated['callToAction'] != null) _cta.text = updated['callToAction'].toString();
+              if (updated['visualAssetsBrief'] != null) _visualBrief.text = updated['visualAssetsBrief'].toString();
+              if (updated['hashtags'] is List) _hashtags.text = (updated['hashtags'] as List).join(' ');
+              _isEditing = true;
+            });
+          },
         ),
 
         // Editable Form or Display Blocks

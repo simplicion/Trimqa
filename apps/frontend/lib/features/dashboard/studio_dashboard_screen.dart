@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/services/active_tasks_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/util/json.dart';
@@ -83,6 +84,7 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
           show180ManagerCopilot(context, projectId: p?.id);
         },
       ),
+      const LiveTasksAppBarButton(),
       SyncIndicator(onPressed: () => showProfileAndAccountsSheet(context, ref)),
       Padding(
         padding: const EdgeInsets.only(right: 4),
@@ -405,16 +407,6 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                       },
                     ),
                   ],
-                  _ProfileSheetTile(
-                    icon: Icons.folder_special_rounded,
-                    iconColor: AppTheme.accentBlue,
-                    title: 'All projects',
-                    subtitle: 'Switch workspace or client brand',
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      context.push('/projects');
-                    },
-                  ),
                   const SizedBox(height: 8),
                   const InlineSyncStatusSection(),
                   const SizedBox(height: 10),

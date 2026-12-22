@@ -7,9 +7,11 @@ import {
   getProTemplate2D,
   sanitizeInlineUntrusted,
   type BeatVisualType2D,
+  type ContentLanguageSpec,
   type SceneBlueprint2D,
   type StoryBeat2D,
 } from "@workspace/video-contracts";
+import { buildLanguageDirective } from "../content/multilingual";
 import { buildDirector2dSystemPrompt } from "./director-2d-prompt";
 import { AICompanyConfigService } from "../kernel/ai-company-config.service";
 import { aiProviderService } from "../kernel/ai-provider.service";
@@ -24,6 +26,7 @@ export interface Choreograph2DInput {
   aspectRatio?: "9:16" | "16:9" | "1:1";
   sourceVisualStyle?: string;
   instructions?: string;
+  language?: ContentLanguageSpec;
 }
 
 const CHOREOGRAPHY_LAWS = [
@@ -183,6 +186,7 @@ export async function choreograph2DBlueprint(input: Choreograph2DInput): Promise
           ? `SOURCE VISUAL CUES (pacing/mood only, never copy content):\n${fenceUntrusted("vision", input.sourceVisualStyle, { maxChars: 600 }).block}`
           : "",
         input.brandContext ? `BRAND CONTEXT:\n${input.brandContext}` : "",
+        input.language ? buildLanguageDirective(input.language, "video") : "",
         input.instructions ? `USER INSTRUCTIONS: ${sanitizeInlineUntrusted(input.instructions, 600)}` : "",
         `SPOKEN SCRIPT LINES:\n${fenceUntrusted("script", input.scriptLines.map((l, i) => `${i + 1}. ${l}`).join("\n"), { maxChars: 4500 }).block}`,
         `Produce 4 to 7 choreographed beats matching the script lines.`,

@@ -1,6 +1,18 @@
 import crypto from 'node:crypto';
 import { Router, Request, Response } from 'express';
-import { AICompanyConfigService, aiProviderService, estimateCallCostUsd, ModelPurpose } from '@workspace/ai';
+import {
+    AICompanyConfigService,
+    aiProviderService,
+    designCarouselFromPrompt,
+    estimateCallCostUsd,
+    transformContentWithAI,
+    ModelPurpose,
+} from '@workspace/ai';
+import { prisma } from '@workspace/db';
+import {
+    CarouselDesignRequestSchema,
+    ContentTransformRequestSchema,
+} from '@workspace/video-contracts';
 import { redis } from '../../../../config/redis';
 import { SocialBillingService } from '../billing/social-billing.service';
 import { sendRouteError } from '../route-errors';
@@ -15,12 +27,12 @@ interface TaskPolicy {
 }
 
 const TASK_POLICIES: Record<CloudAiTask, TaskPolicy> = {
-    reply: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 600, cacheTtlSec: 0 },
-    general: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 1600, cacheTtlSec: 0 },
-    copilot: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 1800, cacheTtlSec: 0 },
-    ideas: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 1800, cacheTtlSec: 6 * 3600 },
-    trend: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 2400, cacheTtlSec: 6 * 3600 },
-    script: { purpose: 'general', providerOrder: ['openai', 'gemini', 'groq', 'claude'], maxOutputTokens: 4096, cacheTtlSec: 0 },
+    reply: { purpose: 'general', providerOrder: ['gemini', 'openai', 'groq', 'claude'], maxOutputTokens: 600, cacheTtlSec: 0 },
+    general: { purpose: 'general', providerOrder: ['gemini', 'openai', 'groq', 'claude'], maxOutputTokens: 1600, cacheTtlSec: 0 },
+    copilot: { purpose: 'general', providerOrder: ['gemini', 'openai', 'groq', 'claude'], maxOutputTokens: 1800, cacheTtlSec: 0 },
+    ideas: { purpose: 'general', providerOrder: ['gemini', 'openai', 'groq', 'claude'], maxOutputTokens: 1800, cacheTtlSec: 6 * 3600 },
+    trend: { purpose: 'general', providerOrder: ['gemini', 'openai', 'groq', 'claude'], maxOutputTokens: 2400, cacheTtlSec: 6 * 3600 },
+    script: { purpose: 'general', providerOrder: ['gemini', 'openai', 'groq', 'claude'], maxOutputTokens: 4096, cacheTtlSec: 0 },
     director2d: { purpose: 'director', providerOrder: ['gemini', 'openai', 'claude', 'groq'], maxOutputTokens: 6144, cacheTtlSec: 0 },
 };
 
@@ -279,6 +291,65 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                 });
             }
             return sendRouteError(res, err, 'cloud-ai-complete');
+        }
+    });
+
+    // POST /api/v1/social-media/ai/transform — universal "Ask AI to Edit / Translate / Rewrite" for any content piece.
+    router.post('/transform', async (req: Request, res: Response) => {
+        try {
+            const companyId = (req as any).user?.companyId;
+            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+
+            const parsed = ContentTransformRequestSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'Provide contentType, currentContent, and instruction.' });
+            }
+
+            let brandContext = '';
+            if (parsed.data.projectId) {
+                const profile = await (prisma as any).brandVoiceProfile?.findFirst?.({
+                    where: { companyId, projectId: parsed.data.projectId },
+                    select: { tone: true, targetAudience: true, forbiddenWords: true },
+                });
+                if (profile) {
+                    brandContext = [
+                        profile.tone ? `Tone: ${profile.tone}` : '',
+                        profile.targetAudience ? `Audience: ${profile.targetAudience}` : '',
+                        Array.isArray(profile.forbiddenWords) && profile.forbiddenWords.length
+                            ? `Avoid: ${profile.forbiddenWords.join(', ')}`
+                            : '',
+                    ]
+                        .filter(Boolean)
+                        .join('\n');
+                }
+            }
+
+            const result = await transformContentWithAI({
+                companyId,
+                request: parsed.data,
+                brandContext: brandContext || undefined,
+            });
+            return res.json({ success: true, ...result });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-transform');
+        }
+    });
+
+    // POST /api/v1/social-media/ai/carousel-design — prompt-driven visual design spec for 1080x1350 carousel PNGs.
+    router.post('/carousel-design', async (req: Request, res: Response) => {
+        try {
+            const companyId = (req as any).user?.companyId;
+            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+
+            const parsed = CarouselDesignRequestSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'Invalid carousel design request.' });
+            }
+
+            const designSpec = await designCarouselFromPrompt({ companyId, request: parsed.data });
+            return res.json({ success: true, designSpec });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-design');
         }
     });
 

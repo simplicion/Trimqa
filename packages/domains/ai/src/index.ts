@@ -22,6 +22,8 @@ export * from './builders';
 
 // Content Calendar, Autopilot & Craft
 export * from './content/ai-content-calendar.service';
+export * from './content/multilingual';
+export * from './content/content-transform.service';
 export * from './content/autopilot';
 export * from './content/craft';
 export * from './research';

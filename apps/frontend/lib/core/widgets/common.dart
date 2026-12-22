@@ -44,26 +44,86 @@ String errorText(Object error) {
   return scrubbed;
 }
 
+/// Global ScaffoldMessenger key so background tasks and share intake can always show
+/// properly styled, floating in-app notifications without overlapping bottom bars.
+final appScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
+
+SnackBar _buildAppSnackBar(
+  String message, {
+  Color? backgroundColor,
+  IconData icon = Icons.info_outline_rounded,
+  Duration duration = const Duration(seconds: 4),
+  String? actionLabel,
+  VoidCallback? onAction,
+}) {
+  final bg = backgroundColor ?? const Color(0xFF1F1F24);
+  return SnackBar(
+    backgroundColor: bg,
+    behavior: SnackBarBehavior.floating,
+    elevation: 8,
+    duration: duration,
+    margin: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+    ),
+    content: Row(
+      children: [
+        Icon(icon, size: 18, color: Colors.white),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            message,
+            style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w500, height: 1.3),
+          ),
+        ),
+      ],
+    ),
+    action: actionLabel != null && onAction != null
+        ? SnackBarAction(label: actionLabel, textColor: Colors.white, onPressed: onAction)
+        : null,
+  );
+}
+
+void showGlobalInfo(String message, {Color? color, IconData icon = Icons.info_outline_rounded, Duration duration = const Duration(seconds: 4)}) {
+  appScaffoldMessengerKey.currentState
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(_buildAppSnackBar(message, backgroundColor: color, icon: icon, duration: duration));
+}
+
+void showGlobalSuccess(String message) =>
+    showGlobalInfo(message, color: const Color(0xFF047857), icon: Icons.check_circle_outline_rounded);
+
+void showGlobalError(String message) =>
+    showGlobalInfo(message, color: const Color(0xFFB91C1C), icon: Icons.error_outline_rounded, duration: const Duration(seconds: 6));
+
 void showError(BuildContext context, Object error) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(errorText(error)),
-      backgroundColor: AppTheme.error,
-      behavior: SnackBarBehavior.floating,
-      duration: Duration(seconds: 6),
+    ..showSnackBar(_buildAppSnackBar(
+      errorText(error),
+      backgroundColor: const Color(0xFFB91C1C),
+      icon: Icons.error_outline_rounded,
+      duration: const Duration(seconds: 6),
     ));
 }
 
-void showInfo(BuildContext context, String message, {Color? color}) {
+void showInfo(BuildContext context, String message, {Color? color, IconData icon = Icons.info_outline_rounded, String? actionLabel, VoidCallback? onAction}) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message), backgroundColor: color ?? AppTheme.surfaceElevated, behavior: SnackBarBehavior.floating));
+    ..showSnackBar(_buildAppSnackBar(
+      message,
+      backgroundColor: color ?? const Color(0xFF1F1F24),
+      icon: icon,
+      actionLabel: actionLabel,
+      onAction: onAction,
+    ));
 }
 
-void showSuccess(BuildContext context, String message) => showInfo(context, message, color: AppTheme.success);
+void showSuccess(BuildContext context, String message) =>
+    showInfo(context, message, color: const Color(0xFF047857), icon: Icons.check_circle_outline_rounded);
 
 /// Tells the user whether a write reached the server or is waiting in the offline outbox.
 void showMutation(BuildContext context, MutationOutcome outcome, String appliedMessage) {

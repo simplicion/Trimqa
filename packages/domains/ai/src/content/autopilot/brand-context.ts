@@ -1,4 +1,5 @@
 import type { AutopilotBrandContext } from './types';
+import { getProjectContentLanguages } from '../multilingual';
 
 /**
  * Builds the agents' brand block from a brand consciousness profile (WS1 BrandConsciousnessProfile shape).
@@ -8,6 +9,7 @@ import type { AutopilotBrandContext } from './types';
 export function buildBrandContext(profile: any, extra: { brandName?: string; industry?: string; promptContext?: string } = {}): AutopilotBrandContext {
     const p = profile || {};
     const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x || '').trim()).filter(Boolean) : []);
+    const contentLanguages = getProjectContentLanguages(p);
     const ctx: AutopilotBrandContext = {
         brandName: extra.brandName || p.brandName || 'the brand',
         industry: extra.industry || p.industry || p.brandPositioning || 'general business',
@@ -17,6 +19,7 @@ export function buildBrandContext(profile: any, extra: { brandName?: string; ind
         forbiddenWords: list(p.forbiddenWords),
         defaultHashtags: list(p.defaultHashtags),
         standardCtas: list(p.standardCtas),
+        contentLanguages,
         promptContext: '',
     };
     if (extra.promptContext && extra.promptContext.trim()) {

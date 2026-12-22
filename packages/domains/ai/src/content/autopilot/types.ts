@@ -1,3 +1,4 @@
+import type { ProjectContentLanguages } from '@workspace/video-contracts';
 import type { AutopilotPlatform, CarouselBrief, ContentFormat, ContentMood, ContentMixConfig, DesignSystem, HookType, PsychologicalJob, ResearchDigest, Script, Strategy } from './schemas';
 
 /** What every agent knows about the brand. Built from WS1's brand consciousness profile. */
@@ -10,6 +11,8 @@ export interface AutopilotBrandContext {
     forbiddenWords: string[];
     defaultHashtags: string[];
     standardCtas: string[];
+    /** Per-format output languages (`video`, `carousel`, `textPost`). */
+    contentLanguages?: ProjectContentLanguages;
     /** Full prompt block describing the brand (WS1 toPromptContext() output when available). */
     promptContext: string;
 }

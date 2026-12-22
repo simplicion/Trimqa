@@ -6,12 +6,14 @@ import { Router, Request, Response } from "express";
 import multer from "multer";
 import { prisma } from "@workspace/db";
 import { SocialPostService } from "@workspace/social-media";
-import { choreograph2DBlueprint } from "@workspace/ai";
+import { choreograph2DBlueprint, designCarouselFromPrompt, getProjectContentLanguages } from "@workspace/ai";
 import {
   BridgeVisionInjectionSchema,
+  CarouselDesignRequestSchema,
   CarouselSlideSpecSchema,
   RepurposeRequestSchema,
   SharedContentIngestSchema,
+  type ProjectContentLanguages,
 } from "@workspace/video-contracts";
 import { z } from "zod";
 import { companyOfUser, sendRouteError } from "../route-errors";
@@ -71,15 +73,23 @@ const sharedUpload = multer({
 
 const db = () => prisma as any;
 
-async function loadBrandContext(companyId: string, projectId: string): Promise<{ text: string; accent?: string }> {
+async function loadBrandContext(
+  companyId: string,
+  projectId: string
+): Promise<{ text: string; accent?: string; brandName?: string; contentLanguages: ProjectContentLanguages }> {
   try {
     const profile = await db().brandVoiceProfile.findFirst({
       where: { companyId, projectId },
       orderBy: { updatedAt: "desc" },
     });
-    if (!profile) return { text: "" };
+    const project = await db().project?.findFirst?.({
+      where: { id: projectId, companyId },
+      select: { name: true },
+    });
+    const contentLanguages = getProjectContentLanguages(profile);
+    if (!profile) return { text: "", brandName: project?.name || undefined, contentLanguages };
     const lines = [
-      profile.brandName ? `Brand: ${profile.brandName}` : "",
+      profile.brandName || project?.name ? `Brand: ${profile.brandName || project?.name}` : "",
       profile.industry ? `Industry: ${profile.industry}` : "",
       profile.brandPositioning ? `Positioning: ${profile.brandPositioning}` : "",
       profile.tone ? `Tone: ${profile.tone}` : "",
@@ -88,12 +98,24 @@ async function loadBrandContext(companyId: string, projectId: string): Promise<{
         ? `Avoid words: ${profile.forbiddenWords.join(", ")}`
         : "",
     ].filter(Boolean);
+    const metaColors = profile.metadata?.colors;
     return {
       text: lines.join("\n"),
-      accent: typeof profile.secondaryColor === "string" ? profile.secondaryColor : typeof profile.primaryColor === "string" ? profile.primaryColor : undefined,
+      brandName: profile.brandName || project?.name || undefined,
+      accent:
+        typeof profile.secondaryColor === "string"
+          ? profile.secondaryColor
+          : typeof profile.primaryColor === "string"
+          ? profile.primaryColor
+          : typeof metaColors?.accent === "string"
+          ? metaColors.accent
+          : typeof metaColors?.primary === "string"
+          ? metaColors.primary
+          : undefined,
+      contentLanguages,
     };
   } catch {
-    return { text: "" };
+    return { text: "", contentLanguages: getProjectContentLanguages(null) };
   }
 }
 
@@ -427,6 +449,12 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     const brand = await loadBrandContext(companyId, item.projectId);
+    const formatKey =
+      parsed.data.targetFormat === "carousel"
+        ? "carousel"
+        : parsed.data.targetFormat === "text_post"
+        ? "textPost"
+        : "video";
     const result = await repurposeSharedContent({
       companyId,
       sourcePlatform: item.sourcePlatform,
@@ -437,6 +465,9 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
       analysis: item.analysisJson || null,
       request: parsed.data,
       brandContext: brand.text,
+      brandAccentHex: brand.accent,
+      creatorName: brand.brandName,
+      language: parsed.data.language ?? brand.contentLanguages[formatKey],
     });
 
     const output = await db().sharedContentOutput.create({
@@ -491,6 +522,7 @@ router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: R
       aspectRatio: ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16",
       sourceVisualStyle: item.analysisJson?.visualStyle,
       instructions: typeof req.body?.instructions === "string" ? req.body.instructions : undefined,
+      language: brand.contentLanguages.video,
     });
 
     const bpOutput = await db().sharedContentOutput.create({
@@ -618,6 +650,51 @@ router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Res
     return res.status(201).json({ success: true, output: videoOut });
   } catch (err) {
     return sendRouteError(res, err, "shared-content:attach-video");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/:id/outputs/:outputId/design-carousel
+router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    const existing = await db().sharedContentOutput.findFirst({
+      where: { id: String(req.params.outputId), sharedItemId: item.id, companyId },
+    });
+    if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Carousel output not found" });
+
+    const brand = await loadBrandContext(companyId, item.projectId);
+    const prevPayload = existing.payloadJson && typeof existing.payloadJson === "object" ? existing.payloadJson : {};
+    const slides = Array.isArray(prevPayload.slides) ? prevPayload.slides : [];
+    const parsed = CarouselDesignRequestSchema.safeParse({
+      prompt: typeof req.body?.prompt === "string" ? req.body.prompt : "",
+      slides: slides.map((s: any, i: number) => ({
+        index: Number(s?.index) || i + 1,
+        role: String(s?.role || "value"),
+        headline: String(s?.headline || ""),
+        body: String(s?.body || ""),
+      })),
+      creatorName: typeof req.body?.creatorName === "string" ? req.body.creatorName : brand.brandName,
+      creatorHandle: typeof req.body?.creatorHandle === "string" ? req.body.creatorHandle : undefined,
+      brandAccentHex: brand.accent,
+      rtl: Boolean(req.body?.rtl),
+    });
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, code: "INVALID_REQUEST", error: "Invalid carousel design prompt." });
+    }
+
+    const designSpec = await designCarouselFromPrompt({ companyId, request: parsed.data });
+    const updated = await db().sharedContentOutput.update({
+      where: { id: existing.id },
+      data: { payloadJson: { ...prevPayload, designSpec } },
+    });
+    return res.json({ success: true, designSpec, output: updated });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:design-carousel");
   }
 });
 

@@ -44,6 +44,34 @@ class AppTheme {
 
   static bool isLightOf(BuildContext context) => Theme.of(context).brightness == Brightness.light;
 
+  static SnackBarThemeData get lightSnackBarTheme => SnackBarThemeData(
+    behavior: SnackBarBehavior.floating,
+    backgroundColor: const Color(0xFF18181B),
+    contentTextStyle: const TextStyle(color: Color(0xFFFAFAFA), fontSize: 13.5, fontWeight: FontWeight.w500),
+    actionTextColor: const Color(0xFF60A5FA),
+    closeIconColor: const Color(0xFFA1A1AA),
+    elevation: 6,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: const BorderSide(color: Color(0xFF27272A)),
+    ),
+    insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+  );
+
+  static SnackBarThemeData get darkSnackBarTheme => SnackBarThemeData(
+    behavior: SnackBarBehavior.floating,
+    backgroundColor: const Color(0xFF1F1F24),
+    contentTextStyle: const TextStyle(color: Color(0xFFFAFAFA), fontSize: 13.5, fontWeight: FontWeight.w500),
+    actionTextColor: const Color(0xFF60A5FA),
+    closeIconColor: const Color(0xFFA1A1AA),
+    elevation: 8,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: const BorderSide(color: Color(0xFF3F3F46)),
+    ),
+    insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+  );
+
   static ThemeData get lightTheme => ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
@@ -154,6 +182,7 @@ class AppTheme {
         foregroundColor: Colors.white,
       ),
     ),
+    snackBarTheme: lightSnackBarTheme,
   );
 
   static ThemeData get darkTheme => ThemeData(
@@ -244,5 +273,6 @@ class AppTheme {
         foregroundColor: Colors.white,
       ),
     ),
+    snackBarTheme: darkSnackBarTheme,
   );
 }

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { Scene2DSchema } from "./scene2d.schema";
+import { ContentLanguageSpecSchema } from "./content-languages";
+import { CarouselDesignSpecSchema } from "./carousel-design.schema";
 
 export const SHARED_PLATFORMS = [
   "youtube",
@@ -85,6 +87,12 @@ export const RepurposeRequestSchema = z.object({
   instructions: z.string().max(1000).optional(),
   targetPlatforms: z.array(z.string().max(40)).max(6).optional(),
   durationSec: z.number().int().min(12).max(180).optional(),
+  /** Default keeps the shared post's exact topic & improves it; adapt_to_brand shifts it into the active project. */
+  topicMode: z.enum(["keep_original", "adapt_to_brand"]).default("keep_original"),
+  /** Optional explicit output language override; falls back to the project's per-format language setting. */
+  language: ContentLanguageSpecSchema.optional(),
+  /** Optional carousel design prompt applied when generating a carousel. */
+  designPrompt: z.string().max(600).optional(),
 });
 export type RepurposeRequest = z.infer<typeof RepurposeRequestSchema>;
 
@@ -115,6 +123,7 @@ export const CarouselOutputPayloadSchema = z.object({
   hashtags: z.array(z.string().max(60)).max(15).default([]),
   slideCount: z.number().int().min(3).max(10),
   slides: z.array(CarouselSlideSpecSchema).min(3).max(10),
+  designSpec: CarouselDesignSpecSchema.optional(),
 });
 
 export const SceneDirectionCardSchema = z.object({

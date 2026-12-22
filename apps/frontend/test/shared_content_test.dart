@@ -76,9 +76,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Repurpose as Reel Script'), 120, scrollable: find.byType(Scrollable).first);
     expect(find.text('Repurpose as Reel Script'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Turn into Carousel (5 slides)'), 120, scrollable: find.byType(Scrollable).first);
     expect(find.text('Turn into Carousel (5 slides)'), findsOneWidget);
     expect(find.text('View Script'), findsNothing);
+    await tester.scrollUntilVisible(find.text('Show Transcript / Slides'), -120, scrollable: find.byType(Scrollable).first);
 
     await tester.tap(find.text('Show Transcript / Slides'));
     await tester.pumpAndSettle();

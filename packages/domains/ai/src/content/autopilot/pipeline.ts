@@ -15,6 +15,7 @@ import { PLATFORM_RULES } from './platform-rules';
 import { hookScriptProblems, normaliseCopy, normaliseHookScript, normaliseStrategy } from './normalizers';
 import { describePlan, planCadence, planMismatches } from './cadence';
 import { UNTRUSTED_DATA_POLICY, fenceUntrusted } from '@workspace/video-contracts';
+import { buildLanguageDirective, detectLanguageFromInstruction } from '../multilingual';
 import {
     CopyBatchSchema, HOOK_TYPES, HookScriptBatchSchema, HookScriptItem, HookType, Strategy, StrategySchema, StrategySlot, ContentMood,
     AutopilotPlatform, PSYCHOLOGICAL_JOBS, DESIGN_SYSTEMS, PsychologicalJob, DesignSystem,
@@ -367,6 +368,11 @@ async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput
             system: 'You are a short-form video scriptwriter and hook specialist. You write words people actually say on camera.',
             prompt: [
                 brandHeader(input.brand),
+                buildLanguageDirective(
+                    (instruction ? detectLanguageFromInstruction(instruction) : null) ??
+                        input.brand.contentLanguages?.[chunk[0]?.format === 'reel' ? 'video' : chunk[0]?.format === 'carousel' ? 'carousel' : 'textPost'],
+                    chunk[0]?.format === 'reel' ? 'video' : chunk[0]?.format === 'carousel' ? 'carousel' : 'textPost',
+                ),
                 '',
                 skillRegistry.buildSkillDirectives({
                     format: chunk[0]?.format === 'carousel' ? 'carousel' : 'reel',
@@ -450,6 +456,11 @@ async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, 
             system: 'You are a social media copywriter. Each platform gets copy written for how people use that platform.',
             prompt: [
                 brandHeader(input.brand),
+                buildLanguageDirective(
+                    (instruction ? detectLanguageFromInstruction(instruction) : null) ??
+                        input.brand.contentLanguages?.textPost,
+                    'textPost',
+                ),
                 '',
                 `Timezone for posting times: ${input.timezone}. Pick the best local time (HH:mm, 24h) for each platform and audience.`,
                 'Platform rules (caption length includes hashtags):',
