@@ -74,6 +74,7 @@ export const TransformSchema = z.object({
   highlights: z.number().default(0).optional(), // -100 to +100
   shadows: z.number().default(0).optional(), // -100 to +100
   vignette: z.number().default(0).optional(), // 0 to 100
+  fade: z.number().default(0).optional(), // 0 to 100 (black lift)
   filterPreset: z.string().default("NORMAL").optional(), // NORMAL, NOIR_BW, VIVID, CINEMATIC_TEAL_ORANGE, VINTAGE_WARM, CYBER_NEON, GLOW
   colorWheels: z
     .object({

@@ -598,14 +598,23 @@ class _Block extends StatelessWidget {
           child: Container(
             margin: EdgeInsets.symmetric(horizontal: 0.5),
             decoration: BoxDecoration(
-              color: color.withValues(alpha: selected ? 0.7 : 0.35),
+              color: color.withValues(alpha: selected ? 0.72 : 0.35),
               borderRadius: BorderRadius.circular(6),
               border: Border.all(
-                color: selected ? Colors.white : color.withValues(alpha: 0.8),
-                width: selected ? 2.0 : 1.0,
+                color: selected
+                    ? (item.kind == TrackKind.video ? const Color(0xFFFACC15) : Colors.white)
+                    : color.withValues(alpha: 0.8),
+                width: selected ? 2.4 : 1.0,
               ),
               boxShadow: selected
-                  ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 4, spreadRadius: 1)]
+                  ? [
+                      BoxShadow(
+                        color: (item.kind == TrackKind.video ? const Color(0xFFFACC15) : color)
+                            .withValues(alpha: 0.45),
+                        blurRadius: 6,
+                        spreadRadius: 0.5,
+                      ),
+                    ]
                   : null,
             ),
             clipBehavior: Clip.antiAlias,
@@ -714,6 +723,22 @@ class _Block extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (selected && item.kind == TrackKind.video)
+                  Positioned(
+                    left: 4,
+                    top: 3,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        '${((item.endMs - item.startMs) / 1000.0).toStringAsFixed(1)}s',
+                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFFFACC15)),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

@@ -42,6 +42,7 @@ data class IrFilter(
     val temperature: Double = 0.0,
     val tint: Double = 0.0,
     val vignette: Double = 0.0,
+    val fade: Double = 0.0,
 )
 
 data class IrTransition(val type: String, val durationMs: Long)
@@ -347,6 +348,7 @@ data class MobileEditIr(
                             temperature = it.optDouble("temperature", 0.0).coerceIn(-1.0, 1.0),
                             tint = it.optDouble("tint", 0.0).coerceIn(-1.0, 1.0),
                             vignette = it.optDouble("vignette", 0.0).coerceIn(0.0, 1.0),
+                            fade = it.optDouble("fade", 0.0).coerceIn(0.0, 1.0),
                         )
                     },
                     transitionIn = j.optNullableObject("transitionIn")?.let {

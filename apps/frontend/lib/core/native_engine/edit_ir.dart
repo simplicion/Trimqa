@@ -349,12 +349,13 @@ class EditIrFilter {
     this.temperature = 0,
     this.tint = 0,
     this.vignette = 0,
+    this.fade = 0,
   });
   final String preset;
   final double brightness, contrast, saturation;
 
-  /// Stops (-2..2), cool/warm and green/magenta (-1..1), edge darkening (0..1). See color_grade.dart.
-  final double exposure, temperature, tint, vignette;
+  /// Stops (-2..2), cool/warm and green/magenta (-1..1), edge darkening (0..1), black-lift fade (0..1). See color_grade.dart.
+  final double exposure, temperature, tint, vignette, fade;
 
   factory EditIrFilter.fromJson(Map<String, dynamic> j) => EditIrFilter(
         preset: j['preset'] as String? ?? 'NORMAL',
@@ -365,9 +366,10 @@ class EditIrFilter {
         temperature: ((j['temperature'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
         tint: ((j['tint'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
         vignette: ((j['vignette'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+        fade: ((j['fade'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
       );
 
-  EditIrFilter copyWith({String? preset, double? brightness, double? contrast, double? saturation, double? exposure, double? temperature, double? tint, double? vignette}) =>
+  EditIrFilter copyWith({String? preset, double? brightness, double? contrast, double? saturation, double? exposure, double? temperature, double? tint, double? vignette, double? fade}) =>
       EditIrFilter(
         preset: preset ?? this.preset,
         brightness: brightness ?? this.brightness,
@@ -377,11 +379,12 @@ class EditIrFilter {
         temperature: temperature ?? this.temperature,
         tint: tint ?? this.tint,
         vignette: vignette ?? this.vignette,
+        fade: fade ?? this.fade,
       );
 
   /// Nothing to apply (NORMAL preset, every adjustment neutral).
   bool get isNeutral =>
-      preset == 'NORMAL' && brightness == 1 && contrast == 1 && saturation == 1 && exposure == 0 && temperature == 0 && tint == 0 && vignette == 0;
+      preset == 'NORMAL' && brightness == 1 && contrast == 1 && saturation == 1 && exposure == 0 && temperature == 0 && tint == 0 && vignette == 0 && fade == 0;
 
   Map<String, dynamic> toJson() => {
         'preset': preset,
@@ -392,6 +395,7 @@ class EditIrFilter {
         if (temperature != 0) 'temperature': temperature,
         if (tint != 0) 'tint': tint,
         if (vignette != 0) 'vignette': vignette,
+        if (fade != 0) 'fade': fade,
       };
 }
 

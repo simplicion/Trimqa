@@ -2152,6 +2152,40 @@ class TimelineOps {
     );
   }
 
+  /// Adds a full-frame transparent doodle PNG drawn by the user as a timeline image overlay.
+  static MobileEditIr addDoodleOverlay(
+    MobileEditIr ir,
+    String localPath, {
+    required int startMs,
+    int durationMs = 3000,
+  }) {
+    final s = startMs.clamp(0, math.max(0, ir.durationMs - 300)).toInt();
+    final e = math.min(ir.durationMs, s + math.max(durationMs, 300)).toInt();
+    final o = EditIrOverlay(
+      id: _id('dd'),
+      timelineStartMs: s,
+      timelineEndMs: e,
+      source: {'localPath': localPath, 'label': 'Doodle'},
+      mediaType: 'image',
+      fit: 'contain',
+      layer: EditIrLayer(x: 0.5, y: 0.5, scale: 1.0),
+    );
+    return _copy(
+      ir,
+      overlays: [...ir.overlays, o]
+        ..sort((a, b) => a.timelineStartMs.compareTo(b.timelineStartMs)),
+    );
+  }
+
+  /// Auto-balances all non-muted clips toward 0 dB target loudness and resets whole-video voice gain cleanly.
+  static MobileEditIr autoBalanceClipVolumes(MobileEditIr ir) {
+    final balanced = [
+      for (final c in ir.clips)
+        c.volumeDb <= -59 ? c : _clip(c, volumeDb: 0.0),
+    ];
+    return setOriginalVolume(_copy(ir, clips: balanced), 0.0);
+  }
+
   static MobileEditIr clearOverlayProcess(MobileEditIr ir, String id) => _copy(
     ir,
     overlays: [

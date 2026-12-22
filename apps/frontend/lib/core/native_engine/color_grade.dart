@@ -50,6 +50,11 @@ List<double> gradeAffine(EditIrFilter f) {
     a = _after(_diag(1 + 0.12 * f.temperature + 0.05 * f.tint, 1 - 0.1 * f.tint, 1 - 0.12 * f.temperature + 0.05 * f.tint), a);
   }
   if (f.brightness != 1) a = _after(_diag(1, 1, 1, 0.5 * (f.brightness - 1)), a);
+  if (f.fade != 0) {
+    final lift = 0.18 * f.fade.clamp(0.0, 1.0);
+    final s = 1 - lift;
+    a = _after(_diag(s, s, s, lift), a);
+  }
   return a;
 }
 

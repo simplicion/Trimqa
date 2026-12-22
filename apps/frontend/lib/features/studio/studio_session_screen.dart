@@ -131,6 +131,7 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
   bool _xfBusy = false;
   final Stopwatch _playbackStopwatch = Stopwatch();
   bool _dismissedProposal = false;
+  bool _previewExpanded = false;
   SafeZonePlatform _safeZone = SafeZonePlatform.none;
 
   /// Native composition preview (StudioPreviewMode.native, Android): null = the Dart preview (default).
@@ -1172,32 +1173,36 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                tooltip: 'Undo',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: EdgeInsets.zero,
-                onPressed: c.canUndo
-                    ? () {
-                        _stop();
-                        c.undo();
-                      }
-                    : null,
-                icon: const Icon(Icons.undo_rounded, size: 19),
+              Flexible(
+                child: Text(
+                  widget.draft?.title ?? widget.folderName ?? 'Studio Project',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                ),
               ),
-              IconButton(
-                tooltip: 'Redo',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: EdgeInsets.zero,
-                onPressed: c.canRedo
-                    ? () {
-                        _stop();
-                        c.redo();
-                      }
-                    : null,
-                icon: const Icon(Icons.redo_rounded, size: 19),
-              ),
+              if (ir != null) ...[
+                const SizedBox(width: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () {
+                    _stop();
+                    showExportSheet(context, c);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceElevated,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Text(
+                      ir.canvas.height >= 2160 || ir.canvas.width >= 2160 ? '4K' : 'HD',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -1272,6 +1277,9 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
                       safeZone: _safeZone,
                       onCycleSafeZone: () =>
                           setState(() => _safeZone = _safeZone.next()),
+                      expanded: _previewExpanded,
+                      onToggleExpand: () =>
+                          setState(() => _previewExpanded = !_previewExpanded),
                     ),
                   ),
                   _TransportBar(
@@ -1280,37 +1288,51 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
                     onPlay: _togglePlay,
                     onSplit: () =>
                         _edit((ir) => TimelineOps.split(ir, c.playheadMs)),
+                    onUndo: c.canUndo
+                        ? () {
+                            _stop();
+                            c.undo();
+                          }
+                        : null,
+                    onRedo: c.canRedo
+                        ? () {
+                            _stop();
+                            c.redo();
+                          }
+                        : null,
                   ),
-                  _TranscriptChip(controller: c),
-                  StudioTimeline(
-                    controller: c,
-                    onScrub: (ms) {
-                      _stop();
-                      c.seek(ms);
-                    },
-                    onEdit: _edit,
-                    onOpenTool: _openTool,
-                  ),
-                  if (c.selectedClip case final sel? when sel < ir.clips.length)
-                    _ClipActions(
-                      index: sel,
-                      count: ir.clips.length,
-                      onTool: _openTool,
-                      onSplit: () =>
-                          _edit((ir) => TimelineOps.split(ir, c.playheadMs)),
-                      onMove: (to) {
-                        if (_edit((ir) => TimelineOps.moveClip(ir, sel, to)))
-                          c.select(to);
+                  if (!_previewExpanded) ...[
+                    _TranscriptChip(controller: c),
+                    StudioTimeline(
+                      controller: c,
+                      onScrub: (ms) {
+                        _stop();
+                        c.seek(ms);
                       },
-                      onClose: () => c.select(null),
+                      onEdit: _edit,
+                      onOpenTool: _openTool,
                     ),
-                  _ToolBar(
-                    onTool: (t) {
-                      // The toolbar's Text button adds a new title; tapping a text on the preview or timeline edits it.
-                      if (t == StudioTool.text) c.clearItemSelection();
-                      _openTool(t);
-                    },
-                  ),
+                    if (c.selectedClip case final sel? when sel < ir.clips.length)
+                      _ClipActions(
+                        index: sel,
+                        count: ir.clips.length,
+                        onTool: _openTool,
+                        onSplit: () =>
+                            _edit((ir) => TimelineOps.split(ir, c.playheadMs)),
+                        onMove: (to) {
+                          if (_edit((ir) => TimelineOps.moveClip(ir, sel, to)))
+                            c.select(to);
+                        },
+                        onClose: () => c.select(null),
+                      ),
+                    _ToolBar(
+                      onTool: (t) {
+                        // The toolbar's Text button adds a new title; tapping a text on the preview or timeline edits it.
+                        if (t == StudioTool.text) c.clearItemSelection();
+                        _openTool(t);
+                      },
+                    ),
+                  ],
                 ],
               ),
       ),
@@ -1369,6 +1391,8 @@ class _Preview extends StatelessWidget {
     required this.onEdit,
     this.safeZone = SafeZonePlatform.none,
     this.onCycleSafeZone,
+    this.expanded = false,
+    this.onToggleExpand,
   });
 
   final StudioController controller;
@@ -1386,6 +1410,8 @@ class _Preview extends StatelessWidget {
   final EditFn onEdit;
   final SafeZonePlatform safeZone;
   final VoidCallback? onCycleSafeZone;
+  final bool expanded;
+  final VoidCallback? onToggleExpand;
 
   @override
   Widget build(BuildContext context) {
@@ -1483,6 +1509,21 @@ class _Preview extends StatelessWidget {
                     ),
                   ),
                 ),
+                const Spacer(),
+                if (onToggleExpand != null)
+                  IconButton(
+                    key: const Key('preview.expandToggle'),
+                    tooltip: expanded ? 'Show timeline' : 'Expand preview',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    padding: EdgeInsets.zero,
+                    onPressed: onToggleExpand,
+                    icon: Icon(
+                      expanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
+                      size: 18,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -2663,22 +2704,28 @@ class _TransportBar extends StatelessWidget {
     required this.playing,
     required this.onPlay,
     required this.onSplit,
+    this.onUndo,
+    this.onRedo,
   });
   final StudioController controller;
   final bool playing;
   final VoidCallback onPlay;
   final VoidCallback onSplit;
+  final VoidCallback? onUndo;
+  final VoidCallback? onRedo;
 
   @override
   Widget build(BuildContext context) {
     final ir = controller.ir!;
     final mono = GoogleFonts.jetBrainsMono(
-      fontSize: 13,
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
       color: AppTheme.textPrimary,
+      height: 1.15,
     );
     return Container(
       color: AppTheme.surface,
-      padding: EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       height: 48,
       child: Row(
         children: [
@@ -2687,22 +2734,37 @@ class _TransportBar extends StatelessWidget {
             onPressed: onPlay,
             icon: Icon(
               playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 26,
             ),
-          ),
-          Text(timecode(controller.playheadMs), style: mono),
-          Text(
-            ' / ${timecode(ir.durationMs)}',
-            style: mono.copyWith(color: AppTheme.textMuted),
-          ),
-          Spacer(),
-          Text(
-            '${ir.canvas.aspect} · ${ir.clips.length} clip${ir.clips.length == 1 ? '' : 's'}',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
           ),
           IconButton(
             tooltip: 'Split at playhead',
             onPressed: onSplit,
-            icon: Icon(Icons.content_cut_rounded),
+            icon: const Icon(Icons.content_cut_rounded, size: 19),
+          ),
+          const Spacer(),
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(timecode(controller.playheadMs), style: mono),
+              Text(
+                timecode(ir.durationMs),
+                style: mono.copyWith(fontSize: 10.5, fontWeight: FontWeight.w500, color: AppTheme.textMuted),
+              ),
+            ],
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: 'Undo',
+            visualDensity: VisualDensity.compact,
+            onPressed: onUndo,
+            icon: const Icon(Icons.undo_rounded, size: 19),
+          ),
+          IconButton(
+            tooltip: 'Redo',
+            visualDensity: VisualDensity.compact,
+            onPressed: onRedo,
+            icon: const Icon(Icons.redo_rounded, size: 19),
           ),
         ],
       ),
@@ -2841,21 +2903,17 @@ class _ClipActions extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               children: [
                 action('Split', Icons.content_cut_rounded, onSplit),
-                action(
-                  'Trim',
-                  Icons.straighten_rounded,
-                  () => onTool(StudioTool.trim),
-                ),
-                action(
-                  'Speed',
-                  Icons.speed_rounded,
-                  () => onTool(StudioTool.speed),
-                ),
-                action(
-                  'Copy',
-                  Icons.copy_all_rounded,
-                  () => onTool(StudioTool.duplicate),
-                ),
+                action('Volume', Icons.volume_up_rounded, () => onTool(StudioTool.volume)),
+                action('Speed', Icons.speed_rounded, () => onTool(StudioTool.speed)),
+                action('Effects', Icons.auto_fix_high_rounded, () => onTool(StudioTool.effects)),
+                action('Adjust', Icons.tune_rounded, () => onTool(StudioTool.adjust)),
+                action('Filters', Icons.filter_vintage_rounded, () => onTool(StudioTool.filter)),
+                action('Trim', Icons.straighten_rounded, () => onTool(StudioTool.trim)),
+                action('Freeze', Icons.pause_circle_outline_rounded, () => onTool(StudioTool.freeze)),
+                action('Rotate', Icons.rotate_90_degrees_cw_rounded, () => onTool(StudioTool.rotate)),
+                action('Copy', Icons.copy_all_rounded, () => onTool(StudioTool.duplicate)),
+                action('Crop', Icons.crop_rounded, () => onTool(StudioTool.canvas)),
+                action('Stabilise', Icons.video_stable_rounded, () => onTool(StudioTool.stabilize)),
                 action(
                   'Earlier',
                   Icons.arrow_back_rounded,

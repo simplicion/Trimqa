@@ -20,6 +20,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../director/ai_director_service.dart';
 import '../projects/project_provider.dart';
+import 'adjustment_presets_store.dart';
 import 'caption_catalog.dart';
 import 'caption_fonts.dart';
 import 'caption_gallery.dart';
@@ -27,6 +28,7 @@ import 'caption_languages.dart';
 import 'caption_template_apply.dart';
 import 'caption_templates_panel.dart';
 import 'caption_tools.dart';
+import 'doodle_canvas_sheet.dart';
 import 'studio_controller.dart';
 import 'sticker_maker.dart';
 import 'motion_graphics_sheet.dart';
@@ -34,6 +36,7 @@ import 'studio_session_screen.dart' show timecode;
 import 'text_motion.dart';
 import 'text_templates.dart';
 import 'timeline_ops.dart';
+import 'video_thumbnails.dart';
 
 enum StudioTool {
   director('AI Director', Icons.auto_awesome_rounded),
@@ -46,6 +49,8 @@ enum StudioTool {
   zoom('Zoom', Icons.zoom_in_rounded),
   filter('Filters', Icons.filter_vintage_rounded),
   adjust('Adjust', Icons.tune_rounded),
+  effects('Effects', Icons.auto_fix_high_rounded),
+  doodles('Doodles', Icons.gesture_rounded),
   transition('Transition', Icons.compare_rounded),
   speed('Speed', Icons.speed_rounded),
   volume('Volume', Icons.volume_up_rounded),
@@ -131,6 +136,9 @@ Future<void> showStudioTool(
   required EditFn onEdit,
 }) {
   if (c.ir == null) return Future.value();
+  if (tool == StudioTool.doodles) {
+    return showDoodleCanvasSheet(context, c, onEdit: onEdit);
+  }
   final ir = c.ir!;
   final selected = c.selectedClip;
   final rawIndex =
@@ -191,6 +199,8 @@ Future<void> showStudioTool(
                       StudioTool.rotate => _RotateSheet(c: c, index: clipIndex, onEdit: onEdit),
                       StudioTool.filter => _FilterSheet(c: c, index: clipIndex, onEdit: onEdit),
                       StudioTool.adjust => _AdjustSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.effects => SizedBox(height: MediaQuery.of(sheetCtx).size.height * 0.65, child: _EffectsTab(c: c, onEdit: onEdit)),
+                      StudioTool.doodles => const SizedBox.shrink(),
                       StudioTool.text => _TextSheet(c: c, onEdit: onEdit, captionId: c.selectedCaption?.id),
                       StudioTool.captions => _CaptionsSheet(c: c, onEdit: onEdit),
                       StudioTool.music => _MusicSheet(c: c, onEdit: onEdit),
@@ -987,75 +997,56 @@ class _VolumeSheetState extends State<_VolumeSheet> {
   late double fadeOut = widget.c.ir!.clips[widget.index].audioFadeOutMs / 1000;
   late bool cleanup = widget.c.ir!.clips[widget.index].voiceCleanup;
   bool all = false;
+  int _tab = 0; // 0=Volume, 1=Enhance, 2=Fade, 3=Auto
 
   String _fmt(double db) =>
       db <= -60 ? 'Muted' : '${db >= 0 ? '+' : ''}${db.toStringAsFixed(0)} dB';
+
+  Widget _tabBtn(int idx, String label, IconData icon) => Expanded(
+    child: InkWell(
+      key: Key('audio.tab.$idx'),
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => setState(() => _tab = idx),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: _tab == idx ? AppTheme.primary : Colors.transparent,
+              width: 2,
+            ),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 17, color: _tab == idx ? AppTheme.primary : AppTheme.textMuted),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: _tab == idx ? FontWeight.w700 : FontWeight.w500,
+                color: _tab == idx ? AppTheme.textPrimary : AppTheme.textMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _Title('Original audio'),
-      _Scope(
-        all: all,
-        onChanged: (v) => setState(() => all = v),
-        index: widget.index,
-        count: widget.c.ir!.clips.length,
-      ),
-      Text('Clip volume: ${_fmt(clipDb)}'),
-      Slider(
-        value: clipDb,
-        min: -60,
-        max: 12,
-        divisions: 72,
-        onChanged: (v) => setState(() => clipDb = v.roundToDouble()),
-      ),
-      Text('Whole video voice level: ${_fmt(masterDb)}'),
-      Slider(
-        value: masterDb,
-        min: -60,
-        max: 12,
-        divisions: 72,
-        onChanged: (v) => setState(() => masterDb = v.roundToDouble()),
-      ),
-      Text(
-        'Fade in: ${fadeIn == 0 ? 'Off' : '${fadeIn.toStringAsFixed(1)} s'}',
-      ),
-      Slider(
-        value: fadeIn.clamp(0, 3),
-        min: 0,
-        max: 3,
-        divisions: 30,
-        onChanged: (v) => setState(() => fadeIn = v),
-      ),
-      Text(
-        'Fade out: ${fadeOut == 0 ? 'Off' : '${fadeOut.toStringAsFixed(1)} s'}',
-      ),
-      Slider(
-        value: fadeOut.clamp(0, 3),
-        min: 0,
-        max: 3,
-        divisions: 30,
-        onChanged: (v) => setState(() => fadeOut = v),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: cleanup,
-        onChanged: (v) => setState(() => cleanup = v),
-        title: Text('Reduce background noise'),
-        subtitle: Text(
-          'Cuts rumble, hiss and hum between words. Applied in the exported video.',
-        ),
-      ),
       Row(
         children: [
-          TextButton(
-            onPressed: () => setState(() => clipDb = -60),
-            child: Text('Mute clip'),
-          ),
-          Spacer(),
-          FilledButton(
+          const Expanded(child: _Title('Audio')),
+          IconButton.filled(
+            key: const Key('audio.apply'),
+            tooltip: 'Apply audio changes',
             onPressed: () {
               _close(context);
               final index = all ? null : widget.index;
@@ -1073,12 +1064,146 @@ class _VolumeSheetState extends State<_VolumeSheet> {
                   cleanup,
                   index: index,
                 ),
+                done: 'Audio updated',
               );
             },
-            child: Text('Apply'),
+            icon: const Icon(Icons.check_rounded, size: 20),
           ),
         ],
       ),
+      _Scope(
+        all: all,
+        onChanged: (v) => setState(() => all = v),
+        index: widget.index,
+        count: widget.c.ir!.clips.length,
+      ),
+      const SizedBox(height: 4),
+      Row(
+        children: [
+          _tabBtn(0, 'Volume', Icons.volume_up_rounded),
+          _tabBtn(1, 'Enhance', Icons.graphic_eq_rounded),
+          _tabBtn(2, 'Fade', Icons.gradient_rounded),
+          _tabBtn(3, 'Auto', Icons.auto_fix_high_rounded),
+        ],
+      ),
+      const SizedBox(height: 14),
+      if (_tab == 0) ...[
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Clip volume'),
+            Text(_fmt(clipDb), style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.primary)),
+          ],
+        ),
+        Slider(
+          value: clipDb,
+          min: -60,
+          max: 12,
+          divisions: 72,
+          onChanged: (v) => setState(() => clipDb = v.roundToDouble()),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Whole video voice level'),
+            Text(_fmt(masterDb), style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.primary)),
+          ],
+        ),
+        Slider(
+          value: masterDb,
+          min: -60,
+          max: 12,
+          divisions: 72,
+          onChanged: (v) => setState(() => masterDb = v.roundToDouble()),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => setState(() => clipDb = -60),
+            icon: const Icon(Icons.volume_off_rounded, size: 17),
+            label: const Text('Mute clip'),
+          ),
+        ),
+      ] else if (_tab == 1) ...[
+        SwitchListTile(
+          key: const Key('audio.voiceCleanup'),
+          contentPadding: EdgeInsets.zero,
+          value: cleanup,
+          onChanged: (v) => setState(() => cleanup = v),
+          title: const Text('Reduce background noise'),
+          subtitle: const Text(
+            'Cuts rumble, hiss and hum between words. Applied in the exported video.',
+          ),
+        ),
+      ] else if (_tab == 2) ...[
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Fade in'),
+            Text(fadeIn == 0 ? 'Off' : '${fadeIn.toStringAsFixed(1)} s', style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.primary)),
+          ],
+        ),
+        Slider(
+          value: fadeIn.clamp(0, 3),
+          min: 0,
+          max: 3,
+          divisions: 30,
+          onChanged: (v) => setState(() => fadeIn = v),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Fade out'),
+            Text(fadeOut == 0 ? 'Off' : '${fadeOut.toStringAsFixed(1)} s', style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.primary)),
+          ],
+        ),
+        Slider(
+          value: fadeOut.clamp(0, 3),
+          min: 0,
+          max: 3,
+          divisions: 30,
+          onChanged: (v) => setState(() => fadeOut = v),
+        ),
+      ] else ...[
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppTheme.surfaceElevated,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Auto-balance clip loudness',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Brings all non-muted clips to a consistent 0 dB target and enables voice cleanup.',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                key: const Key('audio.autoBalance'),
+                onPressed: () {
+                  _close(context);
+                  widget.onEdit(
+                    (ir) => TimelineOps.setVoiceCleanup(
+                      TimelineOps.autoBalanceClipVolumes(ir),
+                      true,
+                    ),
+                    done: 'Audio balanced across clips',
+                  );
+                },
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                label: const Text('Auto-balance project audio'),
+              ),
+            ],
+          ),
+        ),
+      ],
     ],
   );
 }
@@ -1368,9 +1493,35 @@ class _FilterSheet extends StatefulWidget {
 class _FilterSheetState extends State<_FilterSheet> {
   bool all = true;
   late EditIrFilter? _selectedFilter = widget.c.ir!.clips[widget.index].filter;
+  String? _userFramePath;
 
-  static const _samplePortrait =
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80';
+  @override
+  void initState() {
+    super.initState();
+    _loadClipFrame();
+  }
+
+  Future<void> _loadClipFrame() async {
+    final ir = widget.c.ir;
+    if (ir == null || ir.clips.isEmpty) return;
+    final clip = ir.clips[widget.index.clamp(0, ir.clips.length - 1)];
+    final path = widget.c.pathForAsset(clip.assetId) ?? widget.c.sourcePath;
+    if (path == null) return;
+    if (widget.c.isStillAsset(clip.assetId)) {
+      if (mounted) setState(() => _userFramePath = path);
+      return;
+    }
+    final frame = await VideoThumbnails.frameFor(path, atMs: clip.sourceStartMs);
+    if (mounted && frame != null) setState(() => _userFramePath = frame);
+  }
+
+  Widget _previewThumb(String name) => _userFramePath != null
+      ? Image.file(
+          File(_userFramePath!),
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallbackFilterThumb(name),
+        )
+      : _fallbackFilterThumb(name);
 
   @override
   Widget build(BuildContext context) {
@@ -1512,20 +1663,10 @@ class _FilterSheetState extends State<_FilterSheet> {
                             if (matrix != null)
                               ColorFiltered(
                                 colorFilter: ColorFilter.matrix(matrix),
-                                child: Image.network(
-                                  _samplePortrait,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) =>
-                                      _fallbackFilterThumb(item.name),
-                                ),
+                                child: _previewThumb(item.name),
                               )
                             else
-                              Image.network(
-                                _samplePortrait,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) =>
-                                    _fallbackFilterThumb(item.name),
-                              ),
+                              _previewThumb(item.name),
                             Positioned(
                               bottom: 0,
                               left: 0,
@@ -1659,8 +1800,50 @@ class _AdjustSheetState extends State<_AdjustSheet> {
   late EditIrFilter f =
       widget.c.ir!.clips[widget.index].filter ?? EditIrFilter();
   bool all = true;
+  int _tab = 0; // 0=Adjust, 1=WB, 2=Style, 3=Saved
+  List<SavedAdjustmentPreset> _saved = const [];
+  String? _previewFrame;
 
-  /// [v] shown as -100..+100 around [neutral]; [span] is how far the slider reaches either side.
+  @override
+  void initState() {
+    super.initState();
+    _loadSaved();
+    _loadPreviewFrame();
+  }
+
+  Future<void> _loadPreviewFrame() async {
+    final ir = widget.c.ir;
+    if (ir == null || ir.clips.isEmpty) return;
+    final clip = ir.clips[widget.index.clamp(0, ir.clips.length - 1)];
+    final path = widget.c.pathForAsset(clip.assetId) ?? widget.c.sourcePath;
+    if (path == null) return;
+    if (widget.c.isStillAsset(clip.assetId)) {
+      if (mounted) setState(() => _previewFrame = path);
+      return;
+    }
+    final frame = await VideoThumbnails.frameFor(path, atMs: clip.sourceStartMs);
+    if (mounted && frame != null) setState(() => _previewFrame = frame);
+  }
+
+  Future<void> _loadSaved() async {
+    final loaded = await AdjustmentPresetsStore.load();
+    if (mounted) setState(() => _saved = loaded);
+  }
+
+  Future<void> _saveCurrentPreset() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _SaveAdjustmentDialog(),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    final next = await AdjustmentPresetsStore.save(name, f);
+    if (mounted) {
+      setState(() => _saved = next);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved adjustment "$name".')));
+    }
+  }
+
+  /// [v] shown as -100..+100 around [neutral] inside a crisp pill readout.
   Widget _slider(
     String label,
     double v,
@@ -1670,10 +1853,32 @@ class _AdjustSheetState extends State<_AdjustSheet> {
     bool oneSided = false,
   }) {
     final shown = ((v - neutral) / span * 100).round();
+    final formatted = '${shown > 0 && !oneSided ? '+' : ''}$shown';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('$label  ${shown > 0 && !oneSided ? '+' : ''}$shown'),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: shown == 0 ? AppTheme.border : AppTheme.primary),
+              ),
+              child: Text(
+                formatted,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: shown == 0 ? AppTheme.textSecondary : AppTheme.primary,
+                ),
+              ),
+            ),
+          ],
+        ),
         Slider(
           value: v.clamp(oneSided ? neutral : neutral - span, neutral + span),
           min: oneSided ? neutral : neutral - span,
@@ -1685,85 +1890,50 @@ class _AdjustSheetState extends State<_AdjustSheet> {
     );
   }
 
+  Widget _tabBtn(int idx, String label) => Expanded(
+    child: InkWell(
+      key: Key('adjust.tab.$idx'),
+      onTap: () => setState(() => _tab = idx),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: _tab == idx ? AppTheme.primary : Colors.transparent,
+              width: 2,
+            ),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: _tab == idx ? FontWeight.w700 : FontWeight.w500,
+            color: _tab == idx ? AppTheme.textPrimary : AppTheme.textMuted,
+          ),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _Title('Adjust colour'),
-      _Scope(
-        all: all,
-        onChanged: (v) => setState(() => all = v),
-        index: widget.index,
-        count: widget.c.ir!.clips.length,
-      ),
-      Flexible(
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _slider(
-                'Exposure',
-                f.exposure,
-                0,
-                1,
-                (v) => setState(() => f = f.copyWith(exposure: v)),
-              ),
-              _slider(
-                'Brightness',
-                f.brightness,
-                1,
-                1,
-                (v) => setState(() => f = f.copyWith(brightness: v)),
-              ),
-              _slider(
-                'Contrast',
-                f.contrast,
-                1,
-                1,
-                (v) => setState(() => f = f.copyWith(contrast: v)),
-              ),
-              _slider(
-                'Saturation',
-                f.saturation,
-                1,
-                1,
-                (v) => setState(() => f = f.copyWith(saturation: v)),
-              ),
-              _slider(
-                'Warmth',
-                f.temperature,
-                0,
-                1,
-                (v) => setState(() => f = f.copyWith(temperature: v)),
-              ),
-              _slider(
-                'Tint',
-                f.tint,
-                0,
-                1,
-                (v) => setState(() => f = f.copyWith(tint: v)),
-              ),
-              _slider(
-                'Vignette',
-                f.vignette,
-                0,
-                1,
-                (v) => setState(() => f = f.copyWith(vignette: v)),
-                oneSided: true,
-              ),
-            ],
-          ),
-        ),
-      ),
       Row(
         children: [
-          TextButton(
-            onPressed: () => setState(() => f = EditIrFilter(preset: f.preset)),
-            child: Text('Reset'),
+          TextButton.icon(
+            key: const Key('adjust.savePreset'),
+            onPressed: f.isNeutral ? null : _saveCurrentPreset,
+            icon: const Icon(Icons.bookmark_border_rounded, size: 17),
+            label: const Text('Save adjustment', style: TextStyle(fontSize: 12.5)),
           ),
-          Spacer(),
-          FilledButton(
+          const Spacer(),
+          IconButton.filled(
+            key: const Key('adjust.apply'),
+            tooltip: 'Apply adjustment',
             onPressed: () {
               _close(context);
               final next = f;
@@ -1773,11 +1943,110 @@ class _AdjustSheetState extends State<_AdjustSheet> {
                   next.isNeutral ? null : next,
                   index: all ? null : widget.index,
                 ),
+                done: 'Color adjustment applied',
               );
             },
-            child: Text('Apply'),
+            icon: const Icon(Icons.check_rounded, size: 20),
           ),
         ],
+      ),
+      _Scope(
+        all: all,
+        onChanged: (v) => setState(() => all = v),
+        index: widget.index,
+        count: widget.c.ir!.clips.length,
+      ),
+      if (_previewFrame != null) ...[
+        const SizedBox(height: 6),
+        Center(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 140,
+              height: 82,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColorFiltered(
+                    colorFilter: ColorFilter.matrix(gradeMatrix(f)),
+                    child: Image.file(
+                      File(_previewFrame!),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Container(color: AppTheme.surfaceElevated),
+                    ),
+                  ),
+                  if (f.vignette > 0)
+                    IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            radius: 0.85,
+                            colors: [
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: (f.vignette * 0.85).clamp(0.0, 1.0)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+      const SizedBox(height: 6),
+      Row(
+        children: [
+          _tabBtn(0, 'Adjust'),
+          _tabBtn(1, 'WB'),
+          _tabBtn(2, 'Style'),
+          _tabBtn(3, 'Saved (${_saved.length})'),
+        ],
+      ),
+      const SizedBox(height: 12),
+      if (_tab == 0) ...[
+        _slider('Exposure', f.exposure, 0, 1, (v) => setState(() => f = f.copyWith(exposure: v))),
+        _slider('Brightness', f.brightness, 1, 1, (v) => setState(() => f = f.copyWith(brightness: v))),
+        _slider('Contrast', f.contrast, 1, 1, (v) => setState(() => f = f.copyWith(contrast: v))),
+        _slider('Saturation', f.saturation, 1, 1, (v) => setState(() => f = f.copyWith(saturation: v))),
+      ] else if (_tab == 1) ...[
+        _slider('Temperature', f.temperature, 0, 1, (v) => setState(() => f = f.copyWith(temperature: v))),
+        _slider('Tint', f.tint, 0, 1, (v) => setState(() => f = f.copyWith(tint: v))),
+      ] else if (_tab == 2) ...[
+        _slider('Vignette', f.vignette, 0, 1, (v) => setState(() => f = f.copyWith(vignette: v)), oneSided: true),
+        _slider('Fade', f.fade, 0, 1, (v) => setState(() => f = f.copyWith(fade: v)), oneSided: true),
+      ] else ...[
+        if (_saved.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: Text(
+              'No saved adjustments yet. Tune your look and tap "Save adjustment".',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+            ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final p in _saved)
+                InputChip(
+                  label: Text(p.name),
+                  onPressed: () => setState(() => f = p.filter),
+                  onDeleted: () async {
+                    final next = await AdjustmentPresetsStore.remove(p.id);
+                    if (mounted) setState(() => _saved = next);
+                  },
+                ),
+            ],
+          ),
+      ],
+      const SizedBox(height: 8),
+      OutlinedButton(
+        onPressed: () => setState(() => f = EditIrFilter(preset: f.preset)),
+        child: const Text('Reset'),
       ),
     ],
   );
@@ -1794,6 +2063,8 @@ class _VoiceoverSheet extends StatefulWidget {
 
 class _VoiceoverSheetState extends State<_VoiceoverSheet> {
   final _narration = TextEditingController();
+  final _teleprompter = TextEditingController();
+  bool _showTeleprompter = false;
   Timer? _tick;
   DateTime? _since;
   bool _busy = false;
@@ -1809,6 +2080,7 @@ class _VoiceoverSheetState extends State<_VoiceoverSheet> {
   @override
   void dispose() {
     _narration.dispose();
+    _teleprompter.dispose();
     _tick?.cancel();
     // Closing the sheet mid-recording discards it rather than leaving the microphone on.
     if (widget.c.recordingVoiceover) unawaited(widget.c.cancelVoiceover());
@@ -1860,8 +2132,27 @@ class _VoiceoverSheetState extends State<_VoiceoverSheet> {
           'Voiceover',
           subtitle: recording
               ? 'Recording from ${timecode(c.voiceoverStartMs ?? 0)}…'
-              : 'Records from the playhead (${timecode(c.playheadMs)}) while the video plays (muted). Music is lowered under your voice on export.',
+              : 'Records from the playhead (${timecode(c.playheadMs)}) while the video plays (muted).',
         ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const Key('voiceover.teleprompterToggle'),
+            onPressed: () => setState(() => _showTeleprompter = !_showTeleprompter),
+            icon: Icon(_showTeleprompter ? Icons.visibility_off_outlined : Icons.description_outlined, size: 16),
+            label: Text(_showTeleprompter ? 'Hide script' : 'Add script while recording'),
+          ),
+        ),
+        if (_showTeleprompter) ...[
+          TextField(
+            key: const Key('voiceover.teleprompterField'),
+            controller: _teleprompter,
+            minLines: 3,
+            maxLines: 6,
+            decoration: fieldDecoration('Add your script here…'),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (recording)
           Text(
             timecode(elapsed),
@@ -1869,17 +2160,27 @@ class _VoiceoverSheetState extends State<_VoiceoverSheet> {
             style: Theme.of(context).textTheme.headlineMedium
                 ?.copyWith(color: AppTheme.error),
           ),
-        SizedBox(height: 12),
-        SizedBox(
-          height: 56,
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: recording ? AppTheme.error : null,
+        const SizedBox(height: 10),
+        Center(
+          child: SizedBox(
+            width: 72,
+            height: 72,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                shape: const CircleBorder(),
+                padding: EdgeInsets.zero,
+                backgroundColor: AppTheme.error,
+              ),
+              onPressed: _busy ? null : (recording ? _stop : _start),
+              child: Icon(recording ? Icons.stop_rounded : Icons.mic_rounded, size: 32, color: Colors.white),
             ),
-            onPressed: _busy ? null : (recording ? _stop : _start),
-            icon: Icon(recording ? Icons.stop_rounded : Icons.mic_rounded),
-            label: Text(recording ? 'Stop and add' : 'Start recording'),
           ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          recording ? 'Tap to stop & add' : 'Tap to record',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
         ),
         if (recording)
           TextButton(
@@ -3021,6 +3322,21 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
 
   Future<void> _autoGenerate() async {
     final c = widget.c;
+    final hasExisting = (c.ir?.captions.any((x) => x.kind == 'caption') ?? false);
+    if (hasExisting) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Captions already generated'),
+          content: const Text('Do you want to replace existing captions?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Keep existing')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (replace != true || !mounted) return;
+    }
     setState(() => _autoGenerating = true);
     try {
       if (c.transcriptState != TranscriptState.ready) {
@@ -6995,6 +7311,9 @@ class _EffectsTab extends StatefulWidget {
 
 class _EffectsTabState extends State<_EffectsTab> {
   double _intensity = 0.6;
+  String _query = '';
+  String _category = 'All';
+  final _searchCtl = TextEditingController();
 
   static const _icons = {
     'flash': Icons.flash_on_rounded,
@@ -7005,60 +7324,162 @@ class _EffectsTabState extends State<_EffectsTab> {
     'vignette': Icons.vignette_rounded,
   };
 
+  static const _categories = ['All', 'Motion', 'Light & Tone'];
+
+  String _catOf(String key) =>
+      (key == 'shake' || key == 'zoom_pulse') ? 'Motion' : 'Light & Tone';
+
   @override
-  Widget build(BuildContext context) => ListView(
-    children: [
-      _Title(
-        'Effects',
-        subtitle:
-            'Added at the playhead (${timecode(widget.c.playheadMs)}). Tap it on the timeline to change timing.',
-      ),
-      Row(
-        children: [
-          Text(
-            'Strength ${(_intensity * 100).round()}%',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          Expanded(
-            child: Slider(
-              value: _intensity,
-              min: 0.1,
-              max: 1,
-              divisions: 9,
-              onChanged: (v) => setState(() => _intensity = v),
-            ),
-          ),
-        ],
-      ),
-      for (final e in EditIrEffect.types.entries)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(
-            _icons[e.key] ?? Icons.auto_fix_high_rounded,
-            color: AppTheme.primary,
-          ),
-          title: Text(e.value.$1),
-          subtitle: Text(
-            '${e.value.$2} · ${(e.value.$3 / 1000).toStringAsFixed(1)} s',
-          ),
-          trailing: TextButton(
-            onPressed: () {
-              _close(context);
-              widget.onEdit(
-                (ir) => TimelineOps.addEffect(
-                  ir,
-                  e.key,
-                  startMs: widget.c.playheadMs,
-                  intensity: _intensity,
-                ),
-                done: '${e.value.$1} added',
-              );
-            },
-            child: Text('Add'),
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = EditIrEffect.types.entries.where((e) {
+      if (_category != 'All' && _catOf(e.key) != _category) return false;
+      if (_query.isNotEmpty) {
+        final q = _query.toLowerCase();
+        return '${e.key} ${e.value.$1} ${e.value.$2}'.toLowerCase().contains(q);
+      }
+      return true;
+    }).toList();
+    final activeEffects = widget.c.ir?.effects ?? const <EditIrEffect>[];
+
+    return ListView(
+      children: [
+        _Title(
+          'Effects',
+          subtitle: 'Added at playhead (${timecode(widget.c.playheadMs)}). Tap on timeline to adjust timing.',
+        ),
+        TextField(
+          key: const Key('effects.search'),
+          controller: _searchCtl,
+          onChanged: (v) => setState(() => _query = v.trim()),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: 'Search effects…',
+            prefixIcon: const Icon(Icons.search_rounded, size: 18),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           ),
         ),
-    ],
-  );
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (final cat in _categories)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(cat),
+                  visualDensity: VisualDensity.compact,
+                  selected: _category == cat,
+                  onSelected: (_) => setState(() => _category = cat),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Text(
+              'Strength ${(_intensity * 100).round()}%',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Expanded(
+              child: Slider(
+                value: _intensity,
+                min: 0.1,
+                max: 1,
+                divisions: 9,
+                onChanged: (v) => setState(() => _intensity = v),
+              ),
+            ),
+          ],
+        ),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 8,
+            mainAxisSpacing: 8,
+            childAspectRatio: 0.92,
+          ),
+          itemCount: filtered.length,
+          itemBuilder: (_, idx) {
+            final e = filtered[idx];
+            return InkWell(
+              key: Key('effects.add.${e.key}'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () {
+                _close(context);
+                widget.onEdit(
+                  (ir) => TimelineOps.addEffect(
+                    ir,
+                    e.key,
+                    startMs: widget.c.playheadMs,
+                    intensity: _intensity,
+                  ),
+                  done: '${e.value.$1} added',
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(_icons[e.key] ?? Icons.auto_fix_high_rounded, color: AppTheme.primary, size: 26),
+                    const SizedBox(height: 6),
+                    Text(
+                      e.value.$1,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      '${(e.value.$3 / 1000).toStringAsFixed(1)}s',
+                      style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+        if (activeEffects.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text('On timeline (${activeEffects.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+          for (final ef in activeEffects)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(_icons[ef.type] ?? Icons.auto_fix_high_rounded, size: 18, color: AppTheme.primary),
+              title: Text(ef.label),
+              subtitle: Text('${timecode(ef.startMs)} – ${timecode(ef.endMs)} · ${(ef.intensity * 100).round()}%'),
+              trailing: IconButton(
+                tooltip: 'Remove effect',
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                onPressed: () {
+                  widget.onEdit(
+                    (ir) => ir.copyWith(effects: [for (final x in ir.effects) if (x.id != ef.id) x]),
+                    done: '${ef.label} removed',
+                  );
+                  setState(() {});
+                },
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }
 
 /// Small badge on an online asset tile: cloud (not downloaded), progress ring (downloading), tick (on the phone).
@@ -7095,4 +7516,39 @@ class AssetDownloadBadge extends StatelessWidget {
           );
         },
       );
+}
+
+class _SaveAdjustmentDialog extends StatefulWidget {
+  const _SaveAdjustmentDialog();
+
+  @override
+  State<_SaveAdjustmentDialog> createState() => _SaveAdjustmentDialogState();
+}
+
+class _SaveAdjustmentDialogState extends State<_SaveAdjustmentDialog> {
+  final _ctl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Save adjustment'),
+    content: TextField(
+      controller: _ctl,
+      autofocus: true,
+      decoration: const InputDecoration(
+        labelText: 'Preset name',
+        hintText: 'e.g. Warm Indoor',
+        border: OutlineInputBorder(),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+      FilledButton(onPressed: () => Navigator.of(context).pop(_ctl.text.trim()), child: const Text('Save')),
+    ],
+  );
 }

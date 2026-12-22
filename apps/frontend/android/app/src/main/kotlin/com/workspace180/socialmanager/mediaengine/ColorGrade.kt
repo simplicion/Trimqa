@@ -65,6 +65,11 @@ object ColorGrade {
             a = diag(1 + 0.12 * f.temperature + 0.05 * f.tint, 1 - 0.1 * f.tint, 1 - 0.12 * f.temperature + 0.05 * f.tint).after(a)
         }
         if (f.brightness != 1.0) a = diag(1.0, 1.0, 1.0, 0.5 * (f.brightness - 1)).after(a)
+        if (f.fade != 0.0) {
+            val lift = 0.18 * f.fade.coerceIn(0.0, 1.0)
+            val s = 1.0 - lift
+            a = diag(s, s, s, lift).after(a)
+        }
         return a
     }
 

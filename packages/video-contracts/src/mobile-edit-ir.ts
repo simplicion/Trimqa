@@ -51,6 +51,7 @@ export const MobileFilterSchema = z.object({
   temperature: z.number().min(-1).max(1).optional(),
   tint: z.number().min(-1).max(1).optional(),
   vignette: z.number().min(0).max(1).optional(),
+  fade: z.number().min(0).max(1).optional(),
 });
 
 /** Transitions the Android renderer draws natively (added 2026-09: dips, zooms, glitch); others map to CROSSFADE. */
@@ -752,7 +753,7 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
     const hasFilter =
       (t.filterPreset && t.filterPreset !== "NORMAL") ||
       (t.brightness ?? 1) !== 1 || (t.contrast ?? 1) !== 1 || (t.saturation ?? 1) !== 1 ||
-      !!t.exposure || !!t.temperature || !!t.tint || !!t.vignette;
+      !!t.exposure || !!t.temperature || !!t.tint || !!t.vignette || !!t.fade;
     // EditIR keeps temperature / tint / vignette in -100..100 (0..100); the phone uses -1..1 (0..1).
     const unit = (v: number | undefined, lo: number, hi: number) => Math.min(hi, Math.max(lo, (v ?? 0) / 100));
     // Following the speaker: the moving crop is rebuilt from the face track for this clip's source range (Phase 6.1).
@@ -791,6 +792,7 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
             ...(t.temperature ? { temperature: unit(t.temperature, -1, 1) } : {}),
             ...(t.tint ? { tint: unit(t.tint, -1, 1) } : {}),
             ...(t.vignette ? { vignette: unit(t.vignette, 0, 1) } : {}),
+            ...(t.fade ? { fade: unit(t.fade, 0, 1) } : {}),
           }
         : null,
       transitionIn,
@@ -1134,6 +1136,7 @@ export function editIRFromMobile(m: MobileEditIR, title = "Mobile project"): Edi
                     ...(c.filter.temperature ? { temperature: c.filter.temperature * 100 } : {}),
                     ...(c.filter.tint ? { tint: c.filter.tint * 100 } : {}),
                     ...(c.filter.vignette ? { vignette: c.filter.vignette * 100 } : {}),
+                    ...(c.filter.fade ? { fade: c.filter.fade * 100 } : {}),
                   }
                 : {}),
             },
