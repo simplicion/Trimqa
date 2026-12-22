@@ -22,6 +22,7 @@ import 'caption_fonts.dart';
 import 'caption_v2_painter.dart';
 import 'clip_audio_fades.dart';
 import 'clip_vignette.dart';
+import 'color_graded.dart';
 import 'director_panel.dart';
 import 'export_sheet.dart';
 import 'native_preview.dart';
@@ -1316,9 +1317,28 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
                       _ClipActions(
                         index: sel,
                         count: ir.clips.length,
+                        hasCopied: c.copiedClip != null,
                         onTool: _openTool,
                         onSplit: () =>
                             _edit((ir) => TimelineOps.split(ir, c.playheadMs)),
+                        onCopy: () {
+                          c.copiedClip = ir.clips[sel];
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Copied Clip ${sel + 1}. Tap Paste to insert.')),
+                          );
+                          setState(() {});
+                        },
+                        onPaste: () {
+                          final copied = c.copiedClip;
+                          if (copied == null) return;
+                          _edit((ir) => TimelineOps.pasteClip(ir, copied, afterIndex: sel), done: 'Clip pasted');
+                        },
+                        onMirror: () {
+                          _edit(
+                            (ir) => TimelineOps.rotate(ir, index: sel, rotate90: false, toggleFlip: true),
+                            done: 'Clip mirrored',
+                          );
+                        },
                         onMove: (to) {
                           if (_edit((ir) => TimelineOps.moveClip(ir, sel, to)))
                             c.select(to);
@@ -2124,12 +2144,16 @@ class _CroppedVideo extends StatelessWidget {
       child: FittedBox(child: video),
     );
     final f = filter;
-    // Same colour matrix as the export (color_grade.dart ⇄ ColorGrade.kt).
-    if (f != null && !f.isNeutral)
+    // Same colour matrix + GLSL grading shader as the export (color_grade.dart / color_graded.dart ⇄ ColorGradeGl.kt).
+    if (f != null && !f.isNeutral) {
       video = ColorFiltered(
         colorFilter: ColorFilter.matrix(gradeMatrix(f)),
-        child: video,
+        child: f.needsGlShader ? ColorGraded(filter: f, child: video) : video,
       );
+    }
+    if (clip.opacity < 0.999) {
+      video = Opacity(opacity: clip.opacity.clamp(0.0, 1.0), child: video);
+    }
     // Show only the crop rect, scaled to fill (crop) or fit (no crop) the canvas.
     return FittedBox(
       fit: clip.crop == null ? BoxFit.contain : BoxFit.cover,
@@ -2829,15 +2853,23 @@ class _ClipActions extends StatelessWidget {
   const _ClipActions({
     required this.index,
     required this.count,
+    required this.hasCopied,
     required this.onTool,
     required this.onSplit,
+    required this.onCopy,
+    required this.onPaste,
+    required this.onMirror,
     required this.onMove,
     required this.onClose,
   });
   final int index;
   final int count;
+  final bool hasCopied;
   final ValueChanged<StudioTool> onTool;
   final VoidCallback onSplit;
+  final VoidCallback onCopy;
+  final VoidCallback onPaste;
+  final VoidCallback onMirror;
   final ValueChanged<int> onMove;
   final VoidCallback onClose;
 
@@ -2904,14 +2936,24 @@ class _ClipActions extends StatelessWidget {
               children: [
                 action('Split', Icons.content_cut_rounded, onSplit),
                 action('Volume', Icons.volume_up_rounded, () => onTool(StudioTool.volume)),
+                action('Audio FX', Icons.graphic_eq_rounded, () => onTool(StudioTool.audioFx)),
+                action('Extract', Icons.audiotrack_rounded, () => onTool(StudioTool.extractAudio)),
                 action('Speed', Icons.speed_rounded, () => onTool(StudioTool.speed)),
                 action('Effects', Icons.auto_fix_high_rounded, () => onTool(StudioTool.effects)),
                 action('Adjust', Icons.tune_rounded, () => onTool(StudioTool.adjust)),
                 action('Filters', Icons.filter_vintage_rounded, () => onTool(StudioTool.filter)),
+                action('Opacity', Icons.opacity_rounded, () => onTool(StudioTool.opacity)),
+                action('Slip', Icons.swap_horizontal_circle_outlined, () => onTool(StudioTool.slip)),
                 action('Trim', Icons.straighten_rounded, () => onTool(StudioTool.trim)),
+                action('Replace', Icons.switch_video_rounded, () => onTool(StudioTool.replace)),
+                action('Transform', Icons.transform_rounded, () => onTool(StudioTool.transform)),
+                action('Mirror', Icons.flip_rounded, onMirror),
+                action('Cutout', Icons.person_remove_rounded, () => onTool(StudioTool.cutout)),
                 action('Freeze', Icons.pause_circle_outline_rounded, () => onTool(StudioTool.freeze)),
                 action('Rotate', Icons.rotate_90_degrees_cw_rounded, () => onTool(StudioTool.rotate)),
-                action('Copy', Icons.copy_all_rounded, () => onTool(StudioTool.duplicate)),
+                action('Copy', Icons.copy_rounded, onCopy),
+                action('Paste', Icons.paste_rounded, hasCopied ? onPaste : null),
+                action('Duplicate', Icons.copy_all_rounded, () => onTool(StudioTool.duplicate)),
                 action('Crop', Icons.crop_rounded, () => onTool(StudioTool.canvas)),
                 action('Stabilise', Icons.video_stable_rounded, () => onTool(StudioTool.stabilize)),
                 action(

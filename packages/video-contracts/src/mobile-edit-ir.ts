@@ -41,17 +41,60 @@ export const MobileCropSchema = z.object({
   height: z.number().gt(0).max(1),
 });
 
+export const AUDIO_FX_TYPES = ["none", "radio", "telephone", "echo", "deep", "bright", "hall"] as const;
+export type AudioFxType = (typeof AUDIO_FX_TYPES)[number];
+
+export const MobileColorWheelSchema = z.object({
+  hue: z.number(), // 0..360 deg
+  amount: z.number().min(0).max(1),
+  luma: z.number().min(-1).max(1).default(0),
+});
+
+export const MobileColorWheelsSchema = z.object({
+  lift: MobileColorWheelSchema.optional(),
+  gamma: MobileColorWheelSchema.optional(),
+  gain: MobileColorWheelSchema.optional(),
+});
+
+export const MobileCurvePointSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+});
+
+export const MobileRgbCurvesSchema = z.object({
+  master: z.array(MobileCurvePointSchema).max(16).optional(),
+  red: z.array(MobileCurvePointSchema).max(16).optional(),
+  green: z.array(MobileCurvePointSchema).max(16).optional(),
+  blue: z.array(MobileCurvePointSchema).max(16).optional(),
+});
+
+export const MobileHslBandSchema = z.object({
+  h: z.number().min(-1).max(1),
+  s: z.number().min(-1).max(1),
+  l: z.number().min(-1).max(1),
+});
+
 export const MobileFilterSchema = z.object({
   preset: z.string(),
   brightness: z.number(),
   contrast: z.number(),
   saturation: z.number(),
-  /** Added 2026-10 (editor E2.1); absent = neutral. Exposure in stops; temperature/tint -1..1; vignette 0..1. */
+  /** Added 2026-10 (editor E2.1); absent = neutral. Exposure in stops; temperature/tint -1..1; vignette/fade 0..1. */
   exposure: z.number().min(-2).max(2).optional(),
   temperature: z.number().min(-1).max(1).optional(),
   tint: z.number().min(-1).max(1).optional(),
   vignette: z.number().min(0).max(1).optional(),
   fade: z.number().min(0).max(1).optional(),
+  /** Pro GLSL grading (Trimqa reference parity); unit ranges -1..1 or 0..1. */
+  highlights: z.number().min(-1).max(1).optional(),
+  shadows: z.number().min(-1).max(1).optional(),
+  whites: z.number().min(-1).max(1).optional(),
+  vibrance: z.number().min(-1).max(1).optional(),
+  sharpen: z.number().min(0).max(1).optional(),
+  noiseReduction: z.number().min(0).max(1).optional(),
+  hsl: z.record(z.string(), MobileHslBandSchema).optional(),
+  colorWheels: MobileColorWheelsSchema.optional(),
+  rgbCurves: MobileRgbCurvesSchema.optional(),
 });
 
 /** Transitions the Android renderer draws natively (added 2026-09: dips, zooms, glitch); others map to CROSSFADE. */
@@ -84,6 +127,10 @@ export const MobileClipSchema = z.object({
   audioFadeOutMs: ms.optional(),
   /** Reduce background noise on the clip's own sound (added 2026-10, editor E3). */
   voiceCleanup: z.boolean().optional(),
+  /** Clip picture opacity 0..1 (absent = 1.0). */
+  opacity: z.number().min(0).max(1).optional(),
+  /** Audio DSP FX preset on the clip's own sound (absent = none). */
+  audioFx: z.enum(AUDIO_FX_TYPES).optional(),
   /** On-device processing still to run (set by the AI Director; the phone clears it). */
   process: z.enum(["reverse", "stabilize"]).optional(),
   /**
@@ -753,7 +800,9 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
     const hasFilter =
       (t.filterPreset && t.filterPreset !== "NORMAL") ||
       (t.brightness ?? 1) !== 1 || (t.contrast ?? 1) !== 1 || (t.saturation ?? 1) !== 1 ||
-      !!t.exposure || !!t.temperature || !!t.tint || !!t.vignette || !!t.fade;
+      !!t.exposure || !!t.temperature || !!t.tint || !!t.vignette || !!t.fade ||
+      !!t.highlights || !!t.shadows || !!t.whites || !!t.vibrance ||
+      !!t.sharpen || !!t.noiseReduction || !!t.hsl || !!t.colorWheels || !!t.rgbCurves;
     // EditIR keeps temperature / tint / vignette in -100..100 (0..100); the phone uses -1..1 (0..1).
     const unit = (v: number | undefined, lo: number, hi: number) => Math.min(hi, Math.max(lo, (v ?? 0) / 100));
     // Following the speaker: the moving crop is rebuilt from the face track for this clip's source range (Phase 6.1).
@@ -793,6 +842,15 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
             ...(t.tint ? { tint: unit(t.tint, -1, 1) } : {}),
             ...(t.vignette ? { vignette: unit(t.vignette, 0, 1) } : {}),
             ...(t.fade ? { fade: unit(t.fade, 0, 1) } : {}),
+            ...(t.highlights ? { highlights: unit(t.highlights, -1, 1) } : {}),
+            ...(t.shadows ? { shadows: unit(t.shadows, -1, 1) } : {}),
+            ...(t.whites ? { whites: unit(t.whites, -1, 1) } : {}),
+            ...(t.vibrance ? { vibrance: unit(t.vibrance, -1, 1) } : {}),
+            ...(t.sharpen ? { sharpen: unit(t.sharpen, 0, 1) } : {}),
+            ...(t.noiseReduction ? { noiseReduction: unit(t.noiseReduction, 0, 1) } : {}),
+            ...(t.hsl ? { hsl: t.hsl } : {}),
+            ...(t.colorWheels ? { colorWheels: t.colorWheels } : {}),
+            ...(t.rgbCurves ? { rgbCurves: t.rgbCurves } : {}),
           }
         : null,
       transitionIn,
@@ -801,6 +859,8 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
       ...(c.audioFadeInMs ? { audioFadeInMs: c.audioFadeInMs } : {}),
       ...(c.audioFadeOutMs ? { audioFadeOutMs: c.audioFadeOutMs } : {}),
       ...(c.voiceCleanup ? { voiceCleanup: true } : {}),
+      ...(typeof t.opacity === "number" && t.opacity < 1 ? { opacity: Math.min(1, Math.max(0, t.opacity)) } : {}),
+      ...(c.audioFx && c.audioFx !== "none" ? { audioFx: c.audioFx } : {}),
       ...(c.process === "reverse" || c.process === "stabilize" ? { process: c.process } : {}),
       ...(cropKeyframes.length ? { cropKeyframes } : {}),
       ...(c.audioLeadMs ? { audioLeadMs: c.audioLeadMs } : {}),
@@ -1125,7 +1185,7 @@ export function editIRFromMobile(m: MobileEditIR, title = "Mobile project"): Edi
               rotationDeg: c.rotationDeg ?? 0,
               ...(c.flipH ? { flipH: true } : {}),
               ...(c.crop ? { crop: rectToInsets(c.crop) } : explicitFit(c) ? { letterbox: true } : {}),
-              opacity: 1,
+              opacity: c.opacity ?? 1,
               ...(c.filter
                 ? {
                     filterPreset: c.filter.preset,
@@ -1137,6 +1197,15 @@ export function editIRFromMobile(m: MobileEditIR, title = "Mobile project"): Edi
                     ...(c.filter.tint ? { tint: c.filter.tint * 100 } : {}),
                     ...(c.filter.vignette ? { vignette: c.filter.vignette * 100 } : {}),
                     ...(c.filter.fade ? { fade: c.filter.fade * 100 } : {}),
+                    ...(c.filter.highlights ? { highlights: c.filter.highlights * 100 } : {}),
+                    ...(c.filter.shadows ? { shadows: c.filter.shadows * 100 } : {}),
+                    ...(c.filter.whites ? { whites: c.filter.whites * 100 } : {}),
+                    ...(c.filter.vibrance ? { vibrance: c.filter.vibrance * 100 } : {}),
+                    ...(c.filter.sharpen ? { sharpen: c.filter.sharpen * 100 } : {}),
+                    ...(c.filter.noiseReduction ? { noiseReduction: c.filter.noiseReduction * 100 } : {}),
+                    ...(c.filter.hsl ? { hsl: c.filter.hsl } : {}),
+                    ...(c.filter.colorWheels ? { colorWheels: c.filter.colorWheels } : {}),
+                    ...(c.filter.rgbCurves ? { rgbCurves: c.filter.rgbCurves } : {}),
                   }
                 : {}),
             },
@@ -1147,6 +1216,7 @@ export function editIRFromMobile(m: MobileEditIR, title = "Mobile project"): Edi
             ...(c.audioFadeInMs ? { audioFadeInMs: c.audioFadeInMs } : {}),
             ...(c.audioFadeOutMs ? { audioFadeOutMs: c.audioFadeOutMs } : {}),
             ...(c.voiceCleanup ? { voiceCleanup: true } : {}),
+            ...(c.audioFx && c.audioFx !== "none" ? { audioFx: c.audioFx } : {}),
             ...(c.process ? { process: c.process } : {}),
             ...(c.cropKeyframes?.length ? { cropKeyframes: c.cropKeyframes } : {}),
             ...(c.audioLeadMs ? { audioLeadMs: c.audioLeadMs } : {}),

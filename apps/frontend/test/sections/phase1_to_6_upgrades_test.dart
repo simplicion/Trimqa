@@ -220,8 +220,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.undo_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.redo_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+    expect(find.text('Studio Project'), findsOneWidget);
     expect(find.text('Export'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -269,8 +269,8 @@ void main() {
     expect(find.text('rohan_dev'), findsNothing); // formatted with @
     expect(find.text('@rohan_dev'), findsOneWidget);
     expect(find.text('9876543210'), findsOneWidget);
-    expect(find.text('Profile'), findsOneWidget);
-    expect(find.byTooltip('Open Profile'), findsOneWidget);
+    expect(find.text('Profile'), findsNothing);
+    expect(find.byTooltip('Open Profile'), findsNothing);
   });
 
   appTest('V3 Phase 5: Analytics page is completely deleted & Home shows elongated platform cards', (tester) async {

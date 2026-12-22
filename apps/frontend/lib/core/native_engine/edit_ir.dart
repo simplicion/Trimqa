@@ -339,6 +339,147 @@ class EditIrCrop {
   Map<String, dynamic> toJson() => {'x': x, 'y': y, 'width': width, 'height': height};
 }
 
+const hslBandOrder = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'];
+
+const audioFxTypes = <String, String>{
+  'none': 'Original',
+  'radio': 'Radio',
+  'telephone': 'Telephone',
+  'echo': 'Echo',
+  'deep': 'Deep Voice',
+  'bright': 'Bright Crisp',
+  'hall': 'Hall Reverb',
+};
+
+class HslBand {
+  const HslBand({this.h = 0, this.s = 0, this.l = 0});
+  final double h, s, l;
+  bool get isNeutral => h == 0 && s == 0 && l == 0;
+
+  HslBand copyWith({double? h, double? s, double? l}) => HslBand(
+        h: (h ?? this.h).clamp(-1.0, 1.0),
+        s: (s ?? this.s).clamp(-1.0, 1.0),
+        l: (l ?? this.l).clamp(-1.0, 1.0),
+      );
+
+  factory HslBand.fromJson(Map<String, dynamic> j) => HslBand(
+        h: ((j['h'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        s: ((j['s'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        l: ((j['l'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+      );
+
+  Map<String, dynamic> toJson() => {'h': h, 's': s, 'l': l};
+}
+
+class IrColorWheel {
+  const IrColorWheel({this.hue = 0, this.amount = 0, this.luma = 0});
+  final double hue; // 0..360 deg
+  final double amount; // 0..1
+  final double luma; // -1..1
+  bool get isNeutral => amount == 0 && luma == 0;
+
+  IrColorWheel copyWith({double? hue, double? amount, double? luma}) => IrColorWheel(
+        hue: (hue ?? this.hue) % 360.0,
+        amount: (amount ?? this.amount).clamp(0.0, 1.0),
+        luma: (luma ?? this.luma).clamp(-1.0, 1.0),
+      );
+
+  factory IrColorWheel.fromJson(Map<String, dynamic> j) => IrColorWheel(
+        hue: (j['hue'] as num?)?.toDouble() ?? 0,
+        amount: ((j['amount'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+        luma: ((j['luma'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+      );
+
+  Map<String, dynamic> toJson() => {'hue': hue, 'amount': amount, 'luma': luma};
+}
+
+class IrColorWheels {
+  const IrColorWheels({this.lift, this.gamma, this.gain});
+  final IrColorWheel? lift, gamma, gain;
+  bool get isNeutral =>
+      (lift == null || lift!.isNeutral) &&
+      (gamma == null || gamma!.isNeutral) &&
+      (gain == null || gain!.isNeutral);
+
+  IrColorWheels copyWith({IrColorWheel? lift, IrColorWheel? gamma, IrColorWheel? gain}) => IrColorWheels(
+        lift: lift ?? this.lift,
+        gamma: gamma ?? this.gamma,
+        gain: gain ?? this.gain,
+      );
+
+  factory IrColorWheels.fromJson(Map<String, dynamic> j) => IrColorWheels(
+        lift: j['lift'] is Map ? IrColorWheel.fromJson((j['lift'] as Map).cast<String, dynamic>()) : null,
+        gamma: j['gamma'] is Map ? IrColorWheel.fromJson((j['gamma'] as Map).cast<String, dynamic>()) : null,
+        gain: j['gain'] is Map ? IrColorWheel.fromJson((j['gain'] as Map).cast<String, dynamic>()) : null,
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (lift != null && !lift!.isNeutral) 'lift': lift!.toJson(),
+        if (gamma != null && !gamma!.isNeutral) 'gamma': gamma!.toJson(),
+        if (gain != null && !gain!.isNeutral) 'gain': gain!.toJson(),
+      };
+}
+
+class IrCurvePoint {
+  const IrCurvePoint(this.x, this.y);
+  final double x, y;
+
+  factory IrCurvePoint.fromJson(Map<String, dynamic> j) => IrCurvePoint(
+        ((j['x'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+        ((j['y'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+      );
+
+  Map<String, dynamic> toJson() => {'x': x, 'y': y};
+}
+
+class IrRgbCurves {
+  const IrRgbCurves({
+    this.master = const [],
+    this.red = const [],
+    this.green = const [],
+    this.blue = const [],
+  });
+  final List<IrCurvePoint> master, red, green, blue;
+  bool get isNeutral => master.isEmpty && red.isEmpty && green.isEmpty && blue.isEmpty;
+
+  IrRgbCurves copyWith({
+    List<IrCurvePoint>? master,
+    List<IrCurvePoint>? red,
+    List<IrCurvePoint>? green,
+    List<IrCurvePoint>? blue,
+  }) =>
+      IrRgbCurves(
+        master: master ?? this.master,
+        red: red ?? this.red,
+        green: green ?? this.green,
+        blue: blue ?? this.blue,
+      );
+
+  static List<IrCurvePoint> _pts(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <IrCurvePoint>[];
+    for (final e in raw.take(16)) {
+      if (e is Map) out.add(IrCurvePoint.fromJson(e.cast<String, dynamic>()));
+    }
+    out.sort((a, b) => a.x.compareTo(b.x));
+    return out;
+  }
+
+  factory IrRgbCurves.fromJson(Map<String, dynamic> j) => IrRgbCurves(
+        master: _pts(j['master']),
+        red: _pts(j['red']),
+        green: _pts(j['green']),
+        blue: _pts(j['blue']),
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (master.isNotEmpty) 'master': master.map((p) => p.toJson()).toList(),
+        if (red.isNotEmpty) 'red': red.map((p) => p.toJson()).toList(),
+        if (green.isNotEmpty) 'green': green.map((p) => p.toJson()).toList(),
+        if (blue.isNotEmpty) 'blue': blue.map((p) => p.toJson()).toList(),
+      };
+}
+
 class EditIrFilter {
   EditIrFilter({
     this.preset = 'NORMAL',
@@ -350,12 +491,38 @@ class EditIrFilter {
     this.tint = 0,
     this.vignette = 0,
     this.fade = 0,
+    this.highlights = 0,
+    this.shadows = 0,
+    this.whites = 0,
+    this.vibrance = 0,
+    this.sharpen = 0,
+    this.noiseReduction = 0,
+    this.hsl = const {},
+    this.colorWheels,
+    this.rgbCurves,
   });
   final String preset;
   final double brightness, contrast, saturation;
 
   /// Stops (-2..2), cool/warm and green/magenta (-1..1), edge darkening (0..1), black-lift fade (0..1). See color_grade.dart.
   final double exposure, temperature, tint, vignette, fade;
+
+  /// Pro GLSL grading (ColorGradeGl.kt ⇄ shaders/color_grade.frag).
+  final double highlights, shadows, whites, vibrance, sharpen, noiseReduction;
+  final Map<String, HslBand> hsl;
+  final IrColorWheels? colorWheels;
+  final IrRgbCurves? rgbCurves;
+
+  bool get needsGlShader =>
+      highlights != 0 ||
+      shadows != 0 ||
+      whites != 0 ||
+      vibrance != 0 ||
+      sharpen != 0 ||
+      noiseReduction != 0 ||
+      hsl.values.any((b) => !b.isNeutral) ||
+      (colorWheels != null && !colorWheels!.isNeutral) ||
+      (rgbCurves != null && !rgbCurves!.isNeutral);
 
   factory EditIrFilter.fromJson(Map<String, dynamic> j) => EditIrFilter(
         preset: j['preset'] as String? ?? 'NORMAL',
@@ -367,9 +534,48 @@ class EditIrFilter {
         tint: ((j['tint'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
         vignette: ((j['vignette'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
         fade: ((j['fade'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+        highlights: ((j['highlights'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        shadows: ((j['shadows'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        whites: ((j['whites'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        vibrance: ((j['vibrance'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        sharpen: ((j['sharpen'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+        noiseReduction: ((j['noiseReduction'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+        hsl: {
+          if (j['hsl'] is Map)
+            for (final e in (j['hsl'] as Map).entries)
+              if (hslBandOrder.contains('${e.key}') && e.value is Map)
+                '${e.key}': HslBand.fromJson((e.value as Map).cast<String, dynamic>()),
+        },
+        colorWheels: j['colorWheels'] is Map
+            ? IrColorWheels.fromJson((j['colorWheels'] as Map).cast<String, dynamic>())
+            : null,
+        rgbCurves: j['rgbCurves'] is Map
+            ? IrRgbCurves.fromJson((j['rgbCurves'] as Map).cast<String, dynamic>())
+            : null,
       );
 
-  EditIrFilter copyWith({String? preset, double? brightness, double? contrast, double? saturation, double? exposure, double? temperature, double? tint, double? vignette, double? fade}) =>
+  EditIrFilter copyWith({
+    String? preset,
+    double? brightness,
+    double? contrast,
+    double? saturation,
+    double? exposure,
+    double? temperature,
+    double? tint,
+    double? vignette,
+    double? fade,
+    double? highlights,
+    double? shadows,
+    double? whites,
+    double? vibrance,
+    double? sharpen,
+    double? noiseReduction,
+    Map<String, HslBand>? hsl,
+    IrColorWheels? colorWheels,
+    bool clearWheels = false,
+    IrRgbCurves? rgbCurves,
+    bool clearCurves = false,
+  }) =>
       EditIrFilter(
         preset: preset ?? this.preset,
         brightness: brightness ?? this.brightness,
@@ -380,11 +586,29 @@ class EditIrFilter {
         tint: tint ?? this.tint,
         vignette: vignette ?? this.vignette,
         fade: fade ?? this.fade,
+        highlights: highlights ?? this.highlights,
+        shadows: shadows ?? this.shadows,
+        whites: whites ?? this.whites,
+        vibrance: vibrance ?? this.vibrance,
+        sharpen: sharpen ?? this.sharpen,
+        noiseReduction: noiseReduction ?? this.noiseReduction,
+        hsl: hsl ?? this.hsl,
+        colorWheels: clearWheels ? null : (colorWheels ?? this.colorWheels),
+        rgbCurves: clearCurves ? null : (rgbCurves ?? this.rgbCurves),
       );
 
   /// Nothing to apply (NORMAL preset, every adjustment neutral).
   bool get isNeutral =>
-      preset == 'NORMAL' && brightness == 1 && contrast == 1 && saturation == 1 && exposure == 0 && temperature == 0 && tint == 0 && vignette == 0 && fade == 0;
+      preset == 'NORMAL' &&
+      brightness == 1 &&
+      contrast == 1 &&
+      saturation == 1 &&
+      exposure == 0 &&
+      temperature == 0 &&
+      tint == 0 &&
+      vignette == 0 &&
+      fade == 0 &&
+      !needsGlShader;
 
   Map<String, dynamic> toJson() => {
         'preset': preset,
@@ -396,6 +620,19 @@ class EditIrFilter {
         if (tint != 0) 'tint': tint,
         if (vignette != 0) 'vignette': vignette,
         if (fade != 0) 'fade': fade,
+        if (highlights != 0) 'highlights': highlights,
+        if (shadows != 0) 'shadows': shadows,
+        if (whites != 0) 'whites': whites,
+        if (vibrance != 0) 'vibrance': vibrance,
+        if (sharpen != 0) 'sharpen': sharpen,
+        if (noiseReduction != 0) 'noiseReduction': noiseReduction,
+        if (hsl.values.any((b) => !b.isNeutral))
+          'hsl': {
+            for (final e in hsl.entries)
+              if (!e.value.isNeutral) e.key: e.value.toJson(),
+          },
+        if (colorWheels != null && !colorWheels!.isNeutral) 'colorWheels': colorWheels!.toJson(),
+        if (rgbCurves != null && !rgbCurves!.isNeutral) 'rgbCurves': rgbCurves!.toJson(),
       };
 }
 
@@ -447,7 +684,15 @@ class EditIrClip {
     this.cropKeyframes = const [],
     this.audioLeadMs = 0,
     this.audioLagMs = 0,
+    this.opacity = 1.0,
+    this.audioFx = 'none',
   });
+
+  /// Clip picture opacity 0..1 (1 = opaque).
+  final double opacity;
+
+  /// Audio DSP FX preset on this clip's own sound (`audioFxTypes` keys).
+  final String audioFx;
 
   /// Moving framing (contract `cropKeyframes`, Phase 6.1): the crop window's top-left at SOURCE ms of this clip's
   /// file, interpolated linearly; the window keeps [crop]'s size. Empty = the static [crop].
@@ -502,6 +747,8 @@ class EditIrClip {
         ],
         audioLeadMs: (j['audioLeadMs'] as num?)?.toInt() ?? 0,
         audioLagMs: (j['audioLagMs'] as num?)?.toInt() ?? 0,
+        opacity: ((j['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
+        audioFx: audioFxTypes.containsKey(j['audioFx']) ? j['audioFx'] as String : 'none',
       );
 
   Map<String, dynamic> toJson() => {
@@ -526,6 +773,8 @@ class EditIrClip {
         if (cropKeyframes.isNotEmpty && crop != null) 'cropKeyframes': cropKeyframes.map((k) => k.toJson()).toList(),
         if (audioLeadMs > 0) 'audioLeadMs': audioLeadMs,
         if (audioLagMs > 0) 'audioLagMs': audioLagMs,
+        if (opacity < 0.999) 'opacity': opacity,
+        if (audioFx != 'none') 'audioFx': audioFx,
       };
 
   /// The crop window at source time [sourceMs]: [crop] moved along [cropKeyframes] (linear, held at the ends).
@@ -1190,14 +1439,22 @@ class EditIrEffect {
   /// 0..1
   final double intensity;
 
-  /// Type → (label, one-line description, default length ms). Same ids as the server and desktop editor.
+  /// Type → (label, one-line description, default length ms). Same ids as the server and Android Media3.
   static const types = <String, (String, String, int)>{
     'flash': ('Flash', 'Quick white flash on a cut or beat', 300),
     'fade_black': ('Dip to black', 'Fades to black and back between sections', 600),
+    'fade_white': ('Dip to white', 'Soft fade to bright white and back', 600),
+    'negative_flash': ('Negative flash', 'High-contrast color invert punch', 350),
     'shake': ('Shake', 'Camera shake for impact and energy', 500),
     'zoom_pulse': ('Zoom pulse', 'Fast punch in and out on the beat', 500),
     'black_white': ('Black & white', 'Removes colour for a flashback or contrast moment', 2000),
     'vignette': ('Vignette', 'Darkens the edges to focus attention', 3000),
+    'rgb_split': ('RGB split', 'Chromatic aberration split for punchy cuts', 650),
+    'film_grain': ('Film grain', 'Analog cinema grain texture overlay', 3000),
+    'glitch_slice': ('Glitch slice', 'Horizontal scanline displacement burst', 450),
+    'blur_in': ('Blur in', 'Progressive optical focus reveal', 700),
+    'circle_in': ('Circle iris', 'Smooth circular iris reveal from center', 800),
+    'rainbow_tint': ('Prism rainbow', 'Animated hue-cycling prism wash', 2000),
   };
 
   String get label => types[type]?.$1 ?? type;

@@ -129,6 +129,9 @@ class StudioController extends ChangeNotifier {
   /// What the vision model saw in the main clip (ShotLog JSON), null until looked at.
   Json? shotLog;
 
+  /// Clipboard clip copied via `_ClipActions -> Copy` so `Paste` inserts it at playhead/end.
+  EditIrClip? copiedClip;
+
   /// Vision passes running now (the main clip and other clips).
   int _visionRunning = 0;
   bool get visionBusy => _visionRunning > 0;

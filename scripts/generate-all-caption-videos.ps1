@@ -8,7 +8,7 @@
 
 param(
   [string]$OutDir = "C:\Users\saavi\.gemini\antigravity\brain\a9b44c24-f3da-4c5f-b1e5-901db6b0ace0\caption_videos",
-  [string]$ScriptText = "Great captions turn silent scrolling into real attention. Watch your brand grow with 180 Social Studio.",
+  [string]$ScriptText = "Great captions turn silent scrolling into real attention. Watch your brand grow with Trimqa.",
   [int]$Width = 540,
   [int]$Height = 960,
   [int]$Fps = 24

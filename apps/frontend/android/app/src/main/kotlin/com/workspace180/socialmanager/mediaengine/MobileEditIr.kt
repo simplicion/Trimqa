@@ -43,6 +43,15 @@ data class IrFilter(
     val tint: Double = 0.0,
     val vignette: Double = 0.0,
     val fade: Double = 0.0,
+    val highlights: Double = 0.0,
+    val shadows: Double = 0.0,
+    val whites: Double = 0.0,
+    val vibrance: Double = 0.0,
+    val sharpen: Double = 0.0,
+    val noiseReduction: Double = 0.0,
+    val hsl: Map<String, IrHslBand> = emptyMap(),
+    val colorWheels: IrColorWheels? = null,
+    val rgbCurves: IrRgbCurves? = null,
 )
 
 data class IrTransition(val type: String, val durationMs: Long)
@@ -73,6 +82,10 @@ data class IrClip(
     /** J-cut lead / L-cut lag of the clip's own sound, timeline ms (Phase 6.2); see [clipAudioPlanMs]. */
     val audioLeadMs: Long = 0,
     val audioLagMs: Long = 0,
+    /** Clip picture opacity 0..1 (1.0 = opaque). */
+    val opacity: Double = 1.0,
+    /** Audio DSP FX preset on the clip's own sound (none / radio / telephone / echo / deep / bright / hall). */
+    val audioFx: String = "none",
 )
 
 data class IrOverlay(
@@ -349,6 +362,15 @@ data class MobileEditIr(
                             tint = it.optDouble("tint", 0.0).coerceIn(-1.0, 1.0),
                             vignette = it.optDouble("vignette", 0.0).coerceIn(0.0, 1.0),
                             fade = it.optDouble("fade", 0.0).coerceIn(0.0, 1.0),
+                            highlights = it.optDouble("highlights", 0.0).coerceIn(-1.0, 1.0),
+                            shadows = it.optDouble("shadows", 0.0).coerceIn(-1.0, 1.0),
+                            whites = it.optDouble("whites", 0.0).coerceIn(-1.0, 1.0),
+                            vibrance = it.optDouble("vibrance", 0.0).coerceIn(-1.0, 1.0),
+                            sharpen = it.optDouble("sharpen", 0.0).coerceIn(0.0, 1.0),
+                            noiseReduction = it.optDouble("noiseReduction", 0.0).coerceIn(0.0, 1.0),
+                            hsl = IrHslBand.parseMap(it.optNullableObject("hsl")),
+                            colorWheels = IrColorWheels.parse(it.optNullableObject("colorWheels")),
+                            rgbCurves = IrRgbCurves.parse(it.optNullableObject("rgbCurves")),
                         )
                     },
                     transitionIn = j.optNullableObject("transitionIn")?.let {
@@ -364,6 +386,8 @@ data class MobileEditIr(
                     },
                     audioLeadMs = j.optLong("audioLeadMs", 0L).coerceIn(0L, 2000L),
                     audioLagMs = j.optLong("audioLagMs", 0L).coerceIn(0L, 2000L),
+                    opacity = j.optDouble("opacity", 1.0).coerceIn(0.0, 1.0),
+                    audioFx = (j.optNullableString("audioFx") ?: "none").let { if (it in SUPPORTED_AUDIO_FX) it else "none" },
                 )
             }
             val overlays = (o.optJSONArray("overlays") ?: JSONArray()).objects().map { j ->

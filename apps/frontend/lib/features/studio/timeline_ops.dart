@@ -284,6 +284,8 @@ class TimelineOps {
             // A J-cut needs a clip before it, an L-cut one after it.
             audioLeadMs: i == 0 ? 0 : c.audioLeadMs,
             audioLagMs: i == clips.length - 1 ? 0 : c.audioLagMs,
+            opacity: c.opacity,
+            audioFx: c.audioFx,
           );
           t += len;
           return out;
@@ -563,6 +565,8 @@ class TimelineOps {
     List<EditIrCropKeyframe>? cropKeyframes,
     int? audioLeadMs,
     int? audioLagMs,
+    double? opacity,
+    String? audioFx,
   }) => EditIrClip(
     id: id ?? c.id,
     assetId: c.assetId,
@@ -587,6 +591,8 @@ class TimelineOps {
         (crop != null || clearCrop ? const [] : c.cropKeyframes),
     audioLeadMs: audioLeadMs ?? c.audioLeadMs,
     audioLagMs: audioLagMs ?? c.audioLagMs,
+    opacity: opacity ?? c.opacity,
+    audioFx: audioFx ?? c.audioFx,
   );
 
   static int clipIndexAt(MobileEditIr ir, int timelineMs) {
@@ -1030,6 +1036,8 @@ class TimelineOps {
       audioFadeInMs: c.audioFadeInMs,
       audioFadeOutMs: c.audioFadeOutMs,
       voiceCleanup: c.voiceCleanup,
+      opacity: c.opacity,
+      audioFx: c.audioFx,
     );
     // Same length within a frame: everything else keeps its place.
     final clips = [...ir.clips]..[index] = clip;
@@ -3424,6 +3432,194 @@ class TimelineOps {
   /// Drops the user's changes: the captions in [captionIds] look exactly like their template again.
   static MobileEditIr resetCaptionsToTemplate(MobileEditIr ir, {Set<String>? captionIds}) =>
       CaptionTemplateApply.reset(ir, captionIds: captionIds);
+
+  /// Sets picture opacity (0..1) on one clip or all clips.
+  static MobileEditIr setClipOpacity(MobileEditIr ir, double opacity, {int? index}) {
+    final o = opacity.clamp(0.0, 1.0);
+    final clips = [
+      for (var i = 0; i < ir.clips.length; i++)
+        if (index == null || i == index)
+          EditIrClip(
+            id: ir.clips[i].id,
+            assetId: ir.clips[i].assetId,
+            sourceStartMs: ir.clips[i].sourceStartMs,
+            sourceEndMs: ir.clips[i].sourceEndMs,
+            timelineStartMs: ir.clips[i].timelineStartMs,
+            timelineEndMs: ir.clips[i].timelineEndMs,
+            speed: ir.clips[i].speed,
+            volumeDb: ir.clips[i].volumeDb,
+            crop: ir.clips[i].crop,
+            filter: ir.clips[i].filter,
+            transitionIn: ir.clips[i].transitionIn,
+            rotationDeg: ir.clips[i].rotationDeg,
+            flipH: ir.clips[i].flipH,
+            audioFadeInMs: ir.clips[i].audioFadeInMs,
+            audioFadeOutMs: ir.clips[i].audioFadeOutMs,
+            voiceCleanup: ir.clips[i].voiceCleanup,
+            process: ir.clips[i].process,
+            cropKeyframes: ir.clips[i].cropKeyframes,
+            audioLeadMs: ir.clips[i].audioLeadMs,
+            audioLagMs: ir.clips[i].audioLagMs,
+            opacity: o,
+            audioFx: ir.clips[i].audioFx,
+          )
+        else
+          ir.clips[i],
+    ];
+    return ir.copyWith(clips: clips);
+  }
+
+  /// Sets DSP audio FX preset (`audioFxTypes` key) on one clip or all clips.
+  static MobileEditIr setClipAudioFx(MobileEditIr ir, String audioFx, {int? index}) {
+    final fx = audioFxTypes.containsKey(audioFx) ? audioFx : 'none';
+    final clips = [
+      for (var i = 0; i < ir.clips.length; i++)
+        if (index == null || i == index)
+          EditIrClip(
+            id: ir.clips[i].id,
+            assetId: ir.clips[i].assetId,
+            sourceStartMs: ir.clips[i].sourceStartMs,
+            sourceEndMs: ir.clips[i].sourceEndMs,
+            timelineStartMs: ir.clips[i].timelineStartMs,
+            timelineEndMs: ir.clips[i].timelineEndMs,
+            speed: ir.clips[i].speed,
+            volumeDb: ir.clips[i].volumeDb,
+            crop: ir.clips[i].crop,
+            filter: ir.clips[i].filter,
+            transitionIn: ir.clips[i].transitionIn,
+            rotationDeg: ir.clips[i].rotationDeg,
+            flipH: ir.clips[i].flipH,
+            audioFadeInMs: ir.clips[i].audioFadeInMs,
+            audioFadeOutMs: ir.clips[i].audioFadeOutMs,
+            voiceCleanup: ir.clips[i].voiceCleanup,
+            process: ir.clips[i].process,
+            cropKeyframes: ir.clips[i].cropKeyframes,
+            audioLeadMs: ir.clips[i].audioLeadMs,
+            audioLagMs: ir.clips[i].audioLagMs,
+            opacity: ir.clips[i].opacity,
+            audioFx: fx,
+          )
+        else
+          ir.clips[i],
+    ];
+    return ir.copyWith(clips: clips);
+  }
+
+  /// Slips clip [index]'s source window by [deltaSourceMs] while keeping timeline duration fixed.
+  static MobileEditIr slipClip(MobileEditIr ir, int index, int deltaSourceMs) {
+    if (index < 0 || index >= ir.clips.length || deltaSourceMs == 0) return ir;
+    final c = ir.clips[index];
+    final srcLen = c.sourceEndMs - c.sourceStartMs;
+    final fileLen = ir.sources.where((s) => s.assetId == c.assetId).firstOrNull?.durationMs ?? c.sourceEndMs;
+    final maxStart = math.max(0, fileLen - srcLen);
+    final nextStart = (c.sourceStartMs + deltaSourceMs).clamp(0, maxStart);
+    final updated = EditIrClip(
+      id: c.id,
+      assetId: c.assetId,
+      sourceStartMs: nextStart,
+      sourceEndMs: nextStart + srcLen,
+      timelineStartMs: c.timelineStartMs,
+      timelineEndMs: c.timelineEndMs,
+      speed: c.speed,
+      volumeDb: c.volumeDb,
+      crop: c.crop,
+      filter: c.filter,
+      transitionIn: c.transitionIn,
+      rotationDeg: c.rotationDeg,
+      flipH: c.flipH,
+      audioFadeInMs: c.audioFadeInMs,
+      audioFadeOutMs: c.audioFadeOutMs,
+      voiceCleanup: c.voiceCleanup,
+      process: c.process,
+      cropKeyframes: c.cropKeyframes,
+      audioLeadMs: c.audioLeadMs,
+      audioLagMs: c.audioLagMs,
+      opacity: c.opacity,
+      audioFx: c.audioFx,
+    );
+    return ir.copyWith(clips: [...ir.clips]..[index] = updated);
+  }
+
+  /// Detaches clip [index]'s audio into an independent voiceover track item and mutes the clip itself.
+  static MobileEditIr extractClipAudio(MobileEditIr ir, int index) {
+    if (index < 0 || index >= ir.clips.length) return ir;
+    final c = ir.clips[index];
+    final voId = 'extracted_${c.id}_${DateTime.now().millisecondsSinceEpoch}';
+    final muted = EditIrClip(
+      id: c.id,
+      assetId: c.assetId,
+      sourceStartMs: c.sourceStartMs,
+      sourceEndMs: c.sourceEndMs,
+      timelineStartMs: c.timelineStartMs,
+      timelineEndMs: c.timelineEndMs,
+      speed: c.speed,
+      volumeDb: -60,
+      crop: c.crop,
+      filter: c.filter,
+      transitionIn: c.transitionIn,
+      rotationDeg: c.rotationDeg,
+      flipH: c.flipH,
+      audioFadeInMs: c.audioFadeInMs,
+      audioFadeOutMs: c.audioFadeOutMs,
+      voiceCleanup: false,
+      process: c.process,
+      cropKeyframes: c.cropKeyframes,
+      audioLeadMs: 0,
+      audioLagMs: 0,
+      opacity: c.opacity,
+      audioFx: 'none',
+    );
+    final extracted = EditIrVoiceover(
+      id: voId,
+      assetId: c.assetId,
+      timelineStartMs: c.timelineStartMs,
+      durationMs: c.timelineEndMs - c.timelineStartMs,
+      sourceStartMs: c.sourceStartMs,
+      volumeDb: c.volumeDb,
+      fadeInMs: c.audioFadeInMs,
+      fadeOutMs: c.audioFadeOutMs,
+    );
+    return ir.copyWith(
+      clips: [...ir.clips]..[index] = muted,
+      audio: EditIrAudio(
+        originalVolumeDb: ir.audio.originalVolumeDb,
+        music: ir.audio.music,
+        sfx: ir.audio.sfx,
+        voiceovers: [...ir.audio.voiceovers, extracted],
+      ),
+    );
+  }
+
+  /// Inserts a copied clip immediately after [afterIndex] (or at the end), shifting timeline contiguously.
+  static MobileEditIr pasteClip(MobileEditIr ir, EditIrClip copied, {int? afterIndex}) {
+    final insertAt = (afterIndex == null ? ir.clips.length : afterIndex + 1).clamp(0, ir.clips.length);
+    final copy = EditIrClip(
+      id: '${copied.id}_paste_${DateTime.now().millisecondsSinceEpoch}',
+      assetId: copied.assetId,
+      sourceStartMs: copied.sourceStartMs,
+      sourceEndMs: copied.sourceEndMs,
+      timelineStartMs: 0,
+      timelineEndMs: copied.timelineEndMs - copied.timelineStartMs,
+      speed: copied.speed,
+      volumeDb: copied.volumeDb,
+      crop: copied.crop,
+      filter: copied.filter,
+      transitionIn: null,
+      rotationDeg: copied.rotationDeg,
+      flipH: copied.flipH,
+      audioFadeInMs: copied.audioFadeInMs,
+      audioFadeOutMs: copied.audioFadeOutMs,
+      voiceCleanup: copied.voiceCleanup,
+      process: copied.process,
+      cropKeyframes: copied.cropKeyframes,
+      audioLeadMs: copied.audioLeadMs,
+      audioLagMs: copied.audioLagMs,
+      opacity: copied.opacity,
+      audioFx: copied.audioFx,
+    );
+    final nextClips = [...ir.clips]..insert(insertAt, copy);
+    return _replaceClips(ir, nextClips);
+  }
 }
 
 /// Timeline tracks, top to bottom.

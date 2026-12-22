@@ -226,8 +226,11 @@ class CompositionFactory internal constructor(
             if (f.preset !in ColorGrade.PRESETS) warnings.add("filter preset '${f.preset}' unknown; only the adjustments applied")
             // One colour matrix, identical to the phone preview (ColorGrade.kt ⇄ color_grade.dart).
             if (!ColorGrade.isIdentity(f)) fx.add(ColorGrade.effect(f))
+            // Pro GLSL grading (Highlights/Shadows/Whites/Vibrance/Wheels/HSL/Curves/Sharpen/NR).
+            if (f.needsGlShader()) fx.add(ColorGradeGlEffect(f))
             if (f.vignette > 0.0) fx.add(OverlayEffect(listOf(ClipVignetteOverlay(f.vignette))))
         }
+        if (clip.opacity < 0.999) fx.add(ClipOpacityEffect(clip.opacity, ir.canvas.background))
         return fx
     }
 
@@ -238,7 +241,11 @@ class CompositionFactory internal constructor(
         val (fadeIn, fadeOut) = if (plan != null) plan.fadeInMs to plan.fadeOutMs else clipAudioFadesMs(ir.clips, index, ir.audio.originalVolumeDb)
         val model = ClipAudioGainModel(durMs, ir.audio.originalVolumeDb + clip.volumeDb, fadeIn, fadeOut)
         val gain = EnvelopeGainProcessor { tUs -> model.gainAtItemMs(tUs / 1000.0) }
-        return if (clip.voiceCleanup) listOf(VoiceCleanupProcessor(), gain) else listOf(gain)
+        val list = mutableListOf<AudioProcessor>()
+        if (clip.voiceCleanup) list.add(VoiceCleanupProcessor())
+        if (clip.audioFx != "none" && clip.audioFx in SUPPORTED_AUDIO_FX) list.add(AudioFxProcessor(clip.audioFx))
+        list.add(gain)
+        return list
     }
 
     /** Timeline piece of the video track: either main-clip picture or a B-roll cutaway. */
@@ -447,7 +454,8 @@ class CompositionFactory internal constructor(
         val fx = ir.effects.filter { it.endMs > it.startMs && it.type in SUPPORTED_EFFECTS }
         ir.effects.map { it.type }.filter { it !in SUPPORTED_EFFECTS }.toSet().forEach { warnings.add("effect '$it' is not supported on this device and was skipped") }
         if (fx.any { it.type == "shake" || it.type == "zoom_pulse" }) compositionFx.add(EffectsTransformation(fx))
-        if (fx.any { it.type == "flash" || it.type == "fade_black" || it.type == "black_white" }) compositionFx.add(EffectsColor(fx))
+        if (fx.any { it.type in setOf("flash", "fade_black", "fade_white", "negative_flash", "black_white") }) compositionFx.add(EffectsColor(fx))
+        if (fx.any { it.type in GPU_TIMELINE_EFFECTS }) compositionFx.add(ExtendedEffectsGlEffect(fx))
         if (fx.any { it.type == "vignette" }) compositionFx.add(OverlayEffect(listOf(VignetteOverlay(fx))))
         val imageLayers = ir.overlays.filter { it.isLayer && it.isImage }
         if (imageLayers.isNotEmpty()) compositionFx.add(OverlayEffect(listOf(ImageLayersOverlay(imageLayers, media.overlayPaths))))

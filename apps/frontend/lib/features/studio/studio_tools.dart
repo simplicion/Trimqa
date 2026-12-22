@@ -28,7 +28,10 @@ import 'caption_languages.dart';
 import 'caption_template_apply.dart';
 import 'caption_templates_panel.dart';
 import 'caption_tools.dart';
+import 'clip_extra_sheets.dart';
+import 'color_graded.dart';
 import 'doodle_canvas_sheet.dart';
+import 'pro_color_widgets.dart';
 import 'studio_controller.dart';
 import 'sticker_maker.dart';
 import 'motion_graphics_sheet.dart';
@@ -36,6 +39,7 @@ import 'studio_session_screen.dart' show timecode;
 import 'text_motion.dart';
 import 'text_templates.dart';
 import 'timeline_ops.dart';
+import 'vector_stickers.dart';
 import 'video_thumbnails.dart';
 
 enum StudioTool {
@@ -54,6 +58,13 @@ enum StudioTool {
   transition('Transition', Icons.compare_rounded),
   speed('Speed', Icons.speed_rounded),
   volume('Volume', Icons.volume_up_rounded),
+  opacity('Opacity', Icons.opacity_rounded),
+  slip('Slip', Icons.swap_horizontal_circle_outlined),
+  audioFx('Audio FX', Icons.graphic_eq_rounded),
+  transform('Transform', Icons.transform_rounded),
+  extractAudio('Extract', Icons.audiotrack_rounded),
+  cutout('Cutout', Icons.person_remove_rounded),
+  replace('Replace', Icons.switch_video_rounded),
   cleanup('Clean up', Icons.cleaning_services_rounded),
   library('Library', Icons.library_add_rounded),
   sticker('Stickers', Icons.emoji_emotions_rounded),
@@ -195,6 +206,21 @@ Future<void> showStudioTool(
                       StudioTool.order => _OrderSheet(c: c, index: clipIndex, onEdit: onEdit),
                       StudioTool.speed => _SpeedSheet(c: c, index: clipIndex, onEdit: onEdit),
                       StudioTool.volume => _VolumeSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.opacity => ClipOpacitySheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.slip => ClipSlipSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.audioFx => ClipAudioFxSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.transform => ClipTransformSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.extractAudio => _QuickActionSheet(
+                        title: 'Extract Audio',
+                        message: 'Detaches clip ${clipIndex + 1}\'s sound onto the voiceover track and mutes the video clip so you can trim, move, or add FX separately.',
+                        actionLabel: 'Extract audio',
+                        onConfirm: () {
+                          _close(sheetCtx);
+                          onEdit((ir) => TimelineOps.extractClipAudio(ir, clipIndex), done: 'Audio extracted to track');
+                        },
+                      ),
+                      StudioTool.cutout => _BrollSheet(c: c, onEdit: onEdit),
+                      StudioTool.replace => _ReplaceClipSheet(c: c, index: clipIndex, onEdit: onEdit),
                       StudioTool.canvas => _CanvasSheet(c: c, onEdit: onEdit),
                       StudioTool.rotate => _RotateSheet(c: c, index: clipIndex, onEdit: onEdit),
                       StudioTool.filter => _FilterSheet(c: c, index: clipIndex, onEdit: onEdit),
@@ -1967,12 +1993,15 @@ class _AdjustSheetState extends State<_AdjustSheet> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  ColorFiltered(
-                    colorFilter: ColorFilter.matrix(gradeMatrix(f)),
-                    child: Image.file(
-                      File(_previewFrame!),
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(color: AppTheme.surfaceElevated),
+                  ColorGraded(
+                    filter: f,
+                    child: ColorFiltered(
+                      colorFilter: ColorFilter.matrix(gradeMatrix(f)),
+                      child: Image.file(
+                        File(_previewFrame!),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(color: AppTheme.surfaceElevated),
+                      ),
                     ),
                   ),
                   if (f.vignette > 0)
@@ -1996,26 +2025,69 @@ class _AdjustSheetState extends State<_AdjustSheet> {
         ),
       ],
       const SizedBox(height: 6),
-      Row(
-        children: [
-          _tabBtn(0, 'Adjust'),
-          _tabBtn(1, 'WB'),
-          _tabBtn(2, 'Style'),
-          _tabBtn(3, 'Saved (${_saved.length})'),
-        ],
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final (i, lbl) in [
+              (0, 'Adjust'),
+              (1, 'WB'),
+              (2, 'HSL'),
+              (3, 'Style'),
+              (4, 'Wheels'),
+              (5, 'Curves'),
+              (6, 'Saved (${_saved.length})'),
+            ])
+              InkWell(
+                key: Key('adjust.tab.$i'),
+                onTap: () => setState(() => _tab = i),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: _tab == i ? AppTheme.primary : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    lbl,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: _tab == i ? FontWeight.w700 : FontWeight.w500,
+                      color: _tab == i ? AppTheme.textPrimary : AppTheme.textMuted,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
       const SizedBox(height: 12),
       if (_tab == 0) ...[
         _slider('Exposure', f.exposure, 0, 1, (v) => setState(() => f = f.copyWith(exposure: v))),
         _slider('Brightness', f.brightness, 1, 1, (v) => setState(() => f = f.copyWith(brightness: v))),
         _slider('Contrast', f.contrast, 1, 1, (v) => setState(() => f = f.copyWith(contrast: v))),
+        _slider('Highlights', f.highlights, 0, 1, (v) => setState(() => f = f.copyWith(highlights: v))),
+        _slider('Shadows', f.shadows, 0, 1, (v) => setState(() => f = f.copyWith(shadows: v))),
+        _slider('Whites', f.whites, 0, 1, (v) => setState(() => f = f.copyWith(whites: v))),
         _slider('Saturation', f.saturation, 1, 1, (v) => setState(() => f = f.copyWith(saturation: v))),
+        _slider('Vibrance', f.vibrance, 0, 1, (v) => setState(() => f = f.copyWith(vibrance: v))),
       ] else if (_tab == 1) ...[
         _slider('Temperature', f.temperature, 0, 1, (v) => setState(() => f = f.copyWith(temperature: v))),
         _slider('Tint', f.tint, 0, 1, (v) => setState(() => f = f.copyWith(tint: v))),
       ] else if (_tab == 2) ...[
+        ProHslEditor(filter: f, onChanged: (next) => setState(() => f = next)),
+      ] else if (_tab == 3) ...[
+        _slider('Sharpen', f.sharpen, 0, 1, (v) => setState(() => f = f.copyWith(sharpen: v)), oneSided: true),
         _slider('Vignette', f.vignette, 0, 1, (v) => setState(() => f = f.copyWith(vignette: v)), oneSided: true),
         _slider('Fade', f.fade, 0, 1, (v) => setState(() => f = f.copyWith(fade: v)), oneSided: true),
+        _slider('Noise reduction', f.noiseReduction, 0, 1, (v) => setState(() => f = f.copyWith(noiseReduction: v)), oneSided: true),
+      ] else if (_tab == 4) ...[
+        ProColorWheelsEditor(filter: f, onChanged: (next) => setState(() => f = next)),
+      ] else if (_tab == 5) ...[
+        ProCurvesEditor(filter: f, onChanged: (next) => setState(() => f = next)),
       ] else ...[
         if (_saved.isEmpty)
           Padding(
@@ -2328,16 +2400,104 @@ class _StickerSheetState extends State<_StickerSheet> {
     }
   }
 
+  String _vecCat = 'Arrows';
+
+  Future<void> _addVector(VectorStickerDef def) async {
+    setState(() => _busy = def.id);
+    try {
+      final bytes = await renderVectorStickerPng(def);
+      final dir = await getApplicationDocumentsDirectory();
+      final outDir = Directory('${dir.path}/studio_stickers');
+      if (!outDir.existsSync()) outDir.createSync(recursive: true);
+      final file = File('${outDir.path}/${def.id}_${DateTime.now().millisecondsSinceEpoch}.png');
+      await file.writeAsBytes(bytes, flush: true);
+      final assetId = 'vstk_${def.id}_${DateTime.now().millisecondsSinceEpoch}';
+      widget.c.sourcePaths[assetId] = file.path;
+      if (!mounted) return;
+      _close(context);
+      widget.onEdit(
+        (ir) => TimelineOps.addSticker(
+          ir,
+          {'kind': 'asset', 'assetId': assetId},
+          startMs: widget.c.playheadMs,
+          avoidFace: TimelineOps.faceOnCanvas(ir, widget.c.faces, widget.c.playheadMs),
+        ),
+        done: '${def.label} added.',
+      );
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    final vecItems = vectorStickers.where((v) => v.category == _vecCat).toList();
+    return Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _Title(
         'Stickers',
         subtitle:
-            'Added at ${timecode(widget.c.playheadMs)} for 2.5 s. Resize, rotate and animate it in the B-roll inspector.',
+            'Added at ${timecode(widget.c.playheadMs)} for 2.5 s. Drag or resize on the preview.',
       ),
+      Text('Vector stickers (Offline)', style: Theme.of(context).textTheme.labelLarge),
+      const SizedBox(height: 6),
+      SizedBox(
+        height: 32,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (final cat in vectorStickerCategories)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(cat, style: const TextStyle(fontSize: 11.5)),
+                  selected: _vecCat == cat,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _vecCat = cat),
+                ),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 74,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (final v in vecItems)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: InkWell(
+                  key: Key('sticker.vec.${v.id}'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: _busy == null ? () => _addVector(v) : null,
+                  child: Container(
+                    width: 68,
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceElevated,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Expanded(child: CustomPaint(size: const Size(40, 40), painter: VectorStickerPainter(v))),
+                        Text(v.label.split(' ').first, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9.5)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
       Text('3D stickers', style: Theme.of(context).textTheme.labelLarge),
       SizedBox(height: 6),
       TextField(
@@ -2462,6 +2622,7 @@ class _StickerSheetState extends State<_StickerSheet> {
       ),
     ],
   );
+  }
 }
 
 // ── overlays & audio ─────────────────────────────────────────────────────────
@@ -5818,10 +5979,8 @@ class _TransitionSheetState extends State<_TransitionSheet>
   bool _applyToAll = true;
   late String _selectedType;
 
-  static const _sceneAUrl =
-      'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=300&q=80';
-  static const _sceneBUrl =
-      'https://images.unsplash.com/photo-1519501025264-65ba15a82390?auto=format&fit=crop&w=300&q=80';
+  String? _frameA;
+  String? _frameB;
 
   static const _transitions = [
     (
@@ -5891,6 +6050,32 @@ class _TransitionSheetState extends State<_TransitionSheet>
         ?.transitionIn;
     _selectedType = firstTransition?.type ?? 'CUT';
     _durationMs = firstTransition?.durationMs ?? 400;
+    _loadAdjacentFrames();
+  }
+
+  Future<void> _loadAdjacentFrames() async {
+    final ir = widget.c.ir;
+    if (ir == null || ir.clips.isEmpty) return;
+    final idxA = ((widget.index ?? 1) - 1).clamp(0, ir.clips.length - 1);
+    final idxB = (idxA + 1).clamp(0, ir.clips.length - 1);
+    final clipA = ir.clips[idxA];
+    final clipB = ir.clips[idxB];
+    final pA = widget.c.pathForAsset(clipA.assetId) ?? widget.c.sourcePath;
+    final pB = widget.c.pathForAsset(clipB.assetId) ?? widget.c.sourcePath;
+    String? fA = pA != null && widget.c.isStillAsset(clipA.assetId) ? pA : null;
+    String? fB = pB != null && widget.c.isStillAsset(clipB.assetId) ? pB : null;
+    if (fA == null && pA != null) {
+      fA = await VideoThumbnails.frameFor(pA, atMs: (clipA.sourceEndMs - 150).clamp(clipA.sourceStartMs, clipA.sourceEndMs));
+    }
+    if (fB == null && pB != null) {
+      fB = await VideoThumbnails.frameFor(pB, atMs: clipB.sourceStartMs);
+    }
+    if (mounted) {
+      setState(() {
+        _frameA = fA;
+        _frameB = fB;
+      });
+    }
   }
 
   @override
@@ -6177,16 +6362,20 @@ class _TransitionSheetState extends State<_TransitionSheet>
           p = (v - 0.25) / 0.50;
         }
 
-        Widget sceneA = Image.network(
-          _sceneAUrl,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _sceneFallbackA(),
-        );
-        Widget sceneB = Image.network(
-          _sceneBUrl,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _sceneFallbackB(),
-        );
+        Widget sceneA = _frameA != null
+            ? Image.file(
+                File(_frameA!),
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _sceneFallbackA(),
+              )
+            : _sceneFallbackA();
+        Widget sceneB = _frameB != null
+            ? Image.file(
+                File(_frameB!),
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _sceneFallbackB(),
+              )
+            : _sceneFallbackB();
 
         return Stack(
           fit: StackFit.expand,
@@ -7318,16 +7507,27 @@ class _EffectsTabState extends State<_EffectsTab> {
   static const _icons = {
     'flash': Icons.flash_on_rounded,
     'fade_black': Icons.brightness_3_rounded,
+    'fade_white': Icons.brightness_7_rounded,
+    'negative_flash': Icons.invert_colors_rounded,
     'shake': Icons.vibration_rounded,
     'zoom_pulse': Icons.center_focus_strong_rounded,
     'black_white': Icons.filter_b_and_w_rounded,
     'vignette': Icons.vignette_rounded,
+    'rgb_split': Icons.blur_linear_rounded,
+    'film_grain': Icons.grain_rounded,
+    'glitch_slice': Icons.broken_image_rounded,
+    'blur_in': Icons.blur_on_rounded,
+    'circle_in': Icons.circle_outlined,
+    'rainbow_tint': Icons.looks_rounded,
   };
 
-  static const _categories = ['All', 'Motion', 'Light & Tone'];
+  static const _categories = ['All', 'In & Out', 'Motion', 'Styles'];
 
-  String _catOf(String key) =>
-      (key == 'shake' || key == 'zoom_pulse') ? 'Motion' : 'Light & Tone';
+  String _catOf(String key) => switch (key) {
+        'flash' || 'fade_black' || 'fade_white' || 'negative_flash' || 'blur_in' || 'circle_in' => 'In & Out',
+        'shake' || 'zoom_pulse' || 'glitch_slice' => 'Motion',
+        _ => 'Styles',
+      };
 
   @override
   void dispose() {
@@ -7551,4 +7751,101 @@ class _SaveAdjustmentDialogState extends State<_SaveAdjustmentDialog> {
       FilledButton(onPressed: () => Navigator.of(context).pop(_ctl.text.trim()), child: const Text('Save')),
     ],
   );
+}
+
+class _QuickActionSheet extends StatelessWidget {
+  const _QuickActionSheet({
+    required this.title,
+    required this.message,
+    required this.actionLabel,
+    required this.onConfirm,
+  });
+  final String title, message, actionLabel;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(message, style: TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: onConfirm, child: Text(actionLabel)),
+        ],
+      );
+}
+
+class _ReplaceClipSheet extends StatefulWidget {
+  const _ReplaceClipSheet({required this.c, required this.index, required this.onEdit});
+  final StudioController c;
+  final int index;
+  final EditFn onEdit;
+
+  @override
+  State<_ReplaceClipSheet> createState() => _ReplaceClipSheetState();
+}
+
+class _ReplaceClipSheetState extends State<_ReplaceClipSheet> {
+  bool _busy = false;
+
+  Future<void> _pickVideo() async {
+    setState(() => _busy = true);
+    try {
+      final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
+      if (picked == null || !mounted) return;
+      final clip = widget.c.ir!.clips[widget.index];
+      final oldLen = clip.sourceEndMs - clip.sourceStartMs;
+      final assetId = 'rep_${DateTime.now().millisecondsSinceEpoch}';
+      final vp = VideoPlayerController.file(File(picked.path));
+      int durMs = oldLen;
+      int w = widget.c.ir!.canvas.width;
+      int h = widget.c.ir!.canvas.height;
+      try {
+        await vp.initialize();
+        durMs = vp.value.duration.inMilliseconds.clamp(300, 3600000);
+        if (vp.value.size.width > 0 && vp.value.size.height > 0) {
+          w = vp.value.size.width.round();
+          h = vp.value.size.height.round();
+        }
+      } finally {
+        await vp.dispose();
+      }
+      widget.c.sourcePaths[assetId] = picked.path;
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      widget.onEdit(
+        (ir) => TimelineOps.replaceClipSource(ir, widget.index, assetId: assetId, durationMs: durMs, width: w, height: h),
+        done: 'Clip replaced',
+      );
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Replace clip', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text(
+            'Pick a new video to swap into this slot while keeping your filters, speed, opacity, and timeline position.',
+            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            key: const Key('replace.pickVideo'),
+            onPressed: _busy ? null : _pickVideo,
+            icon: _busy
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.video_library_rounded, size: 18),
+            label: Text(_busy ? 'Loading…' : 'Choose video from gallery'),
+          ),
+        ],
+      );
 }

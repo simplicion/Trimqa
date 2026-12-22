@@ -73,8 +73,18 @@ export const TransformSchema = z.object({
   exposure: z.number().default(0).optional(), // -2.0 to +2.0
   highlights: z.number().default(0).optional(), // -100 to +100
   shadows: z.number().default(0).optional(), // -100 to +100
+  whites: z.number().default(0).optional(), // -100 to +100
+  vibrance: z.number().default(0).optional(), // -100 to +100
+  sharpen: z.number().default(0).optional(), // 0 to 100
+  noiseReduction: z.number().default(0).optional(), // 0 to 100
   vignette: z.number().default(0).optional(), // 0 to 100
   fade: z.number().default(0).optional(), // 0 to 100 (black lift)
+  hsl: z
+    .record(
+      z.string(),
+      z.object({ h: z.number().min(-1).max(1), s: z.number().min(-1).max(1), l: z.number().min(-1).max(1) })
+    )
+    .optional(),
   filterPreset: z.string().default("NORMAL").optional(), // NORMAL, NOIR_BW, VIVID, CINEMATIC_TEAL_ORANGE, VINTAGE_WARM, CYBER_NEON, GLOW
   colorWheels: z
     .object({
@@ -221,6 +231,8 @@ export const VideoClipSchema = z.object({
   audioFadeOutMs: z.number().int().min(0).optional(),
   /** Main track: reduce background noise on the clip's own sound (on-device DSP at export). */
   voiceCleanup: z.boolean().optional(),
+  /** Main track: real DSP audio effect preset applied on-device at export. */
+  audioFx: z.enum(["none", "radio", "telephone", "echo", "deep", "bright", "hall"]).optional(),
   /**
    * Frame processing the phone still has to do (reverse / stabilise a main clip, remove an overlay's background).
    * Set by the AI Director; the phone runs it on the device, swaps in the processed file and clears the flag.
@@ -242,7 +254,11 @@ export type VideoClip = z.infer<typeof VideoClipSchema>;
  *  - shake: camera shake (translation jitter)            - zoom_pulse: quick punch in/out on the beat
  *  - black_white: desaturate for the range               - vignette: darkened edges for the range
  */
-export const VIDEO_EFFECT_TYPES = ["flash", "fade_black", "shake", "zoom_pulse", "black_white", "vignette"] as const;
+export const VIDEO_EFFECT_TYPES = [
+  "flash", "fade_black", "fade_white", "negative_flash",
+  "shake", "zoom_pulse", "black_white", "vignette",
+  "rgb_split", "film_grain", "glitch_slice", "blur_in", "circle_in", "rainbow_tint",
+] as const;
 export type VideoEffectType = (typeof VIDEO_EFFECT_TYPES)[number];
 
 export const EffectEventSchema = z.object({

@@ -24,7 +24,11 @@ import kotlin.math.sin
  */
 
 /** Types this renderer draws; anything else is skipped with a warning. */
-val SUPPORTED_EFFECTS = setOf("flash", "fade_black", "shake", "zoom_pulse", "black_white", "vignette")
+val SUPPORTED_EFFECTS = setOf(
+    "flash", "fade_black", "fade_white", "negative_flash",
+    "shake", "zoom_pulse", "black_white", "vignette",
+    "rgb_split", "film_grain", "glitch_slice", "blur_in", "circle_in", "rainbow_tint",
+)
 
 /** 0..1 progress through [e] at time [t] (ms), or null when inactive. */
 internal fun progress(e: IrEffect, t: Double): Double? =
@@ -84,7 +88,10 @@ class EffectsTransformation(private val effects: List<IrEffect>) : MatrixTransfo
 /** Flash, dip to black and black & white as one colour matrix (column-major 4x4 on RGBA). */
 @UnstableApi
 class EffectsColor(private val effects: List<IrEffect>) : RgbMatrix {
-    private val active = effects.filter { it.type == "flash" || it.type == "fade_black" || it.type == "black_white" }
+    private val active = effects.filter {
+        it.type == "flash" || it.type == "fade_black" || it.type == "fade_white" ||
+            it.type == "negative_flash" || it.type == "black_white"
+    }
 
     override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
         val t = presentationTimeUs / 1000.0
@@ -94,6 +101,8 @@ class EffectsColor(private val effects: List<IrEffect>) : RgbMatrix {
             val step = when (e.type) {
                 "black_white" -> desaturate(min(1.0, 0.5 + 0.5 * e.intensity) * holdEnvelope(e, t))
                 "flash" -> towardsWhite(flashAmount(e, p))
+                "fade_white" -> towardsWhite(fadeBlackAmount(e, p))
+                "negative_flash" -> invert(flashAmount(e, p))
                 else -> darken(fadeBlackAmount(e, p))
             }
             m = multiply(step, m)
@@ -116,6 +125,13 @@ class EffectsColor(private val effects: List<IrEffect>) : RgbMatrix {
         fun darken(k: Double): FloatArray {
             val s = (1 - k).toFloat()
             return floatArrayOf(s, 0f, 0f, 0f, 0f, s, 0f, 0f, 0f, 0f, s, 0f, 0f, 0f, 0f, 1f)
+        }
+
+        /** Blend between identity (k=0) and inverted colour (k=1). */
+        fun invert(k: Double): FloatArray {
+            val s = (1 - 2 * k).toFloat()
+            val o = k.toFloat()
+            return floatArrayOf(s, 0f, 0f, 0f, 0f, s, 0f, 0f, 0f, 0f, s, 0f, o, o, o, 1f)
         }
 
         /** Blend between identity (k=0) and Rec.709 luma (k=1). */
