@@ -74,6 +74,16 @@ class CaptionFonts {
     'Plus Jakarta Sans': 'OFL-1.1',
     'Open Sans': 'OFL-1.1',
     'Lato': 'OFL-1.1',
+    // Display & monospace fonts used across CaptionCatalog templates (all SIL OFL 1.1)
+    'Courier Prime': 'OFL-1.1',
+    'Baloo Bhai 2': 'OFL-1.1',
+    'Baloo Bhaina 2': 'OFL-1.1',
+    'Baloo Chettan 2': 'OFL-1.1',
+    'Baloo Da 2': 'OFL-1.1',
+    'Baloo Paaji 2': 'OFL-1.1',
+    'Baloo Tamma 2': 'OFL-1.1',
+    'Baloo Tammudu 2': 'OFL-1.1',
+    'Baloo Thambi 2': 'OFL-1.1',
   };
 
   /// The licence of [family], or null when it is not an allowed caption font.

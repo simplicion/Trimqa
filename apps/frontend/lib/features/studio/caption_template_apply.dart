@@ -21,6 +21,11 @@ class CaptionOverrides {
     this.maxWords,
     this.motionIntensity,
     this.fontFamily,
+    this.fontWeight,
+    this.letterSpacingEm,
+    this.lineHeight,
+    this.strokeWidthPx,
+    this.bgOpacity,
     this.align,
     this.underline,
   });
@@ -40,6 +45,11 @@ class CaptionOverrides {
 
   /// Universal Kalakar-class typography overrides.
   final String? fontFamily;
+  final int? fontWeight;
+  final double? letterSpacingEm;
+  final double? lineHeight;
+  final double? strokeWidthPx;
+  final double? bgOpacity;
   final String? align;
   final bool? underline;
 
@@ -57,6 +67,11 @@ class CaptionOverrides {
       maxWords == null &&
       motionIntensity == null &&
       fontFamily == null &&
+      fontWeight == null &&
+      letterSpacingEm == null &&
+      lineHeight == null &&
+      strokeWidthPx == null &&
+      bgOpacity == null &&
       align == null &&
       underline == null;
 
@@ -81,6 +96,11 @@ class CaptionOverrides {
     maxWords: other.maxWords ?? maxWords,
     motionIntensity: other.motionIntensity ?? motionIntensity,
     fontFamily: other.fontFamily ?? fontFamily,
+    fontWeight: other.fontWeight ?? fontWeight,
+    letterSpacingEm: other.letterSpacingEm ?? letterSpacingEm,
+    lineHeight: other.lineHeight ?? lineHeight,
+    strokeWidthPx: other.strokeWidthPx ?? strokeWidthPx,
+    bgOpacity: other.bgOpacity ?? bgOpacity,
     align: other.align ?? align,
     underline: other.underline ?? underline,
   );
@@ -93,6 +113,11 @@ class CaptionOverrides {
     'maxWords': ?maxWords,
     'motionIntensity': ?motionIntensity,
     'fontFamily': ?fontFamily,
+    'fontWeight': ?fontWeight,
+    'letterSpacingEm': ?letterSpacingEm,
+    'lineHeight': ?lineHeight,
+    'strokeWidthPx': ?strokeWidthPx,
+    'bgOpacity': ?bgOpacity,
     'align': ?align,
     'underline': ?underline,
   };
@@ -111,6 +136,11 @@ class CaptionOverrides {
       maxWords: (j['maxWords'] as num?)?.toInt(),
       motionIntensity: (j['motionIntensity'] as num?)?.toDouble(),
       fontFamily: j['fontFamily'] as String?,
+      fontWeight: (j['fontWeight'] as num?)?.toInt(),
+      letterSpacingEm: (j['letterSpacingEm'] as num?)?.toDouble(),
+      lineHeight: (j['lineHeight'] as num?)?.toDouble(),
+      strokeWidthPx: (j['strokeWidthPx'] as num?)?.toDouble(),
+      bgOpacity: (j['bgOpacity'] as num?)?.toDouble(),
       align: j['align'] as String?,
       underline: j['underline'] is bool ? j['underline'] as bool : null,
     );
@@ -218,6 +248,35 @@ class CaptionTemplateApply {
       final fonts = _sub(typo, 'fonts');
       fonts['latin'] = o.fontFamily!.trim();
     }
+    if (o.fontWeight != null) {
+      _sub(out, 'typography')['weight'] = o.fontWeight!.clamp(100, 900);
+    }
+    if (o.letterSpacingEm != null) {
+      _sub(out, 'typography')['letterSpacingEm'] = o.letterSpacingEm!.clamp(-0.08, 0.3);
+    }
+    if (o.lineHeight != null) {
+      _sub(out, 'typography')['lineHeight'] = o.lineHeight!.clamp(0.85, 1.8);
+    }
+    if (o.strokeWidthPx != null) {
+      final paint = _sub(out, 'paint');
+      final strokes = paint['strokes'];
+      if (o.strokeWidthPx! <= 0.05) {
+        paint['strokes'] = <Map<String, dynamic>>[];
+      } else if (strokes is List && strokes.isNotEmpty) {
+        paint['strokes'] = [
+          for (final (i, s) in strokes.indexed)
+            i == 0 ? {...(s as Map).cast<String, dynamic>(), 'widthPx': o.strokeWidthPx!.clamp(0.0, 20.0)} : s,
+        ];
+      } else {
+        paint['strokes'] = [
+          {'color': '#000000', 'widthPx': o.strokeWidthPx!.clamp(0.0, 20.0), 'join': 'round'},
+        ];
+      }
+    }
+    if (o.bgOpacity != null) {
+      final bg = _sub(_sub(out, 'paint'), 'background');
+      bg['opacity'] = o.bgOpacity!.clamp(0.0, 1.0);
+    }
     if (o.align != null && const {'start', 'center', 'end'}.contains(o.align)) {
       _sub(out, 'layout')['align'] = o.align;
     }
@@ -265,6 +324,11 @@ class CaptionTemplateApply {
       maxWords: t.canEdit('maxWords') ? overrides.maxWords : null,
       motionIntensity: t.canEdit('motionIntensity') ? overrides.motionIntensity : null,
       fontFamily: overrides.fontFamily,
+      fontWeight: overrides.fontWeight,
+      letterSpacingEm: overrides.letterSpacingEm,
+      lineHeight: overrides.lineHeight,
+      strokeWidthPx: overrides.strokeWidthPx,
+      bgOpacity: overrides.bgOpacity,
       align: overrides.align,
       underline: overrides.underline,
     );
@@ -288,6 +352,8 @@ class CaptionTemplateApply {
     if (o.maxWords != null) st['maxWords'] = o.maxWords;
     if (o.motionIntensity != null) st['motionIntensity'] = o.motionIntensity;
     if (o.fontFamily != null && o.fontFamily!.trim().isNotEmpty) st['fontFamily'] = o.fontFamily!.trim();
+    if (o.fontWeight != null) st['fontWeight'] = o.fontWeight!.clamp(100, 900);
+    if (o.strokeWidthPx != null) st['strokeWidthPx'] = o.strokeWidthPx!.clamp(0.0, 20.0);
     if (o.align != null) st['align'] = o.align;
     if (o.underline != null) st['underline'] = o.underline;
 

@@ -21,10 +21,12 @@ export const FAST_HYPE: StylePlaybook = {
   craft: [
     "Something changes on screen at least every 3 s: a cut, a punch-in, B-roll, a title or a sticker.",
     "Hook in the first 1.5 s: open on the strongest line with a bold title and a punch-in.",
-    "Cut every pause over 0.35 s and every filler; jump cuts are fine in this style.",
-    "Word-by-word captions with a bright highlight on the key word; uppercase.",
-    "Punch-ins (1.15-1.45x) on the punchline words; alternate tight and wide.",
-    "B-roll for concrete nouns and numbers; whooshes on cutaways, pops on titles.",
+    "Breath-aware cuts: cut pauses over 0.35 s and fillers with 60–90 ms head / 100–140 ms tail padding + 40 ms crossfades so consonants never clip; keep 0.45–0.7 s dramatic silence right before a major reveal or number.",
+    "Retake check: when a 3+ word opening phrase repeats within 12 s, keep only the cleaner later take.",
+    "Word-by-word captions with semantic highlight (money green, warning red, key word accent); uppercase.",
+    "Eye-line multicam zooms (1.15–1.45×) locked onto the tracked face box; alternate wide (1.0×) → medium → punch and never stack two zooms < 3 s apart.",
+    "B-roll J/L-cuts: enter 150–300 ms before the spoken noun, hold 1.8–3.2 s, never cover peak facial reactions; apply gentle Ken Burns push (1.00→1.06) on still photos.",
+    "Sound design: subtle riser → 250 ms -18 dB music drop before punchlines → varied organic whoosh/pop SFX (-14 to -22 dB).",
   ],
   examples: [
     {
@@ -53,11 +55,11 @@ export const CALM_EDUCATIONAL: StylePlaybook = {
     pauseCutSec: 0.6,
   },
   craft: [
-    "Clarity first: clean cuts that keep natural breathing room (cut pauses over 0.6 s, not every breath).",
-    "Calm, readable captions (2-4 words, sentence case), never over faces or the thing being shown.",
-    "Few, gentle zooms (1.08-1.25x) only where a detail must be seen; on screen recordings zoom onto the UI being used.",
-    "Step titles or lower thirds for structure ('Step 1', a key number); B-roll or diagrams that explain, not decorate.",
-    "Soft music well under the voice; almost no sound effects.",
+    "Clarity first: breath-aware cuts keeping natural breathing room (cut pauses over 0.6 s with 80–120 ms padding + crossfades, never mid-syllable).",
+    "Calm, readable captions (2–4 words, sentence case, comfortable CPS), never over faces or the thing being shown.",
+    "Eye-line locked gentle zooms (1.08–1.25×) only where a detail must be seen; reset cleanly to 1.0× on topic shifts.",
+    "Step titles or lower thirds for structure ('Step 1', key numbers as brief stat callouts); J/L-cut explanatory B-roll or diagrams held 2.0–3.5 s with Ken Burns on stills.",
+    "Soft podcast-EQ music bed well under the voice; restrained SFX (never stacked within 3 s).",
   ],
   examples: [
     {
@@ -119,11 +121,11 @@ export const PODCAST_CLIP: StylePlaybook = {
     pauseCutSec: 0.5,
   },
   craft: [
-    "Follow whoever is speaking (reframe track on 9:16); cut the gap between question and answer.",
-    "Open on the guest's strongest line; never cut an answer mid-sentence.",
-    "Bold karaoke captions; label speakers when it helps.",
-    "Punch-ins on emotional or surprising lines (1.1-1.3x); little B-roll, the faces are the content.",
-    "Music very low or none; no sound-effect clutter.",
+    "Follow whoever is speaking (reframe track on 9:16); cut dead gaps between question and answer with 80–120 ms breath padding and 40 ms audio crossfades.",
+    "Open on the guest's strongest line; never cut an answer mid-sentence or remove a dramatic pre-punchline pause.",
+    "Bold karaoke captions with semantic emphasis; label speakers cleanly when diarization labels are present.",
+    "Eye-line locked punch-ins on emotional or surprising lines (1.1–1.3×), alternating tight/wide without stacking zooms < 4 s apart; little B-roll, faces carry the story.",
+    "Music very low or none; warm voice clarity, zero SFX clutter.",
   ],
   examples: [
     {

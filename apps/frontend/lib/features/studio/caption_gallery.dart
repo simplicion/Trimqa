@@ -27,6 +27,32 @@ List<EditIrCaption> captionPreviewSource(StudioController c) {
       if (x.kind == 'caption' && x.startMs < captionPreviewLoopMs) x,
   ];
   if (own.isNotEmpty) return own;
+  // If speech starts after 3 s (intro music / fade-in), rebase the first real caption to 0..2500 ms.
+  final firstSpeech = ir.captions.where((x) => x.kind == 'caption' && x.text.trim().isNotEmpty).firstOrNull;
+  if (firstSpeech != null) {
+    final shift = firstSpeech.startMs;
+    final dur = (firstSpeech.endMs - shift).clamp(800, captionPreviewLoopMs);
+    return [
+      EditIrCaption(
+        id: 'preview_${firstSpeech.id}',
+        startMs: 0,
+        endMs: dur,
+        text: firstSpeech.text,
+        language: firstSpeech.language,
+        words: [
+          for (final w in firstSpeech.words)
+            EditIrWord(
+              text: w.text,
+              startMs: (w.startMs - shift).clamp(0, dur - 1),
+              endMs: (w.endMs - shift).clamp(1, dur),
+              highlight: w.highlight,
+              color: w.color,
+              scale: w.scale,
+            ),
+        ],
+      ),
+    ];
+  }
   final words = [
     for (final w in c.words)
       if (w.startMs < captionPreviewLoopMs) EditIrWord(text: w.text, startMs: w.startMs, endMs: w.endMs),
@@ -149,8 +175,18 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
     final clip = c.ir?.clips.firstOrNull;
     final path = clip != null ? (c.sourcePaths[clip.assetId] ?? c.sourcePath) : c.sourcePath;
     if (path == null || !VideoThumbnails.isLocalVideo(path)) return;
+    final dur = c.ir?.durationMs ?? 0;
+    final speechMids = [
+      for (final cap in c.ir?.captions ?? const <EditIrCaption>[])
+        if (cap.kind == 'caption') (cap.startMs + cap.endMs) ~/ 2,
+    ];
+    final sampleTimes = speechMids.length >= 3
+        ? speechMids.take(3).toList()
+        : dur > 4000
+            ? [(dur * 0.15).round(), (dur * 0.40).round(), (dur * 0.65).round()]
+            : const [500, 1200, 2000];
     final out = <String?>[];
-    for (final at in const [0, 1000, 2000]) {
+    for (final at in sampleTimes) {
       out.add(await VideoThumbnails.frameFor(path, atMs: at));
     }
     if (mounted) setState(() => _frames = out);

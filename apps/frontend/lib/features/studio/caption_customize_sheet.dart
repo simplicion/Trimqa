@@ -50,8 +50,23 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
   late SafeZonePlatform zone = widget.safeZone;
   List<CustomFontEntry> _customFonts = const [];
   String? _selectedFont;
+  int? _fontWeight;
+  double? _letterSpacingEm;
+  double? _lineHeight;
+  double? _strokeWidthPx;
+  double? _bgOpacity;
   String _align = 'center';
   bool _underline = false;
+
+  static const _weightOptions = <(int, String)>[
+    (300, 'Light (300)'),
+    (400, 'Regular (400)'),
+    (500, 'Medium (500)'),
+    (600, 'SemiBold (600)'),
+    (700, 'Bold (700)'),
+    (800, 'ExtraBold (800)'),
+    (900, 'Black (900)'),
+  ];
 
   @override
   void initState() {
@@ -59,11 +74,124 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
     final v2Typo = widget.template.styleV2['typography'];
     final v2Layout = widget.template.styleV2['layout'];
     _selectedFont = widget.initial.fontFamily ?? (v2Typo is Map && v2Typo['fonts'] is Map ? (v2Typo['fonts'] as Map)['latin'] as String? : null) ?? legacy['fontFamily'] as String? ?? 'Inter';
+    _fontWeight = widget.initial.fontWeight;
+    _letterSpacingEm = widget.initial.letterSpacingEm;
+    _lineHeight = widget.initial.lineHeight;
+    _strokeWidthPx = widget.initial.strokeWidthPx;
+    _bgOpacity = widget.initial.bgOpacity;
     _align = widget.initial.align ?? (v2Layout is Map ? v2Layout['align'] as String? : null) ?? 'center';
     _underline = widget.initial.underline ?? false;
     CustomFontStore.load().then((list) {
       if (mounted) setState(() => _customFonts = list);
     });
+  }
+
+  Widget _resetRowIcon(String tooltip, VoidCallback onTap) => IconButton(
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+    tooltip: tooltip,
+    icon: const Icon(Icons.restart_alt_rounded, size: 16),
+    onPressed: onTap,
+  );
+
+  int get _defaultWeight {
+    final v2Typo = t.styleV2['typography'];
+    return ((v2Typo is Map ? v2Typo['weight'] : null) ?? legacy['fontWeight'] ?? 800) is num
+        ? (((v2Typo is Map ? v2Typo['weight'] : null) ?? legacy['fontWeight'] ?? 800) as num).toInt()
+        : 800;
+  }
+
+  double get _defaultLetterSpacing {
+    final v2Typo = t.styleV2['typography'];
+    return v2Typo is Map && v2Typo['letterSpacingEm'] is num ? (v2Typo['letterSpacingEm'] as num).toDouble() : 0.0;
+  }
+
+  double get _defaultLineHeight {
+    final v2Typo = t.styleV2['typography'];
+    return v2Typo is Map && v2Typo['lineHeight'] is num ? (v2Typo['lineHeight'] as num).toDouble() : 1.15;
+  }
+
+  double get _defaultStrokeWidth {
+    final paint = t.styleV2['paint'];
+    final strokes = paint is Map ? paint['strokes'] : null;
+    if (strokes is List && strokes.isNotEmpty && strokes.first is Map && strokes.first['widthPx'] is num) {
+      return (strokes.first['widthPx'] as num).toDouble();
+    }
+    return (legacy['strokeWidthPx'] as num?)?.toDouble() ?? 0.0;
+  }
+
+  double get _defaultBgOpacity {
+    final paint = t.styleV2['paint'];
+    final bg = paint is Map ? paint['background'] : null;
+    if (bg is Map && bg['opacity'] is num) return (bg['opacity'] as num).toDouble();
+    return 1.0;
+  }
+
+  Widget _livePreview() {
+    final textHex = o.colors['text'] ?? _templateColor('text') ?? '#FFFFFF';
+    final activeHex = o.colors['active'] ?? _templateColor('active') ?? '#34D399';
+    final bgHex = o.colors['background'] ?? _templateColor('background');
+    final w = (_fontWeight ?? _defaultWeight).clamp(100, 900);
+    final weight = FontWeight.values[(w / 100).round() - 1];
+    final textCase = o.textCase ?? (legacy['uppercase'] == true ? 'upper' : 'none');
+    final raw = widget.sampleText.trim().isEmpty ? 'Your captions here' : widget.sampleText.trim();
+    final display = textCase == 'upper' ? raw.toUpperCase() : raw;
+    final words = display.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).take(4).toList();
+    final tracking = (_letterSpacingEm ?? _defaultLetterSpacing) * 18.0;
+    final height = (_lineHeight ?? _defaultLineHeight).clamp(0.85, 1.8);
+    final bgOp = (_bgOpacity ?? _defaultBgOpacity).clamp(0.0, 1.0);
+    final align = switch (_align) {
+      'start' => WrapAlignment.start,
+      'end' => WrapAlignment.end,
+      _ => WrapAlignment.center,
+    };
+    return Container(
+      key: const ValueKey('customize-live-preview'),
+      margin: const EdgeInsets.only(top: 10, bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E1015),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+      alignment: switch (_align) {
+        'start' => Alignment.centerLeft,
+        'end' => Alignment.centerRight,
+        _ => Alignment.center,
+      },
+      child: Container(
+        padding: bgHex != null ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6) : EdgeInsets.zero,
+        decoration: bgHex != null
+            ? BoxDecoration(
+                color: _color(bgHex).withValues(alpha: bgOp),
+                borderRadius: BorderRadius.circular(10),
+                border: bgOp < 0.78 ? Border.all(color: Colors.white.withValues(alpha: 0.25)) : null,
+              )
+            : null,
+        child: Wrap(
+          alignment: align,
+          spacing: 5,
+          runSpacing: 2,
+          children: [
+            for (var i = 0; i < words.length; i++)
+              Text(
+                words[i],
+                style: TextStyle(
+                  fontFamily: _selectedFont ?? 'Inter',
+                  fontWeight: weight,
+                  fontSize: 18,
+                  letterSpacing: tracking,
+                  height: height,
+                  decoration: _underline ? TextDecoration.underline : TextDecoration.none,
+                  color: i == words.length - 1 ? _color(activeHex) : _color(textHex),
+                  shadows: const [Shadow(offset: Offset(0, 1.5), blurRadius: 4, color: Colors.black87)],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _importFont() async {
@@ -363,24 +491,62 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
       ...CaptionFonts.licences.keys,
     ].toSet().toList()
       ..sort();
+    final effectiveWeight = _fontWeight ?? _defaultWeight;
+    final snappedWeight = _weightOptions.map((e) => e.$1).reduce((a, b) => (a - effectiveWeight).abs() <= (b - effectiveWeight).abs() ? a : b);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DropdownButtonFormField<String>(
-          key: const ValueKey('customize-font-family'),
-          initialValue: families.contains(_selectedFont) ? _selectedFont : 'Inter',
-          isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: 'Font Family',
-            isDense: true,
-            border: OutlineInputBorder(),
-          ),
-          items: [
-            for (final f in families) DropdownMenuItem(value: f, child: Text(f, overflow: TextOverflow.ellipsis)),
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                key: const ValueKey('customize-font-family'),
+                initialValue: families.contains(_selectedFont) ? _selectedFont : 'Inter',
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Font Family',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final f in families) DropdownMenuItem(value: f, child: Text(f, overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _selectedFont = v);
+                },
+              ),
+            ),
+            const SizedBox(width: 4),
+            _resetRowIcon('Reset font family', () {
+              final v2Typo = t.styleV2['typography'];
+              setState(() => _selectedFont = (v2Typo is Map && v2Typo['fonts'] is Map ? (v2Typo['fonts'] as Map)['latin'] as String? : null) ?? legacy['fontFamily'] as String? ?? 'Inter');
+            }),
           ],
-          onChanged: (v) {
-            if (v != null) setState(() => _selectedFont = v);
-          },
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<int>(
+                key: const ValueKey('customize-font-weight'),
+                initialValue: snappedWeight,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Font Face / Weight',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final (w, lbl) in _weightOptions) DropdownMenuItem(value: w, child: Text(lbl)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _fontWeight = v);
+                },
+              ),
+            ),
+            const SizedBox(width: 4),
+            _resetRowIcon('Reset font weight', () => setState(() => _fontWeight = null)),
+          ],
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
@@ -419,6 +585,60 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
           ),
         ],
         if (t.canEdit('maxWords')) _words(),
+        Row(
+          children: [
+            Expanded(child: _label('Letter Spacing: ${((_letterSpacingEm ?? _defaultLetterSpacing) * 100).round()}%')),
+            _resetRowIcon('Reset tracking', () => setState(() => _letterSpacingEm = null)),
+          ],
+        ),
+        Slider(
+          key: const ValueKey('customize-letter-spacing'),
+          value: (_letterSpacingEm ?? _defaultLetterSpacing).clamp(-0.06, 0.25),
+          min: -0.06,
+          max: 0.25,
+          onChanged: (v) => setState(() => _letterSpacingEm = v),
+        ),
+        Row(
+          children: [
+            Expanded(child: _label('Line Height: ${(_lineHeight ?? _defaultLineHeight).toStringAsFixed(2)}×')),
+            _resetRowIcon('Reset line height', () => setState(() => _lineHeight = null)),
+          ],
+        ),
+        Slider(
+          key: const ValueKey('customize-line-height'),
+          value: (_lineHeight ?? _defaultLineHeight).clamp(0.90, 1.65),
+          min: 0.90,
+          max: 1.65,
+          onChanged: (v) => setState(() => _lineHeight = v),
+        ),
+        Row(
+          children: [
+            Expanded(child: _label('Outline Width: ${(_strokeWidthPx ?? _defaultStrokeWidth).toStringAsFixed(1)} px')),
+            _resetRowIcon('Reset outline width', () => setState(() => _strokeWidthPx = null)),
+          ],
+        ),
+        Slider(
+          key: const ValueKey('customize-stroke-width'),
+          value: (_strokeWidthPx ?? _defaultStrokeWidth).clamp(0.0, 12.0),
+          min: 0.0,
+          max: 12.0,
+          onChanged: (v) => setState(() => _strokeWidthPx = v),
+        ),
+        if (legacy['background'] is Map || (t.styleV2['paint'] is Map && (t.styleV2['paint'] as Map)['background'] is Map)) ...[
+          Row(
+            children: [
+              Expanded(child: _label('Pill Opacity: ${((_bgOpacity ?? _defaultBgOpacity) * 100).round()}%')),
+              _resetRowIcon('Reset pill opacity', () => setState(() => _bgOpacity = null)),
+            ],
+          ),
+          Slider(
+            key: const ValueKey('customize-bg-opacity'),
+            value: (_bgOpacity ?? _defaultBgOpacity).clamp(0.0, 1.0),
+            min: 0.0,
+            max: 1.0,
+            onChanged: (v) => setState(() => _bgOpacity = v),
+          ),
+        ],
       ],
     );
   }
@@ -472,7 +692,8 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
             'Changes ${widget.scopeLabel} across Fonts, Format, Alignment, Position, and Color.',
             style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
-          const SizedBox(height: 8),
+          _livePreview(),
+          const SizedBox(height: 4),
           if (nothing)
             const Padding(padding: EdgeInsets.only(top: 12), child: Text('This template has no adjustable settings.')),
           ExpansionTile(
@@ -549,6 +770,11 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
                 onPressed: () => widget.onApply(
                   o.merge(CaptionOverrides(
                     fontFamily: _selectedFont,
+                    fontWeight: _fontWeight,
+                    letterSpacingEm: _letterSpacingEm,
+                    lineHeight: _lineHeight,
+                    strokeWidthPx: _strokeWidthPx,
+                    bgOpacity: _bgOpacity,
                     align: _align,
                     underline: _underline,
                   )),

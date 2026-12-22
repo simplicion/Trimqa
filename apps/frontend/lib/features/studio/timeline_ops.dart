@@ -1564,24 +1564,29 @@ class TimelineOps {
     return fitted == current ? style : {...style, 'fontFamily': fitted};
   }
 
-  /// Marks one key word per speech caption as highlighted (a number, else its longest content word).
-  /// Captions that already have an emphasised word are left alone, so running it again changes nothing.
+  /// Marks one key word per speech caption as highlighted (money → green, warning → red, else number /
+  /// longest content word using the caption's highlight colour). Captions that already have an emphasised
+  /// word are left alone, so running it again changes nothing.
   static MobileEditIr enhanceCaptions(MobileEditIr ir) {
     EditIrCaption enhance(EditIrCaption c) {
       if (c.kind != 'caption' || c.words.isEmpty) return c;
       var words = c.words;
       if (!words.any((w) => w.highlight)) {
-        final k = CaptionTools.keywordIndex([for (final w in words) w.text]);
-        if (k != null) {
+        final fallback = (c.style['highlightColor'] as String?) ?? '#FFE600';
+        final em = CaptionTools.detectCaptionEmphasis(
+          [for (final w in words) w.text],
+          defaultHighlight: fallback,
+        );
+        if (em != null) {
           words = [
             for (final (i, w) in words.indexed)
-              i == k
+              i == em.index
                   ? EditIrWord(
                       text: w.text,
                       startMs: w.startMs,
                       endMs: w.endMs,
                       highlight: true,
-                      color: w.color,
+                      color: em.category == 'highlight' ? w.color : em.color,
                       scale: w.scale,
                     )
                   : w,
@@ -1647,35 +1652,54 @@ class TimelineOps {
 
   /// Acoustic stress emphasis (`remotion-captioneer` pattern): marks words overlapping detected loudness
   /// peak timestamps (ms) with emphasis highlight and a subtle pop scale, requiring zero LLM calls.
+  /// Acoustic stress emphasis: marks at most ONE non-stop content word per speech caption
+  /// overlapping detected peak timestamps (ms), and skips captions that already have emphasis so
+  /// pill templates never stack multiple permanent highlight boxes.
   static MobileEditIr highlightStressedWords(MobileEditIr ir, List<int> peakTimesMs) {
     if (peakTimesMs.isEmpty) return ir;
     return _copy(
       ir,
       captions: [
         for (final c in ir.captions)
-          if (c.kind == 'caption' && c.words.isNotEmpty)
-            EditIrCaption(
-              id: c.id,
-              kind: c.kind,
-              startMs: c.startMs,
-              endMs: c.endMs,
-              text: c.text,
-              style: c.style,
-              words: [
-                for (final w in c.words)
-                  if (peakTimesMs.any((p) => p >= w.startMs - 40 && p <= w.endMs + 40))
-                    EditIrWord(
-                      text: w.text,
-                      startMs: w.startMs,
-                      endMs: w.endMs,
-                      highlight: true,
-                      color: w.color,
-                      scale: math.max(w.scale, 1.15),
-                    )
-                  else
-                    w,
-              ],
-            )
+          if (c.kind == 'caption' && c.words.isNotEmpty && !c.words.any((w) => w.highlight))
+            () {
+              int? bestIdx;
+              var bestLen = 0;
+              for (var i = 0; i < c.words.length; i++) {
+                final w = c.words[i];
+                if (CaptionTools.isStopWord(w.text)) continue;
+                final hits = peakTimesMs.any((p) => p >= w.startMs - 40 && p <= w.endMs + 40);
+                if (!hits) continue;
+                final len = w.text.runes.length;
+                if (len > bestLen) {
+                  bestLen = len;
+                  bestIdx = i;
+                }
+              }
+              if (bestIdx == null) return c;
+              return EditIrCaption(
+                id: c.id,
+                kind: c.kind,
+                startMs: c.startMs,
+                endMs: c.endMs,
+                text: c.text,
+                style: c.style,
+                language: c.language,
+                words: [
+                  for (final (i, w) in c.words.indexed)
+                    i == bestIdx
+                        ? EditIrWord(
+                            text: w.text,
+                            startMs: w.startMs,
+                            endMs: w.endMs,
+                            highlight: true,
+                            color: w.color,
+                            scale: math.max(w.scale, 1.15),
+                          )
+                        : w,
+                ],
+              );
+            }()
           else
             c,
       ],

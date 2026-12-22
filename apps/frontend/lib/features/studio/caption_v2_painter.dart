@@ -295,7 +295,18 @@ class CaptionV2Renderer {
       final adv = l.size * spec.lineHeight;
       switch (bgSpec.mode) {
         case 'pill':
-          canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(l.cx, l.cy), width: l.blockW, height: l.blockH), Radius.circular(r)), paint);
+          final pillRRect = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(l.cx, l.cy), width: l.blockW, height: l.blockH), Radius.circular(r));
+          canvas.drawRRect(pillRRect, paint);
+          // Translucent glass pills (LIQUID_GLASS / SOFT_GLASS) get a crisp frosted rim border.
+          if (bgSpec.opacity > 0 && bgSpec.opacity < 0.78) {
+            canvas.drawRRect(
+              pillRRect,
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.2 * l.sf
+                ..color = Color(withAlpha(0xFFFFFFFF, 0.28 * alpha)),
+            );
+          }
         case 'line':
           for (var li = 0; li < l.lineCount; li++) {
             final top = l.cy - l.blockH / 2 + l.pad + li * adv;
@@ -354,6 +365,10 @@ class CaptionV2Renderer {
         0, 0, 0, 1, 0,
       ]);
     }
+    // Font Shuffle: cycle discrete style variants (normal → italic → bold-italic → heavier weight) on quantized steps.
+    final shuffleStep = (tm.weightPulse.abs() > 0.01)
+        ? (((t - cap.startMs) / ((cap.style['loop'] is Map ? ((cap.style['loop'] as Map)['periodMs'] as num?)?.toDouble() : null) ?? 1000.0) * 4).floor() & 3)
+        : -1;
     _textPass(canvas, l, looks, alpha, extraBlurPx, (p, lk) {
       final solid = lk.color;
       if (solid == null && spec.gradientTop != null && spec.gradientBottom != null) {
@@ -368,7 +383,7 @@ class CaptionV2Renderer {
         );
       }
       return (Paint()..color = Color(solid ?? spec.fillColor)..colorFilter = hueFilter, 0.0);
-    }, fill: true, staticUnderline: staticUnderline);
+    }, fill: true, staticUnderline: staticUnderline, shuffleStep: shuffleStep);
     canvas.restore();
   }
 
@@ -414,7 +429,7 @@ class CaptionV2Renderer {
     }
   }
 
-  void _textPass(Canvas canvas, _Layout l, List<_Look> looks, double alpha, double groupBlurPx, (Paint, double) Function(_Placed, _Look) setup, {bool fill = false, bool staticUnderline = false}) {
+  void _textPass(Canvas canvas, _Layout l, List<_Look> looks, double alpha, double groupBlurPx, (Paint, double) Function(_Placed, _Look) setup, {bool fill = false, bool staticUnderline = false, int shuffleStep = -1}) {
     for (var i = 0; i < l.items.length; i++) {
       final p = l.items[i];
       final lk = looks[i];
@@ -424,6 +439,12 @@ class CaptionV2Renderer {
       if (paint.shader == null) paint.color = paint.color.withValues(alpha: (paint.color.a * alpha * lk.opacity).clamp(0.0, 1.0));
       final base = l.baselines[p.line];
       final wcx = p.x + p.slot / 2, wcy = base + (l.ascent + l.descent) / 2;
+      final wordStyle = switch (shuffleStep) {
+        1 => p.style.copyWith(fontStyle: FontStyle.italic, fontWeight: FontWeight.w500),
+        2 => p.style.copyWith(fontStyle: FontStyle.normal, fontWeight: FontWeight.w900, letterSpacing: (p.style.letterSpacing ?? 0) + 1.2 * l.sf),
+        3 => p.style.copyWith(fontStyle: FontStyle.italic, fontWeight: FontWeight.w800),
+        _ => p.style,
+      };
       canvas.save();
       canvas.translate(0, lk.dy);
       if (lk.scale != 1) {
@@ -431,16 +452,16 @@ class CaptionV2Renderer {
         canvas.scale(lk.scale, lk.scale);
         canvas.translate(-wcx, -wcy);
       }
-      final shownW = lk.shown.length < p.text.length ? _measure(lk.shown, p.style) : p.width;
+      final shownW = lk.shown.length < p.text.length ? _measure(lk.shown, wordStyle) : p.width;
       final textX = p.x + (p.slot - p.width) / 2 + (p.rtl && lk.shown.length < p.text.length ? p.width - shownW : 0);
-      _drawText(canvas, lk.shown, p.style, paint, textX, base);
+      _drawText(canvas, lk.shown, wordStyle, paint, textX, base);
       if (fill && lk.sweep > 0) {
         final sw = p.width * lk.sweep;
         canvas.save();
         canvas.clipRect(p.rtl
             ? Rect.fromLTRB(textX + p.width - sw, base + l.ascent * 1.5, textX + p.width, base + l.descent * 1.5)
             : Rect.fromLTRB(textX, base + l.ascent * 1.5, textX + sw, base + l.descent * 1.5));
-        _drawText(canvas, lk.shown, p.style, Paint()..color = Color(withAlpha(lk.sweepColor, alpha * lk.opacity)), textX, base);
+        _drawText(canvas, lk.shown, wordStyle, Paint()..color = Color(withAlpha(lk.sweepColor, alpha * lk.opacity)), textX, base);
         canvas.restore();
       }
       if (fill && (lk.underline > 0 || staticUnderline)) {

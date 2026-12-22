@@ -298,6 +298,16 @@ class CaptionV2Renderer(
                 "pill" -> {
                     rect.set(L.cx - L.blockW / 2, L.cy - L.blockH / 2, L.cx + L.blockW / 2, L.cy + L.blockH / 2)
                     canvas.drawRoundRect(rect, r, r, bgPaint)
+                    if (bgSpec.opacity > 0 && bgSpec.opacity < 0.78) {
+                        val rimStyle = bgPaint.style
+                        val rimWidth = bgPaint.strokeWidth
+                        bgPaint.style = Paint.Style.STROKE
+                        bgPaint.strokeWidth = 1.2f * L.sf
+                        bgPaint.color = withAlpha(0xFFFFFFFF.toInt(), 0.28 * alpha)
+                        canvas.drawRoundRect(rect, r, r, bgPaint)
+                        bgPaint.style = rimStyle
+                        bgPaint.strokeWidth = rimWidth
+                    }
                 }
                 "line" -> for (li in 0 until L.lineCount) {
                     val top = L.cy - L.blockH / 2 + L.pad + li * adv
@@ -347,7 +357,11 @@ class CaptionV2Renderer(
                 0f
             }
         }
-        textPass(canvas, L, looks, alpha, extraBlurPx, fill = true, staticUnderline = cap.style.underline) { p, lk ->
+        val shuffleStep = if (kotlin.math.abs(tm.weightPulse) > 0.01) {
+            val period = (cap.style.loop?.ms ?: 1000L).toDouble().coerceAtLeast(100.0)
+            (kotlin.math.floor(((t - cap.startMs) / period) * 4.0).toInt() and 3)
+        } else -1
+        textPass(canvas, L, looks, alpha, extraBlurPx, fill = true, staticUnderline = cap.style.underline, shuffleStep = shuffleStep) { p, lk ->
             paint.style = Paint.Style.FILL
             val solid = lk.color
             if (solid == null && spec.gradientTop != null && spec.gradientBottom != null) {
@@ -403,13 +417,18 @@ class CaptionV2Renderer(
     }
 
     /** Draws every visible word with the paint [setup] configures; [setup] returns the layer's own blur radius. */
-    private inline fun textPass(canvas: Canvas, L: Layout, looks: List<WordLook>, alpha: Double, groupBlurPx: Double, fill: Boolean = false, staticUnderline: Boolean = false, setup: (Placed, WordLook) -> Float) {
+    private inline fun textPass(canvas: Canvas, L: Layout, looks: List<WordLook>, alpha: Double, groupBlurPx: Double, fill: Boolean = false, staticUnderline: Boolean = false, shuffleStep: Int = -1, setup: (Placed, WordLook) -> Float) {
         L.items.forEachIndexed { i, p ->
             val lk = looks[i]
             if (lk.shown.isEmpty() || lk.opacity <= 0f) return@forEachIndexed
-            paint.typeface = p.typeface
+            paint.typeface = when (shuffleStep) {
+                1 -> Typeface.create(p.typeface, Typeface.ITALIC)
+                2 -> Typeface.create(p.typeface, Typeface.BOLD)
+                3 -> Typeface.create(p.typeface, Typeface.BOLD_ITALIC)
+                else -> p.typeface
+            }
             paint.textSize = L.size
-            paint.letterSpacing = L.letterSpacingEm
+            paint.letterSpacing = if (shuffleStep == 2) L.letterSpacingEm + 0.03f else L.letterSpacingEm
             val layerBlur = setup(p, lk)
             val blur = layerBlur + lk.blur + (groupBlurPx * L.sf).toFloat()
             paint.maskFilter = blurFilter(blur.toDouble())

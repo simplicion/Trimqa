@@ -2275,6 +2275,21 @@ class _DraggableCaptionState extends State<_DraggableCaption> {
         return Stack(
           clipBehavior: Clip.none,
           children: [
+            if (!widget.ghost && spec.background.mode == 'pill' && spec.background.opacity > 0 && spec.background.opacity < 0.78)
+              Positioned.fromRect(
+                rect: rect,
+                child: IgnorePointer(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      spec.background.radiusPx * (widget.canvasWidth > 0 ? size.width / widget.canvasWidth : 1.0),
+                    ),
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+              ),
             if (!widget.ghost)
               Positioned.fill(
                 child: IgnorePointer(

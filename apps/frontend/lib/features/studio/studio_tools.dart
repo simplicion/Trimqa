@@ -29,6 +29,7 @@ import 'caption_languages.dart';
 import 'caption_motion_picker.dart';
 import 'caption_setup_sheet.dart';
 import 'caption_template_apply.dart';
+import 'human_editor_recipes.dart';
 import 'secondary_captions_sheet.dart';
 import 'caption_templates_panel.dart';
 import 'caption_tools.dart';
@@ -3419,6 +3420,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
   bool _removeFillers = true;
   bool _smartPacing = true;
   bool _stressEmphasis = true;
+  bool _autoEmojis = false;
   bool _autoGenerating = false;
 
   MobileEditIr _buildAutoCaptionsIr(MobileEditIr ir, List<TranscriptWord> transcriptWords, {
@@ -3428,6 +3430,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     required double chosenY,
     required double? chosenFontSize,
     required bool keywords,
+    required bool autoEmojis,
     required bool removeFillers,
     required bool smartPacing,
   }) {
@@ -3449,6 +3452,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     if (_stressEmphasis && (widget.c.beatsMs?.isNotEmpty ?? false)) {
       out = TimelineOps.highlightStressedWords(out, widget.c.beatsMs!);
     }
+    if (autoEmojis) out = CaptionTools.insertAutoEmojis(out);
     final tpl = CaptionCatalog.byId(chosenPreset);
     if (tpl != null) {
       final detected = widget.c.transcript?.language;
@@ -3503,6 +3507,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
       if (c.transcriptState == TranscriptState.ready && c.words.isNotEmpty) {
         _close(context);
         final keywords = _keywords;
+        final autoEmojis = _autoEmojis;
         final chosenPreset = c.selectedCaptionTemplateId ?? preset;
         final chosenWords = words;
         final chosenColor = color;
@@ -3520,6 +3525,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
             chosenY: chosenY,
             chosenFontSize: chosenFontSize,
             keywords: keywords,
+            autoEmojis: autoEmojis,
             removeFillers: removeFillers,
             smartPacing: smartPacing,
           ),
@@ -3888,7 +3894,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                     context,
                     initialLanguage: c.spokenLanguage == CaptionLanguages.auto ? 'hi' : c.spokenLanguage,
                     initialEnhanceAudio: c.captionEnhanceAudio,
-                    initialAutoEmojis: _keywords,
+                    initialAutoEmojis: _autoEmojis,
                   );
                   if (res == null || !mounted) return;
                   if (res.importedCaptions != null && res.importedCaptions!.isNotEmpty) {
@@ -3905,7 +3911,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                       done: 'Imported ${res.importedCaptions!.length} .srt caption cues',
                     );
                   } else {
-                    setState(() => _keywords = res.autoEmojis);
+                    setState(() => _autoEmojis = res.autoEmojis);
                     await c.setSpokenLanguage(
                       res.languageCode,
                       scriptMode: res.scriptMode,
@@ -3972,6 +3978,50 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                       );
                     },
                   ),
+                ),
+              ActionChip(
+                key: const Key('captions.recipes'),
+                avatar: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                label: const Text('Edit Like…'),
+                onPressed: () async {
+                  final recipe = await showHumanEditorRecipesSheet(context);
+                  if (recipe == null || !mounted) return;
+                  final detected = c.transcript?.language;
+                  final lang = detected != null && detected != 'und' ? detected : c.spokenLanguage;
+                  final baseIr = c.ir;
+                  if (baseIr == null) return;
+                  final report = applyHumanEditorRecipe(
+                    baseIr,
+                    recipe,
+                    words: c.words,
+                    faces: c.previewFaceBoxes,
+                    peakTimesMs: c.beatsMs ?? const [],
+                    languageCode: lang,
+                  );
+                  widget.onEdit(
+                    (_) => report.ir,
+                    done: '${recipe.name} applied (craft score ${report.score}/100)',
+                  );
+                },
+              ),
+              if (c.words.length >= 6 && detectRetakes(c.words).isNotEmpty)
+                ActionChip(
+                  key: const Key('captions.cutRetakes'),
+                  avatar: const Icon(Icons.content_cut_rounded, size: 16),
+                  label: Text('Cut Retakes (${detectRetakes(c.words).length})'),
+                  onPressed: () {
+                    final retakes = detectRetakes(c.words);
+                    widget.onEdit(
+                      (ir) {
+                        var next = ir;
+                        for (final r in retakes.reversed) {
+                          next = TimelineOps.removeRange(next, r.startMs, r.endMs);
+                        }
+                        return next;
+                      },
+                      done: 'Removed ${retakes.length} retake${retakes.length == 1 ? '' : 's'}',
+                    );
+                  },
                 ),
               if (has && StudioFeatureFlags.secondaryCaptions)
                 ActionChip(
@@ -4349,6 +4399,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                           chosenY: chosenY,
                           chosenFontSize: chosenFontSize,
                           keywords: keywords,
+                          autoEmojis: _autoEmojis,
                           removeFillers: removeFillers,
                           smartPacing: smartPacing,
                         ),

@@ -120,6 +120,132 @@ class CaptionTools {
 
   static String _bare(String w) => w.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}%$₹€£]', unicode: true), '');
 
+  static const _moneyKeywords = {
+    'dollar', 'dollars', 'million', 'millions', 'billion', 'billions', 'crore', 'crores', 'lakh', 'lakhs',
+    'money', 'profit', 'profits', 'revenue', 'wealth', 'salary', 'investment', 'invest', 'billionaire', 'millionaire',
+    'paisa', 'paise', 'rupee', 'rupees', 'income', 'earning', 'earnings', 'sales', 'roas', 'roi', 'cash', 'price',
+    'fayda', 'kamai', 'dabbu',
+  };
+
+  static const _warningKeywords = {
+    'danger', 'dangerous', 'warning', 'mistake', 'mistakes', 'failure', 'fail', 'ruined', 'illegal', 'banned',
+    'scam', 'trap', 'avoid', 'stop', 'never', 'wrong', 'loss', 'galti', 'nuksan', 'khatra', 'ban', 'blocked',
+  };
+
+  static const _emojiByKeyword = <String, String>{
+    'money': '💰', 'cash': '💵', 'profit': '📈', 'profits': '📈', 'revenue': '💰', 'salary': '💵',
+    'crore': '💰', 'crores': '💰', 'lakh': '💰', 'lakhs': '💰', 'million': '🚀', 'billion': '🚀',
+    'paisa': '💰', 'paise': '💰', 'kamai': '💰', 'growth': '📈', 'grow': '📈', 'scale': '🚀',
+    'viral': '🔥', 'fire': '🔥', 'insane': '🔥', 'crazy': '🤯', 'mind': '🧠', 'brain': '🧠',
+    'secret': '🤫', 'hack': '⚡', 'fast': '⚡', 'speed': '⚡', 'quick': '⚡', 'power': '💪',
+    'mistake': '⚠️', 'mistakes': '⚠️', 'warning': '⚠️', 'danger': '🚨', 'galti': '⚠️', 'stop': '🛑',
+    'banned': '🚫', 'ban': '🚫', 'illegal': '🚫', 'scam': '🚨', 'loss': '📉', 'nuksan': '📉',
+    'idea': '💡', 'tip': '💡', 'tips': '💡', 'trick': '✨', 'free': '🎁', 'gift': '🎁',
+    'time': '⏱️', 'minute': '⏱️', 'minutes': '⏱️', 'hour': '⏳', 'hours': '⏳', 'daily': '📅',
+    'win': '🏆', 'best': '🏆', 'top': '🔝', 'goal': '🎯', 'focus': '🎯', 'target': '🎯',
+    'love': '❤️', 'heart': '❤️', 'happy': '😊', 'smile': '😊', 'super': '🔥', 'bro': '👊',
+    'video': '🎬', 'reel': '🎬', 'reels': '🎬', 'camera': '📸', 'shoot': '🎥', 'edit': '✂️',
+    'ai': '🤖', 'app': '📱', 'phone': '📱', 'mobile': '📱', 'youtube': '▶️', 'instagram': '📸',
+    'check': '✅', 'done': '✅', 'right': '✅', 'easy': '✅', 'step': '👉', 'link': '🔗',
+    'book': '📚', 'learn': '📚', 'study': '📚', 'work': '💼', 'business': '💼', 'founder': '🚀',
+    'lock': '🔒', 'trust': '🤝', 'team': '👥', 'brand': '✨', 'fayda': '✅', 'khatra': '🚨',
+  };
+
+  /// Detects the highest-impact word and its semantic colour category (`money` → green,
+  /// `warning` → red, else `highlight`), matching `packages/video-contracts/src/caption-enhance.ts`
+  /// plus Hinglish/Tenglish business keywords.
+  static ({int index, String color, String category})? detectCaptionEmphasis(
+    List<String> words, {
+    String defaultHighlight = '#FFE600',
+  }) {
+    for (var i = 0; i < words.length; i++) {
+      final raw = words[i];
+      if (RegExp(r'[$₹€£]').hasMatch(raw) || _moneyKeywords.contains(_bare(raw))) {
+        return (index: i, color: '#22C55E', category: 'money');
+      }
+    }
+    for (var i = 0; i < words.length; i++) {
+      if (_warningKeywords.contains(_bare(words[i]))) {
+        return (index: i, color: '#EF4444', category: 'warning');
+      }
+    }
+    final idx = keywordIndex(words);
+    if (idx != null) {
+      return (index: idx, color: defaultHighlight, category: 'highlight');
+    }
+    return null;
+  }
+
+  /// True when [w] is a filler/stop word that should never receive automatic emphasis or emoji.
+  static bool isStopWord(String w) => _stop.contains(_bare(w)) || _bare(w).runes.length < 3;
+
+  /// Returns a tasteful contextual emoji for [word], or null when none fits.
+  static String? suggestEmojiForWord(String word) {
+    final key = _bare(word);
+    if (key.isEmpty) return null;
+    if (_emojiByKeyword.containsKey(key)) return _emojiByKeyword[key];
+    if (RegExp(r'[%₹$€£]').hasMatch(word)) return '💰';
+    return null;
+  }
+
+  static final _hasEmojiRe = RegExp(r'[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]', unicode: true);
+
+  /// Inserts tasteful contextual emojis into speech captions (at most 1 emoji per [minGapCues]
+  /// cues; skips cues that already contain an emoji). Idempotent and offline-safe.
+  static MobileEditIr insertAutoEmojis(MobileEditIr ir, {int minGapCues = 2}) {
+    var gap = minGapCues;
+    final next = <EditIrCaption>[];
+    for (final c in ir.captions) {
+      if (c.kind != 'caption' || c.words.isEmpty || _hasEmojiRe.hasMatch(c.text)) {
+        next.add(c);
+        gap++;
+        continue;
+      }
+      if (gap < minGapCues) {
+        next.add(c);
+        gap++;
+        continue;
+      }
+      String? picked;
+      for (final w in c.words) {
+        final em = suggestEmojiForWord(w.text);
+        if (em != null) {
+          picked = em;
+          break;
+        }
+      }
+      if (picked == null) {
+        next.add(c);
+        gap++;
+        continue;
+      }
+      gap = 0;
+      final last = c.words.last;
+      final words = [
+        ...c.words.sublist(0, c.words.length - 1),
+        EditIrWord(
+          text: '${last.text} $picked',
+          startMs: last.startMs,
+          endMs: last.endMs,
+          highlight: last.highlight,
+          color: last.color,
+          scale: last.scale,
+        ),
+      ];
+      next.add(EditIrCaption(
+        id: c.id,
+        kind: c.kind,
+        startMs: c.startMs,
+        endMs: c.endMs,
+        text: '${c.text.trimRight()} $picked',
+        words: words,
+        style: c.style,
+        language: c.language,
+      ));
+    }
+    return ir.copyWith(captions: next);
+  }
+
   /// Index of the word worth emphasising in one caption, or null: a number / amount first, else the
   /// longest content word (6+ letters). At most one per caption.
   static int? keywordIndex(List<String> words) {
