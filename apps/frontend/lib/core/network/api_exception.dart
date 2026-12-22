@@ -99,7 +99,7 @@ class ApiException implements Exception {
       case DioExceptionType.connectionError:
         return ApiException(
           kind: ApiErrorKind.network,
-          message: 'Cannot reach 180 Workspace. You appear to be offline.',
+          message: 'Cannot reach Trimqa. You appear to be offline.',
         );
       case DioExceptionType.badCertificate:
         return ApiException(kind: ApiErrorKind.network, message: 'The server certificate could not be verified.');
@@ -110,11 +110,11 @@ class ApiException implements Exception {
           final inner = e.error;
           if (inner is ApiException) return inner;
           final innerStr = inner?.toString() ?? e.message ?? 'no response';
-          String userMsg = 'Cannot reach 180 Workspace ($innerStr).';
+          String userMsg = 'Cannot reach Trimqa ($innerStr).';
           if (innerStr.contains('Broken pipe') || innerStr.contains('errno = 32') || innerStr.contains('Connection reset')) {
-            userMsg = 'Connection to 180 Workspace was interrupted during transfer (Broken pipe). The file may be too large or the network dropped.';
+            userMsg = 'Connection to Trimqa was interrupted during transfer (Broken pipe). The file may be too large or the network dropped.';
           } else if (innerStr.contains('Connection refused')) {
-            userMsg = 'Cannot connect to 180 Workspace server. Please check your network or server status.';
+            userMsg = 'Cannot connect to Trimqa server. Please check your network or server status.';
           }
           return ApiException(
             kind: ApiErrorKind.network,

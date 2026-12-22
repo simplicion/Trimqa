@@ -137,7 +137,7 @@ export class YouTubeHttpClient {
                         message: `YouTube authentication expired: ${scrubSecrets(text)}`,
                         httpStatus: 401,
                         retryable: true,
-                        userAction: 'Reconnect YouTube channel in Social Studio.',
+                        userAction: 'Reconnect YouTube channel in Trimqa.',
                     });
                 }
 

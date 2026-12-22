@@ -71,7 +71,7 @@ class CaptionTools {
   static String _assEscape(String s) => s.replaceAll('\r', '').replaceAll('\n', r'\N').replaceAll('{', '(').replaceAll('}', ')');
 
   /// The speech captions as an Advanced SubStation Alpha (.ass) file with karaoke word tags (`\kf`).
-  static String toAss(MobileEditIr ir, {String title = '180 Social Studio Captions'}) {
+  static String toAss(MobileEditIr ir, {String title = 'Trimqa Captions'}) {
     final speech = _speech(ir);
     final refStyle = speech.firstOrNull?.style ?? const <String, dynamic>{};
     final fontFamily = (refStyle['fontFamily'] as String?) ?? 'Inter';

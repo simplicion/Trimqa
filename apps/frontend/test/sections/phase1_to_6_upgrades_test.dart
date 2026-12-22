@@ -29,7 +29,7 @@ void main() {
     expect(find.byType(AiBrandIcon), findsWidgets);
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);
 
-    await tester.tap(find.byTooltip('180 Manager AI'));
+    await tester.tap(find.byTooltip('Trimqa Manager AI'));
     await settle(tester);
     expect(find.byType(ManagerCopilotSheet), findsOneWidget);
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);

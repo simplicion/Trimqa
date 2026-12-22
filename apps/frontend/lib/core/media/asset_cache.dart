@@ -40,7 +40,7 @@ class AssetCache {
     connectTimeout: const Duration(seconds: 15),
     receiveTimeout: const Duration(seconds: 60),
     followRedirects: true,
-    headers: {'User-Agent': '180Workspace-SocialStudio/1.0'},
+    headers: {'User-Agent': 'Trimqa/1.0'},
   ));
 
   Directory? _dir;

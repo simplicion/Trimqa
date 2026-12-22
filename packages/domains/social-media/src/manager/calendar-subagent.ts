@@ -123,7 +123,7 @@ export class CalendarSubagent {
                 return getAutopilotCalendarService().regeneratePiece(params);
             });
         const instruction =
-            `Calendar pivot requested in the 180 Manager (${String(proposal.pivotReason || '').slice(0, 200)}): ` +
+            `Calendar pivot requested in Trimqa Manager (${String(proposal.pivotReason || '').slice(0, 200)}): ` +
             `rework this piece around "${format}" while keeping its day, platform and pillar.`;
         const updated: Array<{ pieceId: string; headline: string }> = [];
         const failed: Array<{ pieceId: string; error: string }> = [];

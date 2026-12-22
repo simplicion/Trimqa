@@ -618,7 +618,7 @@ abstract final class ProTemplatesCatalog {
       'Structured 2D motion guides viewer attention',
       'Clean audio ducking + tactile SFX lock pacing',
     ],
-    String ctaText = '180 SOCIAL STUDIO',
+    String ctaText = 'TRIMQA',
     bool hasSpeakerVideo = false,
     String overlayZone = 'top',
     int totalDurationMs = 16000,

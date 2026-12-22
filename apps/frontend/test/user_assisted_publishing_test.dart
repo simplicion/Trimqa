@@ -177,7 +177,7 @@ void main() {
       expect(find.text('Post on Instagram'), findsWidgets);
       expect(
         find.text(
-          '180 Workspace never automatically clicks the final platform Post button. You review and confirm publication in the native app.',
+          'Trimqa never automatically clicks the final platform Post button. You review and confirm publication in the native app.',
         ),
         findsOneWidget,
       );

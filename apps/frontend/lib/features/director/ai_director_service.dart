@@ -643,7 +643,7 @@ class AiDirectorService {
   Future<String> download(String url, String destPath, {CancelToken? cancelToken}) async {
     final dio = Dio(BaseOptions(
       receiveTimeout: AppConfig.uploadTimeout,
-      headers: {'User-Agent': '180Workspace-SocialStudio/1.0'},
+      headers: {'User-Agent': 'Trimqa/1.0'},
     ));
 
     int attempt = 0;

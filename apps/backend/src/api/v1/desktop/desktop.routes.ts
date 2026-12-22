@@ -13,7 +13,7 @@ pushRoutes.post('/test', async (req: Request, res: Response) => {
   const result = await sendPushToUser({
     companyId: String(user.companyId),
     userId: String(user.id),
-    title: '180 Social Studio',
+    title: 'Trimqa',
     body: 'Notifications are live on this device.',
     data: { kind: 'test' },
   });

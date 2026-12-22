@@ -254,7 +254,7 @@ export class ManagerOrchestratorService {
             .slice(0, 1600);
         const topVideos = historicalPosts && historicalPosts.ok ? summarizeHistoricalPerformance(historicalPosts.data, 10) : [];
 
-        const prompt = `You are the 180 Manager, the user's AI social media manager inside 180 Workspace.
+        const prompt = `You are the Trimqa Manager, the user's AI social media manager inside Trimqa.
 ${UNTRUSTED_DATA_POLICY}
 
 RULES:
@@ -370,7 +370,7 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
             const proposal = CalendarSubagent.planCalendarPivot(
                 companyId,
                 projectId,
-                { fromDay: payload.fromDay, newWinningFormat: String(payload.format || ''), pivotReason: 'Requested in 180 Manager' },
+                { fromDay: payload.fromDay, newWinningFormat: String(payload.format || ''), pivotReason: 'Requested in Trimqa Manager' },
                 deps.now,
             );
             result = await CalendarSubagent.executeCalendarPivot(companyId, projectId, proposal, deps);

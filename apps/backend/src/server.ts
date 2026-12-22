@@ -141,7 +141,7 @@ app.get('/health', (req: Request, res: Response) => {
 
 app.get('/', (req: Request, res: Response) => {
     res.json({
-        service: '180 Social Studio Dedicated API',
+        service: 'Trimqa Dedicated API',
         status: 'online',
         version: '1.0.0',
         environment: process.env.NODE_ENV || 'development',
@@ -221,7 +221,7 @@ app.use('/desktop', protect, desktopRoutes);
 
 // ─── Error Handling ───────────────────────────────────────────────────────────
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
-    console.error('[SocialStudioBackend Error]:', err);
+    console.error('[Trimqa Error]:', err);
     res.status(err.status || err.statusCode || 500).json({
         success: false,
         code: err.code || 'INTERNAL_ERROR',
@@ -240,7 +240,7 @@ app.use((req: Request, res: Response) => {
 const PORT = process.env.SOCIAL_STUDIO_PORT || process.env.PORT || 4007;
 
 server.listen(PORT, () => {
-    console.log(`🚀 180 Social Studio Dedicated Backend running on port ${PORT}`);
+    console.log(`🚀 Trimqa Dedicated Backend running on port ${PORT}`);
     console.log(`📡 Base URL: http://localhost:${PORT}`);
     console.log(`🔗 Health Check: http://localhost:${PORT}/health`);
 });

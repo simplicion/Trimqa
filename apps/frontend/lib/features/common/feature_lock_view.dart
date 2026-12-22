@@ -23,14 +23,14 @@ class FeatureLockView extends ConsumerStatefulWidget {
           ),
         LockReason.companySuspended => (
             'Workspace Suspended',
-            'This workspace has been suspended. Contact 180 Workspace support to restore access.'
+            'This workspace has been suspended. Contact Trimqa support to restore access.'
           ),
         LockReason.adminDisabled => (
             'Temporarily Unavailable',
-            '180 Social Studio has been disabled by the platform administrator. Please check back later.'
+            'Trimqa has been disabled by the platform administrator. Please check back later.'
           ),
         _ => (
-            'Unlock 180 Social Studio',
+            'Unlock Trimqa',
             'Choose custom days or slide all the way to 30 days for \$20/month.'
           ),
       };
@@ -425,7 +425,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
                       border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
                     ),
                     child: Text(
-                      '180 SOCIAL STUDIO CREATOR',
+                      'TRIMQA CREATOR',
                       style: TextStyle(
                         color: AppTheme.primary,
                         fontSize: 11,

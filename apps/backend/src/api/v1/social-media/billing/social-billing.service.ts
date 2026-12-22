@@ -339,7 +339,7 @@ export class SocialBillingService {
         const clientId = process.env['180_CLIENT_ID'] || process.env.ONE_EIGHTY_CLIENT_ID;
         const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.ONE_EIGHTY_CLIENT_SECRET;
         const returnUrl = options.returnUrl || '180social://oauth-callback';
-        const title = isMonthly ? '180 Social Studio Creator Monthly' : `Creator Custom Pass (${days} Days)`;
+        const title = isMonthly ? 'Trimqa Creator Monthly' : `Creator Custom Pass (${days} Days)`;
 
         if (clientId && clientSecret) {
             try {
@@ -667,7 +667,7 @@ export class SocialBillingService {
         return [
             {
                 id: 'pro_monthly',
-                name: '180 Social Studio Creator Monthly',
+                name: 'Trimqa Creator Monthly',
                 price: 20.0,
                 interval: 'monthly',
                 description: 'Full unlimited access to AI Director, Studio Video Engine, Autopilot Swarm & Multi-Platform Publishing.',

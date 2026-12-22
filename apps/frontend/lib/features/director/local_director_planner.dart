@@ -88,7 +88,7 @@ class LocalDirectorPlanner {
       maxSkills: 4,
     );
     final systemPrompt = '''
-You are the 180 Social Studio AI Video Director.
+You are the Trimqa AI Video Director.
 Do NOT use emojis anywhere in your reply or titles.
 $skillBlock
 Plan clean, creator-ready video edits using ONLY the allowed operations below:

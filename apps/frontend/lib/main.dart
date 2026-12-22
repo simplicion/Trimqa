@@ -23,10 +23,10 @@ void main() {
 
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
-    debugPrint('[180Social] Flutter error: ${details.exception}');
+    debugPrint('[Trimqa] Flutter error: ${details.exception}');
   };
   PlatformDispatcher.instance.onError = (error, stack) {
-    debugPrint('[180Social] Uncaught async error: $error\n$stack');
+    debugPrint('[Trimqa] Uncaught async error: $error\n$stack');
     return true;
   };
 
@@ -86,7 +86,7 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
     AppTheme.currentThemeMode = themeMode;
 
     return MaterialApp.router(
-      title: '180 Social Studio',
+      title: 'Trimqa',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

@@ -38,7 +38,7 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const AiBrandIcon(size: 26, borderRadius: 8),
-            tooltip: '180 Manager AI',
+            tooltip: 'Trimqa Manager AI',
             onPressed: () => show180ManagerCopilot(context, projectId: projectId),
           ),
           SyncIndicator(),

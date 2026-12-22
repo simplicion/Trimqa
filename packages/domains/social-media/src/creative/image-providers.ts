@@ -205,7 +205,7 @@ export class PexelsStockProvider implements ImageProvider {
         const orientation = req.aspect === 'square' ? 'square' : req.aspect;
         const params = new URLSearchParams({ query: req.prompt.stockQuery, orientation, per_page: '15' });
         const res = await this.fetchImpl(`https://api.pexels.com/v1/search?${params}`, {
-            headers: { Authorization: this.apiKey, 'User-Agent': '180SocialStudio/1.0' },
+            headers: { Authorization: this.apiKey, 'User-Agent': 'Trimqa/1.0' },
             signal: AbortSignal.timeout(30_000),
         });
         if (!res.ok) throw providerError('pexels', await readError(res), res.status);

@@ -149,7 +149,7 @@ export function motionGraphicAgent(args: {
             durationSec: 3.2,
             position: "lower_third",
             title: "Automated System Workflow",
-            subtitle: "Powered by 180 Social Studio",
+            subtitle: "Powered by Trimqa",
             accentColor: "#10B981",
             reason: `Autonomous Director: Platform highlight "${w.text}" rendered with SaaS glassmorphic pill`,
           })

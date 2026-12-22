@@ -65,7 +65,7 @@ class DeviceRegistration {
 
     final deviceId = await tokens.deviceId;
     final r = await _api.post('/api/desktop/devices/register', body: compact({
-      'label': '180 Social Studio ($platform)',
+      'label': 'Trimqa ($platform)',
       'platform': platform,
       'deviceId': deviceId,
       'installKey': await installKey(),

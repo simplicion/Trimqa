@@ -10,7 +10,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models/manager_chat.dart';
 import '../projects/project_provider.dart';
 
-const kManagerGreeting = 'Hello, I am 180 Manager. I manage and answer everything for you.';
+const kManagerGreeting = 'Hello, I am Trimqa Manager. I manage and answer everything for you.';
 
 /// Helper to show the 180 Manager AI Copilot from any screen.
 void show180ManagerCopilot(BuildContext context, {String? projectId}) {
@@ -348,7 +348,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '180 Manager',
+                      'Trimqa Manager',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: cs.onSurface),
@@ -426,7 +426,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
                         textInputAction: TextInputAction.send,
                         style: TextStyle(fontSize: 13.5, color: cs.onSurface),
                         decoration: InputDecoration(
-                          hintText: 'Ask 180 Manager…',
+                          hintText: 'Ask Trimqa Manager…',
                           hintStyle: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
                           filled: true,
                           fillColor: cs.surface,
@@ -692,7 +692,7 @@ class _ManagerHistorySheetState extends ConsumerState<_ManagerHistorySheet> {
                               itemBuilder: (_, i) {
                                 final conv = _convs[i];
                                 final id = '${conv['id'] ?? ''}';
-                                final title = '${conv['title'] ?? '180 Manager Chat'}';
+                                final title = '${conv['title'] ?? 'Trimqa Manager Chat'}';
                                 final active = id == widget.activeConversationId;
                                 final updatedAt = DateTime.tryParse('${conv['updatedAt'] ?? ''}');
                                 final count = (conv['_count'] is Map) ? (conv['_count']['messages'] as num?)?.toInt() : null;

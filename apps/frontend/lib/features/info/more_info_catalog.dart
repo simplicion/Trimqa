@@ -36,12 +36,12 @@ abstract final class MoreInfoCatalog {
     MoreInfoTopic(
       id: 'home_overview',
       category: 'Home & Analytics',
-      title: '180 Manager & Workspace Metrics',
+      title: 'Trimqa Manager & Workspace Metrics',
       summary:
           'Your home workspace tracks real posts, scheduled runway, and live engagement metrics across linked social channels.',
       bullets: [
         'All counts reflect actual saved posts and linked accounts (zero placeholder data).',
-        'Use the top AI sparkle button to ask 180 Manager AI to audit growth or draft content.',
+        'Use the top AI sparkle button to ask Trimqa Manager AI to audit growth or draft content.',
       ],
       icon: Icons.dashboard_rounded,
       tags: ['home', 'overview', 'manager', 'runway'],
@@ -159,7 +159,7 @@ abstract final class MoreInfoCatalog {
           'Turn a quick bullet idea, pasted article, newsletter, or transcript directly into platform-native Reels, Carousels, or LinkedIn posts.',
       bullets: [
         'Preserves your saved Brand Voice, forbidden words, and positioning.',
-        'Powered by 180 Cloud AI with automatic provider failover.',
+        'Powered by Trimqa Cloud AI with automatic provider failover.',
       ],
       icon: Icons.edit_note_rounded,
       tags: ['idea', 'repurpose', 'draft', 'transcript'],
@@ -194,9 +194,9 @@ abstract final class MoreInfoCatalog {
     MoreInfoTopic(
       id: 'hybrid_ai',
       category: 'AI & Billing',
-      title: '180 Cloud AI & Flexible Billing',
+      title: 'Trimqa Cloud AI & Flexible Billing',
       summary:
-          'All AI scripts, replies, trend reports, and 2D edits run on 180 managed cloud servers with zero phone heating, zero model downloads, and zero setup.',
+          'All AI scripts, replies, trend reports, and 2D edits run on Trimqa managed cloud servers with zero phone heating, zero model downloads, and zero setup.',
       bullets: [
         'Automatic multi-provider cloud failover keeps generation fast and reliable.',
         'No API keys or multi-GB downloads are needed on your device.',

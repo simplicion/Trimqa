@@ -1049,7 +1049,7 @@ Output `storyBeats[]` with $act2Count NEW varied visual beats covering ${splitMs
         bullets: bullets.isNotEmpty ? bullets : _fallbackBullets(),
         ctaText: (j['ctaText']?.toString() ?? '').trim().isNotEmpty
             ? j['ctaText'].toString().trim()
-            : '180 SOCIAL STUDIO',
+            : 'TRIMQA',
         storyBeats: beats,
         scenes2d: scenes,
         sfxCues: sfx,
@@ -1083,7 +1083,7 @@ Output `storyBeats[]` with $act2Count NEW varied visual beats covering ${splitMs
       metricValue: '3.4x',
       metricLabel: 'Retention Lift',
       bullets: _fallbackBullets(),
-      ctaText: '180 SOCIAL STUDIO',
+      ctaText: 'TRIMQA',
       storyBeats: const [],
       scenes2d: const [],
       sfxCues: [
@@ -2011,7 +2011,7 @@ Output `storyBeats[]` with $act2Count NEW varied visual beats covering ${splitMs
     return [
       'Most creators overlook why $topic actually converts',
       'When your visuals lock tightly to key metrics viewers stay watching',
-      'Build clean motion stories fast with 180 Social Studio',
+      'Build clean motion stories fast with Trimqa',
     ];
   }
 

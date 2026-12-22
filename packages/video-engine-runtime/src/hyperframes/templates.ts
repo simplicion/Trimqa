@@ -95,7 +95,7 @@ export function buildHyperFramesSvg(
   ${subtitle ? `<text x="56" y="172" fill="#94A3B8" font-family="Inter, sans-serif" font-size="20" font-weight="500">${subtitle}</text>` : ""}
   <!-- Proven Badge footer -->
   <circle cx="68" cy="${height - 56}" r="6" fill="${accent}"/>
-  <text x="84" y="${height - 51}" fill="#64748B" font-family="Inter, sans-serif" font-size="14" font-weight="600">180 SOCIAL STUDIO • VERIFIED INSIGHT</text>
+  <text x="84" y="${height - 51}" fill="#64748B" font-family="Inter, sans-serif" font-size="14" font-weight="600">TRIMQA • VERIFIED INSIGHT</text>
 </svg>`.trim();
       return { svg, width, height, defaultYOffset: 140 };
     }

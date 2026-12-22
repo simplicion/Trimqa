@@ -134,7 +134,7 @@ class _OAuthCallbackScreenState extends ConsumerState<OAuthCallbackScreen> {
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'Your ${platform.label} account has been securely authenticated and linked to 180 Social Studio.',
+                        'Your ${platform.label} account has been securely authenticated and linked to Trimqa.',
                         style: TextStyle(color: AppTheme.textSecondary, fontSize: 13.5, height: 1.4),
                         textAlign: TextAlign.center,
                       ),

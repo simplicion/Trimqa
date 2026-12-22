@@ -623,7 +623,7 @@ export function buildTemplateShowcaseScenes(params: {
         "Clean audio ducking + tactile SFX lock pacing",
       ]
   ).slice(0, 3);
-  const cta = params.ctaText ?? "180 SOCIAL STUDIO";
+  const cta = params.ctaText ?? "TRIMQA";
 
   const splitVideoSlot = params.hasSpeakerVideo
     ? ({

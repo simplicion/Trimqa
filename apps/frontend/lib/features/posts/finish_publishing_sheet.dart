@@ -317,7 +317,7 @@ class _CentralizedManualPublishSheetState extends ConsumerState<CentralizedManua
                           SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '180 Workspace never automatically clicks the final platform Post button. You review and confirm publication in the native app.',
+                              'Trimqa never automatically clicks the final platform Post button. You review and confirm publication in the native app.',
                               style: TextStyle(fontSize: 11, color: AppTheme.textMuted, height: 1.4),
                             ),
                           ),
@@ -546,7 +546,7 @@ class PostPublishReturnDialog {
         ),
       ],
       child: Text(
-        '180 Workspace cannot independently verify posts published through external apps. Please let us know if your post went live.',
+        'Trimqa cannot independently verify posts published through external apps. Please let us know if your post went live.',
         style: TextStyle(fontSize: 14, color: AppTheme.textSecondary, height: 1.5),
       ),
     );

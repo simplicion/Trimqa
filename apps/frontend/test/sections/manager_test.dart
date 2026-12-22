@@ -6,7 +6,7 @@ import '../support/fixtures.dart';
 
 void main() {
   Future<void> openManager(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('180 Manager AI'));
+    await tester.tap(find.byTooltip('Trimqa Manager AI'));
     await settle(tester);
   }
 

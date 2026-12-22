@@ -18,7 +18,7 @@ try {
     },
   });
 
-  redisClient.on('connect', () => console.log('[Social Studio Redis] Connected'));
+  redisClient.on('connect', () => console.log('[Trimqa Redis] Connected'));
   redisClient.on('error', () => {
     // Non-blocking: callers fall back to memory when redis.status !== 'ready'.
   });

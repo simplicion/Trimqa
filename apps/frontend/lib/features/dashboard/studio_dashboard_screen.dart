@@ -74,7 +74,7 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
       ),
       IconButton(
         icon: const AiBrandIcon(size: 26, borderRadius: 8),
-        tooltip: '180 Manager AI',
+        tooltip: 'Trimqa Manager AI',
         visualDensity: VisualDensity.compact,
         onPressed: () {
           final p = ref.read(activeProjectProvider).valueOrNull;
@@ -851,7 +851,7 @@ class _Overview extends ConsumerWidget {
           if (milestones.isEmpty) ...[
             const SizedBox(height: 6),
             Text(
-              'No active milestones. Command 180 Manager AI to set up to 3 goals (e.g. "30 videos in a month, 1 video per day").',
+              'No active milestones. Command Trimqa Manager AI to set up to 3 goals (e.g. "30 videos in a month, 1 video per day").',
               style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.35),
             ),
           ] else ...[

@@ -203,7 +203,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                     // App Title
                     Text(
-                      '180 Social Studio',
+                      'Trimqa',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                             fontSize: 26,
@@ -217,7 +217,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     Text(
                       _step == _Step.mfa
                           ? 'Enter the 6-digit code from your authenticator app.'
-                          : 'Your Autonomous AI 180 Social Studio.\nSign in to manage & automate your channels.',
+                          : 'Your Autonomous AI Video & Social Studio.\nSign in to manage & automate your channels.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: AppTheme.textSecondary,
@@ -412,7 +412,7 @@ class _Banner extends StatelessWidget {
           if (onOpenWeb)
             TextButton(
               onPressed: () => launchUrl(Uri.parse(AppConfig.webAppUrl), mode: LaunchMode.externalApplication),
-              child: const Text('Open 180 Workspace on the web'),
+              child: const Text('Open Trimqa on the web'),
             ),
         ]),
       );

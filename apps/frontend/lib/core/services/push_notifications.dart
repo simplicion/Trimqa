@@ -104,7 +104,7 @@ class PushNotificationService extends StateNotifier<PushStatus> {
       final messaging = FirebaseMessaging.instance;
       final settings = prompt ? await messaging.requestPermission() : await messaging.getNotificationSettings();
       if (settings.authorizationStatus == AuthorizationStatus.denied || settings.authorizationStatus == AuthorizationStatus.notDetermined) {
-        state = PushStatus(PushState.permissionDenied, message: 'Allow notifications for 180 Social Studio in system settings.');
+        state = PushStatus(PushState.permissionDenied, message: 'Allow notifications for Trimqa in system settings.');
         return;
       }
       final token = await messaging.getToken();

@@ -49,7 +49,7 @@ async function index(fetchImpl: typeof fetch = fetch): Promise<Array<{ name: str
       const res = await fetchImpl(TREE_URL, {
         headers: {
           Accept: "application/vnd.github+json",
-          "User-Agent": "180Workspace-SocialStudio",
+          "User-Agent": "Trimqa",
           // Optional: raises GitHub's limit from 60 to 5,000 requests/hour. Never required (one call per day).
           ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
         },

@@ -1,11 +1,11 @@
 {
-    "name": "social_studio_mobile",
-    "short_name": "social_studio_mobile",
+    "name": "Trimqa",
+    "short_name": "Trimqa",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Trimqa: Autonomous AI Video Director and Multi-Channel Social Hub.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -138,7 +138,7 @@ router.post('/activate', protect, async (req: Request, res: Response) => {
 router.get('/pay-modal', (req: Request, res: Response) => {
     const { session_id, type, days, amount, returnUrl } = req.query;
     const isMonthly = type === 'monthly';
-    const planTitle = isMonthly ? '180 Social Studio Creator Monthly' : `Creator Recharge Pass (${days || 1} Days)`;
+    const planTitle = isMonthly ? 'Trimqa Creator Monthly' : `Creator Recharge Pass (${days || 1} Days)`;
     const priceDisplay = `$${amount || (isMonthly ? '20.00' : '5.00')}`;
     const retUrl = (returnUrl as string) || '180social://oauth-callback?status=success';
 
