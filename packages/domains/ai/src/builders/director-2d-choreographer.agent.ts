@@ -1,8 +1,11 @@
 import {
   PRO_2D_TEMPLATES,
   SceneBlueprint2DSchema,
+  UNTRUSTED_DATA_POLICY,
   buildBeatDrivenFull2dScenes,
+  fenceUntrusted,
   getProTemplate2D,
+  sanitizeInlineUntrusted,
   type BeatVisualType2D,
   type SceneBlueprint2D,
   type StoryBeat2D,
@@ -172,13 +175,16 @@ export async function choreograph2DBlueprint(input: Choreograph2DInput): Promise
     try {
       const { settings } = await AICompanyConfigService.getCompanyAISettings(input.companyId, { purpose: "director" });
       const prompt = [
-        `TITLE: ${input.title}`,
+        UNTRUSTED_DATA_POLICY,
+        `TITLE: ${sanitizeInlineUntrusted(input.title, 160)}`,
         `TEMPLATE: ${templateId} (${tpl.name})`,
         `ASPECT: ${aspectRatio}`,
-        input.sourceVisualStyle ? `SOURCE VISUAL CUES (pacing/mood only, never copy content): ${input.sourceVisualStyle}` : "",
+        input.sourceVisualStyle
+          ? `SOURCE VISUAL CUES (pacing/mood only, never copy content):\n${fenceUntrusted("vision", input.sourceVisualStyle, { maxChars: 600 }).block}`
+          : "",
         input.brandContext ? `BRAND CONTEXT:\n${input.brandContext}` : "",
-        input.instructions ? `USER INSTRUCTIONS: ${input.instructions}` : "",
-        `SPOKEN SCRIPT LINES:\n${input.scriptLines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`,
+        input.instructions ? `USER INSTRUCTIONS: ${sanitizeInlineUntrusted(input.instructions, 600)}` : "",
+        `SPOKEN SCRIPT LINES:\n${fenceUntrusted("script", input.scriptLines.map((l, i) => `${i + 1}. ${l}`).join("\n"), { maxChars: 4500 }).block}`,
         `Produce 4 to 7 choreographed beats matching the script lines.`,
       ]
         .filter(Boolean)
@@ -315,7 +321,13 @@ export async function choreograph2DBlueprint(input: Choreograph2DInput): Promise
 
   const candidateAccent = input.brandAccentHex && /^#[0-9a-f]{6}$/i.test(input.brandAccentHex) ? input.brandAccentHex : tpl.accent;
   const safeAccent = wcagContrastRatio(tpl.bg, candidateAccent) >= 3.0 ? candidateAccent : tpl.accent;
-  const safeInk = wcagContrastRatio(tpl.bg, tpl.ink) >= 4.5 ? tpl.ink : wcagContrastRatio(tpl.bg, "#FFFFFF") >= 4.5 ? "#FFFFFF" : "#09090B";
+  const bgOk = wcagContrastRatio(tpl.bg, tpl.ink) >= 4.5;
+  const surfaceOk = wcagContrastRatio(tpl.surface, tpl.ink) >= 4.5;
+  const safeInk = bgOk && surfaceOk
+    ? tpl.ink
+    : wcagContrastRatio(tpl.bg, "#FFFFFF") >= 4.5 && wcagContrastRatio(tpl.surface, "#FFFFFF") >= 4.5
+    ? "#FFFFFF"
+    : "#09090B";
 
   return SceneBlueprint2DSchema.parse({
     title: input.title.slice(0, 160),

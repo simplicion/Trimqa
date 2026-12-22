@@ -8,10 +8,12 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/native_engine/pro_templates_catalog.dart';
+import '../../core/native_engine/scene_2d.dart';
 import '../../core/providers.dart';
 import '../../core/share/share_intake_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../projects/project_provider.dart';
 import '../studio/ai_2d_creator_sheet.dart';
 import '../studio/studio_drafts_service.dart';
 import '../studio/teleprompter_setup_sheet.dart';
@@ -75,58 +77,66 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
   Future<void> _showAddSharedSheet() async {
     final urlCtl = TextEditingController();
     final textCtl = TextEditingController();
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('Add Shared Post or Link', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            Text(
-              'Paste a YouTube, Instagram, Facebook, or LinkedIn link — or share directly from those apps into Trimqa.',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('shared.addUrl'),
-              controller: urlCtl,
-              decoration: const InputDecoration(
-                labelText: 'Post / Reel / Video URL',
-                hintText: 'https://www.instagram.com/reel/...',
-                prefixIcon: Icon(Icons.link_rounded),
+    String url = '';
+    String text = '';
+    bool? ok;
+    try {
+      ok = await showModalBottomSheet<bool>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (ctx) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Add Shared Post or Link', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Text(
+                'Paste a YouTube, Instagram, Facebook, or LinkedIn link — or share directly from those apps into Trimqa.',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
               ),
-              keyboardType: TextInputType.url,
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('shared.addText'),
-              controller: textCtl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Caption or post text (optional)',
-                hintText: 'Paste LinkedIn post or caption for best results...',
+              const SizedBox(height: 14),
+              TextField(
+                key: const Key('shared.addUrl'),
+                controller: urlCtl,
+                decoration: const InputDecoration(
+                  labelText: 'Post / Reel / Video URL',
+                  hintText: 'https://www.instagram.com/reel/...',
+                  prefixIcon: Icon(Icons.link_rounded),
+                ),
+                keyboardType: TextInputType.url,
               ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              key: const Key('shared.submit'),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              icon: const Icon(Icons.bolt_rounded),
-              label: const Text('Import & Analyze'),
-            ),
-          ],
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('shared.addText'),
+                controller: textCtl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Caption or post text (optional)',
+                  hintText: 'Paste LinkedIn post or caption for best results...',
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                key: const Key('shared.submit'),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                icon: const Icon(Icons.bolt_rounded),
+                label: const Text('Import & Analyze'),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+      url = urlCtl.text.trim();
+      text = textCtl.text.trim();
+    } finally {
+      urlCtl.dispose();
+      textCtl.dispose();
+    }
     if (ok != true || !mounted) return;
-    final url = urlCtl.text.trim();
-    final text = textCtl.text.trim();
     if (url.isEmpty && text.isEmpty) return;
 
     try {
@@ -657,7 +667,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
           ),
         ),
       ),
-    );
+    ).whenComplete(ctlText.dispose);
   }
 
   void _openCarouselViewer(SharedContentOutput out) {
@@ -705,15 +715,18 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
 
               OutlinedButton.icon(
                 key: const Key('shared.generateSlideImages'),
-                onPressed: rendering || slides.isEmpty
+                      onPressed: rendering || slides.isEmpty
                     ? null
                     : () async {
                         setSheetState(() => rendering = true);
                         try {
+                          final activeProj = ref.read(activeProjectProvider).valueOrNull;
+                          final brandName = (activeProj?.name ?? '').trim();
                           final generated = await generateCarouselSlideFiles(
                             outputId: out.id,
                             slides: slides,
-                            brandLabel: _item.platformLabel.toUpperCase(),
+                            brandLabel: brandName.isNotEmpty ? brandName.toUpperCase() : 'TRIMQA',
+                            accent: AppTheme.primary,
                           );
                           if (ctx.mounted) setSheetState(() => slidePaths = generated);
                         } catch (e) {
@@ -764,7 +777,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                         setSheetState(() => creatingPost = true);
                         String? linkedPostId = out.linkedPostId;
                         try {
-                          if (linkedPostId == null) {
+                          // Only pre-create the server draft when there are no local PNG slides to upload;
+                          // if local PNG slides exist, PostComposerScreen creates one single post after uploading all slides.
+                          if (linkedPostId == null && slidePaths.isEmpty) {
                             final created = await ref.read(apiClientProvider).post(
                               '/api/v1/social-media/shared-content/${_item.id}/outputs/${out.id}/create-post',
                               body: {},
@@ -779,18 +794,21 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                         }
                         if (!ctx.mounted || !mounted) return;
                         Navigator.of(ctx).pop();
-                        context.push(
-                          '/posts/new?projectId=${_item.projectId}',
-                          extra: {
-                            'prefill': {
-                              'title': out.title ?? _item.title ?? 'Carousel',
-                              'content': caption, // Matches PostComposerScreen.prefill['content']!
-                              'mediaType': 'carousel',
-                              if (slidePaths.isNotEmpty) 'localMediaPath': slidePaths.first,
-                              'linkedPostId': ?linkedPostId,
+                        if (linkedPostId != null) {
+                          context.push('/posts/$linkedPostId/edit');
+                        } else {
+                          context.push(
+                            '/posts/new?projectId=${_item.projectId}',
+                            extra: {
+                              'prefill': {
+                                'title': out.title ?? _item.title ?? 'Carousel',
+                                'content': caption, // Matches PostComposerScreen.prefill['content']!
+                                'mediaType': 'carousel',
+                                if (slidePaths.isNotEmpty) 'localMediaPaths': slidePaths,
+                              },
                             },
-                          },
-                        );
+                          );
+                        }
                       },
                 icon: const Icon(Icons.send_rounded, size: 18),
                 label: Text(out.linkedPostId != null ? 'Open Post Composer' : 'Create Post Draft'),
@@ -886,6 +904,17 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                 FilledButton.icon(
                   key: const Key('shared.launch2dRender'),
                   onPressed: () {
+                    final parsedScenes = <Scene2D>[];
+                    final rawScenes = bp['scenes'];
+                    if (rawScenes is List) {
+                      for (final s in rawScenes) {
+                        if (s is Map) {
+                          try {
+                            parsedScenes.add(Scene2D.fromJson(Map<String, dynamic>.from(s)));
+                          } catch (_) {}
+                        }
+                      }
+                    }
                     Navigator.of(ctx).pop();
                     showAi2dCreatorSheet(
                       context,
@@ -893,6 +922,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                       initialPrompt: _item.title ?? bp['title']?.toString(),
                       initialScript: narration,
                       initialTemplateId: selectedTplId,
+                      initialScenes: parsedScenes,
                       onDraftCreated: (draft) => _attach2dDraft(out, draft),
                     );
                   },
@@ -1106,6 +1136,57 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
               const SizedBox(height: 8),
               LinearProgressIndicator(value: _item.progress > 0 ? _item.progress / 100.0 : null),
               const SizedBox(height: 14),
+            ],
+
+            if (_item.status == 'failed') ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.error.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _item.errorMessage?.isNotEmpty == true
+                          ? _item.errorMessage!
+                          : 'Processing failed. Retry to re-run extraction and analysis.',
+                      style: TextStyle(fontSize: 13, color: AppTheme.error),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const Key('shared.retry'),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              setState(() {
+                                _busy = true;
+                                _busyLabel = 'Retrying analysis...';
+                              });
+                              try {
+                                await ref.read(apiClientProvider).post(
+                                  '/api/v1/social-media/shared-content/${_item.id}/retry',
+                                  body: {},
+                                );
+                                await _reloadItem();
+                              } catch (e) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Retry failed: $e')),
+                                  );
+                                }
+                              } finally {
+                                if (mounted) setState(() => _busy = false);
+                              }
+                            },
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text('Retry Analysis'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
             ],
 
             if (_item.status == 'awaiting_vision_bridge') ...[

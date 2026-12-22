@@ -160,4 +160,33 @@ void main() {
     final scriptY = tester.getTopLeft(find.byKey(const Key('shared.action.script'))).dy;
     expect(carouselY, lessThan(scriptY));
   });
+
+  testWidgets('SharedContentDetailSheet shows error banner and Retry Analysis button when status is failed',
+      (tester) async {
+    final failedItem = SharedContentItem.fromJson({
+      'id': 's_fail',
+      'projectId': 'p1',
+      'sourcePlatform': 'youtube',
+      'sourceFormat': 'reel',
+      'status': 'failed',
+      'stage': 'failed',
+      'progress': 0,
+      'title': 'Timed Out Short',
+      'errorMessage': 'Network timeout fetching metadata',
+      'outputs': [],
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SharedContentDetailSheet(initialItem: failedItem, onChanged: () {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Network timeout fetching metadata'), findsOneWidget);
+    expect(find.byKey(const Key('shared.retry')), findsOneWidget);
+  });
 }

@@ -1,4 +1,10 @@
-import { PostAnalysisSchema, type PostAnalysis } from "@workspace/video-contracts";
+import {
+  PostAnalysisSchema,
+  UNTRUSTED_DATA_POLICY,
+  fenceUntrusted,
+  sanitizeInlineUntrusted,
+  type PostAnalysis,
+} from "@workspace/video-contracts";
 import { AICompanyConfigService, aiProviderService } from "@workspace/ai";
 
 function stripJson(raw: string): string {
@@ -17,12 +23,19 @@ export async function analyzeSharedPost(params: {
   brandContext?: string;
 }): Promise<PostAnalysis> {
   const hasVisual = Boolean(params.shotLog?.shots?.length);
+  const fencedTranscript = params.transcript ? fenceUntrusted("transcript", params.transcript, { maxChars: 6000 }).block : "";
+  const fencedSlides = params.slideTexts.length
+    ? fenceUntrusted("caption", params.slideTexts.map((s, i) => `[${i + 1}] ${s}`).join("\n"), { maxChars: 4000 }).block
+    : "";
+  const fencedShots = hasVisual
+    ? fenceUntrusted("vision", JSON.stringify(params.shotLog.shots.slice(0, 12)), { maxChars: 3000 }).block
+    : "";
   const combinedSource = [
-    params.transcript ? `TRANSCRIPT / POST TEXT:\n${params.transcript.slice(0, 6000)}` : "",
-    params.slideTexts.length ? `CAPTION / SLIDES:\n${params.slideTexts.map((s, i) => `[${i + 1}] ${s}`).join("\n").slice(0, 4000)}` : "",
+    fencedTranscript ? `TRANSCRIPT / POST TEXT:\n${fencedTranscript}` : "",
+    fencedSlides ? `CAPTION / SLIDES:\n${fencedSlides}` : "",
     hasVisual
-      ? `VISUAL SHOT LOG:\n${JSON.stringify(params.shotLog.shots.slice(0, 12)).slice(0, 3000)}${
-          params.shotLog.overallVisualStyle ? `\nOverall Visual Style: ${params.shotLog.overallVisualStyle}` : ""
+      ? `VISUAL SHOT LOG:\n${fencedShots}${
+          params.shotLog.overallVisualStyle ? `\nOverall Visual Style: ${sanitizeInlineUntrusted(params.shotLog.overallVisualStyle, 300)}` : ""
         }`
       : "VISUAL SHOT LOG: Not available (text-only analysis).",
   ]
@@ -40,8 +53,9 @@ export async function analyzeSharedPost(params: {
   try {
     const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
     const prompt = [
-      `SOURCE PLATFORM: ${params.platform} | FORMAT: ${params.format} | TITLE: ${params.title}`,
-      params.authorHandle ? `CREATOR: ${params.authorHandle}` : "",
+      UNTRUSTED_DATA_POLICY,
+      `SOURCE PLATFORM: ${params.platform} | FORMAT: ${params.format} | TITLE: ${sanitizeInlineUntrusted(params.title, 180)}`,
+      params.authorHandle ? `CREATOR: ${sanitizeInlineUntrusted(params.authorHandle, 80)}` : "",
       combinedSource || "No extracted text was available; rely on title and format only.",
       params.brandContext ? `USER BRAND CONTEXT:\n${params.brandContext}` : "",
       `Return ONLY valid JSON matching: { "title", "summary", "hook", "hookScore" (0-100), "coreAngle", "visualStyle", "pacing", "tone", "whyItWorks": string[], "beats": [{ "label", "summary" }], "suggestedAngles": string[], "recommendedFormat": "reel_script|tutorial_script|carousel|text_post", "recommendedSlideCount": 3-10 }. Never copy copyrighted creator text verbatim; focus on structural mechanics.`,

@@ -24,6 +24,7 @@ Future<void> showAi2dCreatorSheet(
   String? initialPrompt,
   String? initialScript,
   String? initialTemplateId,
+  List<Scene2D> initialScenes = const [],
   void Function(StudioDraft draft)? onDraftCreated,
 }) {
   return showModalBottomSheet<void>(
@@ -36,6 +37,7 @@ Future<void> showAi2dCreatorSheet(
       initialPrompt: initialPrompt,
       initialScript: initialScript,
       initialTemplateId: initialTemplateId,
+      initialScenes: initialScenes,
       onDraftCreated: onDraftCreated,
     ),
   );
@@ -50,12 +52,14 @@ class Ai2dCreatorSheet extends ConsumerStatefulWidget {
     this.initialPrompt,
     this.initialScript,
     this.initialTemplateId,
+    this.initialScenes = const [],
     this.onDraftCreated,
   });
   final String? projectId;
   final String? initialPrompt;
   final String? initialScript;
   final String? initialTemplateId;
+  final List<Scene2D> initialScenes;
   final void Function(StudioDraft draft)? onDraftCreated;
 
   @override
@@ -287,6 +291,7 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
             aspect: _aspect,
             targetDurationSec: _durationSec,
             scriptLines: manualLines,
+            precomputedScenes: _selectedTemplateId == widget.initialTemplateId ? widget.initialScenes : const [],
             titleOverride: _draftTitle,
             hookOverride: _draftHook,
             projectId: projectId,

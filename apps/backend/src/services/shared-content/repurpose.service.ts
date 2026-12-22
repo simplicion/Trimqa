@@ -1,6 +1,9 @@
 import {
   CarouselOutputPayloadSchema,
   ScriptOutputPayloadSchema,
+  UNTRUSTED_DATA_POLICY,
+  fenceUntrusted,
+  sanitizeInlineUntrusted,
   type PostAnalysis,
   type RepurposeRequest,
 } from "@workspace/video-contracts";
@@ -26,13 +29,14 @@ export async function repurposeSharedContent(params: {
   const durationSec = Math.min(180, Math.max(12, params.request.durationSec ?? 45));
 
   const sourceBrief = [
-    `SOURCE: ${params.sourcePlatform} ${params.sourceFormat} — "${params.sourceTitle}"`,
-    params.analysis ? `ANALYSIS SUMMARY: ${params.analysis.summary}\nCORE ANGLE: ${params.analysis.coreAngle}\nVISUAL STYLE: ${params.analysis.visualStyle}` : "",
-    params.transcript ? `SOURCE TRANSCRIPT / TEXT (learn structure, NEVER copy verbatim):\n${params.transcript.slice(0, 5000)}` : "",
-    params.slideTexts.length ? `SOURCE SLIDES / CAPTION:\n${params.slideTexts.slice(0, 10).join("\n---\n").slice(0, 3500)}` : "",
+    UNTRUSTED_DATA_POLICY,
+    `SOURCE: ${params.sourcePlatform} ${params.sourceFormat} — "${sanitizeInlineUntrusted(params.sourceTitle, 180)}"`,
+    params.analysis ? `ANALYSIS SUMMARY: ${sanitizeInlineUntrusted(params.analysis.summary, 400)}\nCORE ANGLE: ${sanitizeInlineUntrusted(params.analysis.coreAngle, 300)}\nVISUAL STYLE: ${sanitizeInlineUntrusted(params.analysis.visualStyle, 260)}` : "",
+    params.transcript ? `SOURCE TRANSCRIPT / TEXT (learn structure, NEVER copy verbatim):\n${fenceUntrusted("transcript", params.transcript, { maxChars: 5000 }).block}` : "",
+    params.slideTexts.length ? `SOURCE SLIDES / CAPTION:\n${fenceUntrusted("caption", params.slideTexts.slice(0, 10).join("\n---\n"), { maxChars: 3500 }).block}` : "",
     params.brandContext ? `USER BRAND CONTEXT:\n${params.brandContext}` : "",
-    params.request.angle ? `REQUESTED ANGLE: ${params.request.angle}` : "",
-    params.request.instructions ? `CUSTOM INSTRUCTIONS: ${params.request.instructions}` : "",
+    params.request.angle ? `REQUESTED ANGLE: ${sanitizeInlineUntrusted(params.request.angle, 200)}` : "",
+    params.request.instructions ? `CUSTOM INSTRUCTIONS: ${sanitizeInlineUntrusted(params.request.instructions, 600)}` : "",
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -25,6 +25,11 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         if (ShareIntakeHelper.isShareIntent(intent)) {
             val payload = ShareIntakeHelper.extractPayload(this, intent)
+            // Clear action + extras immediately so rotation/process restore cannot re-ingest the same share twice.
+            intent.action = Intent.ACTION_MAIN
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.removeExtra(Intent.EXTRA_SUBJECT)
+            intent.removeExtra(Intent.EXTRA_STREAM)
             if (payload != null) {
                 val ch = shareChannel
                 if (ch != null) {

@@ -237,16 +237,35 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   List<EngagementRule> _projectRules = const [];
   bool _loadingRules = false;
 
+  static String mimeTypeForPath(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
+    if (lower.endsWith('.mov')) return 'video/quicktime';
+    if (lower.endsWith('.webm')) return 'video/webm';
+    return 'video/mp4';
+  }
+
   @override
   void initState() {
     super.initState();
     if (_p != null) _loadExistingFunnel(_p.id);
     _loadProjectRules();
-    // Opened from a Studio export: the rendered video is attached right away.
-    final local = jStr(widget.prefill['localMediaPath']);
-    if (_p == null && local != null && local.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _uploadLocal(XFile(local, mimeType: 'video/mp4'));
+    // Opened from a Studio export or Shared Content Carousel slide generator.
+    final multiLocal = jStrList(widget.prefill['localMediaPaths']);
+    final singleLocal = jStr(widget.prefill['localMediaPath']);
+    final pendingPaths = multiLocal.isNotEmpty
+        ? multiLocal
+        : (singleLocal != null && singleLocal.isNotEmpty ? [singleLocal] : const <String>[]);
+    if (_p == null && pendingPaths.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        for (final path in pendingPaths) {
+          if (!mounted) break;
+          await _uploadLocal(XFile(path, mimeType: mimeTypeForPath(path)));
+        }
       });
     }
   }

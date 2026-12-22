@@ -5,6 +5,7 @@ import path from "path";
 import { promisify } from "util";
 import {
   YtDlpService,
+  assertSafePublicUrl,
   detectFormatHint,
   detectPlatform,
   extractFirstUrl,
@@ -257,7 +258,8 @@ export async function extractSharedContent(params: {
             const cobalt = await fetchViaCobalt(val.normalizedUrl);
             if (cobalt?.url) {
               try {
-                const resp = await fetch(cobalt.url, { signal: AbortSignal.timeout(25_000) });
+                await assertSafePublicUrl(cobalt.url);
+                const resp = await fetch(cobalt.url, { redirect: "manual", signal: AbortSignal.timeout(25_000) });
                 if (resp.ok) {
                   const dst = path.join(tempDir, "cobalt_media.mp4");
                   const buf = Buffer.from(await resp.arrayBuffer());

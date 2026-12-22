@@ -9,9 +9,11 @@ import { SocialPostService } from "@workspace/social-media";
 import { choreograph2DBlueprint } from "@workspace/ai";
 import {
   BridgeVisionInjectionSchema,
+  CarouselSlideSpecSchema,
   RepurposeRequestSchema,
   SharedContentIngestSchema,
 } from "@workspace/video-contracts";
+import { z } from "zod";
 import { companyOfUser, sendRouteError } from "../route-errors";
 import { extractSharedContent, type UploadedSharedFile } from "../../../../services/shared-content/extractor.service";
 import { analyzeSharedPost } from "../../../../services/shared-content/post-analyst.service";
@@ -40,6 +42,8 @@ function isBridgeAuthorized(req: Request): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+const ALLOWED_SHARED_MIME = /^(image\/(jpeg|jpg|png|webp|gif|heic|heif)|video\/(mp4|quicktime|webm|3gpp|x-matroska|mpeg)|application\/pdf)$/i;
+
 const sharedUpload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => {
@@ -52,6 +56,16 @@ const sharedUpload = multer({
       cb(null, `sh_${Date.now()}_${crypto.randomUUID().slice(0, 8)}${safeExt}`);
     },
   }),
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_SHARED_MIME.test(file.mimetype || "")) {
+      cb(null, true);
+    } else {
+      const err: any = new Error(`Unsupported shared file type: ${file.mimetype}`);
+      err.code = "UNSUPPORTED_FILE_TYPE";
+      err.statusCode = 400;
+      cb(err);
+    }
+  },
   limits: { fileSize: 250 * 1024 * 1024, files: 12 },
 });
 
@@ -260,7 +274,18 @@ function summarizeOutputs(outputs: any[]): Record<string, any> {
 }
 
 // POST /api/v1/social-media/shared-content/ingest
-router.post("/ingest", sharedUpload.array("files", 12), async (req: Request, res: Response) => {
+router.post("/ingest", (req: Request, res: Response, next) => {
+  sharedUpload.array("files", 12)(req, res, (err: any) => {
+    if (err) {
+      return res.status(err.statusCode === 400 ? 400 : 400).json({
+        success: false,
+        code: err.code || "UPLOAD_REJECTED",
+        error: String(err.message || "Invalid uploaded file."),
+      });
+    }
+    next();
+  });
+}, async (req: Request, res: Response) => {
   try {
     const companyId = companyOfUser(req);
     if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
@@ -274,6 +299,15 @@ router.post("/ingest", sharedUpload.array("files", 12), async (req: Request, res
     });
     if (!parsed.success) {
       return res.status(400).json({ success: false, code: "INVALID_INPUT", error: "Provide a valid projectId and URL, text, or media file(s)." });
+    }
+
+    // Strict multi-tenant IDOR check: verify projectId belongs to caller's companyId.
+    const project = await db().project?.findFirst?.({
+      where: { id: parsed.data.projectId, companyId },
+      select: { id: true },
+    });
+    if (!project) {
+      return res.status(404).json({ success: false, code: "PROJECT_NOT_FOUND", error: "Project not found" });
     }
 
     const uploadedFiles: UploadedSharedFile[] = Array.isArray(req.files)
@@ -515,6 +549,35 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
   }
 });
 
+// POST /api/v1/social-media/shared-content/:id/retry (re-run extraction/analysis on failed item)
+router.post("/:id/retry", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    const reset = await db().sharedContentItem.update({
+      where: { id: item.id },
+      data: { status: "queued", stage: "queued", progress: 5, errorMessage: null },
+    });
+    void processSharedItemAsync({
+      itemId: item.id,
+      companyId,
+      projectId: item.projectId,
+      rawUrl: item.sourceUrl || undefined,
+      rawSharedText: item.rawSharedText || undefined,
+      sourceHint: item.sourcePlatform || undefined,
+      formatHint: item.sourceFormat || undefined,
+      uploadedFiles: [],
+    });
+    return res.status(202).json({ success: true, item: reset });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:retry");
+  }
+});
+
 // POST /api/v1/social-media/shared-content/:id/outputs/:outputId/attach-video
 router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Response) => {
   try {
@@ -523,6 +586,12 @@ router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Res
 
     const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    // Strict IDOR check: verify source outputId belongs to this item and tenant.
+    const parentOut = await db().sharedContentOutput.findFirst({
+      where: { id: String(req.params.outputId), sharedItemId: item.id, companyId },
+    });
+    if (!parentOut) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
 
     const localVideoPath = typeof req.body?.localVideoPath === "string" ? req.body.localVideoPath : undefined;
     const videoUrl = typeof req.body?.videoUrl === "string" ? req.body.videoUrl : undefined;
@@ -538,7 +607,7 @@ router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Res
         title: String(req.body?.title || `${item.title || "2D Video"}`),
         status: "ready",
         payloadJson: {
-          blueprintOutputId: String(req.params.outputId),
+          blueprintOutputId: parentOut.id,
           localVideoPath,
           videoUrl,
           templateId: req.body?.templateId,
@@ -570,7 +639,14 @@ router.patch("/:id/outputs/:outputId", async (req: Request, res: Response) => {
       nextPayload.lines = cleaned.split(/\n+/).map((s: string) => s.trim()).filter(Boolean).slice(0, 60);
     }
     if (typeof req.body?.caption === "string") nextPayload.caption = req.body.caption.slice(0, 2200);
-    if (Array.isArray(req.body?.slides)) nextPayload.slides = req.body.slides.slice(0, 10);
+    if (req.body?.slides !== undefined) {
+      const validSlides = z.array(CarouselSlideSpecSchema).min(3).max(10).safeParse(req.body.slides);
+      if (!validSlides.success) {
+        return res.status(400).json({ success: false, code: "INVALID_SLIDES", error: "Slides must contain 3 to 10 valid carousel slide specs." });
+      }
+      nextPayload.slides = validSlides.data;
+      nextPayload.slideCount = validSlides.data.length;
+    }
 
     const updated = await db().sharedContentOutput.update({
       where: { id: existing.id },
@@ -597,6 +673,11 @@ router.delete("/:id", async (req: Request, res: Response) => {
     if (existing.bridgeDir) {
       try {
         fs.rmSync(existing.bridgeDir, { recursive: true, force: true });
+      } catch {}
+    }
+    if (existing.intelligenceId) {
+      try {
+        await db().postVideoIntelligence?.deleteMany?.({ where: { id: existing.intelligenceId, companyId } });
       } catch {}
     }
     await db().sharedContentItem.delete({ where: { id: existing.id } });

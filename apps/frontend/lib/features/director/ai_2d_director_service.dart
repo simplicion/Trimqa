@@ -124,6 +124,7 @@ class Ai2dDirectorService {
     String aspect = '9:16',
     int targetDurationSec = 16,
     List<String> scriptLines = const [],
+    List<Scene2D> precomputedScenes = const [],
     List<({String text, int startMs, int endMs})> transcriptSegments = const [],
     String? voiceAssetPathOverride,
     String? titleOverride,
@@ -300,7 +301,9 @@ class Ai2dDirectorService {
 
     onProgress?.call('Assembling synchronized 2D timeline...', 0.86);
     final List<Scene2D> rawScenes;
-    if (plan.scenes2d.isNotEmpty) {
+    if (precomputedScenes.isNotEmpty) {
+      rawScenes = _fitScenesToDuration(precomputedScenes, actualVoiceDurMs);
+    } else if (plan.scenes2d.isNotEmpty) {
       rawScenes = _fitScenesToDuration(plan.scenes2d, actualVoiceDurMs);
     } else if (plan.storyBeats.isNotEmpty) {
       rawScenes = ProTemplatesCatalog.buildBeatDrivenFull2dScenes(
