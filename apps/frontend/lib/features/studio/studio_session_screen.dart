@@ -23,6 +23,7 @@ import 'caption_v2_painter.dart';
 import 'clip_audio_fades.dart';
 import 'clip_vignette.dart';
 import 'color_graded.dart';
+import 'timeline_effects_preview.dart';
 import 'director_panel.dart';
 import 'export_sheet.dart';
 import 'native_preview.dart';
@@ -1593,7 +1594,10 @@ class _Preview extends StatelessWidget {
                               ((zoom?.centerX ?? 0.5) * 2) - 1,
                               ((zoom?.centerY ?? 0.5) * 2) - 1,
                             ),
-                            child: Stack(
+                            child: TimelineEffectsPreview(
+                              effects: ir.effects,
+                              playheadMs: t,
+                              child: Stack(
                               fit: StackFit.expand,
                               children: [
                                 base(),
@@ -1647,6 +1651,7 @@ class _Preview extends StatelessWidget {
                                     );
                                   }(),
                               ],
+                            ),
                             ),
                           ),
 
@@ -2144,12 +2149,15 @@ class _CroppedVideo extends StatelessWidget {
       child: FittedBox(child: video),
     );
     final f = filter;
-    // Same colour matrix + GLSL grading shader as the export (color_grade.dart / color_graded.dart ⇄ ColorGradeGl.kt).
+    // Same order as Android Media3 export (ColorGrade.effect affine -> ColorGradeGlEffect shader).
     if (f != null && !f.isNeutral) {
       video = ColorFiltered(
         colorFilter: ColorFilter.matrix(gradeMatrix(f)),
-        child: f.needsGlShader ? ColorGraded(filter: f, child: video) : video,
+        child: video,
       );
+      if (f.needsGlShader) {
+        video = ColorGraded(filter: f, child: video);
+      }
     }
     if (clip.opacity < 0.999) {
       video = Opacity(opacity: clip.opacity.clamp(0.0, 1.0), child: video);
@@ -2949,6 +2957,7 @@ class _ClipActions extends StatelessWidget {
                 action('Transform', Icons.transform_rounded, () => onTool(StudioTool.transform)),
                 action('Mirror', Icons.flip_rounded, onMirror),
                 action('Cutout', Icons.person_remove_rounded, () => onTool(StudioTool.cutout)),
+                action('Mask', Icons.filter_b_and_w_outlined, () => onTool(StudioTool.mask)),
                 action('Freeze', Icons.pause_circle_outline_rounded, () => onTool(StudioTool.freeze)),
                 action('Rotate', Icons.rotate_90_degrees_cw_rounded, () => onTool(StudioTool.rotate)),
                 action('Copy', Icons.copy_rounded, onCopy),

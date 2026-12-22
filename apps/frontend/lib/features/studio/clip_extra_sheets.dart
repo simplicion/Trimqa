@@ -209,7 +209,8 @@ class _ClipAudioFxSheetState extends State<ClipAudioFxSheet> {
       );
 }
 
-/// Interactive numeric Transform sheet (`X`, `Y`, `Scale`, `Rotation`, `Mirror`, `Reset`) matching reference `05:25`.
+/// Interactive numeric Transform sheet (`X`, `Y`, `Scale`, `Rotation`, `Mirror`/`Opacity`, `Reset`)
+/// working on BOTH main video clips AND selected overlay layers (reference `05:25`).
 class ClipTransformSheet extends StatefulWidget {
   const ClipTransformSheet({super.key, required this.c, required this.index, required this.onEdit});
   final StudioController c;
@@ -221,15 +222,77 @@ class ClipTransformSheet extends StatefulWidget {
 }
 
 class _ClipTransformSheetState extends State<ClipTransformSheet> {
+  late final EditIrOverlay? _overlay = () {
+    final id = widget.c.selectedItemId;
+    if (id == null) return null;
+    return widget.c.ir?.overlays.where((o) => o.id == id && o.isLayer).firstOrNull;
+  }();
+
   late final EditIrClip _clip = widget.c.ir!.clips[widget.index];
+  // Main clip state
   late double _zoom = _clip.crop == null ? 1.0 : (1.0 / _clip.crop!.width.clamp(0.25, 1.0)).clamp(1.0, 3.0);
   late double _panX = _clip.crop == null ? 0.5 : (_clip.crop!.x + _clip.crop!.width / 2).clamp(0.0, 1.0);
   late double _panY = _clip.crop == null ? 0.5 : (_clip.crop!.y + _clip.crop!.height / 2).clamp(0.0, 1.0);
   late int _rot = _clip.rotationDeg;
   late bool _flipH = _clip.flipH;
+  // Overlay layer state
+  late double _lx = _overlay?.layer?.x ?? 0.5;
+  late double _ly = _overlay?.layer?.y ?? 0.5;
+  late double _lScale = _overlay?.layer?.scale ?? 0.5;
+  late double _lRot = _overlay?.layer?.rotation ?? 0.0;
+  late double _lOpacity = _overlay?.opacity ?? 1.0;
 
   @override
   Widget build(BuildContext context) {
+    final ov = _overlay;
+    if (ov != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Text('Overlay Transform', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const Spacer(),
+              TextButton(
+                onPressed: () => setState(() {
+                  _lx = 0.5;
+                  _ly = 0.5;
+                  _lScale = 0.5;
+                  _lRot = 0.0;
+                  _lOpacity = 1.0;
+                }),
+                child: const Text('Reset'),
+              ),
+            ],
+          ),
+          Text(
+            'X: ${(_lx * 100).round()}% · Y: ${(_ly * 100).round()}% · Scale: ${(_lScale * 100).round()}% · Rot: ${_lRot.round()}°',
+            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [const SizedBox(width: 56, child: Text('X', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _lx.clamp(0.0, 1.0), min: 0, max: 1, onChanged: (v) => setState(() => _lx = v)))]),
+          Row(children: [const SizedBox(width: 56, child: Text('Y', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _ly.clamp(0.0, 1.0), min: 0, max: 1, onChanged: (v) => setState(() => _ly = v)))]),
+          Row(children: [const SizedBox(width: 56, child: Text('Scale', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _lScale.clamp(0.1, 2.5), min: 0.1, max: 2.5, onChanged: (v) => setState(() => _lScale = v)))]),
+          Row(children: [const SizedBox(width: 56, child: Text('Rotate', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _lRot.clamp(-180.0, 180.0), min: -180, max: 180, onChanged: (v) => setState(() => _lRot = v)))]),
+          Row(children: [const SizedBox(width: 56, child: Text('Opacity', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _lOpacity.clamp(0.0, 1.0), min: 0, max: 1, onChanged: (v) => setState(() => _lOpacity = v)))]),
+          const SizedBox(height: 8),
+          FilledButton(
+            key: const Key('transform.apply'),
+            onPressed: () {
+              final nextLayer = (ov.layer ?? const EditIrLayer()).copyWith(x: _lx, y: _ly, scale: _lScale, rotation: _lRot);
+              Navigator.of(context).pop();
+              widget.onEdit(
+                (ir) => TimelineOps.updateOverlay(ir, ov.id, layer: nextLayer, opacity: _lOpacity),
+                done: 'Overlay transform updated',
+              );
+            },
+            child: const Text('Apply Transform'),
+          ),
+        ],
+      );
+    }
+
     final w = (1.0 / _zoom).clamp(0.33, 1.0);
     final h = w;
     return Column(
@@ -333,6 +396,213 @@ class _ClipTransformSheetState extends State<ClipTransformSheet> {
             );
           },
           child: const Text('Apply Transform'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Real Cutout (green/blue screen chroma key) and Shape Mask sheet bound directly to
+/// `EditIrOverlay.chromaKey` (`ChromaKeyEffect` + `chroma_key.frag`) and `EditIrOverlay.mask` (`LayerMaskEffect`).
+class ClipCutoutMaskSheet extends StatefulWidget {
+  const ClipCutoutMaskSheet({
+    super.key,
+    required this.c,
+    required this.onEdit,
+    this.initialTab = 0, // 0=Cutout/ChromaKey, 1=Mask
+  });
+  final StudioController c;
+  final EditFn onEdit;
+  final int initialTab;
+
+  @override
+  State<ClipCutoutMaskSheet> createState() => _ClipCutoutMaskSheetState();
+}
+
+class _ClipCutoutMaskSheetState extends State<ClipCutoutMaskSheet> {
+  late int _tab = widget.initialTab;
+  late final List<EditIrOverlay> _layers =
+      widget.c.ir?.overlays.where((o) => o.isLayer).toList() ?? const [];
+  String? _selectedId;
+
+  late bool _keyEnabled;
+  late String _keyColor;
+  late double _similarity;
+  late double _smoothness;
+  late double _spill;
+  late String _maskShape; // none | circle | rounded
+  late double _maskRadius;
+  late double _maskFeather;
+
+  EditIrOverlay? get _active =>
+      _layers.where((o) => o.id == _selectedId).firstOrNull ?? _layers.firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    final sel = widget.c.selectedItemId;
+    _selectedId = _layers.any((o) => o.id == sel) ? sel : _layers.firstOrNull?.id;
+    _loadFromActive();
+  }
+
+  void _loadFromActive() {
+    final ov = _active;
+    final ck = ov?.chromaKey;
+    _keyEnabled = ck != null;
+    _keyColor = ck?.color ?? '#00FF00';
+    _similarity = ck?.similarity ?? 0.3;
+    _smoothness = ck?.smoothness ?? 0.1;
+    _spill = ck?.spill ?? 0.5;
+    final mk = ov?.mask;
+    _maskShape = mk?.shape ?? 'none';
+    _maskRadius = mk?.radius ?? 0.15;
+    _maskFeather = mk?.feather ?? 0.01;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ov = _active;
+    if (ov == null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(_tab == 0 ? 'Cutout / Green screen' : 'Mask', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(
+            'Chroma key cutout and shape masks apply to overlay layers (B-roll, PiP, photos, or stickers). Add an overlay layer first, then open Cutout or Mask.',
+            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            key: const Key('cutout.addOverlay'),
+            onPressed: () {
+              Navigator.of(context).pop();
+              showStudioTool(context, StudioTool.broll, widget.c, onEdit: widget.onEdit);
+            },
+            icon: const Icon(Icons.layers_rounded, size: 18),
+            label: const Text('Add overlay layer'),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            ChoiceChip(
+              key: const Key('cutout.tab'),
+              label: const Text('Cutout / Key'),
+              selected: _tab == 0,
+              onSelected: (_) => setState(() => _tab = 0),
+            ),
+            const SizedBox(width: 8),
+            ChoiceChip(
+              key: const Key('mask.tab'),
+              label: const Text('Shape Mask'),
+              selected: _tab == 1,
+              onSelected: (_) => setState(() => _tab = 1),
+            ),
+          ],
+        ),
+        if (_layers.length > 1) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 32,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (var i = 0; i < _layers.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text('Layer ${i + 1}', style: const TextStyle(fontSize: 11.5)),
+                      selected: _layers[i].id == ov.id,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() {
+                        _selectedId = _layers[i].id;
+                        _loadFromActive();
+                      }),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        if (_tab == 0) ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Enable chroma key cutout'),
+            value: _keyEnabled,
+            onChanged: (v) => setState(() => _keyEnabled = v),
+          ),
+          if (_keyEnabled) ...[
+            Row(
+              children: [
+                const Text('Key color: ', style: TextStyle(fontSize: 12.5)),
+                const SizedBox(width: 6),
+                for (final (hex, lbl) in const [('#00FF00', 'Green'), ('#0047BB', 'Blue')])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(lbl, style: const TextStyle(fontSize: 11.5)),
+                      selected: _keyColor == hex,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _keyColor = hex),
+                    ),
+                  ),
+              ],
+            ),
+            Row(children: [const SizedBox(width: 78, child: Text('Similarity', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _similarity, min: 0.05, max: 0.85, onChanged: (v) => setState(() => _similarity = v)))]),
+            Row(children: [const SizedBox(width: 78, child: Text('Smoothness', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _smoothness, min: 0.01, max: 0.5, onChanged: (v) => setState(() => _smoothness = v)))]),
+            Row(children: [const SizedBox(width: 78, child: Text('Spill', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _spill, min: 0, max: 1, onChanged: (v) => setState(() => _spill = v)))]),
+          ],
+        ] else ...[
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (shape, lbl) in const [('none', 'None'), ('circle', 'Circle'), ('rounded', 'Rounded')])
+                ChoiceChip(
+                  key: Key('mask.shape.$shape'),
+                  label: Text(lbl),
+                  selected: _maskShape == shape,
+                  onSelected: (_) => setState(() => _maskShape = shape),
+                ),
+            ],
+          ),
+          if (_maskShape == 'rounded')
+            Row(children: [const SizedBox(width: 68, child: Text('Radius', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _maskRadius, min: 0, max: 0.5, onChanged: (v) => setState(() => _maskRadius = v)))]),
+          if (_maskShape != 'none')
+            Row(children: [const SizedBox(width: 68, child: Text('Feather', style: TextStyle(fontSize: 12))), Expanded(child: Slider(value: _maskFeather, min: 0, max: 0.2, onChanged: (v) => setState(() => _maskFeather = v)))]),
+        ],
+        const SizedBox(height: 12),
+        FilledButton(
+          key: const Key('cutoutMask.apply'),
+          onPressed: () {
+            final ck = _keyEnabled
+                ? EditIrChromaKey(color: _keyColor, similarity: _similarity, smoothness: _smoothness, spill: _spill)
+                : null;
+            final mk = _maskShape == 'none'
+                ? null
+                : EditIrMask(shape: _maskShape, radius: _maskRadius, feather: _maskFeather);
+            Navigator.of(context).pop();
+            widget.onEdit(
+              (ir) => TimelineOps.updateOverlay(
+                ir,
+                ov.id,
+                chromaKey: ck,
+                clearChromaKey: ck == null,
+                mask: mk,
+                clearMask: mk == null,
+              ),
+              done: _tab == 0 ? 'Cutout updated' : 'Mask updated',
+            );
+          },
+          child: const Text('Apply'),
         ),
       ],
     );

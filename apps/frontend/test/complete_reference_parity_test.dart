@@ -6,6 +6,7 @@ import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/features/studio/color_graded.dart';
 import 'package:social_studio_mobile/features/studio/doodle_canvas_sheet.dart';
 import 'package:social_studio_mobile/features/studio/pro_color_widgets.dart';
+import 'package:social_studio_mobile/features/studio/timeline_effects_preview.dart';
 import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 import 'package:social_studio_mobile/features/studio/vector_stickers.dart';
 
@@ -208,6 +209,38 @@ void main() {
     await tester.pump();
     expect(find.text('Blue'), findsOneWidget);
     expect(find.text('Highlights'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('Chaikin doodle smoothing refines jagged points cleanly and preserves endpoints', () {
+    const raw = [Offset(0, 0), Offset(0.5, 1), Offset(1, 0)];
+    final pass1 = smoothStrokePoints(raw, 0.4);
+    final pass2 = smoothStrokePoints(raw, 0.9);
+    expect(pass1.length, greaterThan(raw.length));
+    expect(pass2.length, greaterThan(pass1.length));
+    expect(pass1.first, raw.first);
+    expect(pass1.last, raw.last);
+  });
+
+  testWidgets('TimelineEffectsPreview renders all 14 effects cleanly at active playhead', (tester) async {
+    final allEffects = [
+      for (final entry in EditIrEffect.types.entries)
+        EditIrEffect(id: entry.key, type: entry.key, startMs: 0, endMs: 1000, intensity: 0.7),
+    ];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 180,
+          height: 320,
+          child: TimelineEffectsPreview(
+            effects: allEffects,
+            playheadMs: 350,
+            child: const ColoredBox(color: Colors.blue),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
     expect(tester.takeException(), isNull);
   });
 }

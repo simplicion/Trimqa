@@ -57,6 +57,27 @@ class DoodleStroke {
   final List<Offset> points; // normalized 0..1 coordinates
 }
 
+/// Chaikin corner-cutting smoothing for freehand doodle strokes (`smoothing` 0..1).
+List<Offset> smoothStrokePoints(List<Offset> raw, double smoothing) {
+  if (raw.length < 3 || smoothing <= 0.05) return raw;
+  final passes = smoothing >= 0.65 ? 2 : 1;
+  var pts = raw;
+  for (var p = 0; p < passes; p++) {
+    final next = <Offset>[pts.first];
+    for (var i = 0; i < pts.length - 1; i++) {
+      final a = pts[i];
+      final b = pts[i + 1];
+      final q = Offset(a.dx * 0.75 + b.dx * 0.25, a.dy * 0.75 + b.dy * 0.25);
+      final r = Offset(a.dx * 0.25 + b.dx * 0.75, a.dy * 0.25 + b.dy * 0.75);
+      next.add(q);
+      next.add(r);
+    }
+    next.add(pts.last);
+    pts = next;
+  }
+  return pts;
+}
+
 Path buildSmoothStrokePath(List<Offset> points, Size size) {
   final path = Path()..moveTo(points.first.dx * size.width, points.first.dy * size.height);
   if (points.length == 1) {
@@ -363,9 +384,31 @@ class _DoodleCanvasSheetState extends State<DoodleCanvasSheet> {
   bool _editSecondary = false;
   double _widthPx = 12;
   double _opacity = 1.0;
+  double _smoothing = 0.4;
   double _durationSec = 3.0;
+  final _hexCtl = TextEditingController(text: '#FACC15');
   bool _saving = false;
   String? _bgFramePath;
+
+  @override
+  void dispose() {
+    _hexCtl.dispose();
+    super.dispose();
+  }
+
+  void _applyHexColor(String raw) {
+    final cleaned = raw.trim().replaceFirst('#', '');
+    if (cleaned.length != 6) return;
+    final val = int.tryParse('FF$cleaned', radix: 16);
+    if (val == null) return;
+    setState(() {
+      if (_editSecondary) {
+        _secondaryColor = Color(val);
+      } else {
+        _color = Color(val);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -558,7 +601,18 @@ class _DoodleCanvasSheetState extends State<DoodleCanvasSheet> {
                                   if (_activeStroke == null) return;
                                   setState(() => _activeStroke!.points.add(norm(d.localPosition)));
                                 },
-                                onPanEnd: (_) => _activeStroke = null,
+                                onPanEnd: (_) {
+                                  final active = _activeStroke;
+                                  _activeStroke = null;
+                                  if (active != null && _smoothing > 0.05 && active.points.length >= 3) {
+                                    final smoothed = smoothStrokePoints(active.points, _smoothing);
+                                    setState(() {
+                                      active.points
+                                        ..clear()
+                                        ..addAll(smoothed);
+                                    });
+                                  }
+                                },
                                 child: CustomPaint(
                                   painter: DoodlePainter(
                                     strokes: _strokes,
@@ -683,9 +737,14 @@ class _DoodleCanvasSheetState extends State<DoodleCanvasSheet> {
                       SizedBox(width: 34, child: Text('${_widthPx.round()}', textAlign: TextAlign.end, style: const TextStyle(color: Colors.white, fontSize: 12))),
                     ]),
                     Row(children: [
-                      const SizedBox(width: 56, child: Text('Opacity', style: TextStyle(color: Colors.white70, fontSize: 12))),
+                      const SizedBox(width: 68, child: Text('Opacity', style: TextStyle(color: Colors.white70, fontSize: 12))),
                       Expanded(child: Slider(value: _opacity, min: 0.15, max: 1.0, onChanged: (v) => setState(() => _opacity = v))),
                       SizedBox(width: 34, child: Text('${(_opacity * 100).round()}%', textAlign: TextAlign.end, style: const TextStyle(color: Colors.white, fontSize: 11))),
+                    ]),
+                    Row(children: [
+                      const SizedBox(width: 68, child: Text('Smooth', style: TextStyle(color: Colors.white70, fontSize: 12))),
+                      Expanded(child: Slider(value: _smoothing, min: 0.0, max: 1.0, onChanged: (v) => setState(() => _smoothing = v))),
+                      SizedBox(width: 34, child: Text('${(_smoothing * 100).round()}%', textAlign: TextAlign.end, style: const TextStyle(color: Colors.white, fontSize: 11))),
                     ]),
                     Row(children: [
                       const SizedBox(width: 56, child: Text('Hold', style: TextStyle(color: Colors.white70, fontSize: 12))),
@@ -697,6 +756,23 @@ class _DoodleCanvasSheetState extends State<DoodleCanvasSheet> {
                       ChoiceChip(label: const Text('Primary', style: TextStyle(fontSize: 11.5)), selected: !_editSecondary, onSelected: (_) => setState(() => _editSecondary = false)),
                       const SizedBox(width: 8),
                       ChoiceChip(label: const Text('Secondary', style: TextStyle(fontSize: 11.5)), selected: _editSecondary, onSelected: (_) => setState(() => _editSecondary = true)),
+                      const Spacer(),
+                      SizedBox(
+                        width: 96,
+                        child: TextField(
+                          key: const Key('doodles.hex'),
+                          controller: _hexCtl,
+                          style: const TextStyle(color: Colors.white, fontSize: 12),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: '#FACC15',
+                            hintStyle: TextStyle(color: Colors.white38),
+                            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: _applyHexColor,
+                        ),
+                      ),
                     ]),
                     const SizedBox(height: 10),
                     SizedBox(

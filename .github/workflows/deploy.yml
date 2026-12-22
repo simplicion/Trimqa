@@ -217,6 +217,10 @@ jobs:
         working-directory: apps/frontend
         run: flutter pub get
 
+      - name: Run Android Kotlin JVM Unit Tests
+        working-directory: apps/frontend/android
+        run: ./gradlew :app:testDebugUnitTest --tests "com.workspace180.socialmanager.mediaengine.ReferenceParityMathTest" --no-daemon
+
       - name: Build Android Release APK
         working-directory: apps/frontend
         env:

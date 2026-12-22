@@ -64,6 +64,7 @@ enum StudioTool {
   transform('Transform', Icons.transform_rounded),
   extractAudio('Extract', Icons.audiotrack_rounded),
   cutout('Cutout', Icons.person_remove_rounded),
+  mask('Mask', Icons.filter_b_and_w_outlined),
   replace('Replace', Icons.switch_video_rounded),
   cleanup('Clean up', Icons.cleaning_services_rounded),
   library('Library', Icons.library_add_rounded),
@@ -219,7 +220,8 @@ Future<void> showStudioTool(
                           onEdit((ir) => TimelineOps.extractClipAudio(ir, clipIndex), done: 'Audio extracted to track');
                         },
                       ),
-                      StudioTool.cutout => _BrollSheet(c: c, onEdit: onEdit),
+                      StudioTool.cutout => ClipCutoutMaskSheet(c: c, onEdit: onEdit, initialTab: 0),
+                      StudioTool.mask => ClipCutoutMaskSheet(c: c, onEdit: onEdit, initialTab: 1),
                       StudioTool.replace => _ReplaceClipSheet(c: c, index: clipIndex, onEdit: onEdit),
                       StudioTool.canvas => _CanvasSheet(c: c, onEdit: onEdit),
                       StudioTool.rotate => _RotateSheet(c: c, index: clipIndex, onEdit: onEdit),
@@ -2433,7 +2435,13 @@ class _StickerSheetState extends State<_StickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final vecItems = vectorStickers.where((v) => v.category == _vecCat).toList();
+    final query = _q.text.trim().toLowerCase();
+    final vecItems = vectorStickers.where((v) {
+      if (query.isNotEmpty) {
+        return '${v.label} ${v.category} ${v.id}'.toLowerCase().contains(query);
+      }
+      return v.category == _vecCat;
+    }).toList();
     return Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2503,6 +2511,7 @@ class _StickerSheetState extends State<_StickerSheet> {
       TextField(
         controller: _q,
         textInputAction: TextInputAction.search,
+        onChanged: (_) => setState(() {}),
         onSubmitted: (_) => _search(),
         decoration:
             fieldDecoration(
