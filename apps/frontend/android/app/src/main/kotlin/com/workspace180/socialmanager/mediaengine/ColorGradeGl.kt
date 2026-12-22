@@ -414,9 +414,9 @@ void main() {
 @UnstableApi
 class ClipOpacityEffect(private val opacity: Double, bgColor: Int = Color.BLACK) : androidx.media3.effect.RgbMatrix {
     private val k = opacity.coerceIn(0.0, 1.0).toFloat()
-    private val br = (Color.red(bgColor) / 255f) * (1f - k)
-    private val bg = (Color.green(bgColor) / 255f) * (1f - k)
-    private val bb = (Color.blue(bgColor) / 255f) * (1f - k)
+    private val br = (((bgColor ushr 16) and 0xFF) / 255f) * (1f - k)
+    private val bg = (((bgColor ushr 8) and 0xFF) / 255f) * (1f - k)
+    private val bb = ((bgColor and 0xFF) / 255f) * (1f - k)
     private val matrix = floatArrayOf(
         k, 0f, 0f, 0f,
         0f, k, 0f, 0f,

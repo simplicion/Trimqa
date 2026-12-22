@@ -61,7 +61,14 @@ class ReferenceParityMathTest {
         assertEquals(1f, inv[12], 0.001f)
         val half = ClipOpacityEffect(0.5)
         assertFalse(half.isNoOp(1080, 1920))
+        val m = half.getMatrix(0L, false)
+        assertEquals(0.5f, m[0], 0.001f)
+        assertEquals(0f, m[12], 0.001f)
         assertTrue(ClipOpacityEffect(1.0).isNoOp(1080, 1920))
+        val tinted = ClipOpacityEffect(0.5, 0xFFFF0080.toInt()).getMatrix(0L, false)
+        assertEquals(0.5f, tinted[12], 0.001f)
+        assertEquals(0f, tinted[13], 0.001f)
+        assertEquals(128f / 255f * 0.5f, tinted[14], 0.001f)
     }
 
     @Test
@@ -77,7 +84,7 @@ class ReferenceParityMathTest {
         for (fx in SUPPORTED_AUDIO_FX) {
             val proc = AudioFxProcessor(fx)
             proc.configure(AudioProcessor.AudioFormat(sampleRate, 1, C.ENCODING_PCM_16BIT))
-            proc.flush()
+            proc.flush(AudioProcessor.StreamMetadata.DEFAULT)
             inBytes.rewind()
             proc.queueInput(inBytes)
             val out = proc.output
