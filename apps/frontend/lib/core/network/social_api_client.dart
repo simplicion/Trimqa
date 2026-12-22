@@ -1002,6 +1002,14 @@ class SocialApi {
     return jList(r['messages'], (m) => m);
   }
 
+  Future<Map<String, dynamic>> renameManagerConversation(String conversationId, String title) async {
+    final r = await _api.patch('$base/manager/conversations/$conversationId', body: {'title': title});
+    return jMap(r['conversation']);
+  }
+
+  Future<void> deleteManagerConversation(String conversationId) =>
+      _api.delete('$base/manager/conversations/$conversationId');
+
   Future<Map<String, dynamic>> getManagerCalendarStatus(String projectId) async {
     final r = await _api.get('$base/manager/calendar-status', query: {'projectId': projectId});
     return jMap(r['status']);
@@ -1250,14 +1258,13 @@ class SocialApi {
   Future<void> deleteMilestone(String projectId, String milestoneId) =>
       _api.delete('$base/projects/$projectId/milestones/$milestoneId');
 
-  // ── Captured Leads (Inbox & Comment-to-DM Funnel) ──────────────────────────
+  // ── Captured Leads (DMs + Comments across IG, FB, YouTube, LinkedIn) ───────
 
   Future<List<Json>> listLeads({
     String? projectId,
     String? search,
     String? platform,
-    String? postId,
-    String? platformMediaId,
+    String status = 'leads',
     String? from,
     String? to,
   }) async {
@@ -1267,12 +1274,30 @@ class SocialApi {
         'projectId': projectId,
         'search': search,
         'platform': platform,
-        'postId': postId,
-        'platformMediaId': platformMediaId,
+        'status': status,
         'from': from,
         'to': to,
       }),
     );
     return jList(r['leads'], (m) => m);
+  }
+
+  Future<Json> scanLeads({String? projectId, String? platform}) async {
+    final r = await _api.post(
+      '$base/engagement/leads/scan',
+      body: compact({
+        'projectId': projectId,
+        'platform': platform,
+      }),
+    );
+    return jMap(r);
+  }
+
+  Future<int> setLeadsStatus(List<String> ids, {String status = 'converted'}) async {
+    final r = await _api.post(
+      '$base/engagement/leads/convert',
+      body: {'ids': ids, 'status': status},
+    );
+    return jInt(r['updated']) ?? 0;
   }
 }

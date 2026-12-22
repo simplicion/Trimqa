@@ -167,9 +167,10 @@ class _StudioTimelineState extends State<StudioTimeline> {
                         child: Stack(clipBehavior: Clip.none, children: [
                           Column(children: [
                             for (final k in tracks)
-                              SizedBox(
-                                height: k == TrackKind.video ? _videoH : _trackH,
-                                child: GestureDetector(
+                              RepaintBoundary(
+                                child: SizedBox(
+                                  height: k == TrackKind.video ? _videoH : _trackH,
+                                  child: GestureDetector(
                                   behavior: HitTestBehavior.opaque,
                                   onTapDown: (d) {
                                     final localMs = ((d.localPosition.dx - leadW) / width * total).round().clamp(0, total.toInt());
@@ -217,6 +218,7 @@ class _StudioTimelineState extends State<StudioTimeline> {
                                   ]),
                                 ),
                               ),
+                            ),
                           ]),
                           Positioned(
                             left: x(c.playheadMs).clamp(leadW, leadW + width).toDouble(),
@@ -302,81 +304,87 @@ class _StudioTimelineState extends State<StudioTimeline> {
     final isStart = atIndex == 0;
     await showModalBottomSheet<void>(
       context: context,
-    useRootNavigator: true,
-      backgroundColor: AppTheme.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                Icon(Icons.video_library_rounded, color: AppTheme.primary),
-                SizedBox(width: 8),
-                Text(
-                  isStart ? 'Add Video to Beginning' : 'Add Video to End of Timeline',
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                ),
-              ]),
-              SizedBox(height: 6),
-              Text(
-                isStart
-                    ? 'Prepend an intro or opening clip before your current video.'
-                    : 'Append another video clip to continue the timeline sequence.',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+      useRootNavigator: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return Material(
+          color: cs.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Icon(Icons.video_library_rounded, color: AppTheme.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      isStart ? 'Add Video to Beginning' : 'Add Video to End of Timeline',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                    isStart
+                        ? 'Prepend an intro or opening clip before your current video.'
+                        : 'Append another video clip to continue the timeline sequence.',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 16),
+                  ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                      child: Icon(Icons.add_photo_alternate_rounded, color: AppTheme.primary),
+                    ),
+                    title: const Text('Choose from Gallery / Device'),
+                    subtitle: const Text('Pick an MP4 video clip from phone storage'),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      final f = await ImagePicker().pickVideo(source: ImageSource.gallery);
+                      if (f == null) return;
+                      try {
+                        await widget.controller.addVideoClip(f.path, atIndex: atIndex);
+                      } catch (e) {
+                        if (context.mounted) showError(context, 'This video could not be added: ${errorText(e)}');
+                      }
+                    },
+                  ),
+                  ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: AppTheme.accentBlue.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                      child: Icon(Icons.movie_filter_rounded, color: AppTheme.accentBlue),
+                    ),
+                    title: const Text('Search Stock Video'),
+                    subtitle: const Text('Search Pexels & Pixabay library'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onOpenTool(StudioTool.broll);
+                    },
+                  ),
+                  ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                      child: Icon(Icons.folder_copy_rounded, color: AppTheme.accent),
+                    ),
+                    title: const Text('Assets & Library'),
+                    subtitle: const Text('Open the full assets bottom sheet'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onOpenTool(StudioTool.library);
+                    },
+                  ),
+                ],
               ),
-              SizedBox(height: 16),
-              ListTile(
-                leading: Container(
-                  padding: EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
-                  child: Icon(Icons.add_photo_alternate_rounded, color: AppTheme.primary),
-                ),
-                title: Text('Choose from Gallery / Device'),
-                subtitle: Text('Pick an MP4 video clip from phone storage'),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  final f = await ImagePicker().pickVideo(source: ImageSource.gallery);
-                  if (f == null) return;
-                  try {
-                    await widget.controller.addVideoClip(f.path, atIndex: atIndex);
-                  } catch (e) {
-                    if (context.mounted) showError(context, 'This video could not be added: ${errorText(e)}');
-                  }
-                },
-              ),
-              ListTile(
-                leading: Container(
-                  padding: EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: AppTheme.accentBlue.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
-                  child: Icon(Icons.movie_filter_rounded, color: AppTheme.accentBlue),
-                ),
-                title: Text('Search Stock Video'),
-                subtitle: Text('Search Pexels & Pixabay library'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  widget.onOpenTool(StudioTool.broll);
-                },
-              ),
-              ListTile(
-                leading: Container(
-                  padding: EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
-                  child: Icon(Icons.folder_copy_rounded, color: AppTheme.accent),
-                ),
-                title: Text('Assets & Library'),
-                subtitle: Text('Open the full assets bottom sheet'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  widget.onOpenTool(StudioTool.library);
-                },
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

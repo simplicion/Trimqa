@@ -25,6 +25,7 @@ from .browser import browser_available
 from .models import FetchRequest, FetchResponse, PulseRequest, PulseResponse, SearchRequest, SearchResponse
 from .pulse import run_pulse
 from .search import run_search
+from .youtube_transcript import YouTubeTranscriptRequest, YouTubeTranscriptResponse, fetch_youtube_transcript
 
 log = logging.getLogger("trend-worker")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -100,4 +101,15 @@ async def search(req: SearchRequest, s: Settings = Depends(current_settings)) ->
     finally:
         _slots.release()
     log.info("search queries=%d results=%d engines=%s", len(req.queries), len(res.results), res.engines)
+    return res
+
+
+@app.post("/youtube-transcript", response_model=YouTubeTranscriptResponse, dependencies=[Depends(require_secret)])
+async def youtube_transcript(req: YouTubeTranscriptRequest) -> YouTubeTranscriptResponse:
+    await _acquire()
+    try:
+        res = await run_in_threadpool(fetch_youtube_transcript, req)
+    finally:
+        _slots.release()
+    log.info("yt-transcript video=%s ok=%s cached=%s len=%d", res.videoId, res.ok, res.cached, len(res.text))
     return res

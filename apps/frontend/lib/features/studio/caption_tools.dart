@@ -44,6 +44,71 @@ class CaptionTools {
     return b.toString();
   }
 
+  static String _assStamp(int ms) {
+    final clamped = ms < 0 ? 0 : ms;
+    final h = clamped ~/ 3600000;
+    final m = (clamped ~/ 60000) % 60;
+    final s = (clamped ~/ 1000) % 60;
+    final cs = (clamped % 1000) ~/ 10;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '$h:${two(m)}:${two(s)}.${two(cs)}';
+  }
+
+  static String _assColor(String? hex, {String fallback = '&H00FFFFFF'}) {
+    if (hex == null || hex.isEmpty) return fallback;
+    final clean = hex.replaceFirst('#', '').trim();
+    if (clean.length != 6 && clean.length != 8) return fallback;
+    final r = clean.substring(0, 2).toUpperCase();
+    final g = clean.substring(2, 4).toUpperCase();
+    final bl = clean.substring(4, 6).toUpperCase();
+    // ASS uses &HAABBGGRR (00 = opaque, FF = transparent)
+    final a = clean.length == 8
+        ? (255 - int.parse(clean.substring(6, 8), radix: 16)).toRadixString(16).padLeft(2, '0').toUpperCase()
+        : '00';
+    return '&H$a$bl$g$r';
+  }
+
+  static String _assEscape(String s) => s.replaceAll('\r', '').replaceAll('\n', r'\N').replaceAll('{', '(').replaceAll('}', ')');
+
+  /// The speech captions as an Advanced SubStation Alpha (.ass) file with karaoke word tags (`\kf`).
+  static String toAss(MobileEditIr ir, {String title = '180 Social Studio Captions'}) {
+    final speech = _speech(ir);
+    final refStyle = speech.firstOrNull?.style ?? const <String, dynamic>{};
+    final fontFamily = (refStyle['fontFamily'] as String?) ?? 'Inter';
+    final fontSize = ((refStyle['fontSizePx'] as num?)?.toDouble() ?? 56).round().clamp(16, 220);
+    final primary = _assColor(refStyle['highlightColor'] as String?, fallback: '&H0000E6FF');
+    final secondary = _assColor(refStyle['textColor'] as String?, fallback: '&H00FFFFFF');
+    final outline = _assColor(refStyle['strokeColor'] as String?, fallback: '&H00000000');
+    final outlineW = ((refStyle['strokeWidthPx'] as num?)?.toDouble() ?? 3).clamp(0, 12).toStringAsFixed(1);
+    final b = StringBuffer()
+      ..writeln('[Script Info]')
+      ..writeln('Title: $title')
+      ..writeln('ScriptType: v4.00+')
+      ..writeln('PlayResX: ${ir.canvas.width}')
+      ..writeln('PlayResY: ${ir.canvas.height}')
+      ..writeln('ScaledBorderAndShadow: yes')
+      ..writeln()
+      ..writeln('[V4+ Styles]')
+      ..writeln('Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding')
+      ..writeln('Style: Default,$fontFamily,$fontSize,$primary,$secondary,$outline,&H80000000,-1,0,0,0,100,100,0,0,1,$outlineW,2,2,60,60,180,1')
+      ..writeln()
+      ..writeln('[Events]')
+      ..writeln('Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text');
+
+    for (final c in speech) {
+      final start = _assStamp(c.startMs);
+      final end = _assStamp(c.endMs);
+      final text = c.words.isEmpty
+          ? _assEscape(c.text.trim())
+          : c.words.map((w) {
+              final durCs = ((w.endMs - w.startMs) ~/ 10).clamp(1, 3000);
+              return '{\\kf$durCs}${_assEscape(w.text)}';
+            }).join(' ');
+      b.writeln('Dialogue: 0,$start,$end,Default,,0,0,0,,$text');
+    }
+    return b.toString();
+  }
+
   // ── Key words ──────────────────────────────────────────────────────────────
 
   static const _stop = {

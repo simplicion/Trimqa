@@ -100,9 +100,42 @@ export class ManagerOrchestratorService {
         return (getDb() as any).managerConversation.findMany({
             where: { companyId, ...(projectId ? { projectId } : {}) },
             orderBy: { updatedAt: 'desc' },
-            take: 30,
+            take: 50,
+            select: {
+                id: true,
+                projectId: true,
+                title: true,
+                summary: true,
+                updatedAt: true,
+                createdAt: true,
+                _count: { select: { messages: true } },
+            },
+        });
+    }
+
+    /** Renames a conversation belonging to the caller's company. */
+    static async renameConversation(companyId: string, conversationId: string, title: string) {
+        requireCompanyId(companyId);
+        const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (!cleanTitle) throw new SocialDomainError('VALIDATION_FAILED', 400, 'title is required');
+        const db = getDb() as any;
+        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), companyId }, select: { id: true } });
+        if (!conv) throw notFound('Conversation');
+        return db.managerConversation.update({
+            where: { id: conv.id },
+            data: { title: cleanTitle },
             select: { id: true, projectId: true, title: true, updatedAt: true },
         });
+    }
+
+    /** Deletes a conversation (and its messages) belonging to the caller's company. */
+    static async deleteConversation(companyId: string, conversationId: string) {
+        requireCompanyId(companyId);
+        const db = getDb() as any;
+        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), companyId }, select: { id: true } });
+        if (!conv) throw notFound('Conversation');
+        await db.managerConversation.delete({ where: { id: conv.id } });
+        return { deleted: true, id: conv.id };
     }
 
     /** Messages of one conversation, oldest first; 404 for another tenant's conversation. */
@@ -147,7 +180,7 @@ export class ManagerOrchestratorService {
         const llm = await requireEngagementLlm(companyId);
 
         const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000);
-        const [analytics, calendar, inbox, director, videoIntel, brand, history, crossSessionTurns, milestones, historicalPosts] = await Promise.all([
+        const [analytics, calendar, inbox, director, videoIntel, brand, history, crossSessionTurns, pastSummaries, agentMemories, milestones, historicalPosts] = await Promise.all([
             section(AnalyticsSubagent.getCrossAccountSummary(companyId, projectId || undefined)),
             projectId ? section(CalendarSubagent.getCalendarStatus(companyId, projectId)) : Promise.resolve(null),
             section(InboxSubagent.findOpportunities(companyId, { projectId: projectId || undefined, limit: 5 })),
@@ -155,12 +188,36 @@ export class ManagerOrchestratorService {
             section(VideoIntelligenceService.getVideoIntelSummary(companyId, projectId || undefined)),
             projectId ? loadBrandForReplies(projectId, companyId).catch(() => null) : Promise.resolve(null),
             db.managerMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'desc' }, take: 40 }),
+            // Exclude current conversation so older chats never get crowded out by active turns.
             db.managerMessage.findMany({
-                where: { conversation: { companyId, ...(projectId ? { projectId } : {}) } },
+                where: {
+                    conversationId: { not: conversation.id },
+                    conversation: { companyId, ...(projectId ? { projectId } : { projectId: null }) },
+                },
                 orderBy: { createdAt: 'desc' },
-                take: 120,
+                take: 240,
                 select: { senderType: true, content: true, createdAt: true, conversationId: true },
             }).catch(() => []),
+            // Pull rolling summaries from ALL other chats so context persists even beyond 240 raw messages.
+            db.managerConversation.findMany({
+                where: {
+                    companyId,
+                    id: { not: conversation.id },
+                    ...(projectId ? { projectId } : { projectId: null }),
+                    summary: { not: null },
+                },
+                orderBy: { updatedAt: 'desc' },
+                take: 15,
+                select: { title: true, summary: true, updatedAt: true },
+            }).catch(() => []),
+            projectId && db.agentMemory?.findMany
+                ? db.agentMemory.findMany({
+                      where: { companyId, projectId },
+                      orderBy: [{ weight: 'desc' }, { updatedAt: 'desc' }],
+                      take: 20,
+                      select: { kind: true, scope: true, text: true },
+                  }).catch(() => [])
+                : Promise.resolve([]),
             projectId ? section(MilestoneService.listMilestones(companyId, projectId, { includeCompleted: false })) : Promise.resolve(null),
             db.socialPost?.findMany
                 ? section(db.socialPost.findMany({
@@ -186,7 +243,15 @@ export class ManagerOrchestratorService {
             .join('\n');
 
         const combinedMemoryPool = [...crossSessionTurns].reverse();
-        const relevantMemoryChunks = retrieveRelevantMemoryChunks(combinedMemoryPool, text, { recentCount: 8, maxChars: 2200 });
+        const relevantMemoryChunks = retrieveRelevantMemoryChunks(combinedMemoryPool, text, { recentCount: 0, maxChars: 2400 });
+        const pastSessionDigest = (pastSummaries || [])
+            .map((s: any) => `[${new Date(s.updatedAt).toISOString().slice(0, 10)} · ${String(s.title || 'Chat').slice(0, 48)}] ${String(s.summary || '').replace(/\s+/g, ' ').slice(0, 260)}`)
+            .join('\n')
+            .slice(0, 2200);
+        const durableMemoryText = (agentMemories || [])
+            .map((m: any) => `- (${m.kind}/${m.scope}) ${String(m.text || '').slice(0, 180)}`)
+            .join('\n')
+            .slice(0, 1600);
         const topVideos = historicalPosts && historicalPosts.ok ? summarizeHistoricalPerformance(historicalPosts.data, 10) : [];
 
         const prompt = `You are the 180 Manager, the user's AI social media manager inside 180 Workspace.
@@ -214,7 +279,7 @@ CALENDAR: ${JSON.stringify(view(calendar))}
 INBOX: ${JSON.stringify(inboxView)}
 ${dmBodies}
 DIRECTOR_PREFERENCES: ${JSON.stringify(view(director))}
-${conversation.summary ? `CONVERSATION_SUMMARY:\n${conversation.summary}\n` : ''}${relevantMemoryChunks ? `RELEVANT_PAST_MEMORY:\n${relevantMemoryChunks}\n` : ''}
+${durableMemoryText ? `PERSISTENT_PROJECT_MEMORY:\n${durableMemoryText}\n` : ''}${pastSessionDigest ? `PRIOR_CHAT_SUMMARIES:\n${pastSessionDigest}\n` : ''}${conversation.summary ? `CONVERSATION_SUMMARY:\n${conversation.summary}\n` : ''}${relevantMemoryChunks ? `RELEVANT_PAST_MEMORY:\n${relevantMemoryChunks}\n` : ''}
 CONVERSATION SO FAR:
 ${transcript || '(new conversation)'}
 
@@ -278,10 +343,10 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
                 delegatedAgent: delegatedAgents.join(',') || null,
             },
         });
-        const nextSummary =
-            chronologicalHistory.length > HISTORY_TURNS
-                ? compactConversationSummary(chronologicalHistory.slice(0, chronologicalHistory.length - HISTORY_TURNS), conversation.summary)
-                : conversation.summary || null;
+        const nextSummary = compactConversationSummary(
+            [...chronologicalHistory, { senderType: 'user', content: text, createdAt: new Date() }, { senderType: 'manager', content: reply, createdAt: new Date() }],
+            conversation.summary,
+        );
         await db.managerConversation.updateMany({
             where: { id: conversation.id, companyId },
             data: { updatedAt: new Date(), ...(nextSummary ? { summary: nextSummary } : {}) },

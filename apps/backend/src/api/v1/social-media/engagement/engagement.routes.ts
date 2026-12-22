@@ -134,12 +134,49 @@ router.get('/leads', async (req: Request, res: Response) => {
             projectId: req.query.projectId as string | undefined,
             search: req.query.search as string | undefined,
             platform: req.query.platform as string | undefined,
+            status: req.query.status as string | undefined,
             postId: req.query.postId as string | undefined,
             platformMediaId: req.query.platformMediaId as string | undefined,
             from: req.query.from as string | undefined,
             to: req.query.to as string | undefined,
         });
         res.json({ success: true, leads });
+    } catch (error: any) {
+        sendRouteError(res, error, 'engagement');
+    }
+});
+
+/**
+ * POST /api/v1/social-media/engagement/leads/scan
+ * Scans DMs and recent post/video comments across IG, FB, YouTube, LinkedIn for leads.
+ */
+router.post('/leads/scan', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const { LeadScannerService } = require('@workspace/social-media');
+        const result = await LeadScannerService.scanProjectLeads(companyId, {
+            projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+            platform: typeof req.body?.platform === 'string' ? req.body.platform : undefined,
+        });
+        res.json({ success: true, ...result });
+    } catch (error: any) {
+        sendRouteError(res, error, 'engagement');
+    }
+});
+
+/**
+ * POST /api/v1/social-media/engagement/leads/convert
+ * Bulk marks leads as converted (or reopens them to leads).
+ */
+router.post('/leads/convert', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+        if (!ids.length) return res.status(400).json({ success: false, error: 'ids array is required' });
+        const status = req.body?.status === 'new' ? 'new' : 'converted';
+        const { LeadScannerService } = require('@workspace/social-media');
+        const result = await LeadScannerService.setLeadsStatus(companyId, ids, status);
+        res.json({ success: true, status, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
     }

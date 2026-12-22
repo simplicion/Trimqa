@@ -271,6 +271,7 @@ router.get('/:id/leads', async (req: Request, res: Response) => {
             projectId: String(req.params.id),
             search: req.query.search as string | undefined,
             platform: req.query.platform as string | undefined,
+            status: req.query.status as string | undefined,
             postId: req.query.postId as string | undefined,
             platformMediaId: req.query.platformMediaId as string | undefined,
             from: req.query.from as string | undefined,

@@ -15,6 +15,7 @@ export function buildDirector2dSystemPrompt(options: { compact?: boolean } = {})
     `- Keep visuals clean, minimalist-to-editorial (restrained palette, generous margins x in 0.10..0.90, y in 0.10..0.84, contrast >= 4.5:1 — never garish multicolor clutter).`,
     `- Scene2D primitives available inside \`scene.nodes[]\`: card, rect, pillBadge, circle, ring, arc (sweepAngleDeg), line, arrow, cubicWave, svgPath (custom SVG pathData on 100x100 viewBox), text, typewriter, counter (fromValue -> toValue), barChart (items), lineChart (points), checklist (rows), flowchart (connected step nodes with arrows), waveform, group (with children).`,
     `- Video compositing inside \`scene.videoSlot\`: fullscreen, split_bottom (splitRatio 0.42 + dividerWave), split_top, pip_bottom_right, circle_bottom.`,
+    `- S.C.E.N.E. framing rule: define Subject, Composition, Environment, Narrative motion, and Lighting cleanly — stick to **one primary camera move per scene** so edits feel intentional and cinematic.`,
     `- Easings: linear, easeInQuad, easeOutCubic, easeInOutCubic, easeOutBack, spring.`,
   ];
 

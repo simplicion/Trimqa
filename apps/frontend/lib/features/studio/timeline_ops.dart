@@ -1637,8 +1637,11 @@ class TimelineOps {
     );
   }
 
+  static final _fillerWord = RegExp(r'^(um+|uh+|er+|erm|ah+|hmm+|mm+)$', caseSensitive: false);
+
   /// Word-synced captions from a source-time transcript, [wordsPerCaption] words each, breaking
-  /// early on pauses and sentence ends. Replaces existing speech captions; titles are kept.
+  /// early on pauses, sentence ends, max duration, and reading-speed (CPS) caps.
+  /// Replaces existing speech captions; titles are kept.
   static MobileEditIr autoCaptions(
     MobileEditIr ir,
     List<TranscriptWord> words, {
@@ -1647,6 +1650,11 @@ class TimelineOps {
     String? highlightColor,
     double positionY = 0.72,
     double? fontSizePx,
+    int breakOnSilenceMs = 350,
+    int maxDurationMs = 3200,
+    double maxCharsPerSecond = 18.0,
+    bool removeFillers = false,
+    int preRollMs = 0,
   }) {
     if (words.isEmpty) {
       throw MediaEngineException(
@@ -1654,6 +1662,13 @@ class TimelineOps {
         'Captions need a transcript. Transcribe the video first.',
       );
     }
+    final filteredWords = removeFillers
+        ? [
+            for (final w in words)
+              if (!_fillerWord.hasMatch(w.text.replaceAll(RegExp(r'[.,!?;:]'), '').trim())) w,
+          ]
+        : words;
+    final usableWords = filteredWords.isEmpty ? words : filteredWords;
     final style = _fontFitted(
       captionStyle(
         preset,
@@ -1661,21 +1676,22 @@ class TimelineOps {
         positionY: positionY,
         fontSizePx: fontSizePx,
       ),
-      words.map((w) => w.text).join(' '),
+      usableWords.map((w) => w.text).join(' '),
     );
     // The spoken word grows a little in word_pop styles (same 1.15 as the AI Director's captions).
     final pop = style['animation'] == 'word_pop' ? 1.15 : 1.0;
     final mapped = <EditIrWord>[];
-    for (final w in words) {
-      final s = sourceToTimeline(ir, w.startMs);
-      if (s == null) continue;
-      var e = sourceToTimeline(ir, math.max(w.startMs, w.endMs - 1)) ?? s;
+    for (final w in usableWords) {
+      final rawS = sourceToTimeline(ir, w.startMs);
+      if (rawS == null) continue;
+      final s = math.max(0, rawS - preRollMs);
+      var e = sourceToTimeline(ir, math.max(w.startMs, w.endMs - 1)) ?? rawS;
       // A word that straddles a cut (or a re-ordered clip) ends where its own clip ends.
-      if (e < s || e - s > w.endMs - w.startMs + 50) {
-        final clip = ir.clips[clipIndexAt(ir, s)];
+      if (e < rawS || e - rawS > w.endMs - w.startMs + 50) {
+        final clip = ir.clips[clipIndexAt(ir, rawS)];
         e = math.min(
           clip.timelineEndMs - 1,
-          s + math.max(1, w.endMs - w.startMs),
+          rawS + math.max(1, w.endMs - w.startMs),
         );
       }
       mapped.add(
@@ -1710,7 +1726,15 @@ class TimelineOps {
 
     for (final w in mapped) {
       final gap = group.isEmpty ? 0 : w.startMs - group.last.endMs;
-      if (group.length >= wordsPerCaption || gap > 600 || gap < 0) flush();
+      final nextDurMs = group.isEmpty ? 0 : math.max(1, w.endMs - group.first.startMs);
+      final nextChars = group.isEmpty
+          ? w.text.length
+          : group.fold<int>(0, (acc, x) => acc + x.text.length + 1) + w.text.length;
+      final nextCps = nextDurMs > 0 ? nextChars / (nextDurMs / 1000.0) : 0.0;
+      final exceedsBudget = group.isNotEmpty &&
+          ((maxDurationMs > 0 && nextDurMs > maxDurationMs) ||
+              (maxCharsPerSecond > 0 && group.length >= 2 && nextCps > maxCharsPerSecond));
+      if (group.length >= wordsPerCaption || gap > breakOnSilenceMs || gap < 0 || exceedsBudget) flush();
       group.add(w);
       if (_sentenceEnd.hasMatch(w.text)) flush();
     }

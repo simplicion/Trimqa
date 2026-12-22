@@ -82,11 +82,57 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
         },
       ),
       SyncIndicator(onPressed: () => showProfileAndAccountsSheet(context, ref)),
-      IconButton(
-        icon: Icon(Icons.account_circle_rounded, color: AppTheme.textSecondary),
-        tooltip: 'Profile & Accounts',
-        visualDensity: VisualDensity.compact,
-        onPressed: () => showProfileAndAccountsSheet(context, ref),
+      Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: Consumer(
+          builder: (ctx, headerRef, _) {
+            final user = headerRef.watch(sessionProvider).valueOrNull?.user;
+            final rawName = (user?.name ?? '').trim();
+            final rawEmail = (user?.email ?? '').trim();
+            final initial = rawName.isNotEmpty
+                ? rawName[0].toUpperCase()
+                : (rawEmail.isNotEmpty ? rawEmail[0].toUpperCase() : 'U');
+            final avatarUrl = user?.imageUrl?.trim() ?? '';
+            return Tooltip(
+              message: 'Profile & Accounts',
+              child: InkWell(
+                key: const Key('header.profileAvatar'),
+                customBorder: const CircleBorder(),
+                onTap: () => showProfileAndAccountsSheet(context, ref),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Theme.of(ctx).colorScheme.primary,
+                    ),
+                    alignment: Alignment.center,
+                    child: avatarUrl.isNotEmpty
+                        ? ClipOval(
+                            child: Image.network(
+                              avatarUrl,
+                              cacheWidth: 120,
+                              width: 28,
+                              height: 28,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Text(
+                                initial,
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                              ),
+                            ),
+                          )
+                        : Text(
+                            initial,
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
       ),
       const SizedBox(width: 4),
     ],
@@ -100,10 +146,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
-    backgroundColor: AppTheme.surfaceElevated,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
+    backgroundColor: Colors.transparent,
     builder: (sheetContext) {
       return Consumer(
         builder: (_, sheetRef, child) {
@@ -113,123 +156,125 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
           final themeMode = sheetRef.watch(themeModeProvider);
           final isDark = themeMode == ThemeMode.dark ||
               (themeMode == ThemeMode.system && MediaQuery.of(sheetContext).platformBrightness == Brightness.dark);
+          final sheetBg = isDark ? const Color(0xFF18181B) : const Color(0xFFFFFFFF);
+          final sheetText = isDark ? const Color(0xFFFAFAFA) : const Color(0xFF09090B);
+          final sheetSub = isDark ? const Color(0xFFA1A1AA) : const Color(0xFF52525B);
+          final sheetBorder = isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7);
+          final sheetChipBg = isDark ? const Color(0xFF121214) : const Color(0xFFF4F4F5);
+          final userName = (session?.user.name ?? '').trim();
+          final userEmail = (session?.user.email ?? '').trim();
+          final initial = userName.isNotEmpty
+              ? userName[0].toUpperCase()
+              : (userEmail.isNotEmpty ? userEmail[0].toUpperCase() : 'U');
+          final nextMode = isDark ? ThemeMode.light : ThemeMode.dark;
 
-          return SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Center(child: AppSheetGrabHandle()),
-                  const SizedBox(height: 16),
-
-                  // Profile Header: user's own name + email + Dark/Light theme icons
-                  Row(
-                    children: [
-                      Container(
-                        width: 52,
-                        height: 52,
+          return Material(
+            color: sheetBg,
+            shape: RoundedRectangleBorder(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              side: BorderSide(color: sheetBorder),
+            ),
+            child: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            colors: [AppTheme.primary, AppTheme.accent],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.primary.withValues(alpha: 0.3),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        alignment: Alignment.center,
-                        child: session?.user.imageUrl != null && session!.user.imageUrl!.isNotEmpty
-                            ? ClipOval(
-                                child: Image.network(
-                                  session.user.imageUrl!, cacheWidth: 240,
-                                  width: 52,
-                                  height: 52,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) => Text(
-                                    session.user.name.isNotEmpty ? session.user.name[0].toUpperCase() : 'U',
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20),
-                                  ),
-                                ),
-                              )
-                            : Text(
-                                (session?.user.name.isNotEmpty ?? false)
-                                    ? session!.user.name[0].toUpperCase()
-                                    : 'U',
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20),
-                              ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              session?.user.name ?? 'Account',
-                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              session?.user.email ?? 'Logged in user',
-                              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
+                          color: sheetBorder,
+                          borderRadius: AppRadius.pillAll,
                         ),
                       ),
-                      IconButton(
-                        key: const Key('profile.moreInfo'),
-                        tooltip: 'More Info & Guide',
-                        icon: Icon(
-                          Icons.info_outline_rounded,
-                          size: 20,
-                          color: AppTheme.textSecondary,
-                        ),
-                        onPressed: () {
-                          Navigator.of(sheetContext).pop();
-                          context.push('/more-info');
-                        },
-                      ),
-                      IconButton(
-                        key: const Key('profile.theme.dark'),
-                        tooltip: 'Dark mode',
-                        icon: Icon(
-                          Icons.dark_mode_rounded,
-                          size: 20,
-                          color: isDark ? AppTheme.primary : AppTheme.textMuted,
-                        ),
-                        onPressed: () => sheetRef.read(themeModeProvider.notifier).setThemeMode(ThemeMode.dark),
-                      ),
-                      IconButton(
-                        key: const Key('profile.theme.light'),
-                        tooltip: 'Light mode',
-                        icon: Icon(
-                          Icons.light_mode_rounded,
-                          size: 20,
-                          color: !isDark ? AppTheme.warning : AppTheme.textMuted,
-                        ),
-                        onPressed: () => sheetRef.read(themeModeProvider.notifier).setThemeMode(ThemeMode.light),
-                      ),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, size: 20, color: AppTheme.textMuted),
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                      ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 16),
 
-                  const SizedBox(height: 14),
-                  Divider(color: AppTheme.border, height: 1),
-                  const SizedBox(height: 10),
+                    // Profile Header: avatar initial + full user name/email + info + single theme toggle
+                    Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppTheme.primary,
+                          ),
+                          alignment: Alignment.center,
+                          child: session?.user.imageUrl != null && session!.user.imageUrl!.isNotEmpty
+                              ? ClipOval(
+                                  child: Image.network(
+                                    session.user.imageUrl!,
+                                    cacheWidth: 240,
+                                    width: 48,
+                                    height: 48,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) => Text(
+                                      initial,
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 19),
+                                    ),
+                                  ),
+                                )
+                              : Text(
+                                  initial,
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 19),
+                                ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                userName.isNotEmpty ? userName : 'Account',
+                                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: sheetText),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (userEmail.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  userEmail,
+                                  style: TextStyle(fontSize: 12, color: sheetSub),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('profile.moreInfo'),
+                          tooltip: 'More Info & Guide',
+                          icon: Icon(
+                            Icons.info_outline_rounded,
+                            size: 21,
+                            color: sheetSub,
+                          ),
+                          onPressed: () {
+                            Navigator.of(sheetContext).pop();
+                            context.push('/more-info');
+                          },
+                        ),
+                        IconButton(
+                          key: const Key('profile.theme.toggle'),
+                          tooltip: isDark ? 'Switch to light mode' : 'Switch to dark mode',
+                          icon: Icon(
+                            isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                            size: 21,
+                            color: isDark ? AppTheme.warning : AppTheme.primary,
+                          ),
+                          onPressed: () => sheetRef.read(themeModeProvider.notifier).setThemeMode(nextMode),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 14),
+                    Divider(color: sheetBorder, height: 1),
+                    const SizedBox(height: 10),
 
                   // Current Creator Plan Card (replaces standalone Settings screen)
                   Builder(builder: (_) {
@@ -278,7 +323,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                                 planTitle,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary),
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: sheetText),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -294,9 +339,9 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         ),
                         subtitle: Text(
                           planSub,
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          style: TextStyle(fontSize: 11.5, color: sheetSub),
                         ),
-                        trailing: Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
+                        trailing: Icon(Icons.chevron_right_rounded, size: 20, color: sheetSub),
                         onTap: () {
                           Navigator.of(sheetContext).pop();
                           Navigator.of(context).push(
@@ -320,25 +365,25 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         ),
                         title: Text(
                           'Social Accounts',
-                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary),
+                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: sheetText),
                         ),
                         subtitle: Text(
                           '${socialAccounts.length} ${socialAccounts.length == 1 ? 'social account' : 'social accounts'} connected',
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          style: TextStyle(fontSize: 11.5, color: sheetSub),
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: AppDecorations.card(color: AppTheme.surface, radius: 999),
+                              decoration: AppDecorations.card(color: sheetChipBg, radius: 999),
                               child: Text(
                                 '${socialAccounts.length}',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sheetText),
                               ),
                             ),
                             const SizedBox(width: 4),
-                            Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
+                            Icon(Icons.chevron_right_rounded, size: 20, color: sheetSub),
                           ],
                         ),
                         onTap: () {
@@ -392,6 +437,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                 ],
               ),
             ),
+            ),
           );
         },
       );
@@ -418,6 +464,7 @@ class _ProfileSheetTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Material(
       color: Colors.transparent,
       child: ListTile(
@@ -433,16 +480,16 @@ class _ProfileSheetTile extends StatelessWidget {
           style: TextStyle(
             fontWeight: FontWeight.w600,
             fontSize: 14,
-            color: titleColor ?? AppTheme.textPrimary,
+            color: titleColor ?? cs.onSurface,
           ),
         ),
         subtitle: subtitle.isEmpty
             ? null
             : Text(
                 subtitle,
-                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
               ),
-        trailing: Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
+        trailing: Icon(Icons.chevron_right_rounded, size: 20, color: cs.onSurfaceVariant),
         onTap: onTap,
       ),
     );

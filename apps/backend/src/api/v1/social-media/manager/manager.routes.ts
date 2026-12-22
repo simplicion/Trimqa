@@ -73,6 +73,35 @@ router.get('/conversations/:id/messages', async (req: Request, res: Response) =>
 });
 
 /**
+ * PATCH /api/v1/social-media/manager/conversations/:id
+ * Rename a conversation (tenant-scoped).
+ */
+router.patch('/conversations/:id', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const title = String(req.body?.title || '');
+        const conversation = await ManagerOrchestratorService.renameConversation(companyId, String(req.params.id), title);
+        res.json({ success: true, conversation });
+    } catch (error: any) {
+        sendRouteError(res, error, 'manager');
+    }
+});
+
+/**
+ * DELETE /api/v1/social-media/manager/conversations/:id
+ * Delete a conversation and its messages (tenant-scoped).
+ */
+router.delete('/conversations/:id', async (req: Request, res: Response) => {
+    try {
+        const companyId = getCompanyId(req);
+        const result = await ManagerOrchestratorService.deleteConversation(companyId, String(req.params.id));
+        res.json({ success: true, ...result });
+    } catch (error: any) {
+        sendRouteError(res, error, 'manager');
+    }
+});
+
+/**
  * POST /api/v1/social-media/manager/actions/execute
  * Executes an actionable suggestion proposed by 180 Manager (e.g. calendar pivot, director rule).
  */

@@ -9,7 +9,7 @@ import '../support/app_harness.dart';
 import '../support/fixtures.dart';
 
 void main() {
-  appTest('Profile bottom sheet: user name, guide icon, active plan card, Dark/Light icons, Social Accounts count, inline Sync & Sign out (no Settings tile)', (tester) async {
+  appTest('Profile bottom sheet: user name, guide icon, active plan card, single theme toggle icon, Social Accounts count, inline Sync & Sign out (no Settings tile)', (tester) async {
     final b = seededBackend();
     final h = await pumpApp(tester, b, location: '/home');
 
@@ -28,13 +28,13 @@ void main() {
     expect(find.text('Everything is synced.'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('profile.theme.light')));
+    await tester.tap(find.byKey(const Key('profile.theme.toggle')));
     await settle(tester);
     expect(h.container.read(themeModeProvider), ThemeMode.light);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('user_theme_mode'), 'light');
 
-    await tester.tap(find.byKey(const Key('profile.theme.dark')));
+    await tester.tap(find.byKey(const Key('profile.theme.toggle')));
     await settle(tester);
     expect(h.container.read(themeModeProvider), ThemeMode.dark);
   });

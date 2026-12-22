@@ -6,10 +6,10 @@ import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 
 /// Captions v2: the phone's catalog is generated from packages/video-contracts/src/caption-templates.ts.
 void main() {
-  test('the generated catalog: 18 templates with full v2 specs, metadata and flat styles', () {
+  test('the generated catalog: 27 templates with full v2 specs, metadata and flat styles', () {
     final ts = CaptionCatalog.templates;
-    expect(ts.length, 18);
-    expect(ts.map((t) => t.id).toSet().length, 18);
+    expect(ts.length, 27);
+    expect(ts.map((t) => t.id).toSet().length, 27);
     for (final t in ts) {
       expect(t.styleV2['version'], 2, reason: t.id);
       expect((t.styleV2['typography'] as Map)['fonts'], isA<Map<String, dynamic>>());

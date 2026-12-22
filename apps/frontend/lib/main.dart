@@ -84,7 +84,7 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
     AppTheme.currentThemeMode = themeMode;
-    
+
     return MaterialApp.router(
       title: '180 Social Studio',
       debugShowCheckedModeBanner: false,
@@ -92,6 +92,12 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
       routerConfig: ref.watch(routerProvider),
+      builder: (context, child) {
+        // Keep static AppTheme tokens synchronized with the resolved Theme brightness inside every route/sheet.
+        final brightness = Theme.of(context).brightness;
+        AppTheme.currentThemeMode = brightness == Brightness.light ? ThemeMode.light : ThemeMode.dark;
+        return child ?? const SizedBox.shrink();
+      },
     );
   }
 }

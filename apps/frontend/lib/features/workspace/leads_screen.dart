@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,7 +9,6 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/platform.dart';
-import '../posts/post_providers.dart';
 
 class LeadsScreen extends ConsumerStatefulWidget {
   const LeadsScreen({super.key, this.projectId});
@@ -25,11 +23,14 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
   final _searchCtl = TextEditingController();
   String _search = '';
   String? _platformFilter;
-  String? _postIdFilter;
+  String _statusTab = 'leads'; // 'leads' (default) | 'converted' | 'all'
   DateTimeRange? _dateRange;
   bool _loading = true;
+  bool _scanning = false;
+  bool _converting = false;
   Object? _error;
   List<Map<String, dynamic>> _leads = const [];
+  final Set<String> _selectedIds = {};
 
   @override
   void initState() {
@@ -53,13 +54,15 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
             projectId: widget.projectId,
             search: _search.isEmpty ? null : _search,
             platform: _platformFilter,
-            postId: _postIdFilter,
+            status: _statusTab,
             from: _dateRange?.start.toIso8601String(),
             to: _dateRange?.end.toIso8601String(),
           );
       if (!mounted) return;
+      final validIds = res.map((l) => (l['id'] as String?) ?? '').where((s) => s.isNotEmpty).toSet();
       setState(() {
         _leads = res;
+        _selectedIds.removeWhere((id) => !validIds.contains(id));
         _loading = false;
       });
     } catch (e) {
@@ -68,6 +71,49 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _scanNow() async {
+    if (_scanning) return;
+    setState(() => _scanning = true);
+    try {
+      final r = await ref.read(socialApiProvider).scanLeads(
+            projectId: widget.projectId,
+            platform: _platformFilter,
+          );
+      if (!mounted) return;
+      final found = (r['leadsFound'] as num?)?.toInt() ?? 0;
+      final updated = (r['leadsUpdated'] as num?)?.toInt() ?? 0;
+      final dms = (r['scannedDms'] as num?)?.toInt() ?? 0;
+      final comments = (r['scannedComments'] as num?)?.toInt() ?? 0;
+      showSuccess(context, 'Scanned $dms DMs & $comments comments · $found found, $updated updated');
+      await _load();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _bulkConvert({required bool convert}) async {
+    if (_selectedIds.isEmpty || _converting) return;
+    setState(() => _converting = true);
+    try {
+      final ids = _selectedIds.toList();
+      await ref.read(socialApiProvider).setLeadsStatus(ids, status: convert ? 'converted' : 'new');
+      if (!mounted) return;
+      setState(() {
+        _selectedIds.clear();
+        _converting = false;
+      });
+      showSuccess(context, convert ? '${ids.length} marked as converted' : '${ids.length} moved back to leads');
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _converting = false);
+        showError(context, e);
+      }
     }
   }
 
@@ -91,21 +137,44 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
 
   Future<void> _openExternalUrl(String rawUrl) async {
     final uri = Uri.tryParse(rawUrl);
-    if (uri == null) return;
+    if (uri == null || !(uri.scheme == 'https' || uri.scheme == 'http' || uri.scheme == 'tel' || uri.scheme == 'mailto')) {
+      return;
+    }
     await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  void _toggleAll() {
+    setState(() {
+      final allIds = _leads.map((l) => (l['id'] as String?) ?? '').where((s) => s.isNotEmpty).toSet();
+      if (_selectedIds.length == allIds.length && allIds.isNotEmpty) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds
+          ..clear()
+          ..addAll(allIds);
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final postsAsync = widget.projectId != null
-        ? ref.watch(projectPostsProvider(PostQuery(projectId: widget.projectId!)))
-        : null;
-    final posts = postsAsync?.valueOrNull ?? const [];
+    final cs = Theme.of(context).colorScheme;
+    final selectableCount = _leads.where((l) => ((l['id'] as String?) ?? '').isNotEmpty).length;
+    final allSelected = selectableCount > 0 && _selectedIds.length == selectableCount;
+    final isConvertedTab = _statusTab == 'converted';
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Leads'),
         actions: [
+          IconButton(
+            key: const Key('leads.scan'),
+            tooltip: 'Scan DMs & comments',
+            icon: _scanning
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.radar_rounded),
+            onPressed: _scanning ? null : _scanNow,
+          ),
           IconButton(
             tooltip: 'Refresh leads',
             icon: const Icon(Icons.refresh_rounded),
@@ -118,7 +187,25 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                SegmentedButton<String>(
+                  key: const Key('leads.statusTabs'),
+                  segments: const [
+                    ButtonSegment(value: 'leads', label: Text('Leads')),
+                    ButtonSegment(value: 'converted', label: Text('Converted')),
+                    ButtonSegment(value: 'all', label: Text('All')),
+                  ],
+                  selected: {_statusTab},
+                  onSelectionChanged: (s) {
+                    setState(() {
+                      _statusTab = s.first;
+                      _selectedIds.clear();
+                    });
+                    _load();
+                  },
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _searchCtl,
                   onChanged: (v) {
@@ -127,7 +214,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                   },
                   decoration: fieldDecoration(
                     'Search leads',
-                    hint: 'Name, @handle, phone, email, or request',
+                    hint: 'Name, @handle, phone, email, or comment',
                     prefix: const Icon(Icons.search_rounded, size: 18),
                     suffix: _search.isNotEmpty
                         ? IconButton(
@@ -146,7 +233,6 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      // Date Filter Chip
                       FilterChip(
                         avatar: const Icon(Icons.date_range_rounded, size: 16),
                         label: Text(
@@ -165,7 +251,6 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                         },
                       ),
                       const SizedBox(width: 8),
-                      // Platform Filter Chips
                       for (final p in SocialPlatform.connectable) ...[
                         FilterChip(
                           avatar: PlatformBrandIcon(platform: p, size: 15),
@@ -181,37 +266,29 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                     ],
                   ),
                 ),
-                if (posts.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String?>(
-                    isExpanded: true,
-                    initialValue: _postIdFilter,
-                    dropdownColor: AppTheme.surfaceElevated,
-                    decoration: fieldDecoration(
-                      'Filter by Reel / Post',
-                      prefix: const Icon(Icons.video_collection_outlined, size: 18),
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('All Reels & Posts'),
+                if (!_loading && _leads.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Checkbox(
+                        key: const Key('leads.selectAll'),
+                        value: allSelected,
+                        onChanged: (_) => _toggleAll(),
+                        visualDensity: VisualDensity.compact,
                       ),
-                      for (final post in posts)
-                        DropdownMenuItem<String?>(
-                          value: post.id,
-                          child: Text(
-                            (post.title != null && post.title!.isNotEmpty)
-                                ? post.title!
-                                : post.content,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
+                      Text(
+                        _selectedIds.isEmpty
+                            ? '${_leads.length} ${_leads.length == 1 ? 'lead' : 'leads'}'
+                            : '${_selectedIds.length} selected',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: cs.onSurfaceVariant),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: _scanning ? null : _scanNow,
+                        icon: const Icon(Icons.sync_rounded, size: 16),
+                        label: Text(_scanning ? 'Scanning…' : 'Scan now'),
+                      ),
                     ],
-                    onChanged: (val) {
-                      setState(() => _postIdFilter = val);
-                      _load();
-                    },
                   ),
                 ],
               ],
@@ -228,20 +305,24 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                     : _leads.isEmpty
                         ? EmptyView(
                             icon: Icons.person_search_rounded,
-                            title: 'No captured leads yet',
-                            message:
-                                'When viewers share their contact details or request offers in DMs, their details appear here.',
-                            actionLabel: 'Refresh',
-                            onAction: _load,
+                            title: isConvertedTab
+                                ? 'No converted leads yet'
+                                : 'No leads found yet',
+                            message: isConvertedTab
+                                ? 'Mark leads as converted to track them here.'
+                                : 'Tap Scan to check DMs and comments across Instagram, Facebook, YouTube, and LinkedIn.',
+                            actionLabel: isConvertedTab ? 'Refresh' : 'Scan DMs & Comments',
+                            onAction: isConvertedTab ? _load : _scanNow,
                           )
                         : RefreshIndicator(
                             onRefresh: _load,
                             child: ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                              padding: EdgeInsets.fromLTRB(16, 4, 16, _selectedIds.isNotEmpty ? 92 : 28),
                               itemCount: _leads.length,
                               separatorBuilder: (_, _) => const SizedBox(height: 10),
                               itemBuilder: (_, i) {
                                 final lead = _leads[i];
+                                final id = (lead['id'] as String?) ?? '';
                                 final platform = SocialPlatform.parse(lead['platform'] as String?);
                                 final name = (lead['name'] as String?) ?? 'Lead';
                                 final handle = (lead['handle'] as String?) ?? '';
@@ -250,139 +331,147 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                                 final need = lead['need'] as String?;
                                 final notes = lead['notes'] as String?;
                                 final snippet = lead['lastMessageSnippet'] as String?;
-                                final cleanHandle = handle.replaceFirst('@', '').trim();
-                                final rawProfileUrl = lead['profileUrl'] as String?;
-                                final profileUrl = (rawProfileUrl != null && rawProfileUrl.isNotEmpty)
-                                    ? rawProfileUrl
-                                    : (cleanHandle.isNotEmpty ? 'https://instagram.com/$cleanHandle' : null);
-                                final convId = lead['conversationId'] as String?;
-                                final stage = ((lead['leadStage'] as String?) ?? 'new').toUpperCase();
+                                final sourceKind = ((lead['sourceKind'] as String?) ?? 'dm').toUpperCase();
+                                final sourcePostTitle = lead['sourcePostTitle'] as String?;
+                                final profileUrl = (lead['profileUrl'] as String?) ?? '';
+                                final isConverted = lead['isConverted'] == true ||
+                                    ((lead['leadStage'] as String?) ?? '').toLowerCase() == 'converted';
                                 final capturedRaw = lead['capturedAt'] as String?;
                                 final capturedAt = capturedRaw != null ? DateTime.tryParse(capturedRaw) : null;
+                                final selected = id.isNotEmpty && _selectedIds.contains(id);
 
                                 return Container(
-                                  padding: const EdgeInsets.all(14),
+                                  padding: const EdgeInsets.fromLTRB(6, 12, 14, 12),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.surface,
+                                    color: selected
+                                        ? AppTheme.primary.withValues(alpha: 0.08)
+                                        : cs.surface,
                                     borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: AppTheme.borderSubtle),
+                                    border: Border.all(
+                                      color: selected ? AppTheme.primary : cs.outlineVariant,
+                                    ),
                                   ),
-                                  child: Column(
+                                  child: Row(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Row(
-                                        children: [
-                                          PlatformBrandIcon(platform: platform, size: 22),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                      Checkbox(
+                                        value: selected,
+                                        onChanged: id.isEmpty
+                                            ? null
+                                            : (on) => setState(() => on == true ? _selectedIds.add(id) : _selectedIds.remove(id)),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
                                               children: [
-                                                Text(
-                                                  name,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 15,
-                                                    fontWeight: FontWeight.w700,
+                                                PlatformBrandIcon(platform: platform, size: 20),
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: InkWell(
+                                                    onTap: profileUrl.isNotEmpty ? () => _openExternalUrl(profileUrl) : null,
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets.symmetric(vertical: 1),
+                                                      child: Column(
+                                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                                        children: [
+                                                          Row(
+                                                            children: [
+                                                              Flexible(
+                                                                child: Text(
+                                                                  name,
+                                                                  maxLines: 1,
+                                                                  overflow: TextOverflow.ellipsis,
+                                                                  style: TextStyle(
+                                                                    fontSize: 15,
+                                                                    fontWeight: FontWeight.w700,
+                                                                    color: profileUrl.isNotEmpty ? AppTheme.primary : cs.onSurface,
+                                                                    decoration: profileUrl.isNotEmpty ? TextDecoration.underline : null,
+                                                                    decorationColor: AppTheme.primary.withValues(alpha: 0.45),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                          if (handle.isNotEmpty)
+                                                            Text(
+                                                              '@${handle.replaceFirst('@', '')}',
+                                                              maxLines: 1,
+                                                              overflow: TextOverflow.ellipsis,
+                                                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                                            ),
+                                                        ],
+                                                      ),
+                                                    ),
                                                   ),
                                                 ),
-                                                if (handle.isNotEmpty)
-                                                  Text(
-                                                    '@${handle.replaceFirst('@', '')}',
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: AppTheme.textSecondary,
+                                                const SizedBox(width: 6),
+                                                StatusChip(
+                                                  label: isConverted ? 'CONVERTED' : sourceKind,
+                                                  color: isConverted ? AppTheme.success : AppTheme.accentBlue,
+                                                ),
+                                              ],
+                                            ),
+                                            if ((phone != null && phone.isNotEmpty) || (email != null && email.isNotEmpty)) ...[
+                                              const SizedBox(height: 8),
+                                              Wrap(
+                                                spacing: 8,
+                                                runSpacing: 6,
+                                                children: [
+                                                  if (phone != null && phone.isNotEmpty)
+                                                    ActionChip(
+                                                      avatar: const Icon(Icons.call_rounded, size: 15),
+                                                      label: Text(phone),
+                                                      onPressed: () => _openExternalUrl('tel:$phone'),
                                                     ),
+                                                  if (email != null && email.isNotEmpty)
+                                                    ActionChip(
+                                                      avatar: const Icon(Icons.email_outlined, size: 15),
+                                                      label: Text(email),
+                                                      onPressed: () => _openExternalUrl('mailto:$email'),
+                                                    ),
+                                                ],
+                                              ),
+                                            ],
+                                            if ((need != null && need.isNotEmpty) ||
+                                                (notes != null && notes.isNotEmpty) ||
+                                                (snippet != null && snippet.isNotEmpty)) ...[
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                snippet?.isNotEmpty == true
+                                                    ? snippet!
+                                                    : (need?.isNotEmpty == true ? need! : notes!),
+                                                maxLines: 3,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant, height: 1.35),
+                                              ),
+                                            ],
+                                            const SizedBox(height: 6),
+                                            Row(
+                                              children: [
+                                                if (sourcePostTitle != null && sourcePostTitle.isNotEmpty)
+                                                  Expanded(
+                                                    child: Text(
+                                                      'On: $sourcePostTitle',
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                                    ),
+                                                  )
+                                                else
+                                                  const Spacer(),
+                                                if (capturedAt != null)
+                                                  Text(
+                                                    DateFormat.yMMMd().format(capturedAt.toLocal()),
+                                                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
                                                   ),
                                               ],
                                             ),
-                                          ),
-                                          StatusChip(label: stage, color: AppTheme.success),
-                                        ],
-                                      ),
-                                      if (phone != null && phone.isNotEmpty || email != null && email.isNotEmpty) ...[
-                                        const SizedBox(height: 10),
-                                        Wrap(
-                                          spacing: 8,
-                                          runSpacing: 6,
-                                          children: [
-                                            if (phone != null && phone.isNotEmpty)
-                                              ActionChip(
-                                                avatar: const Icon(Icons.call_rounded, size: 15),
-                                                label: Text(phone),
-                                                onPressed: () => _openExternalUrl('tel:$phone'),
-                                              ),
-                                            if (email != null && email.isNotEmpty)
-                                              ActionChip(
-                                                avatar: const Icon(Icons.email_outlined, size: 15),
-                                                label: Text(email),
-                                                onPressed: () => _openExternalUrl('mailto:$email'),
-                                              ),
                                           ],
                                         ),
-                                      ],
-                                      if ((need != null && need.isNotEmpty) ||
-                                          (notes != null && notes.isNotEmpty) ||
-                                          (snippet != null && snippet.isNotEmpty)) ...[
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          need?.isNotEmpty == true
-                                              ? 'Request: $need'
-                                              : (notes?.isNotEmpty == true ? notes! : snippet!),
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: AppTheme.textSecondary,
-                                            height: 1.35,
-                                          ),
-                                        ),
-                                      ],
-                                      const SizedBox(height: 10),
-                                      Row(
-                                        children: [
-                                          if (capturedAt != null)
-                                            Expanded(
-                                              child: Text(
-                                                DateFormat.yMMMd().format(capturedAt.toLocal()),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                                              ),
-                                            )
-                                          else
-                                            const Spacer(),
-                                          if (convId != null && convId.isNotEmpty)
-                                            TextButton.icon(
-                                              style: TextButton.styleFrom(
-                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                                minimumSize: Size.zero,
-                                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                              ),
-                                              onPressed: () => context.push('/inbox/$convId'),
-                                              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 15),
-                                              label: const Text('Chat'),
-                                            ),
-                                          if (convId != null && convId.isNotEmpty && profileUrl != null && profileUrl.isNotEmpty)
-                                            const SizedBox(width: 6),
-                                          if (profileUrl != null && profileUrl.isNotEmpty)
-                                            Tooltip(
-                                              message: 'Open Profile',
-                                              child: FilledButton.tonalIcon(
-                                                style: FilledButton.styleFrom(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                                  minimumSize: Size.zero,
-                                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                ),
-                                                onPressed: () => _openExternalUrl(profileUrl),
-                                                icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                                                label: const Text('Profile', maxLines: 1),
-                                              ),
-                                            ),
-                                        ],
                                       ),
                                     ],
                                   ),
@@ -393,7 +482,29 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: _selectedIds.isEmpty
+          ? null
+          : SafeArea(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHigh,
+                  border: Border(top: BorderSide(color: cs.outline)),
+                ),
+                child: FilledButton.icon(
+                  key: const Key('leads.bulkConvert'),
+                  onPressed: _converting ? null : () => _bulkConvert(convert: !isConvertedTab),
+                  icon: _converting
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Icon(isConvertedTab ? Icons.undo_rounded : Icons.check_circle_rounded),
+                  label: Text(
+                    isConvertedTab
+                        ? 'Move ${_selectedIds.length} back to Leads'
+                        : 'Mark ${_selectedIds.length} as Converted',
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }
-

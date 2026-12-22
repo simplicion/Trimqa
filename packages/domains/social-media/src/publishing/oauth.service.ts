@@ -291,7 +291,8 @@ export class SocialOAuthService {
                 return fail('no_accounts', hint);
             }
 
-            if (provider.selectable && candidates.length > 1) {
+            // Always let Facebook users explicitly see/confirm shared pages (even if Meta only shared 1) so missing pages are obvious.
+            if (provider.selectable && (candidates.length > 1 || (platform === 'facebook' && candidates.length === 1))) {
                 await db.socialOAuthSession.update({
                     where: { id: session.id },
                     data: { status: 'awaiting_selection', candidatesEnc: encryptSecret(JSON.stringify(candidates), `oauth-candidates:${session.id}`), codeVerifierEnc: null },

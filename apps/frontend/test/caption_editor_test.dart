@@ -336,18 +336,27 @@ void main() {
         ),
       ));
       await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
       final box = find.byKey(const ValueKey('select-caption-b'));
       await tester.ensureVisible(box);
       await tester.tap(box);
-      await tester.pumpAndSettle();
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
       expect(find.text('Templates & Customize (1 selected)'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('open-caption-templates')));
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
       final first = CaptionCatalog.templates.first;
-      await tester.tap(find.byKey(ValueKey('caption-template-${first.id}')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CaptionTemplatesPanel),
+          matching: find.byKey(ValueKey('caption-template-${first.id}')),
+        ),
+      );
       await tester.pump();
       final byId = {for (final x in c.ir!.captions) x.id: x.style['captionTemplate']};
       expect(byId, {'a': null, 'b': first.id, 'c': null});

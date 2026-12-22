@@ -67,10 +67,16 @@ export function retrieveRelevantMemoryChunks(
     const olderTurns = allProjectTurns.length > recentCount ? allProjectTurns.slice(0, allProjectTurns.length - recentCount) : [];
     if (!olderTurns.length) return '';
 
-    // Group adjacent turns into 2-message topical chunks
+    // Group adjacent turns into 2-message topical chunks WITHOUT crossing conversation boundaries.
     const chunks: Array<{ text: string; tokens: Set<string>; timestamp: number }> = [];
-    for (let i = 0; i < olderTurns.length; i += 2) {
-        const pair = olderTurns.slice(i, i + 2);
+    for (let i = 0; i < olderTurns.length; ) {
+        const first = olderTurns[i];
+        const second = olderTurns[i + 1];
+        const sameConv = Boolean(
+            second && (!first.conversationId || !second.conversationId || first.conversationId === second.conversationId),
+        );
+        const pair = sameConv ? [first, second] : [first];
+        i += pair.length;
         const day = isoDay(pair[0]?.createdAt);
         const body = pair
             .map((m) => `${m.senderType === 'user' ? 'USER' : 'AI'}: ${String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 320)}`)

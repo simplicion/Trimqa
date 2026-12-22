@@ -11,3 +11,4 @@ export * from './engagement-ai';
 export * from './linkedin-comment-poller';
 export * from './account-media.service';
 export * from './ai-inbox.service';
+export * from './lead-scanner.service';

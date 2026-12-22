@@ -7,14 +7,22 @@ import '../../core/widgets/common.dart';
 import '../../data/models/social_account.dart';
 
 /// After OAuth returns `status=select`: the user picks which Pages / Instagram accounts / LinkedIn
-/// organisations to connect. Nothing is connected until they confirm.
+/// organisations / YouTube channels to connect (with Select All). Nothing is connected until they confirm.
 Future<void> showAccountSelectionSheet(BuildContext context, String selectionId) => showModalBottomSheet<void>(
       context: context,
-    useRootNavigator: true,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: AppTheme.surfaceElevated,
-      builder: (_) => FractionallySizedBox(heightFactor: 0.8, child: AccountSelectionSheet(selectionId: selectionId)),
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => FractionallySizedBox(
+        heightFactor: 0.8,
+        child: Material(
+          color: Theme.of(sheetCtx).colorScheme.surfaceContainerHigh,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          clipBehavior: Clip.antiAlias,
+          child: AccountSelectionSheet(selectionId: selectionId),
+        ),
+      ),
     );
 
 final _selectionProvider = FutureProvider.autoDispose.family(
@@ -31,6 +39,7 @@ class AccountSelectionSheet extends ConsumerStatefulWidget {
 
 class _AccountSelectionSheetState extends ConsumerState<AccountSelectionSheet> {
   final _picked = <String>{};
+  bool _initialized = false;
   bool _saving = false;
 
   Future<void> _connect() async {
@@ -46,48 +55,102 @@ class _AccountSelectionSheetState extends ConsumerState<AccountSelectionSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final selAsync = ref.watch(_selectionProvider(widget.selectionId));
+    final resolved = selAsync.valueOrNull;
+    if (!_initialized && resolved != null && resolved.candidates.isNotEmpty) {
+      _initialized = true;
+      // Pre-select all discovered candidates so users can quickly keep all or untick what they don't need.
+      _picked.addAll(resolved.candidates.map((c) => c.candidateId));
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
-        padding: EdgeInsets.fromLTRB(16, 8, 8, 0),
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
         child: Row(children: [
           Expanded(child: Text('Choose accounts to connect', style: Theme.of(context).textTheme.titleMedium)),
-          IconButton(tooltip: 'Close', icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+          IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
         ]),
       ),
       Expanded(
         child: AsyncBody<({String platform, List<OAuthCandidate> candidates})>(
-          value: ref.watch(_selectionProvider(widget.selectionId)),
+          value: selAsync,
           onRetry: () => ref.invalidate(_selectionProvider(widget.selectionId)),
-          builder: (sel) => sel.candidates.isEmpty
-              ? EmptyView(
-                  icon: Icons.account_circle_outlined,
-                  title: 'No accounts were found',
-                  message: 'Make sure you gave access to at least one page or organisation, then connect again.',
-                  actionLabel: 'Close',
-                  onAction: () => Navigator.pop(context),
-                )
-              : ListView(padding: EdgeInsets.fromLTRB(8, 8, 8, 16), children: [
-                  for (final c in sel.candidates)
-                    CheckboxListTile(
-                      value: _picked.contains(c.candidateId),
-                      onChanged: (on) => setState(() => on == true ? _picked.add(c.candidateId) : _picked.remove(c.candidateId)),
-                      secondary: CircleAvatar(
-                        backgroundColor: AppTheme.surface,
-                        foregroundImage: c.profileImageUrl == null ? null : NetworkImage(c.profileImageUrl!),
-                        child: Text(c.accountName.isEmpty ? '?' : c.accountName[0].toUpperCase()),
+          builder: (sel) {
+            if (sel.candidates.isEmpty) {
+              return EmptyView(
+                icon: Icons.account_circle_outlined,
+                title: 'No accounts were found',
+                message: 'Make sure you gave access to at least one page or organisation, then connect again.',
+                actionLabel: 'Close',
+                onAction: () => Navigator.pop(context),
+              );
+            }
+            final allSelected = sel.candidates.isNotEmpty && _picked.length == sel.candidates.length;
+            final isFacebookSingle = sel.platform == 'facebook' && sel.candidates.length == 1;
+            return ListView(padding: const EdgeInsets.fromLTRB(8, 4, 8, 16), children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${sel.candidates.length} found · ${_picked.length} selected',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
                       ),
-                      title: Text(c.accountName, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text([c.kindLabel, if (c.username != null) '@${c.username}'].join(' · ')),
                     ),
-                ]),
+                    if (sel.candidates.length > 1)
+                      TextButton(
+                        key: const Key('oauth.selectAll'),
+                        onPressed: () => setState(() {
+                          if (allSelected) {
+                            _picked.clear();
+                          } else {
+                            _picked.addAll(sel.candidates.map((c) => c.candidateId));
+                          }
+                        }),
+                        child: Text(allSelected ? 'Clear all' : 'Select all'),
+                      ),
+                  ],
+                ),
+              ),
+              if (isFacebookSingle)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warning.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
+                  ),
+                  child: Text(
+                    'Only 1 Facebook Page was shared in this sign-in. To add more pages, reconnect Facebook and check every page in Meta\'s permission dialog.',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ),
+              for (final c in sel.candidates)
+                CheckboxListTile(
+                  value: _picked.contains(c.candidateId),
+                  onChanged: (on) => setState(() => on == true ? _picked.add(c.candidateId) : _picked.remove(c.candidateId)),
+                  secondary: CircleAvatar(
+                    backgroundColor: cs.surfaceContainer,
+                    foregroundImage: c.profileImageUrl == null ? null : NetworkImage(c.profileImageUrl!),
+                    child: Text(c.accountName.isEmpty ? '?' : c.accountName[0].toUpperCase()),
+                  ),
+                  title: Text(c.accountName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text([c.kindLabel, if (c.username != null) '@${c.username}'].join(' · ')),
+                ),
+            ]);
+          },
         ),
       ),
       Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         child: ElevatedButton(
           onPressed: _saving || _picked.isEmpty ? null : _connect,
           child: _saving
-              ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
               : Text(_picked.isEmpty ? 'Pick at least one' : 'Connect ${_picked.length}'),
         ),
       ),

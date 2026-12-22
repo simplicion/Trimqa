@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../core/native_engine/edit_ir.dart';
-import '../../core/theme/app_theme.dart';
 import 'caption_catalog.dart';
 import 'caption_customize_sheet.dart';
 import 'caption_gallery.dart';
@@ -40,7 +39,8 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
 
   late String? _selected = () {
     final first = _scope.firstOrNull;
-    return first == null ? null : CaptionTemplateApply.templateOf(first.style)?.id;
+    final existing = first == null ? null : CaptionTemplateApply.templateOf(first.style)?.id;
+    return existing ?? widget.controller.selectedCaptionTemplateId;
   }();
 
   String get _scopeLabel {
@@ -57,6 +57,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
 
   void _apply(CaptionTemplate t) {
     setState(() => _selected = t.id);
+    widget.controller.setSelectedCaptionTemplate(t.id);
     if (_scope.isEmpty) return;
     widget.onEdit(
       (ir) => TimelineOps.applyCaptionTemplate(ir, t.id, captionIds: widget.captionIds, languageCode: _language),
@@ -64,46 +65,94 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
     );
   }
 
-  void _reset() => widget.onEdit(
-    (ir) => TimelineOps.resetCaptionsToTemplate(ir, captionIds: widget.captionIds),
-    done: 'Captions reset to the template',
-  );
+  void _reset() {
+    widget.controller.setPendingCaptionOverrides(const CaptionOverrides());
+    if (_scope.isEmpty) {
+      setState(() {});
+      return;
+    }
+    widget.onEdit(
+      (ir) => TimelineOps.resetCaptionsToTemplate(ir, captionIds: widget.captionIds),
+      done: 'Captions reset to the template',
+    );
+  }
 
   Future<void> _customize(CaptionTemplate t) async {
     final first = _scope.firstOrNull;
+    final has = _scope.isNotEmpty;
+    final initialOverrides = has
+        ? CaptionOverrides.fromJson(first?.style[CaptionTemplateApply.overridesKey])
+        : widget.controller.pendingCaptionOverrides;
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
-      backgroundColor: AppTheme.surface,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: SafeArea(
-          child: CaptionCustomizeSheet(
-            template: t,
-            initial: CaptionOverrides.fromJson(first?.style[CaptionTemplateApply.overridesKey]),
-            brandColors: widget.brandColors,
-            safeZone: SafeZonePlatform.fromName(first?.style['safeZone'] ?? 'tiktok'),
-            sampleText: first?.text ?? 'Your captions here',
-            scopeLabel: _scopeLabel,
-            onApply: (o, zone) {
-              Navigator.of(ctx).pop();
-              widget.onEdit(
-                (ir) => TimelineOps.customizeCaptions(
-                  ir,
-                  o,
-                  captionIds: widget.captionIds,
-                  safeZone: zone,
-                  languageCode: _language,
-                ),
-                done: 'Customized $_scopeLabel',
-              );
-            },
-            onReset: () {
-              Navigator.of(ctx).pop();
-              _reset();
-            },
-          ),
-        ),
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.80,
+        minChildSize: 0.45,
+        maxChildSize: 0.96,
+        builder: (sheetCtx, scrollController) {
+          final cs = Theme.of(sheetCtx).colorScheme;
+          return Material(
+            color: cs.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            clipBehavior: Clip.antiAlias,
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(color: cs.outlineVariant, borderRadius: BorderRadius.circular(2)),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      controller: scrollController,
+                      padding: EdgeInsets.fromLTRB(16, 12, 16, MediaQuery.of(sheetCtx).viewInsets.bottom + 16),
+                      child: CaptionCustomizeSheet(
+                        template: t,
+                        initial: initialOverrides,
+                        brandColors: widget.brandColors,
+                        safeZone: SafeZonePlatform.fromName(first?.style['safeZone'] ?? 'tiktok'),
+                        sampleText: first?.text ?? 'Your captions here',
+                        scopeLabel: has ? _scopeLabel : 'new captions',
+                        onApply: (o, zone) {
+                          Navigator.of(sheetCtx).pop();
+                          widget.controller.setPendingCaptionOverrides(o);
+                          if (!has) {
+                            widget.controller.setSelectedCaptionTemplate(t.id);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('${t.name} customized for when captions are generated.')),
+                            );
+                            return;
+                          }
+                          widget.onEdit(
+                            (ir) => TimelineOps.customizeCaptions(
+                              ir,
+                              o,
+                              captionIds: widget.captionIds,
+                              safeZone: zone,
+                              languageCode: _language,
+                            ),
+                            done: 'Customized $_scopeLabel',
+                          );
+                        },
+                        onReset: () {
+                          Navigator.of(sheetCtx).pop();
+                          _reset();
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -112,6 +161,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
   Widget build(BuildContext context) {
     final t = _selected == null ? null : CaptionCatalog.byId(_selected!);
     final has = _scope.isNotEmpty;
+    final cs = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -120,8 +170,10 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
         Text(
           has
               ? 'Tap a template to apply it to $_scopeLabel. Previews play the first 3 s of your clip.'
-              : 'Add captions first; previews show how they will look.',
-          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              : t != null
+                  ? '${t.name} selected — will apply automatically when captions are generated.'
+                  : 'Pick a template now or after generating captions.',
+          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
         ),
         const SizedBox(height: 10),
         CaptionGallery(controller: widget.controller, selectedId: _selected, onSelect: _apply, animate: widget.animate),
@@ -131,13 +183,13 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
           children: [
             FilledButton.tonalIcon(
               key: const ValueKey('templates-customize'),
-              onPressed: t == null || !has ? null : () => _customize(t),
+              onPressed: t == null ? null : () => _customize(t),
               icon: const Icon(Icons.tune_rounded),
               label: const Text('Customize'),
             ),
             TextButton.icon(
               key: const ValueKey('templates-reset'),
-              onPressed: t == null || !has ? null : _reset,
+              onPressed: t == null ? null : _reset,
               icon: const Icon(Icons.restart_alt_rounded),
               label: const Text('Reset to template'),
             ),

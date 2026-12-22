@@ -102,10 +102,13 @@ jobs:
             # (git-ignored): build it on every deploy, or the server runs new code against old contracts.
             pnpm --filter @workspace/video-contracts build
 
-            # Ensure trend-worker virtual environment exists
+            # Ensure trend-worker virtual environment exists and has latest deps (incl. youtube-transcript-api)
             if [ -d "services/trend-worker" ] && [ ! -f "services/trend-worker/.venv/bin/uvicorn" ]; then
               echo "Setting up trend-worker Python environment..."
               bash services/trend-worker/setup.sh || true
+            elif [ -f "services/trend-worker/.venv/bin/pip" ]; then
+              echo "Updating trend-worker Python dependencies..."
+              services/trend-worker/.venv/bin/pip install --quiet "youtube-transcript-api>=0.6.3,<2" || true
             fi
 
             # Speaker diarization worker (needs ffmpeg and HF_TOKEN in apps/backend/.env for gated pyannote weights).

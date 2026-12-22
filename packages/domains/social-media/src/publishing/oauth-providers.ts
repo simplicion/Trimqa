@@ -78,6 +78,8 @@ const facebookProvider: OAuthProvider = {
         const configId = process.env.META_LOGIN_CONFIG_ID?.trim();
         if (configId) q.set('config_id', configId);
         else q.set('scope', scopes.join(','));
+        // Force Facebook to re-prompt page permissions so users can add extra pages managed by the same profile.
+        q.set('auth_type', 'rerequest');
         return `https://www.facebook.com/${META_GRAPH_VERSION()}/dialog/oauth?${q}`;
     },
     async exchangeCode({ code, redirectUri }) {
@@ -91,14 +93,18 @@ const facebookProvider: OAuthProvider = {
     async discoverAccounts(tokens) {
         const graph = (p: string) => `https://graph.facebook.com/${META_GRAPH_VERSION()}/${p}`;
         const fields = 'id,name,access_token,picture{url}';
-        const res = await providerFetch('facebook', graph(`me/accounts?fields=${encodeURIComponent(fields)}&limit=100`), { headers: { Authorization: `Bearer ${tokens.accessToken}` } });
-        const body = await oauthJson('facebook', res, 'Facebook page list');
-        const pages: any[] = body.data || [];
         const out: CandidateAccount[] = [];
-        for (const p of pages) {
-            if (!p.access_token) continue;
-            const pageTokens: TokenSet = { accessToken: p.access_token, expiresAt: null, scopes: tokens.scopes, tokenType: 'page' };
-            out.push({ candidateId: `page:${p.id}`, platform: 'facebook', kind: 'page', platformAccountId: String(p.id), accountName: p.name, username: p.name, profileImageUrl: p.picture?.data?.url ?? null, metadata: { pageId: p.id }, tokens: pageTokens });
+        let nextUrl: string | null = graph(`me/accounts?fields=${encodeURIComponent(fields)}&limit=100`);
+        for (let page = 0; nextUrl && page < 10; page++) {
+            const res = await providerFetch('facebook', nextUrl, { headers: { Authorization: `Bearer ${tokens.accessToken}` } });
+            const body = await oauthJson('facebook', res, 'Facebook page list');
+            const pages: any[] = body.data || [];
+            for (const p of pages) {
+                if (!p.access_token) continue;
+                const pageTokens: TokenSet = { accessToken: p.access_token, expiresAt: null, scopes: tokens.scopes, tokenType: 'page' };
+                out.push({ candidateId: `page:${p.id}`, platform: 'facebook', kind: 'page', platformAccountId: String(p.id), accountName: p.name, username: p.name, profileImageUrl: p.picture?.data?.url ?? null, metadata: { pageId: p.id }, tokens: pageTokens });
+            }
+            nextUrl = typeof body?.paging?.next === 'string' && body.paging.next.startsWith('https://graph.facebook.com/') ? body.paging.next : null;
         }
         return out;
     },
@@ -144,6 +150,8 @@ const instagramProvider: OAuthProvider = {
         const configId = process.env.META_LOGIN_CONFIG_ID?.trim();
         if (configId) q.set('config_id', configId);
         else q.set('scope', scopes.join(','));
+        // Force Facebook to re-prompt page permissions so users can add extra pages managed by the same profile.
+        q.set('auth_type', 'rerequest');
         return `https://www.facebook.com/${META_GRAPH_VERSION()}/dialog/oauth?${q}`;
     },
     async exchangeCode({ code, redirectUri }) {
@@ -254,28 +262,32 @@ const instagramProvider: OAuthProvider = {
             }];
         }
 
-        // Facebook Login for Business fallback
+        // Facebook Login for Business fallback (follow pagination so every linked IG business account is discovered)
         const graph = (p: string) => `https://graph.facebook.com/${META_GRAPH_VERSION()}/${p}`;
         const fields = 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}';
-        const res = await providerFetch('instagram', graph(`me/accounts?fields=${encodeURIComponent(fields)}&limit=100`), { headers: { Authorization: `Bearer ${tokens.accessToken}` } });
-        const body = await oauthJson('instagram', res, 'Meta page list');
-        const pages: any[] = body.data || [];
         const out: CandidateAccount[] = [];
-        for (const p of pages) {
-            if (!p.access_token || !p.instagram_business_account?.id) continue;
-            const ig = p.instagram_business_account;
-            const pageTokens: TokenSet = { accessToken: p.access_token, expiresAt: null, scopes: tokens.scopes, tokenType: 'page' };
-            out.push({
-                candidateId: `ig:${ig.id}`,
-                platform: 'instagram',
-                kind: 'instagram_business',
-                platformAccountId: String(ig.id),
-                accountName: ig.name || ig.username,
-                username: ig.username,
-                profileImageUrl: ig.profile_picture_url ?? null,
-                metadata: { pageId: p.id, pageName: p.name, loginMode: 'facebook_login' },
-                tokens: pageTokens,
-            });
+        let nextUrl: string | null = graph(`me/accounts?fields=${encodeURIComponent(fields)}&limit=100`);
+        for (let page = 0; nextUrl && page < 10; page++) {
+            const res = await providerFetch('instagram', nextUrl, { headers: { Authorization: `Bearer ${tokens.accessToken}` } });
+            const body = await oauthJson('instagram', res, 'Meta page list');
+            const pages: any[] = body.data || [];
+            for (const p of pages) {
+                if (!p.access_token || !p.instagram_business_account?.id) continue;
+                const ig = p.instagram_business_account;
+                const pageTokens: TokenSet = { accessToken: p.access_token, expiresAt: null, scopes: tokens.scopes, tokenType: 'page' };
+                out.push({
+                    candidateId: `ig:${ig.id}`,
+                    platform: 'instagram',
+                    kind: 'instagram_business',
+                    platformAccountId: String(ig.id),
+                    accountName: ig.name || ig.username,
+                    username: ig.username,
+                    profileImageUrl: ig.profile_picture_url ?? null,
+                    metadata: { pageId: p.id, pageName: p.name, loginMode: 'facebook_login' },
+                    tokens: pageTokens,
+                });
+            }
+            nextUrl = typeof body?.paging?.next === 'string' && body.paging.next.startsWith('https://graph.facebook.com/') ? body.paging.next : null;
         }
         return out;
     },
@@ -301,7 +313,7 @@ const instagramProvider: OAuthProvider = {
 const youtubeProvider: OAuthProvider = {
     platform: 'youtube',
     usesPkce: true,
-    selectable: false,
+    selectable: true,
     authorizeUrl({ state, redirectUri, codeChallenge }) {
         const { clientId } = requireAppCredentials('youtube');
         const q = new URLSearchParams({

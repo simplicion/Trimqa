@@ -72,6 +72,7 @@ class CaptionGallery extends StatefulWidget {
     required this.onSelect,
     this.animate = true,
     this.templates,
+    this.showFilters = true,
   });
 
   final StudioController controller;
@@ -84,6 +85,9 @@ class CaptionGallery extends StatefulWidget {
   /// Defaults to CaptionCatalog.templates.
   final List<CaptionTemplate>? templates;
 
+  /// Show category filter chips (`All`, `Clean`, `Viral`, `Cinematic`, `Podcast`, `Desi`, `Luxury`).
+  final bool showFilters;
+
   @override
   State<CaptionGallery> createState() => _CaptionGalleryState();
 }
@@ -94,8 +98,26 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
     duration: const Duration(milliseconds: captionPreviewLoopMs),
   );
 
+  static const _categories = ['All', 'Clean', 'Viral', 'Cinematic', 'Podcast', 'Desi', 'Luxury'];
+  String _category = 'All';
+
   /// Frames of the clip at 0 / 1 / 2 s (null until extracted, or when the clip has none).
   List<String?> _frames = const [null, null, null];
+
+  bool _matchesCategory(CaptionTemplate t) {
+    if (_category == 'All') return true;
+    final tags = t.bestFor.map((b) => b.toLowerCase()).join(' ');
+    final id = t.id.toLowerCase();
+    return switch (_category) {
+      'Clean' => t.energy <= 2 || tags.contains('minimal') || tags.contains('clean') || id.contains('clean') || id.contains('glass') || id.contains('ivory') || id.contains('mint'),
+      'Viral' => t.energy >= 4 || tags.contains('hype') || tags.contains('viral') || tags.contains('hooks') || id.contains('impact') || id.contains('spotlight') || id.contains('dual_stack'),
+      'Cinematic' => tags.contains('cinematic') || tags.contains('story') || tags.contains('film') || tags.contains('documentary') || id.contains('cinema') || id.contains('docu') || id.contains('typewriter'),
+      'Podcast' => tags.contains('podcast') || tags.contains('interview') || tags.contains('talking') || id.contains('podcast') || id.contains('kinetic'),
+      'Desi' => tags.contains('hindi') || tags.contains('hinglish') || tags.contains('indian') || id.contains('desi'),
+      'Luxury' => tags.contains('luxury') || tags.contains('fashion') || tags.contains('editorial') || id.contains('gold') || id.contains('luxe'),
+      _ => true,
+    };
+  }
 
   @override
   void initState() {
@@ -131,46 +153,81 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    final templates = widget.templates ?? CaptionCatalog.templates;
+    final all = widget.templates ?? CaptionCatalog.templates;
+    final templates = widget.showFilters ? all.where(_matchesCategory).toList() : all;
     final source = captionPreviewSource(widget.controller);
     final ir = widget.controller.ir;
-    return SizedBox(
-      height: 190,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: templates.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, i) {
-          final t = templates[i];
-          final styled = [
-            for (final cap in source)
-              EditIrCaption(
-                id: cap.id,
-                startMs: cap.startMs,
-                endMs: cap.endMs,
-                text: cap.text,
-                words: cap.words,
-                style: CaptionTemplateApply.styleFor(
-                  t,
-                  text: cap.text,
-                  canvasW: ir?.canvas.width ?? 1080,
-                  canvasH: ir?.canvas.height ?? 1920,
-                ).style,
-              ),
-          ];
-          return _TemplateCard(
-            key: ValueKey('caption-template-${t.id}'),
-            template: t,
-            captions: styled,
-            frames: _frames,
-            clock: _clock,
-            controller: widget.controller,
-            canvasWidth: ir?.canvas.width ?? 1080,
-            selected: widget.selectedId != null && CaptionCatalog.canonicalId(widget.selectedId!) == t.id,
-            onTap: () => widget.onSelect(t),
-          );
-        },
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.showFilters) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final cat in _categories)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      key: ValueKey('caption-filter-$cat'),
+                      label: Text(cat),
+                      visualDensity: VisualDensity.compact,
+                      selected: _category == cat,
+                      onSelected: (_) => setState(() => _category = cat),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        SizedBox(
+          height: 190,
+          child: templates.isEmpty
+              ? Center(
+                  child: Text(
+                    'No templates in this category.',
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                )
+              : ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: templates.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, i) {
+                    final t = templates[i];
+                    final styled = [
+                      for (final cap in source)
+                        EditIrCaption(
+                          id: cap.id,
+                          startMs: cap.startMs,
+                          endMs: cap.endMs,
+                          text: cap.text,
+                          words: cap.words,
+                          style: CaptionTemplateApply.styleFor(
+                            t,
+                            text: cap.text,
+                            canvasW: ir?.canvas.width ?? 1080,
+                            canvasH: ir?.canvas.height ?? 1920,
+                          ).style,
+                        ),
+                    ];
+                    return _TemplateCard(
+                      key: ValueKey('caption-template-${t.id}'),
+                      template: t,
+                      captions: styled,
+                      frames: _frames,
+                      clock: _clock,
+                      controller: widget.controller,
+                      canvasWidth: ir?.canvas.width ?? 1080,
+                      selected: widget.selectedId != null && CaptionCatalog.canonicalId(widget.selectedId!) == t.id,
+                      onTap: () => widget.onSelect(t),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 }

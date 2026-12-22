@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -8,6 +9,8 @@ import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/manager_chat.dart';
 import '../projects/project_provider.dart';
+
+const kManagerGreeting = 'Hello, I am 180 Manager. I manage and answer everything for you.';
 
 /// Helper to show the 180 Manager AI Copilot from any screen.
 void show180ManagerCopilot(BuildContext context, {String? projectId}) {
@@ -33,38 +36,64 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
   final _scrollCtl = ScrollController();
   final List<ManagerChatMessage> _messages = [];
   bool _thinking = false;
-  /// Assigned by the server on the first reply; null starts a new conversation.
+  /// Assigned by the server on the first reply; null starts a new conversation (cross-chat context stays intact!).
   String? _conversationId;
+
+  String? get _effectiveProjectId => widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
 
   @override
   void initState() {
     super.initState();
+    _resetToGreeting();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreLatestConversation(_effectiveProjectId));
+  }
 
-    final pId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
-    final project = pId != null
-        ? ref.read(allProjectsProvider).valueOrNull?.where((p) => p.id == pId).firstOrNull
-        : null;
-    final projectName = project?.name ?? 'your active project';
-    final accounts = project?.socialAccounts ?? [];
-    final accountsDesc = accounts.isNotEmpty
-        ? 'your **${accounts.length} linked channel(s)** (${accounts.map((a) => a.platform.label).join(', ')})'
-        : 'this project (no channels linked yet to $projectName)';
+  void _resetToGreeting() {
+    _messages
+      ..clear()
+      ..add(ManagerChatMessage(senderType: 'manager', content: kManagerGreeting));
+  }
 
-    _messages.add(
-      ManagerChatMessage(
-        senderType: 'manager',
-        content: '**Hello! I am your 180 Manager.**\n\n'
-            'I answer from the real data of **$projectName**: $accountsDesc, the content calendar, inbox conversations and your editing preferences.\n\n'
-            'Ask me anything or pick a quick command below:',
-        suggestedActions: [
-          ManagerActionModel(id: 'q1', label: 'Project Reach & Stats', type: 'quick_reply', payload: {'text': 'What is our total reach, engagement, and videos uploaded this month for $projectName?'}),
-          ManagerActionModel(id: 'q2', label: 'Scan DMs for Deals', type: 'quick_reply', payload: {'text': 'Check my DMs and comments for business opportunities or leads in $projectName'}),
-          ManagerActionModel(id: 'q3', label: 'Pivot Calendar', type: 'quick_reply', payload: {'text': 'Update our content calendar for the upcoming days using our winning format for $projectName'}),
-          ManagerActionModel(id: 'q4', label: 'Update Director Pacing', type: 'quick_reply', payload: {'text': 'Tell the AI Video Director to use fast pacing and high contrast captions for $projectName'}),
-        ],
-      ),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreLatestConversation(pId));
+  Future<void> _loadConversation(String id) async {
+    try {
+      final rows = await ref.read(socialApiProvider).getManagerMessages(id);
+      if (!mounted) return;
+      if (rows.isEmpty) {
+        setState(() {
+          _conversationId = id;
+          _resetToGreeting();
+        });
+        return;
+      }
+      setState(() {
+        _conversationId = id;
+        _messages
+          ..clear()
+          ..addAll(rows.map((m) {
+            final rawActions = m['suggestedActions'];
+            final actions = rawActions is List
+                ? rawActions
+                    .whereType<Map>()
+                    .map((a) => ManagerActionModel.fromJson(a.cast<String, dynamic>()))
+                    .toList()
+                : const <ManagerActionModel>[];
+            final agentStr = m['delegatedAgent'] as String?;
+            final agents = agentStr != null && agentStr.isNotEmpty
+                ? agentStr.split(',').where((s) => s.trim().isNotEmpty).toList()
+                : const <String>[];
+            return ManagerChatMessage(
+              senderType: '${m['senderType'] ?? 'manager'}',
+              content: '${m['content'] ?? ''}',
+              intent: m['intent'] as String?,
+              delegatedAgents: agents,
+              suggestedActions: actions,
+            );
+          }));
+      });
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
   }
 
   Future<void> _restoreLatestConversation(String? projectId) async {
@@ -74,22 +103,48 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
       if (!mounted || convs.isEmpty) return;
       final latestId = '${convs.first['id'] ?? ''}';
       if (latestId.isEmpty) return;
-      final rows = await ref.read(socialApiProvider).getManagerMessages(latestId);
-      if (!mounted || rows.isEmpty) return;
-      setState(() {
-        _conversationId = latestId;
-        _messages
-          ..clear()
-          ..addAll(rows.map((m) => ManagerChatMessage(
-                senderType: '${m['senderType'] ?? 'manager'}',
-                content: '${m['content'] ?? ''}',
-                intent: m['intent'] as String?,
-              )));
-      });
-      _scrollToBottom();
+      await _loadConversation(latestId);
     } catch (_) {
-      // Keep welcome message gracefully if offline or conversation API unavailable
+      // Keep greeting gracefully if offline or conversation API unavailable.
     }
+  }
+
+  void _startNewChat() {
+    setState(() {
+      _conversationId = null;
+      _resetToGreeting();
+    });
+    showInfo(context, 'New chat started — previous context stays remembered');
+  }
+
+  Future<void> _openHistorySheet() async {
+    final pId = _effectiveProjectId;
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => _ManagerHistorySheet(
+        projectId: pId,
+        activeConversationId: _conversationId,
+        onPick: (id) {
+          Navigator.of(sheetCtx).pop();
+          _loadConversation(id);
+        },
+        onNewChat: () {
+          Navigator.of(sheetCtx).pop();
+          _startNewChat();
+        },
+        onDeleted: (deletedId) {
+          if (_conversationId == deletedId && mounted) {
+            setState(() {
+              _conversationId = null;
+              _resetToGreeting();
+            });
+          }
+        },
+      ),
+    );
   }
 
   @override
@@ -122,7 +177,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     });
     _scrollToBottom();
 
-    final effectiveProjectId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
+    final effectiveProjectId = _effectiveProjectId;
     try {
       final res = await ref.read(socialApiProvider).chatWithManager(
             message: query,
@@ -195,27 +250,26 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
       return;
     }
 
-    // Writes need the user's consent first (proposal → confirm → apply).
-    final ok = await confirm(
-      context,
-      title: act.label,
-      message: act.type == 'update_calendar'
-          ? "Rewrite this month's upcoming calendar pieces (from today, at most 12 per run) around \"${act.payload['format'] ?? ''}\"? Shot, in-review and published pieces are kept."
-          : 'Save this editing rule for the AI Director: "${act.payload['rule'] ?? ''}"?',
-      action: 'Apply',
-    );
+    final msg = switch (act.type) {
+      'update_calendar' =>
+        "Rewrite this month's upcoming calendar pieces around \"${act.payload['format'] ?? ''}\"? Shot, in-review and published pieces are kept.",
+      'create_milestone' => 'Create milestone "${act.payload['title'] ?? ''}"?',
+      'update_milestone' => 'Update this milestone?',
+      'delete_milestone' => 'Delete this milestone?',
+      _ => 'Save this editing rule for the AI Director: "${act.payload['rule'] ?? ''}"?',
+    };
+
+    final ok = await confirm(context, title: act.label, message: msg, action: 'Apply');
     if (!ok || !mounted) return;
 
-    // Execute server action (e.g. calendar pivot, director rule)
     setState(() => _thinking = true);
     final res = await guarded(
       context,
       () => ref.read(socialApiProvider).executeManagerAction({
         'type': act.type,
-        // The server already put the verified project in the payload; only fill it when missing.
         'payload': {
           ...act.payload,
-          if (act.payload['projectId'] == null) 'projectId': widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id,
+          if (act.payload['projectId'] == null) 'projectId': _effectiveProjectId,
         },
       }),
     );
@@ -223,9 +277,8 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     setState(() => _thinking = false);
 
     if (res != null) {
-      final pId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
+      final pId = _effectiveProjectId;
       if (pId != null) ref.invalidate(projectMilestonesProvider(pId));
-      // Report what the server actually stored (e.g. the director rules), not a generic success line.
       final result = res['result'] is Map ? res['result'] as Map : const {};
       final applied = (result['rulesApplied'] as List?)?.map((e) => '$e').toList() ?? const <String>[];
       final updated = (result['updated'] as List?)?.whereType<Map>().map((u) => '${u['headline']}').toList();
@@ -250,164 +303,170 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     }
   }
 
+  /// Renders simple `**bold**` inline markdown cleanly without literal asterisks.
+  Widget _richText(String text, TextStyle base) {
+    final spans = <TextSpan>[];
+    final re = RegExp(r'\*\*(.+?)\*\*');
+    int cursor = 0;
+    for (final m in re.allMatches(text)) {
+      if (m.start > cursor) spans.add(TextSpan(text: text.substring(cursor, m.start)));
+      spans.add(TextSpan(text: m.group(1), style: base.copyWith(fontWeight: FontWeight.w700)));
+      cursor = m.end;
+    }
+    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor)));
+    return RichText(text: TextSpan(style: base, children: spans));
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.92,
-      ),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border.all(color: AppTheme.borderSubtle),
+        side: BorderSide(color: cs.outlineVariant),
       ),
-      child: Column(
-        children: [
-          // Drag handle
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(top: 10, bottom: 6),
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppTheme.border,
-                borderRadius: BorderRadius.circular(2),
+      clipBehavior: Clip.antiAlias,
+      child: Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
+        child: Column(
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(color: cs.outline, borderRadius: BorderRadius.circular(2)),
               ),
             ),
-          ),
 
-          // Header
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                const AiBrandIcon(
-                  size: 36,
-                  borderRadius: 10,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '180 MANAGER AI',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Answers from your accounts, calendar, inbox and editing rules',
-                        style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                
-                IconButton(
-                  icon: Icon(Icons.close_rounded, size: 20, color: AppTheme.textSecondary),
-                  onPressed: () => Navigator.of(context).pop(),
-                  tooltip: 'Close',
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: AppTheme.border),
-
-          // Message Stream
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollCtl,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) {
-                final msg = _messages[index];
-                return _buildMessageBubble(msg);
-              },
-            ),
-          ),
-
-          if (_thinking) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
+                  const AiBrandIcon(size: 32, borderRadius: 9),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '180 Manager',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: cs.onSurface),
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '180 Manager consulting sub-agents (Calendar, Inbox, Telemetry)...',
-                    style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: AppTheme.textSecondary),
+                  IconButton(
+                    key: const Key('manager.newChat'),
+                    tooltip: 'New chat',
+                    icon: Icon(Icons.add_comment_outlined, size: 20, color: cs.onSurfaceVariant),
+                    onPressed: _startNewChat,
+                  ),
+                  IconButton(
+                    key: const Key('manager.history'),
+                    tooltip: 'Previous chats',
+                    icon: Icon(Icons.history_rounded, size: 21, color: cs.onSurfaceVariant),
+                    onPressed: _openHistorySheet,
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    icon: Icon(Icons.close_rounded, size: 20, color: cs.onSurfaceVariant),
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
             ),
-          ],
+            Divider(height: 1, color: cs.outline),
 
-          // Input Bar
-          Container(
-            padding: EdgeInsets.only(
-              left: 16,
-              right: 16,
-              top: 8,
-              bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollCtl,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                itemCount: _messages.length,
+                itemBuilder: (context, index) => _buildMessageBubble(_messages[index], cs),
+              ),
             ),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              border: Border(top: BorderSide(color: AppTheme.border)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _inputCtl,
-                    onSubmitted: _sendMessage,
-                    textInputAction: TextInputAction.send,
-                    decoration: InputDecoration(
-                      hintText: 'Ask 180 Manager (e.g. "What worked best this month?")...',
-                      hintStyle: TextStyle(fontSize: 13, color: AppTheme.textMuted),
-                      filled: true,
-                      fillColor: AppTheme.surface,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: AppTheme.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: AppTheme.border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: AppTheme.primary),
+
+            if (_thinking)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Thinking…',
+                      style: TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+
+            SafeArea(
+              top: false,
+              child: Container(
+                padding: EdgeInsets.only(
+                  left: 16,
+                  right: 16,
+                  top: 8,
+                  bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+                ),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainer,
+                  border: Border(top: BorderSide(color: cs.outline)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _inputCtl,
+                        onSubmitted: _sendMessage,
+                        textInputAction: TextInputAction.send,
+                        style: TextStyle(fontSize: 13.5, color: cs.onSurface),
+                        decoration: InputDecoration(
+                          hintText: 'Ask 180 Manager…',
+                          hintStyle: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                          filled: true,
+                          fillColor: cs.surface,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: cs.outline),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: cs.outline),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: AppTheme.primary),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      icon: const Icon(Icons.send_rounded, size: 18),
+                      style: IconButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () => _sendMessage(_inputCtl.text),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  icon: const Icon(Icons.send_rounded, size: 18),
-                  style: IconButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: () => _sendMessage(_inputCtl.text),
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildMessageBubble(ManagerChatMessage msg) {
+  Widget _buildMessageBubble(ManagerChatMessage msg, ColorScheme cs) {
     if (msg.isUser) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
@@ -423,7 +482,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
               ),
               child: Text(
                 msg.content,
-                style: const TextStyle(fontSize: 13, color: Colors.white, height: 1.3),
+                style: const TextStyle(fontSize: 13, color: Colors.white, height: 1.35),
               ),
             ),
           ],
@@ -441,59 +500,28 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
             children: [
               const Padding(
                 padding: EdgeInsets.only(top: 2),
-                child: AiBrandIcon(
-                  size: 28,
-                  borderRadius: 8,
-                ),
+                child: AiBrandIcon(size: 26, borderRadius: 8),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppTheme.surfaceElevated,
+                    color: cs.surfaceContainer,
                     borderRadius: BorderRadius.circular(14).copyWith(topLeft: Radius.zero),
-                    border: Border.all(color: AppTheme.border),
+                    border: Border.all(color: cs.outline),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (msg.engineLabel != null) ...[
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: (msg.usedFallback ? AppTheme.warning : AppTheme.primary)
-                                .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            msg.usedFallback
-                                ? '${msg.engineLabel!} (Fallback)'
-                                : msg.engineLabel!,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: msg.usedFallback ? AppTheme.warning : AppTheme.primary,
-                            ),
-                          ),
-                        ),
-                      ],
-                      Text(
-                        msg.content,
-                        style: TextStyle(fontSize: 13, color: AppTheme.textPrimary, height: 1.4),
-                      ),
-                    ],
+                  child: _richText(
+                    msg.content,
+                    TextStyle(fontSize: 13, color: cs.onSurface, height: 1.42),
                   ),
                 ),
               ),
             ],
           ),
-
-          // Suggested Action Buttons
-          if (msg.suggestedActions.isNotEmpty) ...[
+          if (msg.suggestedActions.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(left: 36, top: 8),
+              padding: const EdgeInsets.only(left: 34, top: 8),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 6,
@@ -521,8 +549,192 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
                 ],
               ),
             ),
-          ],
         ],
+      ),
+    );
+  }
+}
+
+class _ManagerHistorySheet extends ConsumerStatefulWidget {
+  const _ManagerHistorySheet({
+    required this.projectId,
+    required this.activeConversationId,
+    required this.onPick,
+    required this.onNewChat,
+    required this.onDeleted,
+  });
+
+  final String? projectId;
+  final String? activeConversationId;
+  final ValueChanged<String> onPick;
+  final VoidCallback onNewChat;
+  final ValueChanged<String> onDeleted;
+
+  @override
+  ConsumerState<_ManagerHistorySheet> createState() => _ManagerHistorySheetState();
+}
+
+class _ManagerHistorySheetState extends ConsumerState<_ManagerHistorySheet> {
+  bool _loading = true;
+  Object? _error;
+  List<Map<String, dynamic>> _convs = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await ref.read(socialApiProvider).listManagerConversations(projectId: widget.projectId);
+      if (!mounted) return;
+      setState(() {
+        _convs = rows;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _rename(Map<String, dynamic> conv) async {
+    final id = '${conv['id'] ?? ''}';
+    final current = '${conv['title'] ?? ''}';
+    final next = await promptText(context, title: 'Rename chat', label: 'Title', initial: current, action: 'Save');
+    if (next == null || next.trim().isEmpty || !mounted) return;
+    try {
+      await ref.read(socialApiProvider).renameManagerConversation(id, next.trim());
+      await _load();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _delete(Map<String, dynamic> conv) async {
+    final id = '${conv['id'] ?? ''}';
+    final ok = await confirm(
+      context,
+      title: 'Delete chat?',
+      message: 'This chat history will be deleted permanently.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await ref.read(socialApiProvider).deleteManagerConversation(id);
+      widget.onDeleted(id);
+      await _load();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.62,
+      minChildSize: 0.4,
+      maxChildSize: 0.9,
+      builder: (_, scroll) => Material(
+        color: cs.surfaceContainerHigh,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(color: cs.outline, borderRadius: BorderRadius.circular(2)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('Previous chats', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: cs.onSurface)),
+                  ),
+                  TextButton.icon(
+                    onPressed: widget.onNewChat,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('New chat'),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: cs.outline),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                      ? ErrorView(error: _error!, compact: true, onRetry: _load)
+                      : _convs.isEmpty
+                          ? const EmptyView(
+                              icon: Icons.chat_bubble_outline_rounded,
+                              title: 'No saved chats yet',
+                            )
+                          : ListView.separated(
+                              controller: scroll,
+                              padding: const EdgeInsets.all(12),
+                              itemCount: _convs.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 6),
+                              itemBuilder: (_, i) {
+                                final conv = _convs[i];
+                                final id = '${conv['id'] ?? ''}';
+                                final title = '${conv['title'] ?? '180 Manager Chat'}';
+                                final active = id == widget.activeConversationId;
+                                final updatedAt = DateTime.tryParse('${conv['updatedAt'] ?? ''}');
+                                final count = (conv['_count'] is Map) ? (conv['_count']['messages'] as num?)?.toInt() : null;
+                                return Material(
+                                  color: active ? AppTheme.primary.withValues(alpha: 0.12) : cs.surface,
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: ListTile(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      side: BorderSide(color: active ? AppTheme.primary : cs.outlineVariant),
+                                    ),
+                                    title: Text(
+                                      title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontWeight: active ? FontWeight.w700 : FontWeight.w600, fontSize: 13.5, color: cs.onSurface),
+                                    ),
+                                    subtitle: Text(
+                                      [
+                                        if (updatedAt != null) DateFormat.MMMd().add_jm().format(updatedAt.toLocal()),
+                                        if (count != null) '$count msgs',
+                                      ].join(' · '),
+                                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                    ),
+                                    onTap: () => widget.onPick(id),
+                                    trailing: PopupMenuButton<String>(
+                                      onSelected: (v) => v == 'rename' ? _rename(conv) : _delete(conv),
+                                      itemBuilder: (_) => [
+                                        const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                                        PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text('Delete', style: TextStyle(color: AppTheme.error)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+            ),
+          ],
+        ),
       ),
     );
   }

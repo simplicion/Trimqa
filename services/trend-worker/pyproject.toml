@@ -12,6 +12,7 @@ dependencies = [
     "markdownify>=0.13,<2",
     "ddgs>=9.5,<10",
     "playwright>=1.49,<2",
+    "youtube-transcript-api>=0.6.3,<2",
 ]
 
 [project.optional-dependencies]

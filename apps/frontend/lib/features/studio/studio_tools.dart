@@ -13,14 +13,18 @@ import 'package:video_player/video_player.dart';
 import '../../core/media/asset_cache.dart';
 import '../../core/native_engine/edit_ir.dart';
 import '../../core/native_engine/color_grade.dart';
+import '../../core/network/audio_transcription_service.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../director/ai_director_service.dart';
 import '../projects/project_provider.dart';
+import 'caption_catalog.dart';
 import 'caption_fonts.dart';
+import 'caption_gallery.dart';
 import 'caption_languages.dart';
+import 'caption_template_apply.dart';
 import 'caption_templates_panel.dart';
 import 'caption_tools.dart';
 import 'studio_controller.dart';
@@ -33,29 +37,29 @@ import 'timeline_ops.dart';
 
 enum StudioTool {
   director('AI Director', Icons.auto_awesome_rounded),
-  library('Library', Icons.library_add_rounded),
+  captions('Captions', Icons.closed_caption_rounded),
+  text('Text', Icons.title_rounded),
   trim('Trim', Icons.straighten_rounded),
-  delete('Delete', Icons.delete_outline_rounded),
+  music('Music', Icons.music_note_rounded),
+  voiceover('Voiceover', Icons.mic_rounded),
+  broll('B-roll', Icons.layers_rounded),
+  zoom('Zoom', Icons.zoom_in_rounded),
+  filter('Filters', Icons.filter_vintage_rounded),
+  adjust('Adjust', Icons.tune_rounded),
+  transition('Transition', Icons.compare_rounded),
+  speed('Speed', Icons.speed_rounded),
+  volume('Volume', Icons.volume_up_rounded),
   cleanup('Clean up', Icons.cleaning_services_rounded),
+  library('Library', Icons.library_add_rounded),
+  sticker('Stickers', Icons.emoji_emotions_rounded),
+  cards('Cards', Icons.auto_awesome_motion_rounded),
+  canvas('Canvas', Icons.crop_rounded),
+  rotate('Rotate', Icons.rotate_90_degrees_cw_rounded),
   duplicate('Duplicate', Icons.copy_all_rounded),
   freeze('Freeze', Icons.pause_circle_outline_rounded),
   stabilize('Stabilise', Icons.video_stable_rounded),
   order('Reorder', Icons.swap_horiz_rounded),
-  speed('Speed', Icons.speed_rounded),
-  volume('Volume', Icons.volume_up_rounded),
-  canvas('Canvas', Icons.crop_rounded),
-  rotate('Rotate', Icons.rotate_90_degrees_cw_rounded),
-  filter('Filters', Icons.filter_vintage_rounded),
-  adjust('Adjust', Icons.tune_rounded),
-  text('Text', Icons.title_rounded),
-  captions('Captions', Icons.closed_caption_rounded),
-  music('Music', Icons.music_note_rounded),
-  voiceover('Voiceover', Icons.mic_rounded),
-  zoom('Zoom', Icons.zoom_in_rounded),
-  broll('B-roll', Icons.layers_rounded),
-  sticker('Stickers', Icons.emoji_emotions_rounded),
-  cards('Cards', Icons.auto_awesome_motion_rounded),
-  transition('Transition', Icons.compare_rounded);
+  delete('Delete', Icons.delete_outline_rounded);
 
   const StudioTool(this.label, this.icon);
   final String label;
@@ -139,85 +143,73 @@ Future<void> showStudioTool(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
-    backgroundColor: AppTheme.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        MediaQuery.of(ctx).viewInsets.bottom + 16,
-      ),
-      child: SafeArea(
-        child: switch (tool) {
-          StudioTool.trim => _TrimSheet(c: c, index: clipIndex, onEdit: onEdit),
-          StudioTool.delete => _DeleteSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.78,
+      minChildSize: 0.45,
+      maxChildSize: 0.96,
+      builder: (sheetCtx, scrollController) {
+        final cs = Theme.of(sheetCtx).colorScheme;
+        return Material(
+          color: cs.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          clipBehavior: Clip.antiAlias,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: cs.outlineVariant,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: scrollController,
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      12,
+                      16,
+                      MediaQuery.of(sheetCtx).viewInsets.bottom + 16,
+                    ),
+                    child: switch (tool) {
+                      StudioTool.trim => _TrimSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.delete => _DeleteSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.cleanup => _CleanupSheet(c: c, onEdit: onEdit),
+                      StudioTool.duplicate => _DuplicateSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.freeze => _FreezeSheet(c: c),
+                      StudioTool.stabilize => _StabilizeSheet(c: c, index: clipIndex),
+                      StudioTool.order => _OrderSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.speed => _SpeedSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.volume => _VolumeSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.canvas => _CanvasSheet(c: c, onEdit: onEdit),
+                      StudioTool.rotate => _RotateSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.filter => _FilterSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.adjust => _AdjustSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.text => _TextSheet(c: c, onEdit: onEdit, captionId: c.selectedCaption?.id),
+                      StudioTool.captions => _CaptionsSheet(c: c, onEdit: onEdit),
+                      StudioTool.music => _MusicSheet(c: c, onEdit: onEdit),
+                      StudioTool.voiceover => _VoiceoverSheet(c: c),
+                      StudioTool.zoom => _ZoomSheet(c: c, onEdit: onEdit),
+                      StudioTool.broll => _BrollSheet(c: c, onEdit: onEdit),
+                      StudioTool.sticker => _StickerSheet(c: c, onEdit: onEdit),
+                      StudioTool.cards => MotionGraphicsSheet(c: c, onEdit: onEdit),
+                      StudioTool.transition => _TransitionSheet(c: c, index: clipIndex, onEdit: onEdit),
+                      StudioTool.library => _LibrarySheet(c: c, onEdit: onEdit),
+                      StudioTool.director => const SizedBox.shrink(),
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
-          StudioTool.cleanup => _CleanupSheet(c: c, onEdit: onEdit),
-          StudioTool.duplicate => _DuplicateSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.freeze => _FreezeSheet(c: c),
-          StudioTool.stabilize => _StabilizeSheet(c: c, index: clipIndex),
-          StudioTool.order => _OrderSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.speed => _SpeedSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.volume => _VolumeSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.canvas => _CanvasSheet(c: c, onEdit: onEdit),
-          StudioTool.rotate => _RotateSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.filter => _FilterSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.adjust => _AdjustSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.text => _TextSheet(
-            c: c,
-            onEdit: onEdit,
-            captionId: c.selectedCaption?.id,
-          ),
-          StudioTool.captions => _CaptionsSheet(c: c, onEdit: onEdit),
-          StudioTool.music => _MusicSheet(c: c, onEdit: onEdit),
-          StudioTool.voiceover => _VoiceoverSheet(c: c),
-          StudioTool.zoom => _ZoomSheet(c: c, onEdit: onEdit),
-          StudioTool.broll => _BrollSheet(c: c, onEdit: onEdit),
-          StudioTool.sticker => _StickerSheet(c: c, onEdit: onEdit),
-          StudioTool.cards => MotionGraphicsSheet(c: c, onEdit: onEdit),
-          StudioTool.transition => _TransitionSheet(
-            c: c,
-            index: clipIndex,
-            onEdit: onEdit,
-          ),
-          StudioTool.library => _LibrarySheet(c: c, onEdit: onEdit),
-          StudioTool.director => SizedBox.shrink(),
-        },
-      ),
+        );
+      },
     ),
   );
 }
@@ -2954,15 +2946,20 @@ class _CaptionsSheet extends StatefulWidget {
 }
 
 class _CaptionsSheetState extends State<_CaptionsSheet> {
-  /// Starts on the style the captions already use, so "Apply to all" is a no-op until changed.
+  /// Starts on the style the captions already use (or previously picked template), so selection persists.
   late String preset = () {
     final current = widget.c.ir!.captions
         .where((x) => x.kind == 'caption')
-        .firstOrNull
-        ?.style['preset'];
-    return current is String && TimelineOps.captionPresets.containsKey(current)
-        ? current
-        : 'BOLD_POP';
+        .firstOrNull;
+    final fromCap = current == null ? null : (CaptionTemplateApply.templateOf(current.style)?.id ?? current.style['preset']);
+    final saved = widget.c.selectedCaptionTemplateId;
+    if (saved != null && (CaptionCatalog.byId(saved) != null || TimelineOps.captionPresets.containsKey(saved))) {
+      return saved;
+    }
+    if (fromCap is String && (CaptionCatalog.byId(fromCap) != null || TimelineOps.captionPresets.containsKey(fromCap))) {
+      return fromCap;
+    }
+    return 'IMPACT_BOLD';
   }();
   int words = 3;
 
@@ -2970,7 +2967,53 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
   String? color;
   double y = 0.72;
   double? _fontSizePx;
+  bool _removeFillers = true;
+  bool _smartPacing = true;
   bool _autoGenerating = false;
+
+  MobileEditIr _buildAutoCaptionsIr(MobileEditIr ir, List<TranscriptWord> transcriptWords, {
+    required String chosenPreset,
+    required int chosenWords,
+    required String? chosenColor,
+    required double chosenY,
+    required double? chosenFontSize,
+    required bool keywords,
+    required bool removeFillers,
+    required bool smartPacing,
+  }) {
+    var out = TimelineOps.autoCaptions(
+      ir,
+      transcriptWords,
+      preset: chosenPreset,
+      wordsPerCaption: chosenWords,
+      highlightColor: chosenColor,
+      positionY: chosenY,
+      fontSizePx: chosenFontSize,
+      breakOnSilenceMs: smartPacing ? 350 : 600,
+      maxDurationMs: smartPacing ? 3200 : 6000,
+      maxCharsPerSecond: smartPacing ? 18.0 : 40.0,
+      removeFillers: removeFillers,
+      preRollMs: 45,
+    );
+    if (keywords) out = TimelineOps.enhanceCaptions(out);
+    final tpl = CaptionCatalog.byId(chosenPreset);
+    if (tpl != null) {
+      final detected = widget.c.transcript?.language;
+      final lang = detected != null && detected != 'und' ? detected : widget.c.spokenLanguage;
+      final baseOv = widget.c.pendingCaptionOverrides;
+      final mergedOv = baseOv.merge(CaptionOverrides(
+        colors: chosenColor != null ? {'active': chosenColor} : const {},
+        sizePx: chosenFontSize,
+      ));
+      out = CaptionTemplateApply.applyTemplate(
+        out,
+        tpl.id,
+        overrides: mergedOv,
+        languageCode: lang,
+      );
+    }
+    return out;
+  }
 
   Future<void> _autoGenerate() async {
     final c = widget.c;
@@ -2989,23 +3032,28 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
       if (c.transcriptState == TranscriptState.ready && c.words.isNotEmpty) {
         _close(context);
         final keywords = _keywords;
-        final chosenPreset = preset;
+        final chosenPreset = c.selectedCaptionTemplateId ?? preset;
         final chosenWords = words;
         final chosenColor = color;
         final chosenY = y;
         final chosenFontSize = _fontSizePx;
-        widget.onEdit((ir) {
-          final out = TimelineOps.autoCaptions(
+        final removeFillers = _removeFillers;
+        final smartPacing = _smartPacing;
+        widget.onEdit(
+          (ir) => _buildAutoCaptionsIr(
             ir,
             c.words,
-            preset: chosenPreset,
-            wordsPerCaption: chosenWords,
-            highlightColor: chosenColor,
-            positionY: chosenY,
-            fontSizePx: chosenFontSize,
-          );
-          return keywords ? TimelineOps.enhanceCaptions(out) : out;
-        }, done: 'Auto-generated viral captions added!');
+            chosenPreset: chosenPreset,
+            chosenWords: chosenWords,
+            chosenColor: chosenColor,
+            chosenY: chosenY,
+            chosenFontSize: chosenFontSize,
+            keywords: keywords,
+            removeFillers: removeFillers,
+            smartPacing: smartPacing,
+          ),
+          done: 'Auto-generated captions added!',
+        );
       } else if (c.transcriptState == TranscriptState.failed) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -3083,65 +3131,63 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     final scope = _selected.intersection(ids);
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
-      backgroundColor: AppTheme.surface,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: SafeArea(
-          child: CaptionTemplatesPanel(
-            controller: widget.c,
-            onEdit: widget.onEdit,
-            captionIds: scope.isEmpty ? null : scope,
-            brandColors: _brandColors(),
-          ),
-        ),
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.80,
+        minChildSize: 0.45,
+        maxChildSize: 0.96,
+        builder: (sheetCtx, scrollController) {
+          final cs = Theme.of(sheetCtx).colorScheme;
+          return Material(
+            color: cs.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            clipBehavior: Clip.antiAlias,
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(color: cs.outlineVariant, borderRadius: BorderRadius.circular(2)),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      controller: scrollController,
+                      padding: const EdgeInsets.all(16),
+                      child: CaptionTemplatesPanel(
+                        controller: widget.c,
+                        onEdit: widget.onEdit,
+                        captionIds: scope.isEmpty ? null : scope,
+                        brandColors: _brandColors(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {
+        final saved = widget.c.selectedCaptionTemplateId;
+        if (saved != null) preset = saved;
+      });
+    }
   }
 
   /// Fix caption text: one field per speech caption while editing (caption id → controller).
   Map<String, TextEditingController>? _fixing;
   Object? _exportError;
 
-  /// A caption typed by hand at the playhead (works without a transcript).
-  final _manual = TextEditingController();
-
-  void _addManual() {
-    final c = widget.c;
-    final t = _manual.text.trim();
-    if (t.isEmpty) {
-      showError(context, 'Type the caption first.');
-      return;
-    }
-    final hasSpeech = c.ir!.captions.any((x) => x.kind == 'caption');
-    // About 0.45 s per word, like natural speech, between 1.2 s and 5 s.
-    final ms = (t.split(RegExp(r'\s+')).length * 450).clamp(1200, 5000);
-    final style = hasSpeech
-        ? null
-        : TimelineOps.captionStyle(
-            preset,
-            highlightColor: color,
-            positionY: y,
-            fontSizePx: _fontSizePx,
-          );
-    final at = c.playheadMs;
-    _close(context);
-    widget.onEdit(
-      (ir) => TimelineOps.addCaption(
-        ir,
-        t,
-        startMs: at,
-        durationMs: ms,
-        style: style,
-      ),
-      done: 'Caption added at ${timecode(at)}',
-    );
-  }
-
   @override
   void dispose() {
-    _manual.dispose();
     for (final t in _fixing?.values ?? const <TextEditingController>[]) {
       t.dispose();
     }
@@ -3175,7 +3221,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     );
   }
 
-  /// Shares the captions as .srt and .vtt files (written to the temp folder first).
+  /// Shares the captions as .srt, .vtt, and .ass files (written to the temp folder first).
   Future<void> _exportSubtitles() async {
     setState(() => _exportError = null);
     try {
@@ -3185,11 +3231,14 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
           .writeAsString(CaptionTools.toSrt(ir), flush: true);
       final vtt = await File('${dir.path}/captions.vtt')
           .writeAsString(CaptionTools.toVtt(ir), flush: true);
+      final ass = await File('${dir.path}/captions.ass')
+          .writeAsString(CaptionTools.toAss(ir), flush: true);
       await SharePlus.instance.share(
         ShareParams(
           files: [
             XFile(srt.path, mimeType: 'application/x-subrip'),
             XFile(vtt.path, mimeType: 'text/vtt'),
+            XFile(ass.path, mimeType: 'text/x-ssa'),
           ],
         ),
       );
@@ -3343,6 +3392,8 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     final ready = c.transcriptState == TranscriptState.ready;
     final running = c.transcriptState == TranscriptState.running;
     final detected = c.transcript?.language;
+    final cs = Theme.of(context).colorScheme;
+    final hasScriptFallback = (c.script?.trim().isNotEmpty ?? false) || (c.hook?.trim().isNotEmpty ?? false);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3353,13 +3404,13 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
               ? 'Word-synced from the transcript (${c.words.length} words'
                     '${c.spokenLanguage == CaptionLanguages.auto && CaptionLanguages.isKnown(detected) ? ', detected ${CaptionLanguages.nameOf(detected!)}' : ''}).'
               : running
-              ? 'Waiting for the transcript…'
-              : 'Auto captions need a transcript. ${errorText(c.transcriptError ?? '')} You can still type captions below.',
+              ? 'Transcribing speech…'
+              : 'Auto captions need a transcript. ${errorText(c.transcriptError ?? '')}',
         ),
         if (!has) ...[
           Container(
-            margin: EdgeInsets.only(bottom: 12),
-            padding: EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 colors: [
@@ -3380,8 +3431,8 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                 Row(
                   children: [
                     Icon(Icons.auto_awesome, color: AppTheme.primary, size: 20),
-                    SizedBox(width: 8),
-                    Expanded(
+                    const SizedBox(width: 8),
+                    const Expanded(
                       child: Text(
                         '1-Tap Auto Viral Captions',
                         style: TextStyle(
@@ -3392,16 +3443,16 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                     ),
                   ],
                 ),
-                SizedBox(height: 6),
+                const SizedBox(height: 6),
                 Text(
-                  'Automatically transcribes speech, syncs word timings, and applies trending viral motion and keyword highlights.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  'Transcribes speech, syncs word timings with smart pacing, and applies your chosen template.',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                 ),
-                SizedBox(height: 10),
+                const SizedBox(height: 10),
                 FilledButton.icon(
                   onPressed: _autoGenerating ? null : _autoGenerate,
                   icon: _autoGenerating
-                      ? SizedBox(
+                      ? const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(
@@ -3409,52 +3460,35 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                             color: Colors.white,
                           ),
                         )
-                      : Icon(Icons.bolt_rounded),
+                      : const Icon(Icons.bolt_rounded),
                   label: Text(
                     _autoGenerating
                         ? (running
                               ? 'Transcribing & syncing…'
-                              : 'Generating viral captions…')
+                              : 'Generating captions…')
                         : 'Auto-Generate Captions Now',
                   ),
                 ),
+                if (c.transcriptState == TranscriptState.failed && hasScriptFallback) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('use-teleprompter-script'),
+                    onPressed: () {
+                      final txt = (c.script?.trim().isNotEmpty ?? false) ? c.script! : c.hook!;
+                      c.attachScript(txt);
+                    },
+                    icon: const Icon(Icons.description_outlined, size: 18),
+                    label: const Text('Use Teleprompter script instead'),
+                  ),
+                ],
               ],
             ),
           ),
         ],
-        // Manual captions: no transcript needed (no speech, a failed transcription, or a line to add by hand).
-        Text(
-          'Type a caption',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            color: AppTheme.textSecondary,
-          ),
-        ),
-        SizedBox(height: 4),
+        const SizedBox(height: 4),
         Row(
           children: [
-            Expanded(
-              child: TextField(
-                controller: _manual,
-                minLines: 1,
-                maxLines: 2,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _addManual(),
-                decoration: fieldDecoration(
-                  'Caption at ${timecode(c.playheadMs)}',
-                  hint: 'What is said here…',
-                ),
-              ),
-            ),
-            SizedBox(width: 8),
-            FilledButton.tonal(onPressed: _addManual, child: Text('Add')),
-          ],
-        ),
-        SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
+            const Expanded(
               child: Text('Spoken language', overflow: TextOverflow.ellipsis),
             ),
             ConstrainedBox(
@@ -3477,31 +3511,39 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
           ],
         ),
         if (running)
-          SizedBox(
+          const SizedBox(
             height: 48,
             child: UniversalSkeleton(type: SkeletonType.activity),
           ),
-        SizedBox(height: 8),
-        SizedBox(
-          height: 84,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: [
-              for (final e in TimelineOps.captionPresets.entries)
-                CaptionPresetCard(
-                  name: e.value,
-                  style: TimelineOps.captionStyle(e.key),
-                  selected: preset == e.key,
-                  onTap: () => setState(() => preset = e.key),
+        const SizedBox(height: 8),
+        CaptionGallery(
+          controller: c,
+          selectedId: c.selectedCaptionTemplateId ?? preset,
+          onSelect: (t) {
+            setState(() => preset = t.id);
+            c.setSelectedCaptionTemplate(t.id);
+            if (has) {
+              final ids = _speech.map((x) => x.id).toSet();
+              final scope = _selected.intersection(ids);
+              final detectedLang = c.transcript?.language;
+              final lang = detectedLang != null && detectedLang != 'und' ? detectedLang : c.spokenLanguage;
+              widget.onEdit(
+                (ir) => TimelineOps.applyCaptionTemplate(
+                  ir,
+                  t.id,
+                  captionIds: scope.isEmpty ? null : scope,
+                  languageCode: lang,
                 ),
-            ],
-          ),
+                done: '${t.name} applied',
+              );
+            }
+          },
         ),
-        SizedBox(height: 8),
+        const SizedBox(height: 8),
         OutlinedButton.icon(
           key: const ValueKey('open-caption-templates'),
           onPressed: _openTemplates,
-          icon: Icon(Icons.style_rounded),
+          icon: const Icon(Icons.style_rounded),
           label: Text(
             _selected.isEmpty
                 ? 'Templates & Customize (all captions)'
@@ -3605,13 +3647,26 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
         SizedBox(height: 6),
         Wrap(
           spacing: 8,
+          runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('Auto'),
             FilterChip(
-              label: Text('Highlight key words'),
+              key: const ValueKey('captions-keywords'),
+              label: const Text('Highlight key words'),
               selected: _keywords,
               onSelected: (v) => setState(() => _keywords = v),
+            ),
+            FilterChip(
+              key: const ValueKey('captions-fillers'),
+              label: const Text('Remove filler words'),
+              selected: _removeFillers,
+              onSelected: (v) => setState(() => _removeFillers = v),
+            ),
+            FilterChip(
+              key: const ValueKey('captions-pacing'),
+              label: const Text('Smart pacing (CPS)'),
+              selected: _smartPacing,
+              onSelected: (v) => setState(() => _smartPacing = v),
             ),
           ],
         ),
@@ -3678,20 +3733,28 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                   : () {
                       _close(context);
                       final keywords = _keywords;
-                      widget.onEdit((ir) {
-                        final out = TimelineOps.autoCaptions(
+                      final chosenPreset = c.selectedCaptionTemplateId ?? preset;
+                      final chosenWords = words;
+                      final chosenColor = color;
+                      final chosenY = y;
+                      final chosenFontSize = _fontSizePx;
+                      final removeFillers = _removeFillers;
+                      final smartPacing = _smartPacing;
+                      widget.onEdit(
+                        (ir) => _buildAutoCaptionsIr(
                           ir,
                           c.words,
-                          preset: preset,
-                          wordsPerCaption: words,
-                          highlightColor: color,
-                          positionY: y,
-                          fontSizePx: _fontSizePx,
-                        );
-                        return keywords
-                            ? TimelineOps.enhanceCaptions(out)
-                            : out;
-                      }, done: 'Captions added');
+                          chosenPreset: chosenPreset,
+                          chosenWords: chosenWords,
+                          chosenColor: chosenColor,
+                          chosenY: chosenY,
+                          chosenFontSize: chosenFontSize,
+                          keywords: keywords,
+                          removeFillers: removeFillers,
+                          smartPacing: smartPacing,
+                        ),
+                        done: 'Captions added',
+                      );
                     },
               child: Text(has ? 'Regenerate from transcript' : 'Add captions'),
             ),
@@ -3879,8 +3942,8 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
               ),
               OutlinedButton.icon(
                 onPressed: _exportSubtitles,
-                icon: Icon(Icons.subtitles_rounded),
-                label: Text('Export .srt / .vtt'),
+                icon: const Icon(Icons.subtitles_rounded),
+                label: const Text('Export .srt / .vtt / .ass'),
               ),
             ],
           ),

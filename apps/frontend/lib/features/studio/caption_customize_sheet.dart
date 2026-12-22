@@ -77,9 +77,40 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
     return Color(int.parse(h.length == 8 ? h.substring(6) + h.substring(0, 6) : 'FF$h', radix: 16));
   }
 
+  late final TextEditingController _sizeCtl = TextEditingController(
+    text: (o.sizePx ?? _templateSize).clamp(t.sizeRangePx.min, t.sizeRangePx.max).round().toString(),
+  );
+
+  @override
+  void dispose() {
+    _sizeCtl.dispose();
+    super.dispose();
+  }
+
+  static String _toHex(Color c) {
+    final r = (c.r * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
+    final g = (c.g * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
+    final b = (c.b * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
+    return '#$r$g$b';
+  }
+
+  Future<void> _pickCustomColor(String role, String roleName) async {
+    final currentHex = o.colors[role] ?? _templateColor(role) ?? '#FFFFFF';
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (_) => _CustomColorDialog(
+        roleName: roleName,
+        initialColor: _color(currentHex),
+      ),
+    );
+    if (picked != null && mounted) {
+      _set(CaptionOverrides(colors: {role: picked}));
+    }
+  }
+
   Widget _label(String s) => Padding(
     padding: const EdgeInsets.only(top: 12, bottom: 4),
-    child: Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textSecondary)),
+    child: Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.onSurfaceVariant)),
   );
 
   Widget _swatch(String role, String hex, {bool brand = false}) {
@@ -100,7 +131,7 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
             color: _color(hex),
             shape: brand ? BoxShape.rectangle : BoxShape.circle,
             borderRadius: brand ? BorderRadius.circular(6) : null,
-            border: Border.all(color: on ? AppTheme.primary : AppTheme.border, width: on ? 3 : 1),
+            border: Border.all(color: on ? AppTheme.primary : Theme.of(context).colorScheme.outline, width: on ? 3 : 1),
           ),
         ),
       ),
@@ -117,6 +148,27 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
+              Tooltip(
+                message: 'Custom $name color (HSV / HEX)',
+                child: InkWell(
+                  key: ValueKey('custom-color-btn-$role'),
+                  borderRadius: BorderRadius.circular(15),
+                  onTap: () => _pickCustomColor(role, name),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const SweepGradient(
+                        colors: [Colors.red, Colors.yellow, Colors.green, Colors.cyan, Colors.blue, Colors.purple, Colors.red],
+                      ),
+                      border: Border.all(color: Theme.of(context).colorScheme.outline),
+                    ),
+                    child: const Icon(Icons.colorize_rounded, size: 15, color: Colors.white),
+                  ),
+                ),
+              ),
               for (final b in widget.brandColors) _swatch(role, b, brand: true),
               if (widget.brandColors.isNotEmpty) const SizedBox(width: 8),
               for (final p in palette) _swatch(role, p),
@@ -133,13 +185,45 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _label('Size: ${v.round()} px'),
+        Row(
+          children: [
+            Expanded(child: _label('Size (${r.min.round()}–${r.max.round()} px)')),
+            SizedBox(
+              width: 78,
+              child: TextField(
+                key: const ValueKey('customize-size-input'),
+                controller: _sizeCtl,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  suffixText: 'px',
+                  contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (raw) {
+                  final parsed = double.tryParse(raw.trim());
+                  if (parsed != null) {
+                    final clamped = parsed.clamp(r.min, r.max).toDouble();
+                    _sizeCtl.text = clamped.round().toString();
+                    _set(CaptionOverrides(sizePx: clamped));
+                  } else {
+                    _sizeCtl.text = v.round().toString();
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
         Slider(
           key: const ValueKey('customize-size'),
           value: v,
           min: r.min,
           max: r.max,
-          onChanged: (x) => _set(CaptionOverrides(sizePx: x)),
+          onChanged: (x) {
+            _sizeCtl.text = x.round().toString();
+            _set(CaptionOverrides(sizePx: x));
+          },
         ),
       ],
     );
@@ -360,6 +444,116 @@ class CaptionDragPad extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CustomColorDialog extends StatefulWidget {
+  const _CustomColorDialog({
+    required this.roleName,
+    required this.initialColor,
+  });
+
+  final String roleName;
+  final Color initialColor;
+
+  @override
+  State<_CustomColorDialog> createState() => _CustomColorDialogState();
+}
+
+class _CustomColorDialogState extends State<_CustomColorDialog> {
+  late HSVColor _hsv = HSVColor.fromColor(widget.initialColor);
+  late final TextEditingController _hexCtl = TextEditingController(
+    text: _CaptionCustomizeSheetState._toHex(widget.initialColor),
+  );
+
+  @override
+  void dispose() {
+    _hexCtl.dispose();
+    super.dispose();
+  }
+
+  void _syncHsv(HSVColor next) {
+    setState(() {
+      _hsv = next;
+      _hexCtl.text = _CaptionCustomizeSheetState._toHex(next.toColor());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Custom ${widget.roleName} color'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: _hsv.toColor(),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Theme.of(context).colorScheme.outline),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('Hue (${_hsv.hue.round()}°)', style: const TextStyle(fontSize: 12)),
+            Slider(
+              value: _hsv.hue,
+              min: 0,
+              max: 360,
+              onChanged: (v) => _syncHsv(_hsv.withHue(v)),
+            ),
+            Text('Saturation (${(_hsv.saturation * 100).round()}%)', style: const TextStyle(fontSize: 12)),
+            Slider(
+              value: _hsv.saturation,
+              min: 0,
+              max: 1,
+              onChanged: (v) => _syncHsv(_hsv.withSaturation(v)),
+            ),
+            Text('Brightness (${(_hsv.value * 100).round()}%)', style: const TextStyle(fontSize: 12)),
+            Slider(
+              value: _hsv.value,
+              min: 0,
+              max: 1,
+              onChanged: (v) => _syncHsv(_hsv.withValue(v)),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('custom-color-hex'),
+              controller: _hexCtl,
+              decoration: const InputDecoration(
+                labelText: 'HEX (#RRGGBB)',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (raw) {
+                final h = raw.trim().replaceFirst('#', '');
+                if (RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(h)) {
+                  setState(() {
+                    _hsv = HSVColor.fromColor(_CaptionCustomizeSheetState._color('#$h'));
+                  });
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(
+          key: const ValueKey('custom-color-save'),
+          onPressed: () {
+            final raw = _hexCtl.text.trim().replaceFirst('#', '');
+            final hex = RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(raw)
+                ? '#${raw.toUpperCase()}'
+                : _CaptionCustomizeSheetState._toHex(_hsv.toColor());
+            Navigator.of(context).pop(hex);
+          },
+          child: const Text('Use Color'),
+        ),
+      ],
     );
   }
 }

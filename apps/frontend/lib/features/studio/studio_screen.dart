@@ -12,7 +12,6 @@ import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
-import 'ai_2d_creator_sheet.dart';
 import 'studio_drafts_service.dart';
 import 'teleprompter_setup_sheet.dart';
 import 'video_thumbnails.dart';
@@ -65,11 +64,17 @@ class StudioScreen extends ConsumerWidget {
                 ),
               ]),
               SizedBox(height: 10),
-              _Action(
-                icon: Icons.auto_awesome_motion_rounded,
-                label: 'AI 2D Video',
-                hint: 'Free-hand 2D motion, voiceover & 20 Pro Templates',
-                onTap: () => showAi2dCreatorSheet(context, projectId: projectId),
+              Opacity(
+                opacity: 0.72,
+                child: _Action(
+                  icon: Icons.auto_awesome_motion_rounded,
+                  label: 'AI 2D Video · Coming Soon',
+                  hint: 'Free-hand 2D motion & templates launching soon',
+                  onTap: () => showInfo(
+                    context,
+                    'AI 2D Video creation is coming soon.',
+                  ),
+                ),
               ),
 
               // Saved Video Drafts

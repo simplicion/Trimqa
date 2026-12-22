@@ -166,7 +166,7 @@ export async function runProductionScriptAgent(params: {
             '- scenes: cover every script line in order. spokenLine must be copied word for word from the script; you may split one long line across two scenes at a natural pause, but never reword, add or drop words.',
             '- A scene with no speech (B-roll or text card) has an empty spokenLine.',
             `- purpose: one of ${SCENE_PURPOSES.join(', ')}. shot: one of ${SHOT_TYPES.join(', ')}.`,
-            '- framing: where the subject sits in frame and the camera distance/angle. action: what the person physically does.',
+            '- framing: apply S.C.E.N.E. framing (Subject, Composition, Environment, Narrative motion, Lighting) with at most ONE primary camera move per scene. action: what the person physically does.',
             '- bRoll: a specific cutaway the creator can film or find (leave empty if none). editCue: the cut, zoom, text pop or transition at the start of the scene.',
             '- audioCue: music change or sound effect (empty if none). delivery: tone, pace or emphasis word.',
             '- onScreenText: 6 words or fewer, empty when no text is needed.',

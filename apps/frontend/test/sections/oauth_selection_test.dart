@@ -24,6 +24,9 @@ void main() {
     await settle(tester);
     expect(find.text('Facebook Page'), findsOneWidget);
     expect(find.text('Instagram account · @acme'), findsOneWidget);
+    expect(find.text('Connect 2'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('oauth.selectAll')));
+    await settle(tester);
     expect(tester.widget<ElevatedButton>(find.byType(ElevatedButton).last).onPressed, isNull);
     await tester.tap(find.widgetWithText(CheckboxListTile, 'Acme IG'));
     await settle(tester);

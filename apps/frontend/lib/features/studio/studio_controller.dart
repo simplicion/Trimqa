@@ -17,6 +17,7 @@ import '../director/vision_service.dart';
 import '../../core/util/json.dart';
 import 'caption_fonts.dart';
 import 'caption_languages.dart';
+import 'caption_template_apply.dart';
 import 'clip_analysis.dart';
 import 'sticker_maker.dart';
 import 'studio_drafts_service.dart';
@@ -203,6 +204,23 @@ class StudioController extends ChangeNotifier {
   final String? script;
   final String aspect;
   String? draftId;
+
+  /// Selected caption template id (persists even before captions are generated).
+  String? selectedCaptionTemplateId;
+
+  /// Pending caption overrides customized before captions exist.
+  CaptionOverrides pendingCaptionOverrides = const CaptionOverrides();
+
+  void setSelectedCaptionTemplate(String? id) {
+    if (selectedCaptionTemplateId == id) return;
+    selectedCaptionTemplateId = id;
+    _notify();
+  }
+
+  void setPendingCaptionOverrides(CaptionOverrides overrides) {
+    pendingCaptionOverrides = overrides;
+    _notify();
+  }
 
   TrackKind? selectedKind;
   String? selectedItemId;
@@ -708,6 +726,77 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  static String _transcriptCacheKey(String path, int sizeBytes, int modifiedMs, String? language) {
+    final raw = '$path|$sizeBytes|$modifiedMs|${language ?? 'auto'}';
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (final unit in raw.codeUnits) {
+      h1 ^= unit;
+      h1 = (h1 * 0x01000193) & 0xffffffff;
+      h2 ^= (unit + 0x7f4a7c15);
+      h2 = (h2 * 0x85ebca6b) & 0xffffffff;
+    }
+    return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  Future<File?> _transcriptCacheFile(String sourcePath, String? language) async {
+    if (kIsWeb) return null;
+    try {
+      final src = File(sourcePath);
+      if (!src.existsSync()) return null;
+      final stat = src.statSync();
+      final dir = await getTemporaryDirectory();
+      final cacheDir = Directory('${dir.path}/transcript_cache');
+      if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
+      final key = _transcriptCacheKey(sourcePath, stat.size, stat.modified.millisecondsSinceEpoch, language);
+      return File('${cacheDir.path}/$key.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Transcript?> _readCachedTranscript(File? cacheFile) async {
+    if (cacheFile == null || !cacheFile.existsSync()) return null;
+    try {
+      final j = jsonDecode(await cacheFile.readAsString());
+      if (j is! Map<String, dynamic>) return null;
+      final rawWords = j['words'];
+      if (rawWords is! List) return null;
+      final words = [
+        for (final w in rawWords)
+          if (w is Map && w['text'] is String)
+            TranscriptWord(
+              text: w['text'] as String,
+              startMs: (w['startMs'] as num?)?.toInt() ?? 0,
+              endMs: (w['endMs'] as num?)?.toInt() ?? 0,
+            ),
+      ];
+      return Transcript(
+        language: (j['language'] as String?) ?? 'und',
+        durationMs: (j['durationMs'] as num?)?.toInt() ?? 0,
+        text: (j['text'] as String?) ?? '',
+        words: words,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeCachedTranscript(File? cacheFile, Transcript t) async {
+    if (cacheFile == null) return;
+    try {
+      await cacheFile.writeAsString(jsonEncode({
+        'language': t.language,
+        'durationMs': t.durationMs,
+        'text': t.text,
+        'words': [
+          for (final w in t.words)
+            {'text': w.text, 'startMs': w.startMs, 'endMs': w.endMs},
+        ],
+      }));
+    } catch (_) {}
+  }
+
   Future<void> transcribe() async {
     final path = sourcePath;
     if (path == null || transcriptState == TranscriptState.running) return;
@@ -715,22 +804,30 @@ class StudioController extends ChangeNotifier {
     transcriptError = null;
     _notify();
     try {
-      final audioPath = await MediaEngineService.getOutputAudioPath(
-        'stt_${DateTime.now().millisecondsSinceEpoch}.m4a',
-      );
-      final audio = await MediaEngineService.extractAudio(
-        sourcePath: path,
-        destPath: audioPath,
-      );
-      if (audio.fileSizeBytes > AudioTranscriptionService.maxBytes) {
-        throw MediaEngineException(
-          'AUDIO_TOO_LARGE',
-          'This video is too long to transcribe (audio over 25 MB). Trim it first.',
+      final langCode = CaptionLanguages.transcriptionCodeOf(spokenLanguage);
+      final cacheFile = await _transcriptCacheFile(path, langCode);
+      var t = await _readCachedTranscript(cacheFile);
+      if (t == null) {
+        final audioPath = await MediaEngineService.getOutputAudioPath(
+          'stt_${DateTime.now().millisecondsSinceEpoch}.m4a',
         );
-      }
-      final t = await transcriber.transcribe(audio.path, language: CaptionLanguages.transcriptionCodeOf(spokenLanguage));
-      if (!kIsWeb) {
-        unawaited(File(audio.path).delete().catchError((_) => File(audio.path)));
+        final audio = await MediaEngineService.extractAudio(
+          sourcePath: path,
+          destPath: audioPath,
+        );
+        if (audio.fileSizeBytes > AudioTranscriptionService.maxBytes) {
+          throw MediaEngineException(
+            'AUDIO_TOO_LARGE',
+            'This video is too long to transcribe (audio over 25 MB). Trim it first.',
+          );
+        }
+        t = await transcriber.transcribe(audio.path, language: langCode);
+        if (!kIsWeb) {
+          unawaited(File(audio.path).delete().catchError((_) => File(audio.path)));
+        }
+        if (t.words.isNotEmpty) {
+          unawaited(_writeCachedTranscript(cacheFile, t));
+        }
       }
       transcript = t;
       transcriptState = TranscriptState.ready;
@@ -759,14 +856,9 @@ class StudioController extends ChangeNotifier {
         );
       }
     } catch (e) {
-      if (script != null && script!.trim().isNotEmpty) {
-        _populateTranscriptFromScript(script!, _ir?.durationMs ?? 15000);
-      } else if (hook != null && hook!.trim().isNotEmpty) {
-        _populateTranscriptFromScript(hook!, _ir?.durationMs ?? 15000);
-      } else {
-        transcriptState = TranscriptState.failed;
-        transcriptError = e;
-      }
+      // Surface the real STT failure instead of silently masking it with a script estimate.
+      transcriptState = TranscriptState.failed;
+      transcriptError = e;
     }
     _notify();
     unawaited(greet());

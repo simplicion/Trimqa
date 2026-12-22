@@ -42,6 +42,8 @@ class AppTheme {
     border: Border.all(color: border),
   );
 
+  static bool isLightOf(BuildContext context) => Theme.of(context).brightness == Brightness.light;
+
   static ThemeData get lightTheme => ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
@@ -59,15 +61,56 @@ class AppTheme {
       onSecondaryContainer: Color(0xFF09090B),
       surface: Color(0xFFFFFFFF),
       onSurface: Color(0xFF09090B),
+      onSurfaceVariant: Color(0xFF52525B),
       surfaceContainerLowest: Color(0xFFFFFFFF),
       surfaceContainerLow: Color(0xFFF8FAFC),
       surfaceContainer: Color(0xFFF4F4F5),
-      surfaceContainerHigh: Color(0xFFE4E4E7),
-      surfaceContainerHighest: Color(0xFFD4D4D8),
+      surfaceContainerHigh: Color(0xFFFFFFFF),
+      surfaceContainerHighest: Color(0xFFE4E4E7),
       outline: Color(0xFFE4E4E7),
       outlineVariant: Color(0xFFF4F4F5),
       error: Color(0xFFEF4444),
       onError: Colors.white,
+    ),
+    iconTheme: const IconThemeData(color: Color(0xFF52525B)),
+    listTileTheme: const ListTileThemeData(
+      textColor: Color(0xFF09090B),
+      iconColor: Color(0xFF52525B),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: const Color(0xFFFFFFFF),
+      selectedColor: const Color(0xFFEFF6FF),
+      disabledColor: const Color(0xFFF4F4F5),
+      labelStyle: const TextStyle(color: Color(0xFF09090B)),
+      secondaryLabelStyle: const TextStyle(color: Color(0xFF52525B)),
+      side: const BorderSide(color: Color(0xFFE4E4E7)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: Color(0xFFFFFFFF),
+      modalBackgroundColor: Color(0xFFFFFFFF),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        side: BorderSide(color: Color(0xFFE4E4E7)),
+      ),
+    ),
+    dialogTheme: const DialogThemeData(
+      backgroundColor: Color(0xFFFFFFFF),
+      surfaceTintColor: Colors.transparent,
+    ),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: Color(0xFFFFFFFF),
+      surfaceTintColor: Colors.transparent,
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: const Color(0xFFFFFFFF),
+      hintStyle: const TextStyle(color: Color(0xFFA1A1AA)),
+      labelStyle: const TextStyle(color: Color(0xFF52525B)),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE4E4E7))),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE4E4E7))),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFF0066FF), width: 1.5)),
     ),
     appBarTheme: const AppBarTheme(
       backgroundColor: Color(0xFFFFFFFF),
@@ -130,6 +173,7 @@ class AppTheme {
       onSecondaryContainer: Color(0xFFFAFAFA),
       surface: Color(0xFF121214),
       onSurface: Color(0xFFFAFAFA),
+      onSurfaceVariant: Color(0xFFA1A1AA),
       surfaceContainerLowest: Color(0xFF09090B),
       surfaceContainerLow: Color(0xFF0E0E10),
       surfaceContainer: Color(0xFF121214),
@@ -179,7 +223,8 @@ class AppTheme {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Color(0xFF121214),
+      backgroundColor: Color(0xFF18181B),
+      modalBackgroundColor: Color(0xFF18181B),
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),

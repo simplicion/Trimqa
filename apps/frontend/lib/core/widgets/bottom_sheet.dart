@@ -169,9 +169,14 @@ class AppBottomSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final viewInsets = MediaQuery.viewInsetsOf(context);
     final size = MediaQuery.sizeOf(context);
     final effectiveMaxHeight = maxHeight ?? (size.height * 0.88);
+    final surfaceColor = backgroundColor ?? cs.surfaceContainerHigh;
+    final borderColor = cs.outline;
+    final onSurface = cs.onSurface;
+    final onSurfaceMuted = cs.onSurfaceVariant;
 
     return TweenAnimationBuilder<double>(
       duration: const Duration(milliseconds: 260),
@@ -186,115 +191,112 @@ class AppBottomSheet extends StatelessWidget {
           ),
         );
       },
-      child: Container(
-        constraints: BoxConstraints(maxHeight: effectiveMaxHeight),
-        decoration: BoxDecoration(
-          color: backgroundColor ?? AppTheme.surfaceElevated,
+      child: Material(
+        color: surfaceColor,
+        shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border.all(color: AppTheme.border, width: 1),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.4),
-              blurRadius: 24,
-              offset: const Offset(0, -6),
-            ),
-          ],
+          side: BorderSide(color: borderColor, width: 1),
         ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.only(bottom: viewInsets.bottom),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Top drag handle
-                if (showHandle)
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      margin: const EdgeInsets.only(top: 10, bottom: 6),
-                      decoration: BoxDecoration(
-                        color: AppTheme.textMuted.withValues(alpha: 0.35),
-                        borderRadius: BorderRadius.circular(2),
+        elevation: 8,
+        shadowColor: Colors.black.withValues(alpha: 0.35),
+        child: Container(
+          constraints: BoxConstraints(maxHeight: effectiveMaxHeight),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: viewInsets.bottom),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Top drag handle
+                  if (showHandle)
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        margin: const EdgeInsets.only(top: 10, bottom: 6),
+                        decoration: BoxDecoration(
+                          color: onSurfaceMuted.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
-                  ),
 
-                // Header
-                if (title != null || showCloseButton)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        if (icon != null) ...[
-                          icon!,
-                          const SizedBox(width: 12),
-                        ],
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (title != null)
-                                Text(
-                                  title!,
-                                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.textPrimary,
-                                        letterSpacing: -0.2,
-                                      ),
-                                ),
-                              if (subtitle != null) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  subtitle!,
-                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                        color: AppTheme.textSecondary,
-                                      ),
-                                ),
+                  // Header
+                  if (title != null || showCloseButton)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          if (icon != null) ...[
+                            icon!,
+                            const SizedBox(width: 12),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (title != null)
+                                  Text(
+                                    title!,
+                                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: onSurface,
+                                          letterSpacing: -0.2,
+                                        ),
+                                  ),
+                                if (subtitle != null) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    subtitle!,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: onSurfaceMuted,
+                                        ),
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
-                        ),
-                        if (showCloseButton)
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 20),
-                            color: AppTheme.textMuted,
-                            tooltip: 'Close',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                      ],
+                          if (showCloseButton)
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 20),
+                              color: onSurfaceMuted,
+                              tooltip: 'Close',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => Navigator.of(context).pop(),
+                            ),
+                        ],
+                      ),
+                    ),
+
+                  if (title != null || showCloseButton)
+                    Divider(height: 1, color: borderColor),
+
+                  // Content body
+                  Flexible(
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: contentPadding ?? const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                      child: child ?? const SizedBox.shrink(),
                     ),
                   ),
 
-                if (title != null || showCloseButton)
-                  Divider(height: 1, color: AppTheme.border),
-
-                // Content body
-                Flexible(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: contentPadding ?? const EdgeInsets.fromLTRB(20, 16, 20, 16),
-                    child: child ?? const SizedBox.shrink(),
-                  ),
-                ),
-
-                // Footer actions
-                if (actions != null && actions!.isNotEmpty) ...[
-                  Divider(height: 1, color: AppTheme.border),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: actions!,
+                  // Footer actions
+                  if (actions != null && actions!.isNotEmpty) ...[
+                    Divider(height: 1, color: borderColor),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: actions!,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

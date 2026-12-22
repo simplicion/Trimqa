@@ -29,7 +29,7 @@ void main() {
     await pumpApp(tester, b);
     await openManager(tester);
     await send(tester, 'How many posts this month?');
-    expect(find.textContaining('You published 3 posts this month.'), findsOneWidget);
+    expect(find.textContaining('You published 3 posts this month.', findRichText: true), findsOneWidget);
     expect(b.calls('POST', '$sm/manager/chat').first.json.containsKey('conversationId'), isFalse);
     await send(tester, 'And last week?');
     expect(b.last('POST', '$sm/manager/chat')!.json['conversationId'], 'conv-123');
@@ -41,6 +41,6 @@ void main() {
     await pumpApp(tester, b);
     await openManager(tester);
     await send(tester, 'How is engagement?');
-    expect(find.textContaining('No AI provider is configured'), findsOneWidget);
+    expect(find.textContaining('No AI provider is configured', findRichText: true), findsOneWidget);
   });
 }

@@ -281,13 +281,6 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
 
             Row(
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 12),
-                  child: Icon(Icons.videocam_rounded, color: AppTheme.primary, size: 22),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
                   child: Row(
                     children: [
@@ -436,13 +429,14 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
 
             TextField(
               controller: _scriptCtl,
-              minLines: 4,
-              maxLines: 7,
+              minLines: 8,
+              maxLines: 16,
               onChanged: (_) => setState(() {}),
-              style: TextStyle(fontSize: 14, height: 1.45, color: AppTheme.textPrimary),
+              style: TextStyle(fontSize: 15, height: 1.5, color: AppTheme.textPrimary),
               decoration: InputDecoration(
                 hintText: 'Enter teleprompter script...',
                 hintStyle: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+                contentPadding: const EdgeInsets.all(16),
                 filled: true,
                 fillColor: AppTheme.surface,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.border)),
