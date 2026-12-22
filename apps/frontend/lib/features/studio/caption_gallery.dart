@@ -100,11 +100,18 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
 
   static const _categories = ['All', 'Clean', 'Viral', 'Cinematic', 'Podcast', 'Desi', 'Luxury'];
   String _category = 'All';
+  String _query = '';
+  final _searchCtl = TextEditingController();
 
   /// Frames of the clip at 0 / 1 / 2 s (null until extracted, or when the clip has none).
   List<String?> _frames = const [null, null, null];
 
   bool _matchesCategory(CaptionTemplate t) {
+    if (_query.isNotEmpty) {
+      final q = _query.toLowerCase();
+      final hay = '${t.name} ${t.id} ${t.description} ${t.bestFor.join(' ')}'.toLowerCase();
+      if (!hay.contains(q)) return false;
+    }
     if (_category == 'All') return true;
     final tags = t.bestFor.map((b) => b.toLowerCase()).join(' ');
     final id = t.id.toLowerCase();
@@ -147,6 +154,7 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
 
   @override
   void dispose() {
+    _searchCtl.dispose();
     _clock.dispose();
     super.dispose();
   }
@@ -162,6 +170,28 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.showFilters) ...[
+          TextField(
+            key: const ValueKey('caption-gallery-search'),
+            controller: _searchCtl,
+            onChanged: (v) => setState(() => _query = v.trim()),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search ${all.length} templates (e.g. gold, minimal, podcast)…',
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              suffixIcon: _query.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      onPressed: () {
+                        _searchCtl.clear();
+                        setState(() => _query = '');
+                      },
+                    )
+                  : null,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            ),
+          ),
+          const SizedBox(height: 8),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(

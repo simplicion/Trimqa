@@ -238,7 +238,7 @@ test("selection policy: compact catalog + policy text for the planner, and the o
   assert.match(lines.find((l) => l.startsWith("BOLD_DESI"))!, /mood bold \| energy 4\/5 \| best for: .*hinglish.* \| languages: hi,hinglish.* \| editable: colors,sizePx,position/);
   assert.match(CAPTION_SELECTION_POLICY, /Hindi, Hinglish .* BOLD_DESI/);
   assert.match(CAPTION_SELECTION_POLICY, /storytelling.*CINEMA_SUBTITLE/);
-  assert.match(CAPTION_SELECTION_POLICY, /business.*SPOTLIGHT_WORD or KEYWORD_POP/);
+  assert.match(CAPTION_SELECTION_POLICY, /business.*SPOTLIGHT_WORD, KEYWORD_POP/);
   assert.match(CAPTION_SELECTION_POLICY, /at most ONE meaningful word per caption group/);
   assert.ok(!/beast|hormozi|netflix|abdaal/i.test(CAPTION_SELECTION_POLICY + lines.join("\n")));
   assert.equal(chooseCaptionTemplate({ prompt: "add bold captions", transcriptText: "आज हम बात करेंगे पैसे की" })?.id, "BOLD_DESI");

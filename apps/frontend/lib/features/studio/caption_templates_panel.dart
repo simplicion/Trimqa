@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/native_engine/edit_ir.dart';
 import 'caption_catalog.dart';
 import 'caption_customize_sheet.dart';
 import 'caption_gallery.dart';
+import 'caption_presets_store.dart';
 import 'caption_template_apply.dart';
 import 'safe_zone_guide.dart';
 import 'studio_controller.dart';
@@ -32,6 +34,19 @@ class CaptionTemplatesPanel extends StatefulWidget {
 }
 
 class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
+  List<CustomCaptionPreset> _savedPresets = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedPresets();
+  }
+
+  Future<void> _loadSavedPresets() async {
+    final loaded = await CaptionPresetsStore.load();
+    if (mounted) setState(() => _savedPresets = loaded);
+  }
+
   List<EditIrCaption> get _scope => [
     for (final x in widget.controller.ir?.captions ?? const <EditIrCaption>[])
       if (x.kind == 'caption' && (widget.captionIds == null || widget.captionIds!.contains(x.id))) x,
@@ -42,6 +57,85 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
     final existing = first == null ? null : CaptionTemplateApply.templateOf(first.style)?.id;
     return existing ?? widget.controller.selectedCaptionTemplateId;
   }();
+
+  CaptionOverrides get _currentOverrides {
+    final first = _scope.firstOrNull;
+    return _scope.isNotEmpty
+        ? CaptionOverrides.fromJson(first?.style[CaptionTemplateApply.overridesKey])
+        : widget.controller.pendingCaptionOverrides;
+  }
+
+  Future<void> _savePreset(CaptionTemplate t) async {
+    final ctl = TextEditingController(text: '${t.name} Custom');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Save custom preset'),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Preset name', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctl.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    final next = await CaptionPresetsStore.save(name: name, templateId: t.id, overrides: _currentOverrides);
+    if (!mounted) return;
+    setState(() => _savedPresets = next);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved preset "$name".')));
+  }
+
+  Future<void> _importPreset() async {
+    final ctl = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Import preset JSON'),
+        content: TextField(
+          controller: ctl,
+          minLines: 4,
+          maxLines: 8,
+          decoration: const InputDecoration(hintText: '{"name":"...","templateId":"...","overrides":{...}}', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctl.text), child: const Text('Import')),
+        ],
+      ),
+    );
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    final parsed = CaptionPresetsStore.parseImportJson(raw);
+    if (parsed == null || CaptionCatalog.byId(parsed.templateId) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Invalid preset JSON or unknown templateId.')));
+      return;
+    }
+    final next = await CaptionPresetsStore.save(name: parsed.name, templateId: parsed.templateId, overrides: parsed.overrides);
+    if (!mounted) return;
+    setState(() => _savedPresets = next);
+    _applySavedPreset(parsed);
+  }
+
+  void _applySavedPreset(CustomCaptionPreset p) {
+    setState(() => _selected = p.templateId);
+    widget.controller.setSelectedCaptionTemplate(p.templateId);
+    widget.controller.setPendingCaptionOverrides(p.overrides);
+    if (_scope.isNotEmpty) {
+      widget.onEdit(
+        (ir) => CaptionTemplateApply.applyTemplate(
+          ir,
+          p.templateId,
+          captionIds: widget.captionIds,
+          overrides: p.overrides,
+          languageCode: _language,
+        ),
+        done: 'Applied preset "${p.name}"',
+      );
+    }
+  }
 
   String get _scopeLabel {
     final ids = widget.captionIds;
@@ -177,15 +271,61 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
         ),
         const SizedBox(height: 10),
         CaptionGallery(controller: widget.controller, selectedId: _selected, onSelect: _apply, animate: widget.animate),
+        if (_savedPresets.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text('Saved custom presets', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.onSurfaceVariant)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final p in _savedPresets)
+                InputChip(
+                  label: Text(p.name),
+                  onPressed: () => _applySavedPreset(p),
+                  onDeleted: () async {
+                    final next = await CaptionPresetsStore.remove(p.id);
+                    if (mounted) setState(() => _savedPresets = next);
+                  },
+                  avatar: IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    tooltip: 'Copy preset JSON',
+                    icon: const Icon(Icons.copy_rounded, size: 14),
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: CaptionPresetsStore.exportJson(p)));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied "${p.name}" JSON to clipboard.')));
+                      }
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
+          runSpacing: 6,
           children: [
             FilledButton.tonalIcon(
               key: const ValueKey('templates-customize'),
               onPressed: t == null ? null : () => _customize(t),
               icon: const Icon(Icons.tune_rounded),
               label: const Text('Customize'),
+            ),
+            if (t != null)
+              OutlinedButton.icon(
+                key: const ValueKey('templates-save-preset'),
+                onPressed: () => _savePreset(t),
+                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                label: const Text('Save preset'),
+              ),
+            OutlinedButton.icon(
+              key: const ValueKey('templates-import-preset'),
+              onPressed: _importPreset,
+              icon: const Icon(Icons.file_upload_outlined, size: 18),
+              label: const Text('Import JSON'),
             ),
             TextButton.icon(
               key: const ValueKey('templates-reset'),

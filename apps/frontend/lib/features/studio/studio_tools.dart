@@ -2991,7 +2991,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
       fontSizePx: chosenFontSize,
       breakOnSilenceMs: smartPacing ? 350 : 600,
       maxDurationMs: smartPacing ? 3200 : 6000,
-      maxCharsPerSecond: smartPacing ? 18.0 : 40.0,
+      maxCharsPerSecond: smartPacing ? 24.0 : 40.0,
       removeFillers: removeFillers,
       preRollMs: 45,
     );

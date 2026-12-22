@@ -73,14 +73,20 @@ class AudioTranscriptionService {
 
   /// [language] is an ISO-639-1 code, or `auto` to let the server detect what is spoken
   /// ([Transcript.language] then carries the detected code).
-  Future<Transcript> transcribe(String audioPath, {String language = 'auto', CancelToken? cancelToken}) async {
+  /// [prompt] optionally supplies Teleprompter / brand hotwords to improve proper-noun accuracy.
+  Future<Transcript> transcribe(String audioPath, {String language = 'auto', String? prompt, CancelToken? cancelToken}) async {
     await _device.ensureToken();
+    final trimmedPrompt = prompt?.trim();
     Future<Json> call() => _api.upload(
           '/api/v1/media-editor/transcribe',
           filePath: audioPath,
           field: 'audio',
           contentType: contentTypeFor(audioPath),
-          fields: {'language': language},
+          fields: {
+            'language': language,
+            if (trimmedPrompt != null && trimmedPrompt.isNotEmpty)
+              'prompt': trimmedPrompt.length > 500 ? trimmedPrompt.substring(0, 500) : trimmedPrompt,
+          },
           device: true,
           cancelToken: cancelToken,
           timeout: AppConfig.aiReceiveTimeout,

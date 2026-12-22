@@ -821,7 +821,8 @@ class StudioController extends ChangeNotifier {
             'This video is too long to transcribe (audio over 25 MB). Trim it first.',
           );
         }
-        t = await transcriber.transcribe(audio.path, language: langCode);
+        final hint = (script?.trim().isNotEmpty ?? false) ? script!.trim() : hook?.trim();
+        t = await transcriber.transcribe(audio.path, language: langCode, prompt: hint);
         if (!kIsWeb) {
           unawaited(File(audio.path).delete().catchError((_) => File(audio.path)));
         }

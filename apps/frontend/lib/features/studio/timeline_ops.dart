@@ -1637,6 +1637,43 @@ class TimelineOps {
     );
   }
 
+  /// Acoustic stress emphasis (`remotion-captioneer` pattern): marks words overlapping detected loudness
+  /// peak timestamps (ms) with emphasis highlight and a subtle pop scale, requiring zero LLM calls.
+  static MobileEditIr highlightStressedWords(MobileEditIr ir, List<int> peakTimesMs) {
+    if (peakTimesMs.isEmpty) return ir;
+    return _copy(
+      ir,
+      captions: [
+        for (final c in ir.captions)
+          if (c.kind == 'caption' && c.words.isNotEmpty)
+            EditIrCaption(
+              id: c.id,
+              kind: c.kind,
+              startMs: c.startMs,
+              endMs: c.endMs,
+              text: c.text,
+              style: c.style,
+              words: [
+                for (final w in c.words)
+                  if (peakTimesMs.any((p) => p >= w.startMs - 40 && p <= w.endMs + 40))
+                    EditIrWord(
+                      text: w.text,
+                      startMs: w.startMs,
+                      endMs: w.endMs,
+                      highlight: true,
+                      color: w.color,
+                      scale: math.max(w.scale, 1.15),
+                    )
+                  else
+                    w,
+              ],
+            )
+          else
+            c,
+      ],
+    );
+  }
+
   static final _fillerWord = RegExp(r'^(um+|uh+|er+|erm|ah+|hmm+|mm+)$', caseSensitive: false);
 
   /// Word-synced captions from a source-time transcript, [wordsPerCaption] words each, breaking

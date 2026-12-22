@@ -188,13 +188,14 @@ export async function transcribeWithSpeakers(
   language = AUTO_LANGUAGE,
   fetchImpl: typeof fetch = fetch,
   credentialsOverride?: SttCredentials,
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  prompt?: string
 ): Promise<TranscriptionResponse> {
   const diar = diarizeAudio(audio, filename, mimeType, fetchImpl, env).then(
     (turns) => ({ turns, error: undefined as unknown }),
     (error) => ({ turns: undefined, error })
   );
-  const provided = await transcribeAudioBuffer(audio, filename, mimeType, language, fetchImpl, credentialsOverride);
+  const provided = await transcribeAudioBuffer(audio, filename, mimeType, language, fetchImpl, credentialsOverride, prompt);
   let transcript: TranscriptionResponse;
   try {
     const refined = await alignWordTimes(audio, filename, mimeType, provided.words, provided.language, fetchImpl, env);
@@ -299,6 +300,7 @@ interface SttCall {
   filename: string;
   mimeType: string;
   language: string;
+  prompt?: string;
   fetchImpl: typeof fetch;
 }
 
@@ -318,6 +320,7 @@ async function whisperTranscribe(provider: "groq" | "openai", key: string, c: St
   if (c.language !== AUTO_LANGUAGE) form.append("language", c.language);
   form.append("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word");
+  if (c.prompt) form.append("prompt", c.prompt);
 
   const res = await c.fetchImpl(provider === "groq" ? GROQ_STT_URL : OPENAI_STT_URL, {
     method: "POST",
@@ -352,6 +355,7 @@ async function geminiTranscribe(key: string, c: SttCall): Promise<TranscriptionR
     : `The spoken language is "${c.language}".`;
   const prompt = [
     `Transcribe this audio verbatim. ${langHint}`,
+    ...(c.prompt ? [`Optional spelling/brand context (only use if heard in the audio): ${c.prompt}`] : []),
     `Return ONLY valid JSON with this exact shape:`,
     `{"language":"en","durationMs":0,"text":"full transcript","words":[{"text":"word","startMs":0,"endMs":300}]}`,
     `Every spoken word must appear in order with best-estimate millisecond startMs and endMs timings.`,
@@ -415,9 +419,10 @@ export async function transcribeWithProvider(
   filename: string,
   mimeType: string,
   language = AUTO_LANGUAGE,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  prompt?: string
 ): Promise<TranscriptionResponse | null> {
-  const call: SttCall = { audio, filename, mimeType, language, fetchImpl };
+  const call: SttCall = { audio, filename, mimeType, language, prompt, fetchImpl };
   if (provider === "gemini") {
     if (!creds.geminiKey) return null;
     return geminiTranscribe(creds.geminiKey, call);
@@ -442,11 +447,12 @@ export async function transcribeAudioBuffer(
   mimeType: string,
   language = AUTO_LANGUAGE,
   fetchImpl: typeof fetch = fetch,
-  credentialsOverride?: SttCredentials
+  credentialsOverride?: SttCredentials,
+  prompt?: string
 ): Promise<TranscriptionResponse> {
   const creds = requireSttCredentials(credentialsOverride);
   for (const provider of sttProviderOrder(creds)) {
-    const result = await transcribeWithProvider(provider, creds, audio, filename, mimeType, language, fetchImpl);
+    const result = await transcribeWithProvider(provider, creds, audio, filename, mimeType, language, fetchImpl, prompt);
     if (result) return result;
   }
   throw new TranscriptionFailedError("Speech-to-text did not succeed with any configured provider.");
@@ -483,6 +489,8 @@ export async function transcribeHandler(req: Request, res: Response) {
     return res.status(400).json({ success: false, error: "AUDIO_FILE_REQUIRED", message: "Upload the clip audio as multipart field 'audio'." });
   }
   const language = normalizeRequestLanguage(req.body?.language);
+  const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 500) : "";
+  const prompt = rawPrompt.length > 0 ? rawPrompt : undefined;
 
   // Resolve STT keys directly from the Super Admin Panel AI Vault / Company Settings
   let resolvedOpenaiKey: string | undefined = process.env.OPENAI_API_KEY;
@@ -514,7 +522,9 @@ export async function transcribeHandler(req: Request, res: Response) {
       file.mimetype,
       language,
       fetch,
-      { openaiKey: resolvedOpenaiKey, groqKey: resolvedGroqKey, geminiKey: resolvedGeminiKey }
+      { openaiKey: resolvedOpenaiKey, groqKey: resolvedGroqKey, geminiKey: resolvedGeminiKey },
+      process.env,
+      prompt
     );
     return res.status(200).json({ success: true, data });
   } catch (err: any) {
