@@ -6,10 +6,13 @@ import '../../core/widgets/common.dart';
 import 'caption_catalog.dart';
 import 'caption_customize_sheet.dart';
 import 'caption_gallery.dart';
+import 'caption_motion_picker.dart';
 import 'caption_presets_store.dart';
 import 'caption_template_apply.dart';
+import 'remote_caption_catalog_service.dart';
 import 'safe_zone_guide.dart';
 import 'studio_controller.dart';
+import 'studio_feature_flags.dart';
 import 'timeline_ops.dart';
 
 /// The template panel opened from the Captions tool: the live gallery (one tap applies a template to [captionIds],
@@ -36,16 +39,42 @@ class CaptionTemplatesPanel extends StatefulWidget {
 
 class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
   List<CustomCaptionPreset> _savedPresets = const [];
+  List<CommunityCaptionPreset> _community = RemoteCaptionCatalogService.starterCommunity;
+  int _tab = 0; // 0 = Built-in, 1 = My Presets, 2 = Community
 
   @override
   void initState() {
     super.initState();
     _loadSavedPresets();
+    _loadCommunity();
   }
 
   Future<void> _loadSavedPresets() async {
     final loaded = await CaptionPresetsStore.load();
     if (mounted) setState(() => _savedPresets = loaded);
+  }
+
+  Future<void> _loadCommunity() async {
+    final cached = await RemoteCaptionCatalogService.loadCached();
+    if (mounted) setState(() => _community = cached);
+  }
+
+  void _applyCommunityPreset(CommunityCaptionPreset p) {
+    setState(() => _selected = p.templateId);
+    widget.controller.setSelectedCaptionTemplate(p.templateId);
+    widget.controller.setPendingCaptionOverrides(p.overrides);
+    if (_scope.isNotEmpty) {
+      widget.onEdit(
+        (ir) => CaptionTemplateApply.applyTemplate(
+          ir,
+          p.templateId,
+          captionIds: widget.captionIds,
+          overrides: p.overrides,
+          languageCode: _language,
+        ),
+        done: 'Applied "${p.name}" by ${p.handle}',
+      );
+    }
   }
 
   List<EditIrCaption> get _scope => [
@@ -236,11 +265,50 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
     );
   }
 
+  Future<void> _openMotionPicker() async {
+    final first = _scope.firstOrNull;
+    final initial = CaptionMotionSelection.fromStyle(first?.style);
+    await showCaptionMotionPickerSheet(
+      context,
+      initial: initial,
+      animate: widget.animate,
+      onApply: (sel) {
+        final patch = sel.toStylePatch();
+        widget.onEdit(
+          (ir) => ir.copyWith(
+            captions: [
+              for (final x in ir.captions)
+                if (x.kind == 'caption' && (widget.captionIds == null || widget.captionIds!.contains(x.id)))
+                  EditIrCaption(
+                    id: x.id,
+                    kind: x.kind,
+                    startMs: x.startMs,
+                    endMs: x.endMs,
+                    text: x.text,
+                    words: x.words,
+                    language: x.language,
+                    style: {
+                      ...x.style,
+                      for (final e in patch.entries)
+                        if (e.value != null) e.key: e.value,
+                    }..removeWhere((k, _) => (k == 'enter' && patch['enter'] == null) || (k == 'loop' && patch['loop'] == null) || (k == 'exit' && patch['exit'] == null)),
+                  )
+                else
+                  x,
+            ],
+          ),
+          done: 'Updated In / Hold / Out motion',
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = _selected == null ? null : CaptionCatalog.byId(_selected!);
     final has = _scope.isNotEmpty;
     final cs = Theme.of(context).colorScheme;
+    final showCommunity = StudioFeatureFlags.communityTemplates;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -255,39 +323,107 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
           style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
         ),
         const SizedBox(height: 10),
-        CaptionGallery(controller: widget.controller, selectedId: _selected, onSelect: _apply, animate: widget.animate),
-        if (_savedPresets.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text('Saved custom presets', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.onSurfaceVariant)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
+        SegmentedButton<int>(
+          key: const ValueKey('templates-source-tabs'),
+          segments: [
+            ButtonSegment(value: 0, label: Text('Built-in (${CaptionCatalog.templates.length})')),
+            ButtonSegment(value: 1, label: Text('My Presets (${_savedPresets.length})')),
+            if (showCommunity) const ButtonSegment(value: 2, label: Text('Community')),
+          ],
+          selected: {_tab},
+          onSelectionChanged: (s) => setState(() => _tab = s.first),
+          showSelectedIcon: false,
+        ),
+        const SizedBox(height: 10),
+        if (_tab == 0)
+          CaptionGallery(
+            controller: widget.controller,
+            selectedId: _selected,
+            onSelect: _apply,
+            animate: widget.animate,
+            searchTrailing: t == null
+                ? null
+                : OutlinedButton.icon(
+                    key: const ValueKey('templates-save-preset'),
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
+                    onPressed: () => _savePreset(t),
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+                    label: const Text('Save'),
+                  ),
+          )
+        else if (_tab == 1)
+          _savedPresets.isEmpty
+              ? Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      const Text('No saved presets yet', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      Text('Customize any template and tap Save preset to reuse it across videos.',
+                          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                    ],
+                  ),
+                )
+              : Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final p in _savedPresets)
+                      InputChip(
+                        label: Text(p.name),
+                        onPressed: () => _applySavedPreset(p),
+                        onDeleted: () async {
+                          final next = await CaptionPresetsStore.remove(p.id);
+                          if (mounted) setState(() => _savedPresets = next);
+                        },
+                        avatar: IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          tooltip: 'Copy preset JSON',
+                          icon: const Icon(Icons.copy_rounded, size: 14),
+                          onPressed: () async {
+                            await Clipboard.setData(ClipboardData(text: CaptionPresetsStore.exportJson(p)));
+                            if (context.mounted) showSuccess(context, 'Copied "${p.name}" JSON to clipboard.');
+                          },
+                        ),
+                      ),
+                  ],
+                )
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final p in _savedPresets)
-                InputChip(
-                  label: Text(p.name),
-                  onPressed: () => _applySavedPreset(p),
-                  onDeleted: () async {
-                    final next = await CaptionPresetsStore.remove(p.id);
-                    if (mounted) setState(() => _savedPresets = next);
-                  },
-                  avatar: IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    tooltip: 'Copy preset JSON',
-                    icon: const Icon(Icons.copy_rounded, size: 14),
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: CaptionPresetsStore.exportJson(p)));
-                      if (context.mounted) {
-                        showSuccess(context, 'Copied "${p.name}" JSON to clipboard.');
-                      }
-                    },
+              for (final p in _community)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    dense: true,
+                    title: Row(
+                      children: [
+                        Flexible(child: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700))),
+                        if (p.isNew) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
+                            child: const Text('NEW', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Colors.green)),
+                          ),
+                        ],
+                      ],
+                    ),
+                    subtitle: Text('${p.handle} · ${CaptionCatalog.byId(p.templateId)?.name ?? p.templateId} · ${p.likes} likes'),
+                    trailing: FilledButton.tonal(
+                      onPressed: () => _applyCommunityPreset(p),
+                      child: const Text('Use'),
+                    ),
                   ),
                 ),
             ],
           ),
-        ],
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
@@ -299,13 +435,12 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
               icon: const Icon(Icons.tune_rounded),
               label: const Text('Customize'),
             ),
-            if (t != null)
-              OutlinedButton.icon(
-                key: const ValueKey('templates-save-preset'),
-                onPressed: () => _savePreset(t),
-                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
-                label: const Text('Save preset'),
-              ),
+            OutlinedButton.icon(
+              key: const ValueKey('templates-motion'),
+              onPressed: has ? _openMotionPicker : null,
+              icon: const Icon(Icons.animation_rounded, size: 18),
+              label: const Text('In / Hold / Out'),
+            ),
             OutlinedButton.icon(
               key: const ValueKey('templates-import-preset'),
               onPressed: _importPreset,
@@ -316,7 +451,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
               key: const ValueKey('templates-reset'),
               onPressed: t == null ? null : _reset,
               icon: const Icon(Icons.restart_alt_rounded),
-              label: const Text('Reset to template'),
+              label: const Text('Reset'),
             ),
           ],
         ),

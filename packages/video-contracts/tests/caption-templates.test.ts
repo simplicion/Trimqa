@@ -40,10 +40,10 @@ const OLD_IDS = [
   "PASTEL_CREATOR", "MONOCHROME_BOLD", "NIGHT_RETRO", "DYNAMIC_DUO",
 ];
 
-test("the catalog: 36 neutral templates, each a valid v2 spec with metadata and a flat v1 style derived from it", () => {
-  assert.equal(CAPTION_TEMPLATES.length, 36);
+test("the catalog: 52 neutral templates, each a valid v2 spec with metadata and a flat v1 style derived from it", () => {
+  assert.equal(CAPTION_TEMPLATES.length, 52);
   assert.deepEqual(CAPTION_TEMPLATES.map((t) => t.id), [...CAPTION_TEMPLATE_IDS]);
-  assert.equal(new Set(CAPTION_TEMPLATES.map((t) => t.name)).size, 36, "names are unique");
+  assert.equal(new Set(CAPTION_TEMPLATES.map((t) => t.name)).size, 52, "names are unique");
   for (const t of CAPTION_TEMPLATES) {
     assert.deepEqual(CaptionStyleV2Schema.parse(t.styleV2), t.styleV2, t.id);
     assert.ok(t.description.length > 20, t.id);

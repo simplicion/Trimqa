@@ -530,6 +530,26 @@ class _ExportSettingsFormState extends State<_ExportSettingsForm> {
                 onSelected: (_) => setState(() => s = s.copyWith(fps: f)),
               ),
         ]),
+        group('Overlay Mode', [
+          ChoiceChip(
+            key: const Key('export.mode.video'),
+            label: const Text('Full Video'),
+            selected: s.overlayMode == 'video',
+            onSelected: (_) => setState(() => s = s.copyWith(overlayMode: 'video')),
+          ),
+          ChoiceChip(
+            key: const Key('export.mode.green_screen'),
+            label: const Text('Green Screen'),
+            selected: s.overlayMode == 'green_screen',
+            onSelected: (_) => setState(() => s = s.copyWith(overlayMode: 'green_screen')),
+          ),
+          ChoiceChip(
+            key: const Key('export.mode.blue_screen'),
+            label: const Text('Blue Screen'),
+            selected: s.overlayMode == 'blue_screen',
+            onSelected: (_) => setState(() => s = s.copyWith(overlayMode: 'blue_screen')),
+          ),
+        ]),
         group('Quality', [
           ChoiceChip(
             label: Text('Standard'),

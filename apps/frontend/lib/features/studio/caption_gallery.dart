@@ -73,6 +73,7 @@ class CaptionGallery extends StatefulWidget {
     this.animate = true,
     this.templates,
     this.showFilters = true,
+    this.searchTrailing,
   });
 
   final StudioController controller;
@@ -87,6 +88,9 @@ class CaptionGallery extends StatefulWidget {
 
   /// Show category filter chips (`All`, `Clean`, `Viral`, `Cinematic`, `Podcast`, `Desi`, `Luxury`).
   final bool showFilters;
+
+  /// Optional action rendered beside the search box (e.g. `Save preset`).
+  final Widget? searchTrailing;
 
   @override
   State<CaptionGallery> createState() => _CaptionGalleryState();
@@ -170,26 +174,36 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.showFilters) ...[
-          TextField(
-            key: const ValueKey('caption-gallery-search'),
-            controller: _searchCtl,
-            onChanged: (v) => setState(() => _query = v.trim()),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Search ${all.length} templates (e.g. gold, minimal, podcast)…',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              suffixIcon: _query.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 16),
-                      onPressed: () {
-                        _searchCtl.clear();
-                        setState(() => _query = '');
-                      },
-                    )
-                  : null,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('caption-gallery-search'),
+                  controller: _searchCtl,
+                  onChanged: (v) => setState(() => _query = v.trim()),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Search ${all.length} templates (e.g. gold, minimal, podcast)…',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    suffixIcon: _query.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            onPressed: () {
+                              _searchCtl.clear();
+                              setState(() => _query = '');
+                            },
+                          )
+                        : null,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  ),
+                ),
+              ),
+              if (widget.searchTrailing != null) ...[
+                const SizedBox(width: 8),
+                widget.searchTrailing!,
+              ],
+            ],
           ),
           const SizedBox(height: 8),
           SingleChildScrollView(

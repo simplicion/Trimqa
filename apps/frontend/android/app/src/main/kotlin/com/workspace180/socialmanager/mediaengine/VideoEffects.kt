@@ -419,6 +419,8 @@ class CaptionOverlay(
     private val canvasWidth: Int,
     /** Optional face track (IR `faceBoxes`) for v2 face avoidance. */
     faces: List<IrFaceBox> = emptyList(),
+    /** Optional opaque chroma-key backdrop (`#00FF00` / `#0000FF`) for overlay exports. */
+    private val solidBackgroundColor: Int? = null,
 ) : CanvasOverlay(/* useInputFrameSize= */ true) {
 
     init { AndroidCaptionIcu.install() }
@@ -491,7 +493,11 @@ class CaptionOverlay(
     }
 
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
-        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        if (solidBackgroundColor != null) {
+            canvas.drawColor(solidBackgroundColor, PorterDuff.Mode.SRC)
+        } else {
+            canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        }
         val t = presentationTimeUs / 1000.0
         for (cap in captions) {
             if (t >= cap.startMs && t < cap.endMs) drawCaption(canvas, cap, t)
@@ -670,8 +676,31 @@ class CaptionOverlay(
         canvas.save()
         canvas.translate((motion.dx * w).toFloat(), (motion.dy * h).toFloat())
         if (rotation != 0.0) canvas.rotate(rotation.toFloat(), cx, cy)
+        if (kotlin.math.abs(motion.skewXDeg) > 0.05) {
+            val skew = kotlin.math.tan(motion.skewXDeg * kotlin.math.PI / 180.0).toFloat()
+            canvas.translate(cx, cy)
+            canvas.skew(skew, 0f)
+            canvas.translate(-cx, -cy)
+        }
         if (blockScale != 1.0) canvas.scale(blockScale.toFloat(), blockScale.toFloat(), cx, cy)
         val alpha = (motion.opacity * 255).toInt().coerceIn(0, 255)
+        val savedFilter = fill.colorFilter
+        val savedMask = fill.maskFilter
+        if (motion.hueShiftDeg > 0.5) {
+            val rad = motion.hueShiftDeg * kotlin.math.PI / 180.0
+            val c = kotlin.math.cos(rad).toFloat()
+            val s = kotlin.math.sin(rad).toFloat()
+            val lumR = 0.213f; val lumG = 0.715f; val lumB = 0.072f
+            fill.colorFilter = android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                lumR + c * (1 - lumR) + s * (-lumR), lumG + c * (-lumG) + s * (-lumG), lumB + c * (-lumB) + s * (1 - lumB), 0f, 0f,
+                lumR + c * (-lumR) + s * 0.143f, lumG + c * (1 - lumG) + s * 0.140f, lumB + c * (-lumB) + s * (-0.283f), 0f, 0f,
+                lumR + c * (-lumR) + s * (-(1 - lumR)), lumG + c * (-lumG) + s * lumG, lumB + c * (1 - lumB) + s * lumB, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            ))
+        }
+        if (motion.blurPx > 0.4) {
+            fill.maskFilter = android.graphics.BlurMaskFilter((motion.blurPx * scaleFactor).toFloat().coerceAtLeast(0.5f), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
 
         // Background rendering (pill, line, word)
         st.background?.let { b ->
@@ -789,6 +818,8 @@ class CaptionOverlay(
                 x += tok.slot
             }
         }
+        fill.colorFilter = savedFilter
+        fill.maskFilter = savedMask
         canvas.restore() // motion transform
     }
 

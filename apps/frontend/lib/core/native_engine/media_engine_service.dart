@@ -93,7 +93,13 @@ enum RenderState { started, progress, completed }
 /// Export choices that are not part of the edit. [maxShortSide] scales the finished video down (720 = 720p; null =
 /// canvas size); [fps] overrides the canvas frame rate; [quality] `high` doubles the video bitrate.
 class ExportSettings {
-  const ExportSettings({this.maxShortSide, this.fps, this.quality = 'standard', this.normalizeLoudness = false});
+  const ExportSettings({
+    this.maxShortSide,
+    this.fps,
+    this.quality = 'standard',
+    this.normalizeLoudness = false,
+    this.overlayMode = 'video',
+  });
 
   /// What the Studio exports with: platform loudness on (Reels / Shorts / TikTok play at about -14 LUFS).
   static const studioDefault = ExportSettings(normalizeLoudness: true);
@@ -105,21 +111,33 @@ class ExportSettings {
   final int? fps;
   final String quality;
 
+  /// `'video'` | `'green_screen'` | `'blue_screen'` (chroma-key caption overlay export for Premiere/CapCut/Resolve).
+  final String overlayMode;
+
   /// Measure the voice on the phone and bring the mix to [targetLufs] (peaks limited to -2 dBFS).
   final bool normalizeLoudness;
 
-  ExportSettings copyWith({int? maxShortSide, bool clearMaxShortSide = false, int? fps, bool clearFps = false, String? quality, bool? normalizeLoudness}) =>
-      ExportSettings(
+  ExportSettings copyWith({
+    int? maxShortSide,
+    bool clearMaxShortSide = false,
+    int? fps,
+    bool clearFps = false,
+    String? quality,
+    bool? normalizeLoudness,
+    String? overlayMode,
+  }) => ExportSettings(
         maxShortSide: clearMaxShortSide ? null : (maxShortSide ?? this.maxShortSide),
         fps: clearFps ? null : (fps ?? this.fps),
         quality: quality ?? this.quality,
         normalizeLoudness: normalizeLoudness ?? this.normalizeLoudness,
+        overlayMode: overlayMode ?? this.overlayMode,
       );
 
   Map<String, Object> toArgs() => {
         'maxShortSide': ?maxShortSide,
         'fps': ?fps,
         'quality': quality,
+        'overlayMode': overlayMode,
         if (normalizeLoudness) 'loudnessTargetLufs': targetLufs,
       };
 }

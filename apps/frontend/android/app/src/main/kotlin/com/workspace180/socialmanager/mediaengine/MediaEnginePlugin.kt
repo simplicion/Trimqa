@@ -293,6 +293,7 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                         maxShortSide = call.argument<Number>("maxShortSide")?.toInt()?.takeIf { it >= 144 },
                         quality = if (call.argument<String>("quality") == "high") "high" else "standard",
                         loudnessTargetLufs = call.argument<Number>("loudnessTargetLufs")?.toDouble()?.takeIf { it in -30.0..-6.0 },
+                        overlayMode = call.argument<String>("overlayMode")?.takeIf { it in setOf("video", "green_screen", "blue_screen") } ?: "video",
                     )
                     val media = RenderMedia(
                         assetPaths = call.argument<Map<String, String>>("assetPaths") ?: emptyMap(),

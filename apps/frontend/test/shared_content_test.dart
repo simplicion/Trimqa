@@ -6,6 +6,7 @@ import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.
 import 'package:social_studio_mobile/features/shared_content/carousel_slide_renderer.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_models.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_screen.dart';
+import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
 
 void main() {
   test('ProjectSection renames Auto Keeper to Auto Clipper and adds Shared Content beside it', () {
@@ -133,6 +134,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('View Script'), findsOneWidget);
     expect(find.text('View Carousel'), findsOneWidget);
+    // V1 launch default gates AI 2D behind Coming Soon; enabling the flag restores View 2D Video.
+    expect(find.text('2D Animator · Coming Soon'), findsOneWidget);
+
+    StudioFeatureFlags.ai2dVideo = true;
+    addTearDown(StudioFeatureFlags.resetDefaults);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SharedContentDetailSheet(
+              key: const ValueKey('reopen-2d-enabled'),
+              initialItem: itemWithOutputs,
+              onChanged: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(find.text('View 2D Video'), findsOneWidget);
   });
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
@@ -31,6 +32,7 @@ import 'safe_zone_guide.dart';
 import 'scene_2d_painter.dart';
 import 'studio_controller.dart';
 import 'studio_drafts_service.dart';
+import 'studio_feature_flags.dart';
 import 'studio_timeline.dart';
 import 'studio_tools.dart';
 import 'text_motion.dart';
@@ -2411,15 +2413,44 @@ class _DraggableCaptionState extends State<_DraggableCaption> {
       widget.caption.endMs,
       widget.t,
     );
-    if (identical(m, TextMotion.none) && tr.rotationDeg == 0 && tr.scale == 1)
+    if (identical(m, TextMotion.none) && tr.rotationDeg == 0 && tr.scale == 1) {
       return child;
+    }
+    var out = child;
+    if (m.hueShiftDeg > 0.5) {
+      final rad = m.hueShiftDeg * math.pi / 180.0;
+      final c = math.cos(rad);
+      final s = math.sin(rad);
+      const lumR = 0.213, lumG = 0.715, lumB = 0.072;
+      out = ColorFiltered(
+        colorFilter: ColorFilter.matrix([
+          lumR + c * (1 - lumR) + s * (-lumR), lumG + c * (-lumG) + s * (-lumG), lumB + c * (-lumB) + s * (1 - lumB), 0, 0,
+          lumR + c * (-lumR) + s * 0.143, lumG + c * (1 - lumG) + s * 0.140, lumB + c * (-lumB) + s * (-0.283), 0, 0,
+          lumR + c * (-lumR) + s * (-(1 - lumR)), lumG + c * (-lumG) + s * lumG, lumB + c * (1 - lumB) + s * lumB, 0, 0,
+          0, 0, 0, 1, 0,
+        ]),
+        child: out,
+      );
+    }
+    if (m.blurPx > 0.2) {
+      out = ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: m.blurPx * 0.6, sigmaY: m.blurPx * 0.6),
+        child: out,
+      );
+    }
+    final skewMatrix = m.skewXDeg.abs() > 0.05
+        ? (Matrix4.identity()..setEntry(0, 1, math.tan(m.skewXDeg * math.pi / 180.0)))
+        : null;
+    if (skewMatrix != null) {
+      out = Transform(alignment: Alignment.center, transform: skewMatrix, child: out);
+    }
     return Transform.translate(
       offset: Offset(m.dx * canvas.width, m.dy * canvas.height),
       child: Transform.rotate(
         angle: (tr.rotationDeg + m.rotationDeg) * math.pi / 180,
         child: Transform.scale(
           scale: tr.scale * m.scale,
-          child: Opacity(opacity: m.opacity, child: child),
+          child: Opacity(opacity: m.opacity, child: out),
         ),
       ),
     );
@@ -2942,27 +2973,29 @@ class _ClipActions extends StatelessWidget {
               children: [
                 action('Split', Icons.content_cut_rounded, onSplit),
                 action('Volume', Icons.volume_up_rounded, () => onTool(StudioTool.volume)),
-                action('Audio FX', Icons.graphic_eq_rounded, () => onTool(StudioTool.audioFx)),
-                action('Extract', Icons.audiotrack_rounded, () => onTool(StudioTool.extractAudio)),
                 action('Speed', Icons.speed_rounded, () => onTool(StudioTool.speed)),
-                action('Effects', Icons.auto_fix_high_rounded, () => onTool(StudioTool.effects)),
-                action('Adjust', Icons.tune_rounded, () => onTool(StudioTool.adjust)),
-                action('Filters', Icons.filter_vintage_rounded, () => onTool(StudioTool.filter)),
-                action('Opacity', Icons.opacity_rounded, () => onTool(StudioTool.opacity)),
-                action('Slip', Icons.swap_horizontal_circle_outlined, () => onTool(StudioTool.slip)),
                 action('Trim', Icons.straighten_rounded, () => onTool(StudioTool.trim)),
-                action('Replace', Icons.switch_video_rounded, () => onTool(StudioTool.replace)),
                 action('Transform', Icons.transform_rounded, () => onTool(StudioTool.transform)),
                 action('Mirror', Icons.flip_rounded, onMirror),
-                action('Cutout', Icons.person_remove_rounded, () => onTool(StudioTool.cutout)),
-                action('Mask', Icons.filter_b_and_w_outlined, () => onTool(StudioTool.mask)),
-                action('Freeze', Icons.pause_circle_outline_rounded, () => onTool(StudioTool.freeze)),
                 action('Rotate', Icons.rotate_90_degrees_cw_rounded, () => onTool(StudioTool.rotate)),
+                action('Crop', Icons.crop_rounded, () => onTool(StudioTool.canvas)),
                 action('Copy', Icons.copy_rounded, onCopy),
                 action('Paste', Icons.paste_rounded, hasCopied ? onPaste : null),
                 action('Duplicate', Icons.copy_all_rounded, () => onTool(StudioTool.duplicate)),
-                action('Crop', Icons.crop_rounded, () => onTool(StudioTool.canvas)),
-                action('Stabilise', Icons.video_stable_rounded, () => onTool(StudioTool.stabilize)),
+                if (StudioFeatureFlags.advancedEditor) ...[
+                  action('Audio FX', Icons.graphic_eq_rounded, () => onTool(StudioTool.audioFx)),
+                  action('Extract', Icons.audiotrack_rounded, () => onTool(StudioTool.extractAudio)),
+                  action('Effects', Icons.auto_fix_high_rounded, () => onTool(StudioTool.effects)),
+                  action('Adjust', Icons.tune_rounded, () => onTool(StudioTool.adjust)),
+                  action('Filters', Icons.filter_vintage_rounded, () => onTool(StudioTool.filter)),
+                  action('Opacity', Icons.opacity_rounded, () => onTool(StudioTool.opacity)),
+                  action('Slip', Icons.swap_horizontal_circle_outlined, () => onTool(StudioTool.slip)),
+                  action('Replace', Icons.switch_video_rounded, () => onTool(StudioTool.replace)),
+                  action('Cutout', Icons.person_remove_rounded, () => onTool(StudioTool.cutout)),
+                  action('Mask', Icons.filter_b_and_w_outlined, () => onTool(StudioTool.mask)),
+                  action('Freeze', Icons.pause_circle_outline_rounded, () => onTool(StudioTool.freeze)),
+                  action('Stabilise', Icons.video_stable_rounded, () => onTool(StudioTool.stabilize)),
+                ],
                 action(
                   'Earlier',
                   Icons.arrow_back_rounded,
@@ -2998,53 +3031,92 @@ class _ToolBar extends StatelessWidget {
   const _ToolBar({required this.onTool});
   final ValueChanged<StudioTool> onTool;
 
+  static const _v1CoreTools = [
+    StudioTool.captions,
+    StudioTool.text,
+    StudioTool.music,
+    StudioTool.voiceover,
+    StudioTool.broll,
+    StudioTool.zoom,
+    StudioTool.trim,
+  ];
+
   @override
-  Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(
-      color: AppTheme.surface,
-      border: Border(top: BorderSide(color: AppTheme.border)),
-    ),
-    child: SafeArea(
-      top: false,
-      child: SizedBox(
-        height: 68,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.symmetric(horizontal: 4),
-          children: [
-            for (final t in StudioTool.values)
-              InkWell(
-                onTap: () => onTool(t),
-                child: SizedBox(
-                  width: 64,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        t.icon,
-                        color: t == StudioTool.director
-                            ? AppTheme.primary
-                            : AppTheme.textPrimary,
-                        size: 22,
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        t.label,
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: AppTheme.textSecondary,
+  Widget build(BuildContext context) {
+    final tools = StudioFeatureFlags.advancedEditor ? StudioTool.values : _v1CoreTools;
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        border: Border(top: BorderSide(color: AppTheme.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 68,
+          child: tools.length <= 7
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (final t in tools)
+                      Expanded(
+                        child: InkWell(
+                          key: Key('studio.tool.${t.name}'),
+                          onTap: () => onTool(t),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                t.icon,
+                                color: t == StudioTool.captions ? AppTheme.primary : AppTheme.textPrimary,
+                                size: 22,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                t.label,
+                                style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
                         ),
-                        maxLines: 1,
                       ),
-                    ],
-                  ),
+                  ],
+                )
+              : ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  children: [
+                    for (final t in tools)
+                      InkWell(
+                        key: Key('studio.tool.${t.name}'),
+                        onTap: () => onTool(t),
+                        child: SizedBox(
+                          width: 64,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                t.icon,
+                                color: t == StudioTool.director ? AppTheme.primary : AppTheme.textPrimary,
+                                size: 22,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                t.label,
+                                style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                                maxLines: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-          ],
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Progress of the timeline's online media (Director picks / reopened drafts) and a retry when some failed.

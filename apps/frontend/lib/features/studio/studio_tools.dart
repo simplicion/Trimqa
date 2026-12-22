@@ -22,9 +22,12 @@ import '../director/ai_director_service.dart';
 import '../projects/project_provider.dart';
 import 'adjustment_presets_store.dart';
 import 'caption_catalog.dart';
+import 'caption_find_replace_sheet.dart';
 import 'caption_fonts.dart';
 import 'caption_gallery.dart';
 import 'caption_languages.dart';
+import 'caption_motion_picker.dart';
+import 'caption_setup_sheet.dart';
 import 'caption_template_apply.dart';
 import 'caption_templates_panel.dart';
 import 'caption_tools.dart';
@@ -33,6 +36,7 @@ import 'color_graded.dart';
 import 'doodle_canvas_sheet.dart';
 import 'pro_color_widgets.dart';
 import 'studio_controller.dart';
+import 'studio_feature_flags.dart';
 import 'sticker_maker.dart';
 import 'motion_graphics_sheet.dart';
 import 'studio_session_screen.dart' show timecode;
@@ -3890,6 +3894,109 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
               : running
               ? 'Transcribing speech…'
               : 'Auto captions need a transcript. ${errorText(c.transcriptError ?? '')}',
+        ),
+        // Kalakar-class quick actions strip: Setup/.srt, Find & Replace, In/Hold/Out, Masking Add-on
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ActionChip(
+                key: const Key('captions.quickSetup'),
+                avatar: const Icon(Icons.translate_rounded, size: 16),
+                label: const Text('Language / .srt'),
+                onPressed: () async {
+                  final res = await showCaptionSetupSheet(
+                    context,
+                    initialLanguage: c.spokenLanguage == CaptionLanguages.auto ? 'hi' : c.spokenLanguage,
+                    initialAutoEmojis: _keywords,
+                  );
+                  if (res == null || !mounted) return;
+                  if (res.importedCaptions != null && res.importedCaptions!.isNotEmpty) {
+                    _close(context);
+                    widget.onEdit(
+                      (ir) => ir.copyWith(
+                        captions: [
+                          for (final existing in ir.captions)
+                            if (existing.kind != 'caption') existing,
+                          ...res.importedCaptions!,
+                        ],
+                      ),
+                      done: 'Imported ${res.importedCaptions!.length} .srt caption cues',
+                    );
+                  } else {
+                    c.setSpokenLanguage(res.languageCode);
+                    setState(() => _keywords = res.autoEmojis);
+                    await _autoGenerate();
+                  }
+                },
+              ),
+              if (has)
+                ActionChip(
+                  key: const Key('captions.findReplace'),
+                  avatar: const Icon(Icons.find_replace_rounded, size: 16),
+                  label: const Text('Find & Replace'),
+                  onPressed: () => showCaptionFindReplaceSheet(
+                    context,
+                    ir: c.ir!,
+                    onApply: (q, rep, cs) {
+                      final out = replaceInCaptions(c.ir!, query: q, replacement: rep, caseSensitive: cs);
+                      if (out.count > 0) {
+                        widget.onEdit((_) => out.ir, done: 'Replaced ${out.count} occurrence${out.count == 1 ? '' : 's'}');
+                      }
+                    },
+                  ),
+                ),
+              if (has)
+                ActionChip(
+                  key: const Key('captions.motionPicker'),
+                  avatar: const Icon(Icons.animation_rounded, size: 16),
+                  label: const Text('In / Hold / Out'),
+                  onPressed: () => showCaptionMotionPickerSheet(
+                    context,
+                    initial: CaptionMotionSelection.fromStyle(_speech.firstOrNull?.style),
+                    onApply: (sel) {
+                      final patch = sel.toStylePatch();
+                      widget.onEdit(
+                        (ir) => ir.copyWith(
+                          captions: [
+                            for (final x in ir.captions)
+                              if (x.kind == 'caption')
+                                EditIrCaption(
+                                  id: x.id,
+                                  kind: x.kind,
+                                  startMs: x.startMs,
+                                  endMs: x.endMs,
+                                  text: x.text,
+                                  words: x.words,
+                                  language: x.language,
+                                  style: {
+                                    ...x.style,
+                                    for (final e in patch.entries)
+                                      if (e.value != null) e.key: e.value,
+                                  }..removeWhere((k, _) => (k == 'enter' && patch['enter'] == null) || (k == 'loop' && patch['loop'] == null) || (k == 'exit' && patch['exit'] == null)),
+                                )
+                              else
+                                x,
+                          ],
+                        ),
+                        done: 'Updated caption motion',
+                      );
+                    },
+                  ),
+                ),
+              ActionChip(
+                key: const Key('captions.behindSubject'),
+                avatar: const Icon(Icons.accessibility_new_rounded, size: 16),
+                label: Text(StudioFeatureFlags.subjectMasking ? 'Behind Subject' : 'Behind Subject · Soon'),
+                onPressed: () => showInfo(
+                  context,
+                  'Captions Behind Subject runs in the cloud as a V1.2 Pro add-on so your phone stays fast and cool.',
+                ),
+              ),
+            ],
+          ),
         ),
         if (!has) ...[
           Container(

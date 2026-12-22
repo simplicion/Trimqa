@@ -19,6 +19,7 @@ import '../../core/widgets/common.dart';
 import '../projects/project_provider.dart';
 import '../studio/ai_2d_creator_sheet.dart';
 import '../studio/studio_drafts_service.dart';
+import '../studio/studio_feature_flags.dart';
 import '../studio/teleprompter_setup_sheet.dart';
 import 'carousel_slide_renderer.dart';
 import 'shared_content_models.dart';
@@ -708,6 +709,10 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
               FilledButton.tonalIcon(
                 key: const Key('shared.make2d'),
                 onPressed: () {
+                  if (!StudioFeatureFlags.ai2dVideo) {
+                    showInfo(context, 'AI 2D Video is coming soon! Use Shoot Video or Carousel right now.');
+                    return;
+                  }
                   Navigator.of(ctx).pop();
                   if (existingBp != null) {
                     _openBlueprintViewer(existingBp);
@@ -716,7 +721,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                   }
                 },
                 icon: const Icon(Icons.auto_awesome_motion_rounded, size: 18),
-                label: Text(existingBp != null ? 'View 2D Animation Plan' : 'Make with 2D Animator'),
+                label: Text(!StudioFeatureFlags.ai2dVideo
+                    ? '2D Animator · Coming Soon'
+                    : (existingBp != null ? 'View 2D Animation Plan' : 'Make with 2D Animator')),
               ),
             ],
           ),
@@ -1157,6 +1164,10 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                 FilledButton.icon(
                   key: const Key('shared.launch2dRender'),
                   onPressed: () {
+                    if (!StudioFeatureFlags.ai2dVideo) {
+                      showInfo(context, 'AI 2D Video rendering is coming soon!');
+                      return;
+                    }
                     final parsedScenes = <Scene2D>[];
                     final rawScenes = bp['scenes'];
                     if (rawScenes is List) {
@@ -1180,7 +1191,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                     );
                   },
                   icon: const Icon(Icons.movie_creation_rounded, size: 18),
-                  label: const Text('Generate 2D Animated Video'),
+                  label: Text(StudioFeatureFlags.ai2dVideo
+                      ? 'Generate 2D Animated Video'
+                      : '2D Video · Coming Soon'),
                 ),
               ],
             ),
@@ -1617,6 +1630,10 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                 onPressed: _busy
                     ? null
                     : () {
+                        if (!StudioFeatureFlags.ai2dVideo) {
+                          showInfo(context, 'AI 2D Video is coming soon! Shoot Video & Carousels are live.');
+                          return;
+                        }
                         if (videoOut != null) {
                           final draftId = videoOut.payload['localVideoPath']?.toString();
                           final drafts = ref.read(studioDraftsProvider);
@@ -1637,11 +1654,13 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                     : bpOut != null
                         ? Icons.play_circle_outline_rounded
                         : Icons.auto_awesome_motion_rounded),
-                label: Text(videoOut != null
-                    ? 'View 2D Video'
-                    : bpOut != null
-                        ? 'View 2D Animation Plan'
-                        : 'Make with 2D Animator'),
+                label: Text(!StudioFeatureFlags.ai2dVideo
+                    ? '2D Animator · Coming Soon'
+                    : (videoOut != null
+                        ? 'View 2D Video'
+                        : bpOut != null
+                            ? 'View 2D Animation Plan'
+                            : 'Make with 2D Animator')),
               ),
             ],
           ],

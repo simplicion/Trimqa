@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common.dart';
 import 'caption_catalog.dart';
+import 'caption_fonts.dart';
 import 'caption_template_apply.dart';
+import 'custom_font_store.dart';
 import 'safe_zone_guide.dart';
 
 /// The Customize sheet: ONLY the fields the template lets a user change (CaptionTemplate.canEdit). Colours (brand
@@ -45,6 +48,39 @@ class CaptionCustomizeSheet extends StatefulWidget {
 class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
   late CaptionOverrides o = widget.initial;
   late SafeZonePlatform zone = widget.safeZone;
+  List<CustomFontEntry> _customFonts = const [];
+  String? _selectedFont;
+  String _align = 'center';
+  bool _underline = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final v2Typo = widget.template.styleV2['typography'];
+    if (v2Typo is Map && v2Typo['fonts'] is Map) {
+      _selectedFont = (v2Typo['fonts'] as Map)['latin'] as String?;
+    }
+    _selectedFont ??= legacy['fontFamily'] as String? ?? 'Inter';
+    CustomFontStore.load().then((list) {
+      if (mounted) setState(() => _customFonts = list);
+    });
+  }
+
+  Future<void> _importFont() async {
+    try {
+      final entry = await CustomFontStore.pickAndImport();
+      if (entry == null || !mounted) return;
+      final list = await CustomFontStore.load();
+      if (!mounted) return;
+      setState(() {
+        _customFonts = list;
+        _selectedFont = entry.family;
+      });
+      showSuccess(context, 'Imported font "${entry.family}".');
+    } catch (e) {
+      if (mounted) showError(context, 'Font import failed: $e');
+    }
+  }
 
   static const palette = ['#FFFFFF', '#000000', '#FFE600', '#FACC15', '#22C55E', '#22D3EE', '#3B82F6', '#F472B6', '#EF4444', '#A855F7'];
 
@@ -286,27 +322,6 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
     );
   }
 
-  Widget _case() {
-    final v2Typo = t.styleV2['typography'];
-    final current = o.textCase ?? (v2Typo is Map ? v2Typo['case'] as String? : null) ?? (legacy['uppercase'] == true ? 'upper' : 'none');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _label('Case'),
-        SegmentedButton<String>(
-          key: const ValueKey('customize-case'),
-          segments: const [
-            ButtonSegment(value: 'none', label: Text('As spoken')),
-            ButtonSegment(value: 'upper', label: Text('UPPER')),
-            ButtonSegment(value: 'title', label: Text('Title')),
-          ],
-          selected: {current},
-          onSelectionChanged: (s) => _set(CaptionOverrides(textCase: s.first)),
-        ),
-      ],
-    );
-  }
-
   Widget _words() {
     final g = t.styleV2['grouping'];
     final v = o.maxWords ?? (g is Map ? (g['maxWords'] as num?)?.toInt() : null) ?? 3;
@@ -342,9 +357,111 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
     );
   }
 
+  Widget _fontsSection() {
+    final families = [
+      ..._customFonts.map((f) => f.family),
+      ...CaptionFonts.licences.keys,
+    ].toSet().toList()
+      ..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          key: const ValueKey('customize-font-family'),
+          initialValue: families.contains(_selectedFont) ? _selectedFont : 'Inter',
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Font Family',
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final f in families) DropdownMenuItem(value: f, child: Text(f, overflow: TextOverflow.ellipsis)),
+          ],
+          onChanged: (v) {
+            if (v != null) setState(() => _selectedFont = v);
+          },
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const ValueKey('customize-upload-font'),
+          onPressed: _importFont,
+          icon: const Icon(Icons.font_download_outlined, size: 16),
+          label: Text(_customFonts.isEmpty ? 'Upload custom font (.ttf/.otf)' : 'Upload font (${_customFonts.length} custom)'),
+        ),
+      ],
+    );
+  }
+
+  Widget _formatSection() {
+    final v2Typo = t.styleV2['typography'];
+    final current = o.textCase ?? (v2Typo is Map ? v2Typo['case'] as String? : null) ?? (legacy['uppercase'] == true ? 'upper' : 'none');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (t.canEdit('sizePx')) _size(),
+        if (t.canEdit('case')) ...[
+          _label('Styles (Tt / T / t / U)'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(label: const Text('Tt'), selected: current == 'title', onSelected: (_) => _set(const CaptionOverrides(textCase: 'title'))),
+              ChoiceChip(label: const Text('T'), selected: current == 'upper', onSelected: (_) => _set(const CaptionOverrides(textCase: 'upper'))),
+              ChoiceChip(label: const Text('t'), selected: current == 'none', onSelected: (_) => _set(const CaptionOverrides(textCase: 'none'))),
+              FilterChip(
+                key: const ValueKey('customize-underline'),
+                label: const Text('U', style: TextStyle(decoration: TextDecoration.underline)),
+                selected: _underline,
+                onSelected: (v) => setState(() => _underline = v),
+              ),
+            ],
+          ),
+        ],
+        if (t.canEdit('maxWords')) _words(),
+      ],
+    );
+  }
+
+  Widget _alignSection() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _label('Text Alignment'),
+      SegmentedButton<String>(
+        key: const ValueKey('customize-align'),
+        segments: const [
+          ButtonSegment(value: 'start', icon: Icon(Icons.format_align_left_rounded, size: 16)),
+          ButtonSegment(value: 'center', icon: Icon(Icons.format_align_center_rounded, size: 16)),
+          ButtonSegment(value: 'end', icon: Icon(Icons.format_align_right_rounded, size: 16)),
+        ],
+        selected: {_align},
+        onSelectionChanged: (s) => setState(() => _align = s.first),
+        showSelectedIcon: false,
+      ),
+      const SizedBox(height: 8),
+      _label('Safe Zone Overlay'),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final z in SafeZonePlatform.values)
+            ChoiceChip(
+              label: Text(z.label),
+              selected: zone == z,
+              onSelected: (_) => setState(() => zone = z),
+            ),
+        ],
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final nothing = !captionEditableFields.any(t.canEdit);
+    final posX = o.position == 'custom' ? (o.x ?? 0.5) : 0.5;
+    final posY = o.position == 'custom'
+        ? (o.y ?? 0.68)
+        : CaptionOverrides.presetY[o.position ?? 'lower-third'] ?? 0.68;
     return SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -352,17 +469,70 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
         children: [
           Text('Customize ${t.name}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           Text(
-            'Changes ${widget.scopeLabel}. The template keeps its fonts, outline and motion style.',
+            'Changes ${widget.scopeLabel} across Fonts, Format, Alignment, Position, and Color.',
             style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
+          const SizedBox(height: 8),
           if (nothing)
             const Padding(padding: EdgeInsets.only(top: 12), child: Text('This template has no adjustable settings.')),
-          if (t.canEdit('colors')) _colors(),
-          if (t.canEdit('sizePx')) _size(),
-          if (t.canEdit('position')) _position(),
-          if (t.canEdit('case')) _case(),
-          if (t.canEdit('maxWords')) _words(),
-          if (t.canEdit('motionIntensity')) _motion(),
+          ExpansionTile(
+            key: const ValueKey('customize-sec-fonts'),
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Fonts', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            initiallyExpanded: true,
+            children: [Padding(padding: const EdgeInsets.only(bottom: 10), child: _fontsSection())],
+          ),
+          if (t.canEdit('sizePx') || t.canEdit('case') || t.canEdit('maxWords'))
+            ExpansionTile(
+              key: const ValueKey('customize-sec-format'),
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Format', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              initiallyExpanded: true,
+              children: [Padding(padding: const EdgeInsets.only(bottom: 10), child: _formatSection())],
+            ),
+          ExpansionTile(
+            key: const ValueKey('customize-sec-align'),
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Alignment & Safe Zone', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            initiallyExpanded: false,
+            children: [Padding(padding: const EdgeInsets.only(bottom: 10), child: _alignSection())],
+          ),
+          if (t.canEdit('position'))
+            ExpansionTile(
+              key: const ValueKey('customize-sec-position'),
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Position (X / Y)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              initiallyExpanded: false,
+              children: [
+                _label('Horizontal X: ${(posX * 100).round()}%'),
+                Slider(
+                  value: posX.clamp(0.05, 0.95),
+                  min: 0.05,
+                  max: 0.95,
+                  onChanged: (v) => _set(CaptionOverrides(position: 'custom', x: v, y: posY)),
+                ),
+                _label('Vertical Y: ${(posY * 100).round()}%'),
+                Slider(
+                  value: posY.clamp(0.08, 0.92),
+                  min: 0.08,
+                  max: 0.92,
+                  onChanged: (v) => _set(CaptionOverrides(position: 'custom', x: posX, y: v)),
+                ),
+                Padding(padding: const EdgeInsets.only(bottom: 10), child: _position()),
+              ],
+            ),
+          if (t.canEdit('colors') || t.canEdit('motionIntensity'))
+            ExpansionTile(
+              key: const ValueKey('customize-sec-color'),
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Color & Motion', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              initiallyExpanded: true,
+              children: [
+                if (t.canEdit('colors')) _colors(),
+                if (t.canEdit('motionIntensity')) _motion(),
+                const SizedBox(height: 8),
+              ],
+            ),
           const SizedBox(height: 12),
           Wrap(
             alignment: WrapAlignment.spaceBetween,

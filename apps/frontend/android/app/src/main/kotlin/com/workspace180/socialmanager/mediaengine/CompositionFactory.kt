@@ -466,7 +466,12 @@ class CompositionFactory internal constructor(
         }
         if (ir.captions.isNotEmpty()) {
             checkCaptionGlyphs()
-            compositionFx.add(OverlayEffect(listOf(CaptionOverlay(ir.captions, ::typefaceFor, ir.canvas.width, ir.faceBoxes))))
+            val chromaBg = when (options.overlayMode) {
+                "green_screen" -> android.graphics.Color.rgb(0, 255, 0)
+                "blue_screen" -> android.graphics.Color.rgb(0, 0, 255)
+                else -> null
+            }
+            compositionFx.add(OverlayEffect(listOf(CaptionOverlay(ir.captions, ::typefaceFor, ir.canvas.width, ir.faceBoxes, chromaBg))))
         }
         watermarkOverlay()?.let { compositionFx.add(OverlayEffect(listOf(it))) }
         // Export resolution: the finished frame (captions, logo and all) is scaled last, so the layout never changes.

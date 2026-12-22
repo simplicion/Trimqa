@@ -848,4 +848,9 @@ data class MobileEditIr(
  * (e.g. 720 for 720p), [quality] "high" doubles the video bitrate. Frame rate is applied by the caller as canvas.fps.
  */
 /** [loudnessTargetLufs]: normalise the mix so the voice sits at this integrated loudness (null = leave levels). */
-data class RenderOptions(val maxShortSide: Int? = null, val quality: String = "standard", val loudnessTargetLufs: Double? = null)
+data class RenderOptions(
+    val maxShortSide: Int? = null,
+    val quality: String = "standard",
+    val loudnessTargetLufs: Double? = null,
+    val overlayMode: String = "video",
+)

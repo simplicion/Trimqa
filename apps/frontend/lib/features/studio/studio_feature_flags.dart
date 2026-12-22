@@ -1,0 +1,33 @@
+/// Central V1 launch feature flags for Trimqa Studio.
+///
+/// Keeping heavy / experimental NLE tools behind flags (instead of deleting code)
+/// ships a fast, rock-solid, Kalakar-lean launch editor while preserving all
+/// advanced modules for V1.2+ activation.
+class StudioFeatureFlags {
+  StudioFeatureFlags._();
+
+  /// AI 2D Motion Graphics video generator — shown with a `Coming Soon` badge for V1.0.
+  static bool ai2dVideo = false;
+
+  /// Heavy NLE clip & dock tools (Color Wheels/Curves, Doodles, Glitch FX, Chroma/Cutout,
+  /// Masking, Slip, Replace, Audio FX, Stickers, Cards, AI Director, Stabilise, Freeze).
+  static bool advancedEditor = false;
+
+  /// Server-side human matting (`behindSubject` captions behind subject) — V1.2 Pro Add-On.
+  static bool subjectMasking = false;
+
+  /// Community caption presets tab (JSON-only `CaptionOverrides` with `@handle` credit).
+  static bool communityTemplates = true;
+
+  /// Dual-language secondary caption track via `/translate-captions`.
+  static bool secondaryCaptions = true;
+
+  /// Reset flags to production defaults (used in widget/unit tests).
+  static void resetDefaults() {
+    ai2dVideo = false;
+    advancedEditor = false;
+    subjectMasking = false;
+    communityTemplates = true;
+    secondaryCaptions = true;
+  }
+}
