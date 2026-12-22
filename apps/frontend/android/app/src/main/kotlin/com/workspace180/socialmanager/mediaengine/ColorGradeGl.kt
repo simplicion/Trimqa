@@ -57,9 +57,9 @@ data class IrColorWheels(
         fun parse(o: JSONObject?): IrColorWheels? {
             if (o == null) return null
             val w = IrColorWheels(
-                lift = IrColorWheel.parse(o.optNullableObject("lift")),
-                gamma = IrColorWheel.parse(o.optNullableObject("gamma")),
-                gain = IrColorWheel.parse(o.optNullableObject("gain")),
+                lift = IrColorWheel.parse(o.optJSONObject("lift")),
+                gamma = IrColorWheel.parse(o.optJSONObject("gamma")),
+                gain = IrColorWheel.parse(o.optJSONObject("gain")),
             )
             return if (w.isNeutral) null else w
         }
@@ -108,7 +108,7 @@ data class IrHslBand(val h: Double = 0.0, val s: Double = 0.0, val l: Double = 0
             if (o == null) return emptyMap()
             val out = mutableMapOf<String, IrHslBand>()
             for (k in HSL_BAND_ORDER) {
-                val b = o.optNullableObject(k) ?: continue
+                val b = o.optJSONObject(k) ?: continue
                 val band = IrHslBand(
                     b.optDouble("h", 0.0).coerceIn(-1.0, 1.0),
                     b.optDouble("s", 0.0).coerceIn(-1.0, 1.0),
