@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -14,6 +15,8 @@ import '../../core/widgets/common.dart';
 import '../director/ai_2d_director_service.dart';
 import '../projects/project_provider.dart';
 import '../studio/studio_drafts_service.dart';
+import 'brand_episode_recipes_store.dart';
+import 'caption_catalog.dart';
 
 Future<void> showAi2dCreatorSheet(
   BuildContext context, {
@@ -46,6 +49,9 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
   String _query = '';
   String _aspect = '9:16';
   int _durationSec = 16;
+  String _recipeCaptionTemplateId = 'SPOTLIGHT_WORD';
+  String _recipeStyleNotes = '';
+  List<BrandEpisodeRecipe> _recipes = BrandEpisodeRecipesStore.starterRecipes;
 
   final _searchCtl = TextEditingController();
   final _promptCtl = TextEditingController();
@@ -58,6 +64,93 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
   bool _generating = false;
   String _stage = '';
   double _progress = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecipes();
+  }
+
+  Future<void> _loadRecipes() async {
+    final loaded = await BrandEpisodeRecipesStore.load();
+    if (mounted) setState(() => _recipes = loaded);
+  }
+
+  void _applyRecipe(BrandEpisodeRecipe r) {
+    final validTpl = ProTemplatesCatalog.templates.any((t) => t.id == r.templateId)
+        ? r.templateId
+        : _selectedTemplateId;
+    final validMode = switch (r.mode) {
+      'voiceTo2d' => Ai2dInputMode.voiceTo2d,
+      'editVideo' => Ai2dInputMode.editVideo,
+      _ => Ai2dInputMode.promptOnly,
+    };
+    const allowedDurs = [12, 16, 24, 30, 45, 60, 90, 120, 180];
+    final snappedDur = allowedDurs.reduce(
+      (a, b) => (a - r.durationSec).abs() <= (b - r.durationSec).abs() ? a : b,
+    );
+    setState(() {
+      _mode = validMode;
+      _selectedTemplateId = validTpl;
+      _aspect = r.aspect;
+      _durationSec = snappedDur;
+      _recipeCaptionTemplateId = CaptionCatalog.byId(r.captionTemplateId)?.id ?? 'SPOTLIGHT_WORD';
+      _recipeStyleNotes = r.promptStyle;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Loaded recipe "${r.name}" (${r.aspect}, ${snappedDur}s).')),
+    );
+  }
+
+  Future<void> _saveCurrentAsRecipe() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _RecipeTextDialog(
+        title: 'Save Episode Recipe',
+        label: 'Recipe name',
+        hint: 'e.g. Weekly Tech Myth 30s',
+        actionLabel: 'Save',
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    final recipe = BrandEpisodeRecipe(
+      id: 'recipe_${DateTime.now().millisecondsSinceEpoch}',
+      name: name,
+      templateId: _selectedTemplateId,
+      aspect: _aspect,
+      durationSec: _durationSec,
+      mode: _mode.name,
+      promptStyle: _recipeStyleNotes.isNotEmpty ? _recipeStyleNotes : _promptCtl.text.trim(),
+      captionTemplateId: _recipeCaptionTemplateId,
+    );
+    final updated = await BrandEpisodeRecipesStore.save(recipe);
+    if (!mounted) return;
+    setState(() => _recipes = updated);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved recipe "$name".')));
+  }
+
+  Future<void> _importRecipeJson() async {
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (_) => const _RecipeTextDialog(
+        title: 'Import Recipe JSON',
+        hint: '{"name":"...","templateId":"obsidian_minimal","aspect":"9:16","durationSec":30}',
+        actionLabel: 'Import',
+        minLines: 4,
+        maxLines: 8,
+      ),
+    );
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    final parsed = BrandEpisodeRecipesStore.parseImportJson(raw);
+    if (parsed == null) {
+      showError(context, 'Invalid recipe JSON. Include at least "name" and "templateId".');
+      return;
+    }
+    final updated = await BrandEpisodeRecipesStore.save(parsed);
+    if (!mounted) return;
+    setState(() => _recipes = updated);
+    _applyRecipe(parsed);
+  }
 
   @override
   void dispose() {
@@ -122,12 +215,15 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
   }
 
   Future<void> _generate() async {
-    final prompt = _promptCtl.text.trim();
-    if (_mode == Ai2dInputMode.promptOnly && prompt.length < 6) {
+    final rawPrompt = _promptCtl.text.trim();
+    final prompt = _recipeStyleNotes.isNotEmpty && rawPrompt.isNotEmpty && !rawPrompt.contains(_recipeStyleNotes)
+        ? '$rawPrompt\nStyle directive: $_recipeStyleNotes'
+        : rawPrompt;
+    if (_mode == Ai2dInputMode.promptOnly && rawPrompt.length < 6) {
       showError(context, 'Describe what 2D visuals or edits you want first.');
       return;
     }
-    if (_mode == Ai2dInputMode.editVideo && prompt.length < 6) {
+    if (_mode == Ai2dInputMode.editVideo && rawPrompt.length < 6) {
       showError(context, 'Describe how AI should edit this video first.');
       return;
     }
@@ -377,6 +473,99 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                     const SizedBox(height: 12),
                   ],
 
+                  // Reusable Brand Episode Recipes (topic swap -> consistent format)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Episode Recipes',
+                          style: AppTextStyles.sectionTitle(AppTheme.textPrimary),
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const Key('ai2d.saveRecipeBtn'),
+                        onPressed: _generating ? null : _saveCurrentAsRecipe,
+                        icon: const Icon(Icons.bookmark_add_outlined, size: 15),
+                        label: const Text('Save', style: TextStyle(fontSize: 12)),
+                      ),
+                      TextButton.icon(
+                        key: const Key('ai2d.importRecipeBtn'),
+                        onPressed: _generating ? null : _importRecipeJson,
+                        icon: const Icon(Icons.file_upload_outlined, size: 15),
+                        label: const Text('Import', style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                  SizedBox(
+                    height: 38,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _recipes.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (_, idx) {
+                        final r = _recipes[idx];
+                        final isStarter = r.id.startsWith('starter_');
+                        return InputChip(
+                          key: Key('ai2d.recipe.${r.id}'),
+                          label: Text(r.name, style: const TextStyle(fontSize: 11.5)),
+                          onPressed: _generating ? null : () => _applyRecipe(r),
+                          avatar: IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            tooltip: 'Copy recipe JSON',
+                            icon: const Icon(Icons.copy_rounded, size: 13),
+                            onPressed: () async {
+                              await Clipboard.setData(ClipboardData(text: BrandEpisodeRecipesStore.exportJson(r)));
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Copied "${r.name}" recipe JSON.')),
+                                );
+                              }
+                            },
+                          ),
+                          onDeleted: (_generating || isStarter)
+                              ? null
+                              : () async {
+                                  final updated = await BrandEpisodeRecipesStore.remove(r.id);
+                                  if (mounted) setState(() => _recipes = updated);
+                                },
+                        );
+                      },
+                    ),
+                  ),
+                  if (_recipeStyleNotes.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: AppDecorations.card(
+                        color: AppTheme.surfaceElevated,
+                        borderColor: AppTheme.border,
+                        radius: AppRadius.sm,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.style_rounded, size: 14, color: AppTheme.primary),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Captions: ${CaptionCatalog.byId(_recipeCaptionTemplateId)?.name ?? _recipeCaptionTemplateId} · $_recipeStyleNotes',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                            ),
+                          ),
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            icon: const Icon(Icons.close_rounded, size: 14),
+                            onPressed: () => setState(() => _recipeStyleNotes = ''),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+
                   // 20 Minimalist Pro Templates (Search + Category Filter + Clean Swatches)
                   Row(
                     children: [
@@ -593,6 +782,59 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _RecipeTextDialog extends StatefulWidget {
+  const _RecipeTextDialog({
+    required this.title,
+    required this.actionLabel,
+    this.label,
+    this.hint,
+    this.minLines = 1,
+    this.maxLines = 1,
+  });
+
+  final String title;
+  final String actionLabel;
+  final String? label;
+  final String? hint;
+  final int minLines;
+  final int maxLines;
+
+  @override
+  State<_RecipeTextDialog> createState() => _RecipeTextDialogState();
+}
+
+class _RecipeTextDialogState extends State<_RecipeTextDialog> {
+  final _ctl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _ctl,
+        autofocus: true,
+        minLines: widget.minLines,
+        maxLines: widget.maxLines,
+        decoration: InputDecoration(
+          labelText: widget.label,
+          hintText: widget.hint,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.of(context).pop(_ctl.text.trim()), child: Text(widget.actionLabel)),
+      ],
     );
   }
 }

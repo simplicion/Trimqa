@@ -1154,6 +1154,15 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
+          if ((short['reason']?.toString().trim().isNotEmpty ?? false)) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${short['rankSource'] == 'llm' ? 'AI Pick' : 'Ranked'}: ${short['reason']}',
+              style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
           if (short['musicTrackTitle'] != null) ...[
             const SizedBox(height: 6),
             Row(

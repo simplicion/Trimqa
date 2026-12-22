@@ -6,7 +6,22 @@ import {
 } from "./types";
 import * as crypto from "crypto";
 
+import { rankViralClipsWithLlm, type LlmHighlightRankerFn, type RankedViralClip, type TimedWord } from "./peak-ranker";
+
 export class HighlightScorer {
+  /**
+   * PeakCut-inspired windowed clip selection and ranking (optional LLM + deterministic rubric fallback).
+   */
+  static async rankClipWindows(params: {
+    words: TimedWord[];
+    totalDurationSec: number;
+    maxShorts: number;
+    targetDurationSec: number;
+    llmRanker?: LlmHighlightRankerFn;
+  }): Promise<RankedViralClip[]> {
+    return rankViralClipsWithLlm(params);
+  }
+
   /**
    * Calculates multi-dimensional retention and highlight potential scores
    * across temporal segments of the media.

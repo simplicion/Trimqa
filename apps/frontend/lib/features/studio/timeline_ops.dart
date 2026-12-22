@@ -1721,7 +1721,7 @@ class TimelineOps {
     for (final w in usableWords) {
       final rawS = sourceToTimeline(ir, w.startMs);
       if (rawS == null) continue;
-      final s = math.max(0, rawS - preRollMs);
+      final s = rawS;
       var e = sourceToTimeline(ir, math.max(w.startMs, w.endMs - 1)) ?? rawS;
       // A word that straddles a cut (or a re-ordered clip) ends where its own clip ends.
       if (e < rawS || e - rawS > w.endMs - w.startMs + 50) {
@@ -1776,6 +1776,36 @@ class TimelineOps {
       if (_sentenceEnd.hasMatch(w.text)) flush();
     }
     flush();
+    // Apply visual pre-roll only to each caption group's lead-in (never splitting tight inter-word gaps).
+    if (preRollMs > 0) {
+      for (var i = 0; i < captions.length; i++) {
+        final c = captions[i];
+        final floorMs = i == 0 ? 0 : captions[i - 1].endMs;
+        final leadStart = math.max(floorMs, c.startMs - preRollMs);
+        if (leadStart != c.startMs && c.words.isNotEmpty) {
+          captions[i] = EditIrCaption(
+            id: c.id,
+            startMs: leadStart,
+            endMs: c.endMs,
+            text: c.text,
+            words: [
+              for (var wi = 0; wi < c.words.length; wi++)
+                wi == 0
+                    ? EditIrWord(
+                        text: c.words[wi].text,
+                        startMs: leadStart,
+                        endMs: c.words[wi].endMs,
+                        highlight: c.words[wi].highlight,
+                        color: c.words[wi].color,
+                        scale: c.words[wi].scale,
+                      )
+                    : c.words[wi],
+            ],
+            style: c.style,
+          );
+        }
+      }
+    }
     // Captions must not overlap each other.
     for (var i = 0; i < captions.length - 1; i++) {
       final a = captions[i], b = captions[i + 1];

@@ -90,7 +90,7 @@ async function runAutoClipperStudioSuite() {
     console.log(`    Virality Score: 🔥 ${s.viralityScore}%`);
     console.log(`    Aspect: ${s.aspectRatio}`);
     console.log(`    Video URL: ${s.videoUrl}`);
-    if (s.viralityScore < 80) throw new Error("Virality score too low");
+    if (s.viralityScore < 50 || s.viralityScore > 99) throw new Error(`Virality score out of bounds: ${s.viralityScore}`);
     if (s.aspectRatio !== "9:16") throw new Error("Mismatched aspect ratio");
   }
 

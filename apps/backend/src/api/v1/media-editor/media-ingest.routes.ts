@@ -35,10 +35,32 @@ export async function ingestUploadHandler(req: Request, res: Response) {
   });
 }
 import { Request, Response } from "express";
-import { YtDlpService, AutoClipperService, ProductionRenderQueue } from "@workspace/video-engine-runtime";
+import { AICompanyConfigService, aiProviderService } from "@workspace/ai";
+import { YtDlpService, AutoClipperService, ProductionRenderQueue, type LlmHighlightRankerFn } from "@workspace/video-engine-runtime";
 import { sendPushToUser } from "../../../services/push/fcm.service";
 import path from "path";
 import fs from "fs";
+
+function buildOptionalClipRanker(companyId?: string): LlmHighlightRankerFn | undefined {
+  return async (prompt: string): Promise<string> => {
+    const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId, { purpose: "general" });
+    const res = await aiProviderService.generateWithFailover(
+      settings,
+      prompt,
+      {
+        system: "Return ONLY valid JSON matching the requested clips schema. No markdown or commentary.",
+        max_tokens: 1400,
+        temperature: 0.2,
+        timeoutMs: 20_000,
+      },
+      {
+        purpose: "general",
+        providerOrder: ["gemini", "openai", "groq", "claude"],
+      }
+    );
+    return res.text;
+  };
+}
 
 export function sanitizeMediaError(rawError: any): string {
   if (!rawError) return "An unexpected error occurred while processing the video.";
@@ -195,6 +217,8 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
 
     const baseUrl = `${req.protocol}://${req.get("host") || "localhost:4007"}`;
     const queue = ProductionRenderQueue.getInstance();
+    const callerUser = (req as any).user;
+    const llmRanker = buildOptionalClipRanker(callerUser?.companyId ? String(callerUser.companyId) : undefined);
 
     if (sync) {
       // Direct execution
@@ -207,11 +231,11 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
         includeMotionGraphics,
         language,
         baseUrl,
+        llmRanker,
       });
       return res.status(200).json({ success: true, result });
     }
 
-    const callerUser = (req as any).user;
     // High-concurrency zero-latency job dispatch
     const ticket = queue.enqueue(
       "auto-clip",
@@ -227,6 +251,7 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
             includeMotionGraphics,
             language,
             baseUrl,
+            llmRanker,
           });
           updateProgress(100);
           if (callerUser?.id && callerUser?.companyId) {

@@ -8,6 +8,7 @@ import { HyperFramesRunner } from "../hyperframes/hyperframes-runner";
 import { FfmpegHardwareAccelerator } from "../ffmpeg-hardware";
 import ffmpeg from "../ffmpeg-setup";
 import { MUSIC_CATALOG, moodToMusicGenre } from "@workspace/video-contracts";
+import { rankViralClipsWithLlm, type LlmHighlightRankerFn, type PeakRubricScores } from "../intelligence/peak-ranker";
 
 export type AspectRatioType = "9:16" | "1:1" | "16:9";
 export type SubtitleStyleType = "hormozi-yellow" | "vox-clean" | "minimal" | "none";
@@ -24,6 +25,8 @@ export interface AutoClipOptions {
   language?: string;
   baseUrl?: string;
   projectId?: string;
+  /** Optional PeakCut-style LLM highlight ranker callback (falls back cleanly to rubric scoring). */
+  llmRanker?: LlmHighlightRankerFn;
 }
 
 export interface ViralShortSegment {
@@ -34,6 +37,9 @@ export interface ViralShortSegment {
   durationSec: number;
   hookText: string;
   summary: string;
+  reason?: string;
+  rankSource?: "llm" | "heuristic";
+  rubric?: PeakRubricScores;
   viralityScore: number;
   aspectRatio: AspectRatioType;
   musicTrackTitle?: string;
@@ -339,52 +345,30 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         }
       }
 
-      // 4. High-Retention Highlight Peak Segmentation
+      // 4. PeakCut-style Windowed Highlight Ranking (optional LLM + deterministic rubric fallback)
       const maxShorts = options.maxShorts || 3;
       const targetDur = options.targetShortDurationSec || 35;
       const segments: ViralShortSegment[] = [];
 
-      const selectedStarts: number[] = [];
-      if (words.length > 0) {
-        const sortedByEmphasis = [...words]
-          .filter((w) => w.isEmphasis && w.startSeconds > 5 && w.endSeconds < totalDurationSec - targetDur)
-          .sort((a, b) => (b.emphasisScore || 0) - (a.emphasisScore || 0));
-
-        for (const cue of sortedByEmphasis) {
-          if (selectedStarts.length >= maxShorts) break;
-
-          const cueStart = Math.max(0, cue.startSeconds - 2.0);
-          const isTooClose = selectedStarts.some((s) => Math.abs(s - cueStart) < 40);
-          if (!isTooClose) {
-            selectedStarts.push(cueStart);
-          }
-        }
-      }
-
-      if (selectedStarts.length === 0) {
-        selectedStarts.push(0);
-        if (totalDurationSec > 80) selectedStarts.push(45);
-        if (totalDurationSec > 160) selectedStarts.push(90);
-      }
-
-      selectedStarts.sort((a, b) => a - b);
+      const rankedClips = await rankViralClipsWithLlm({
+        words,
+        totalDurationSec,
+        maxShorts,
+        targetDurationSec: targetDur,
+        llmRanker: options.llmRanker,
+      });
 
       // 5. Construct & Render Viral Shorts with Subtitles, Aspect Ratio, and Music
-      for (let i = 0; i < selectedStarts.length; i++) {
-        const start = Math.round(selectedStarts[i] * 10) / 10;
-        const dur = Math.min(targetDur, totalDurationSec - start);
+      for (let i = 0; i < rankedClips.length; i++) {
+        const clip = rankedClips[i];
+        const start = clip.startSec;
+        const dur = Math.min(clip.durationSec, Math.max(0.5, totalDurationSec - start));
         const end = Math.round((start + dur) * 10) / 10;
 
         const shortWords = words.filter((w) => w.startSeconds >= start && w.endSeconds <= end);
-        const hookText = shortWords.slice(0, 8).map((w) => w.word).join(" ") || `Highlight Part ${i + 1}`;
+        const hookText = clip.hookText || shortWords.slice(0, 8).map((w) => w.word).join(" ") || `Highlight Part ${i + 1}`;
         const shortId = `short_${i + 1}_${crypto.randomUUID().slice(0, 6)}`;
-
-        const hasNumbers = /\$|\b\d+%\b|\b\d+x\b/i.test(hookText);
-        const wordsPerSec = dur > 0 ? shortWords.length / dur : 0;
-        const pacingScore = wordsPerSec >= 2.0 && wordsPerSec <= 3.8 ? 10 : 4;
-        const numbersBonus = hasNumbers ? 8 : 0;
-        const emphasisCount = shortWords.filter((w) => w.isEmphasis).length;
-        const viralityScore = Math.min(98, Math.max(82, 80 + pacingScore + numbersBonus + Math.min(6, emphasisCount * 2)));
+        const viralityScore = clip.viralityScore;
 
         let rawClipPath: string | undefined;
         if (isUrl) {
@@ -447,12 +431,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         segments.push({
           shortId,
-          title: `Part ${i + 1}: ${hookText.slice(0, 32)}...`,
+          title: clip.title || `Part ${i + 1}: ${hookText.slice(0, 32)}...`,
           startSec: start,
           endSec: end,
           durationSec: dur,
           hookText,
-          summary: `High-retention segment extracted around emphasis point @ ${start}s`,
+          summary: clip.summary || `High-retention segment extracted @ ${start}s`,
+          reason: clip.reason,
+          rankSource: clip.source,
+          rubric: clip.rubric,
           viralityScore,
           aspectRatio,
           musicTrackTitle: bgmTrack?.title,

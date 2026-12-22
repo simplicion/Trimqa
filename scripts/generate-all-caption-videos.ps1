@@ -2,9 +2,9 @@
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/generate-all-caption-videos.ps1
 # Outputs:
-#   - Individual MP4s (black 9:16 video + real spoken voice + app CaptionV2Renderer animation) for all 27 V2 + 4 classic styles
-#   - Combined showcase MP4 reel (all 31 styles back-to-back)
-#   - High-resolution visual contact sheet JPG (all 31 styles in one grid)
+#   - Individual MP4s (black 9:16 video + real spoken voice + app CaptionV2Renderer animation) for all V2 + classic styles
+#   - Combined showcase MP4 reel (all rendered styles back-to-back)
+#   - High-resolution visual contact sheet JPG (all rendered styles in one grid)
 
 param(
   [string]$OutDir = "C:\Users\saavi\.gemini\antigravity\brain\a9b44c24-f3da-4c5f-b1e5-901db6b0ace0\caption_videos",
@@ -72,7 +72,7 @@ $payload = [pscustomobject]@{
 $payload | ConvertTo-Json -Depth 5 | Set-Content -Path $WordsJsonPath -Encoding UTF8
 Write-Host ("Synthesized {0} words across {1} ms -> {2}" -f $words.Count, $totalMs, $WavPath)
 
-Write-Host "=== [2/4] Rendering ALL 31 caption style MP4s directly through Flutter CaptionV2Renderer ==="
+Write-Host "=== [2/4] Rendering ALL caption style MP4s directly through Flutter CaptionV2Renderer ==="
 $env:CAPTION_OUT_DIR = $OutDir
 $env:CAPTION_WORDS_JSON = $WordsJsonPath
 $env:CAPTION_WAV_PATH = $WavPath
@@ -93,14 +93,15 @@ try {
 
 Write-Host "=== [3/4] Concatenating showcase reel of ALL rendered caption styles ==="
 $mp4s = Get-ChildItem -Path $OutDir -Filter "*.mp4" | Where-Object { $_.Name -notlike "all_*" } | Sort-Object Name
+$TotalCount = $mp4s.Count
 $concatList = Join-Path $OutDir "_concat.txt"
 $mp4s | ForEach-Object { "file '$($_.FullName.Replace('\','/'))'" } | Set-Content -Path $concatList -Encoding ASCII
-$ShowcaseMp4 = Join-Path $OutDir "all_31_caption_styles_showcase.mp4"
+$ShowcaseMp4 = Join-Path $OutDir "all_${TotalCount}_caption_styles_showcase.mp4"
 & ffmpeg -y -v error -f concat -safe 0 -i $concatList -c copy $ShowcaseMp4
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg concat failed" }
 
-Write-Host "=== [4/4] Building high-res visual contact sheet JPG of ALL 31 styles ==="
-$SheetJpg = Join-Path $OutDir "all_31_caption_styles_sheet.jpg"
+Write-Host "=== [4/4] Building high-res visual contact sheet JPG of ALL $TotalCount styles ==="
+$SheetJpg = Join-Path $OutDir "all_${TotalCount}_caption_styles_sheet.jpg"
 $sheetPy = @"
 import glob, math, os
 from PIL import Image, ImageDraw

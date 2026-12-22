@@ -11,6 +11,17 @@ export * from "./beats";
 export * from "./faces";
 export * from "./objects";
 export * from "./highlights";
+export {
+  buildCandidateWindows,
+  scoreCandidateWindow,
+  selectHeuristicViralClips,
+  buildPeakCutRankingPrompt,
+  rankViralClipsWithLlm,
+  type ClipCandidateWindow,
+  type PeakRubricScores,
+  type RankedViralClip,
+  type LlmHighlightRankerFn,
+} from "./peak-ranker";
 export * from "./broll";
 export * from "./shots";
 export * from "./hooks";

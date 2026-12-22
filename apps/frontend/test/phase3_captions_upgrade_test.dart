@@ -76,6 +76,22 @@ void main() {
     expect(ir.captions[0].startMs, 355);
     expect(ir.captions[1].text, 'friend today');
     expect(ir.captions[1].startMs, 1355);
+
+    // Regression: tight real-speech gaps (15ms < 45ms pre-roll) must stay grouped as multi-word phrases.
+    final tight = TimelineOps.autoCaptions(
+      base,
+      [
+        TranscriptWord(text: 'Great', startMs: 116, endMs: 453),
+        TranscriptWord(text: 'captions', startMs: 468, endMs: 1100),
+        TranscriptWord(text: 'turn', startMs: 1115, endMs: 1410),
+      ],
+      wordsPerCaption: 3,
+      maxCharsPerSecond: 32.0,
+      preRollMs: 45,
+    );
+    expect(tight.captions.length, 1);
+    expect(tight.captions[0].text, 'Great captions turn');
+    expect(tight.captions[0].startMs, 71);
   });
 
   testWidgets('CaptionCustomizeSheet custom HEX picker & numeric size input work', (tester) async {

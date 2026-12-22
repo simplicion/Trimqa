@@ -1,6 +1,6 @@
 // App-authentic caption video renderer (driven by scripts/generate-all-caption-videos.ps1).
-// Renders EVERY caption template in CaptionCatalog.templates (27 V2 templates) plus all 4 classic presets
-// (CLEAN, BOLD_POP, KARAOKE, BOXED) = 31 total MP4 videos directly through the app's own CaptionV2Renderer.
+// Renders EVERY caption template in CaptionCatalog.templates (all V2 templates) plus all 4 classic presets
+// (CLEAN, BOLD_POP, KARAOKE, BOXED) directly through the app's own CaptionV2Renderer.
 // Run manually:
 //   $env:CAPTION_OUT_DIR=...; flutter test test/tools/render_all_caption_videos_test.dart
 import 'dart:convert';
@@ -119,7 +119,7 @@ Map<String, dynamic> _classicStyleToV2(Map<String, dynamic> st) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('render all 27 V2 templates + 4 classic presets through CaptionV2Renderer', () async {
+  test('render all V2 templates + 4 classic presets through CaptionV2Renderer', () async {
     final outDir = Platform.environment['CAPTION_OUT_DIR'];
     final wordsPath = Platform.environment['CAPTION_WORDS_JSON'];
     final wavPath = Platform.environment['CAPTION_WAV_PATH'];
@@ -194,7 +194,11 @@ void main() {
         maxCharsPerSecond: 32.0,
         preRollMs: 45,
       );
-      ir = TimelineOps.enhanceCaptions(ir);
+      final tplObj = entry.kind == 'v2' ? CaptionCatalog.byId(entry.id) : null;
+      final emPolicy = ((tplObj?.styleV2['emphasis'] as Map?)?['policy'] as String?) ?? 'auto-keyword';
+      if (emPolicy != 'none') {
+        ir = TimelineOps.enhanceCaptions(ir);
+      }
       if (entry.kind == 'v2') {
         ir = CaptionTemplateApply.applyTemplate(ir, entry.id, languageCode: 'en');
       }

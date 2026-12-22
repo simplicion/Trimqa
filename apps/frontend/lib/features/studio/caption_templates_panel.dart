@@ -87,7 +87,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
       context: context,
       builder: (_) => const _PresetTextDialog(
         title: 'Import preset JSON',
-        hint: '{"name":"...","templateId":"...","overrides":{...}}',
+        hint: 'Paste 180 preset JSON or CaptionCat schemaVersion: 1 JSON',
         actionLabel: 'Import',
         minLines: 4,
         maxLines: 8,
