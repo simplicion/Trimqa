@@ -30,7 +30,7 @@ class ReferenceParityMathTest {
         val r0 = lut[0].toInt() and 0xFF
         val g0 = lut[1].toInt() and 0xFF
         assertTrue("red lifts above green at black point: r0=$r0 g0=$g0", r0 > g0)
-        assertEquals(26, g0, 2)
+        assertEquals(26.0, g0.toDouble(), 2.0)
     }
 
     @Test
