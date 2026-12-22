@@ -142,6 +142,9 @@ void main() {
       await tester.tap(find.text('3 myths about shipping'));
       await settle(tester);
       expect(find.byType(PieceSheet), findsOneWidget);
+      expect(find.text('Shoot'), findsNothing);
+      expect(find.text('To Post'), findsOneWidget);
+      expect(find.text('Preview'), findsOneWidget);
       expect(find.text('HOOK (SAY THIS)'), findsOneWidget);
       expect(find.textContaining('1. Most people use water'), findsOneWidget);
       expect(find.textContaining('"schema"'), findsNothing);
@@ -153,7 +156,33 @@ void main() {
       await settle(tester);
       expect(find.text('No image model is set up for this workspace'), findsOneWidget);
       expect(find.text('Use stock photos'), findsOneWidget);
-      expect(b.last('POST', '$sm/projects/p1/creative/carousels')!.json['pieceId'], 'piece1');
+      final req = b.last('POST', '$sm/projects/p1/creative/carousels')!.json;
+      expect(req['pieceId'], 'piece1');
+      expect(req['allowStockFallback'], true);
+    });
+
+    appTest('carousel day card shows only Brief (no Full script, no Shoot, no Design)', (tester) async {
+      final piece = {...pieceJson(), 'contentType': 'Carousel', 'videoScriptOrHooks': structuredScript};
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar/:id', {'calendar': calendarJson(), 'pieces': [piece]});
+      await pumpApp(tester, b, location: '/planner/cal1');
+      await tester.tap(find.text('2').first);
+      await settle(tester);
+      expect(find.text('Brief'), findsOneWidget);
+      expect(find.text('Full script'), findsNothing);
+      expect(find.text('Shoot'), findsNothing);
+      expect(find.text('Design'), findsNothing);
+    });
+
+    appTest('regenerateSlide posts non-empty JSON body', (tester) async {
+      final b = seededBackend()
+        ..json('POST', '$sm/projects/:id/creative/jobs/:jobId/slides/:idx/regenerate', {
+          'success': true,
+          'job': {'id': 'cj1', 'status': 'queued', 'step': 'Queued', 'progress': {'done': 0, 'total': 4}},
+        }, status: 202);
+      final h = await pumpApp(tester, b);
+      await tester.runAsync(() => h.container.read(socialApiProvider).regenerateSlide('p1', 'cj1', 0));
+      expect(b.last('POST', '$sm/projects/p1/creative/jobs/cj1/slides/0/regenerate')!.json['regenerateImage'], true);
     });
   });
 

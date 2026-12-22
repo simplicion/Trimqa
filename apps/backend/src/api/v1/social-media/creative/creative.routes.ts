@@ -13,26 +13,13 @@
  */
 import { Router, Request, Response } from 'express';
 import type { AssetStore, CreativeService } from '@workspace/social-media';
-
-class StorageNotConfiguredError extends Error {}
-
-/** R2 via @workspace/integrations. No fallbacks: missing credentials fail loudly (503 STORAGE_UNAVAILABLE). */
-function assertR2Configured() {
-    const env = process.env;
-    const configured =
-        (env.CLOUDFLARE_R2_ENDPOINT || env.R2_ENDPOINT) &&
-        (env.CLOUDFLARE_R2_ACCESS_KEY_ID || env.R2_ACCESS_KEY) &&
-        (env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || env.R2_SECRET_KEY) &&
-        (env.CLOUDFLARE_R2_BUCKET_NAME || env.R2_BUCKET_NAME);
-    if (!configured) throw new StorageNotConfiguredError('File storage is not configured on the server (R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY, R2_BUCKET_NAME).');
-}
+import { assertR2Configured, uploadBufferToR2 } from '../../../../services/storage/r2-storage';
 
 export const r2AssetStore: AssetStore = {
     assertConfigured: assertR2Configured,
     put: async (key, body, contentType) => {
-        assertR2Configured();
-        const out = await require('@workspace/integrations').uploadBufferToR2(body, key, contentType);
-        return out.url as string;
+        const out = await uploadBufferToR2(body, key, contentType);
+        return out.url;
     },
 };
 

@@ -73,6 +73,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
             postId: widget.postId,
             format: _format,
             useImageModel: !stockPhotos,
+            allowStockFallback: true,
           );
       if (!mounted) return;
       setState(() => _job = job);
@@ -217,9 +218,24 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
 
   List<Widget> _result(BuildContext context, CreativeJob job) => [
         if (job.warnings.isNotEmpty)
-          Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: StatusChip(label: job.warnings.first, color: AppTheme.warning, icon: Icons.info_rounded),
+          Container(
+            margin: EdgeInsets.only(bottom: 12),
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.warning.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.info_rounded, size: 16, color: AppTheme.warning),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  job.warnings.first,
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                ),
+              ),
+            ]),
           ),
         if (job.slides.isEmpty) EmptyView(icon: Icons.view_carousel_rounded, title: 'The server returned no slides.', actionLabel: 'Try again', onAction: _start),
         GridView.count(

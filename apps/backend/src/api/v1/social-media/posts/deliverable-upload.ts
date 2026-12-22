@@ -14,8 +14,7 @@ import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
 // @ts-ignore - multer ships without bundled types in this workspace
 import multer from 'multer';
-import { S3Client } from '@aws-sdk/client-s3';
-import { Upload } from '@aws-sdk/lib-storage';
+import { streamFileToR2, StorageNotConfiguredError } from '../../../../services/storage/r2-storage';
 // DB / storage helpers are required lazily so the multipart gate can be unit-tested without a database.
 const db = () => require('@workspace/db').prisma;
 
@@ -102,31 +101,10 @@ export async function looksLikeImage(filePath: string): Promise<boolean> {
     }
 }
 
-/** R2 client from env. No fallbacks: a missing credential is a deployment error and must fail loudly. */
-let s3: S3Client | null = null;
-function r2(): { client: S3Client; bucket: string } {
-    const endpoint = process.env.CLOUDFLARE_R2_ENDPOINT || process.env.R2_ENDPOINT;
-    const accessKeyId = process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY;
-    const secretAccessKey = process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || process.env.R2_SECRET_KEY;
-    const bucket = process.env.CLOUDFLARE_R2_BUCKET_NAME || process.env.R2_BUCKET_NAME;
-    if (!endpoint || !accessKeyId || !secretAccessKey || !bucket) {
-        throw new StorageNotConfigured('R2 storage is not configured (R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY, R2_BUCKET_NAME).');
-    }
-    if (!s3) s3 = new S3Client({ region: 'auto', endpoint, credentials: { accessKeyId, secretAccessKey }, maxAttempts: 3 });
-    return { client: s3, bucket };
-}
-
-export class StorageNotConfigured extends Error {}
+export { StorageNotConfiguredError as StorageNotConfigured };
 
 export async function streamToR2(filePath: string, key: string, contentType: string) {
-    const { client, bucket } = r2();
-    await new Upload({
-        client,
-        params: { Bucket: bucket, Key: key, Body: fs.createReadStream(filePath), ContentType: contentType },
-        queueSize: 4,
-        partSize: 8 * 1024 * 1024,
-    }).done();
-    return require('@workspace/integrations').getR2PublicUrl(key) as string;
+    return streamFileToR2(filePath, key, contentType);
 }
 
 const TERMINAL = ['publishing', 'published'];
@@ -201,7 +179,7 @@ export async function attachFinalVideo(req: Request, res: Response) {
         const fresh = await db().socialPost.findFirst({ where: { id: post.id, companyId } });
         return res.status(201).json({ success: true, post: fresh, deliverable });
     } catch (err: any) {
-        if (err instanceof StorageNotConfigured) {
+        if (err instanceof StorageNotConfiguredError || err?.name === 'StorageNotConfigured') {
             console.error('[SubmitForApproval]', err.message);
             return res.status(503).json({ success: false, error: 'STORAGE_UNAVAILABLE', message: 'File storage is not configured on the server.' });
         }

@@ -497,8 +497,17 @@ class SocialApi {
     String? postId,
     String format = 'portrait',
     bool useImageModel = true,
+    bool allowStockFallback = false,
   }) async {
-    return _startCreativeJob(projectId, carousel: carousel, pieceId: pieceId, postId: postId, format: format, useImageModel: useImageModel);
+    return _startCreativeJob(
+      projectId,
+      carousel: carousel,
+      pieceId: pieceId,
+      postId: postId,
+      format: format,
+      useImageModel: useImageModel,
+      allowStockFallback: allowStockFallback,
+    );
   }
 
   /// AI thumbnail team: real frames in (base64 JPEG + face boxes), three QA'd designs out (slow: LLM team + render).
@@ -516,9 +525,16 @@ class SocialApi {
     String? postId,
     required String format,
     required bool useImageModel,
+    required bool allowStockFallback,
   }) async {
     final r = await _api.post('$base/projects/$projectId/creative/${carousel ? 'carousels' : 'static-posts'}',
-        body: {'pieceId': ?pieceId, 'postId': ?postId, 'format': format, 'useImageModel': useImageModel},
+        body: {
+          'pieceId': ?pieceId,
+          'postId': ?postId,
+          'format': format,
+          'useImageModel': useImageModel,
+          'allowStockFallback': allowStockFallback,
+        },
         idempotencyKey: _uuid.v4());
     return CreativeJob.fromJson(jMap(r['job']));
   }
@@ -526,8 +542,20 @@ class SocialApi {
   Future<CreativeJob> getCreativeJob(String projectId, String jobId) async =>
       CreativeJob.fromJson(jMap((await _api.get('$base/projects/$projectId/creative/jobs/$jobId'))['job']));
 
-  Future<CreativeJob> regenerateSlide(String projectId, String jobId, int index) async {
-    final r = await _api.post('$base/projects/$projectId/creative/jobs/$jobId/slides/$index/regenerate');
+  Future<CreativeJob> regenerateSlide(
+    String projectId,
+    String jobId,
+    int index, {
+    String? instruction,
+    bool regenerateImage = true,
+  }) async {
+    final r = await _api.post(
+      '$base/projects/$projectId/creative/jobs/$jobId/slides/$index/regenerate',
+      body: {
+        if (instruction != null && instruction.trim().isNotEmpty) 'instruction': instruction.trim(),
+        'regenerateImage': regenerateImage,
+      },
+    );
     return CreativeJob.fromJson(jMap(r['job']));
   }
 

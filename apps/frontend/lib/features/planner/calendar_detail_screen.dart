@@ -487,10 +487,12 @@ class _DayPieceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final brief = PieceBrief.parse(piece.videoScriptOrHooks);
     final hook = brief?.spokenHook ?? brief?.openingHook;
-    final isCarousel = piece.contentType.toLowerCase().contains('carousel');
-    final isVideo = piece.contentType.toLowerCase().contains('reel') ||
-        piece.contentType.toLowerCase().contains('video') ||
-        piece.contentType.toLowerCase().contains('short');
+    final isCarousel = piece.contentType.toLowerCase().contains('carousel') ||
+        brief?.format?.toLowerCase().contains('carousel') == true;
+    final isVideo = !isCarousel &&
+        (piece.contentType.toLowerCase().contains('reel') ||
+            piece.contentType.toLowerCase().contains('video') ||
+            piece.contentType.toLowerCase().contains('short'));
 
     return SectionCard(
       padding: EdgeInsets.all(14),
@@ -514,7 +516,7 @@ class _DayPieceCard extends StatelessWidget {
             SizedBox(width: 6),
             StatusChip(label: piece.status.label, color: piece.status.color),
           ],
-          if (brief != null && brief.timedBeats.isNotEmpty) ...[
+          if (!isCarousel && brief != null && brief.timedBeats.isNotEmpty) ...[
             SizedBox(width: 6),
             StatusChip(label: 'Script ${brief.spokenSeconds.toStringAsFixed(0)}s', color: AppTheme.accent),
           ],
@@ -592,7 +594,7 @@ class _DayPieceCard extends StatelessWidget {
               ),
             ),
           ),
-          if (isVideo || brief?.hasScript == true) ...[
+          if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
             SizedBox(width: 6),
             Expanded(
               flex: 3,
@@ -654,33 +656,6 @@ class _DayPieceCard extends StatelessWidget {
                 ),
               ),
             ),
-          ] else if (isCarousel && calendar.projectId != null) ...[
-            SizedBox(width: 6),
-            Expanded(
-              flex: 2,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                  minimumSize: const Size(0, 36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  backgroundColor: AppTheme.success,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () {
-                  Navigator.pop(context);
-                  showCarouselSheet(context,
-                      projectId: calendar.projectId!, pieceId: piece.id, title: piece.headline);
-                },
-                icon: Icon(Icons.view_carousel_rounded, size: 13),
-                label: Text(
-                  'Design',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
           ],
         ]),
       ]),
@@ -696,10 +671,13 @@ class _PieceTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final brief = PieceBrief.parse(piece.videoScriptOrHooks);
-    final isVideo = piece.contentType.toLowerCase().contains('reel') ||
-        piece.contentType.toLowerCase().contains('video') ||
-        piece.contentType.toLowerCase().contains('short');
-    final hasScript = isVideo || brief?.hasScript == true;
+    final isCarousel = piece.contentType.toLowerCase().contains('carousel') ||
+        brief?.format?.toLowerCase().contains('carousel') == true;
+    final isVideo = !isCarousel &&
+        (piece.contentType.toLowerCase().contains('reel') ||
+            piece.contentType.toLowerCase().contains('video') ||
+            piece.contentType.toLowerCase().contains('short'));
+    final hasScript = !isCarousel && (isVideo || brief?.hasScript == true);
 
     return Padding(
       padding: EdgeInsets.only(bottom: 8),
@@ -793,6 +771,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
   }
 
   bool get _isVideoPiece {
+    if (_isCarousel) return false;
     final t = _currentPiece.contentType.toLowerCase();
     return t.contains('video') || t.contains('reel') || t.contains('short');
   }
@@ -1125,26 +1104,28 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               label: Text('To Post', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
             ),
           ),
-          SizedBox(width: 8),
-          Expanded(
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                minimumSize: const Size(0, 38),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          if (!_isCarousel) ...[
+            SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+                  minimumSize: const Size(0, 38),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                // The camera opens on top of this sheet and its takes are linked to the piece (listed under Clips).
+                onPressed: () => context.push('/camera', extra: {
+                  'hook': prefill['hook'] ?? p.headline,
+                  'script': _prompterScript,
+                  'projectId': projectId,
+                  'pieceId': p.id,
+                }),
+                icon: Icon(Icons.videocam_rounded, size: 14),
+                label: Text('Shoot', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ),
-              // The camera opens on top of this sheet and its takes are linked to the piece (listed under Clips).
-              onPressed: () => context.push('/camera', extra: {
-                'hook': prefill['hook'] ?? p.headline,
-                'script': _prompterScript,
-                'projectId': projectId,
-                'pieceId': p.id,
-              }),
-              icon: Icon(Icons.videocam_rounded, size: 14),
-              label: Text('Shoot', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
             ),
-          ),
+          ],
           SizedBox(width: 8),
           Expanded(
             child: OutlinedButton.icon(
@@ -1160,9 +1141,10 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
             ),
           ),
         ]),
-        if (p.contentType.toLowerCase().contains('video') ||
-            p.contentType.toLowerCase().contains('reel') ||
-            p.contentType.toLowerCase().contains('short')) ...[
+        if (!_isCarousel &&
+            (p.contentType.toLowerCase().contains('video') ||
+                p.contentType.toLowerCase().contains('reel') ||
+                p.contentType.toLowerCase().contains('short'))) ...[
           SizedBox(height: 10),
           FilledButton.tonalIcon(
             style: FilledButton.styleFrom(

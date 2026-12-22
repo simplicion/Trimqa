@@ -11,6 +11,12 @@ import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 // @ts-ignore - multer ships without bundled types in this workspace
 import multer from 'multer';
+import {
+    assertR2Configured,
+    deleteObjectFromR2,
+    StorageNotConfiguredError,
+    uploadBufferToR2,
+} from '../../../../services/storage/r2-storage';
 
 export const BRAND_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 export const BRAND_LOGO_TYPES: Record<string, string> = {
@@ -20,7 +26,7 @@ export const BRAND_LOGO_TYPES: Record<string, string> = {
     'image/svg+xml': 'svg',
 };
 
-export class StorageNotConfiguredError extends Error {}
+export { StorageNotConfiguredError };
 
 export interface BrandLogoDeps {
     /** Throws BrandConsciousnessError(404) when the project is not the caller's. */
@@ -116,22 +122,16 @@ export function brandLogoHandler(deps: BrandLogoDeps) {
     };
 }
 
-/** Production dependencies: R2 via @workspace/integrations, brand store via @workspace/social-media. */
+/** Production dependencies: R2 via shared backend storage helper, brand store via @workspace/social-media. */
 export function defaultBrandLogoDeps(): BrandLogoDeps {
     const social = require('@workspace/social-media');
     return {
         assertProject: async (projectId, companyId) => social.getProjectBrandConsciousness(projectId, companyId),
         upload: async (buffer, key, mimetype) => {
-            const env = process.env;
-            const configured =
-                (env.CLOUDFLARE_R2_ENDPOINT || env.R2_ENDPOINT) &&
-                (env.CLOUDFLARE_R2_ACCESS_KEY_ID || env.R2_ACCESS_KEY) &&
-                (env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || env.R2_SECRET_KEY) &&
-                (env.CLOUDFLARE_R2_BUCKET_NAME || env.R2_BUCKET_NAME);
-            if (!configured) throw new StorageNotConfiguredError('R2 storage is not configured (R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY, R2_BUCKET_NAME).');
-            return require('@workspace/integrations').uploadBufferToR2(buffer, key, mimetype);
+            assertR2Configured();
+            return uploadBufferToR2(buffer, key, mimetype);
         },
         saveLogoUrl: (projectId, companyId, logoUrl) => social.applyProjectBrandPatch(projectId, companyId, { logoUrl }),
-        removeOld: (url) => require('@workspace/integrations').deleteObjectFromR2(url),
+        removeOld: (url) => deleteObjectFromR2(url),
     };
 }

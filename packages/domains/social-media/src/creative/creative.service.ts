@@ -403,8 +403,14 @@ export class CreativeService {
         }
         if (!input.slides) {
             const script = asObject(piece?.videoScriptOrHooks);
-            const hasContent = [input.headline, input.brief, piece?.headline, piece?.adCopyFull, piece?.visualAssetsBrief, script.carouselBrief, post?.title, post?.content]
-                .some((v) => typeof v === 'string' && v.trim()) || (Array.isArray(script.carouselSlides) && script.carouselSlides.length > 0);
+            const hasCarouselBrief = typeof script.carouselBrief === 'string'
+                ? script.carouselBrief.trim().length > 0
+                : !!(script.carouselBrief && (
+                    (typeof script.carouselBrief.title === 'string' && script.carouselBrief.title.trim()) ||
+                    (Array.isArray(script.carouselBrief.slides) && script.carouselBrief.slides.length > 0)
+                ));
+            const hasContent = [input.headline, input.brief, piece?.headline, piece?.adCopyFull, piece?.visualAssetsBrief, post?.title, post?.content]
+                .some((v) => typeof v === 'string' && v.trim()) || hasCarouselBrief || (Array.isArray(script.carouselSlides) && script.carouselSlides.length > 0);
             if (!hasContent) throw new CreativeError(400, 'INVALID_INPUT', 'Nothing to design from: add a headline or brief, or use a piece/post that has copy.');
         }
         if (post && TERMINAL_POST.includes(post.status)) {
@@ -467,11 +473,29 @@ export class CreativeService {
 
     private designInput(brand: CreativeBrand, input: z.infer<typeof CreateCreativeSchema>, piece: any, post: any, useImages: boolean) {
         const script = asObject(piece?.videoScriptOrHooks);
-        const existing = Array.isArray(script.carouselSlides) ? script.carouselSlides : undefined;
+        const briefSlides = Array.isArray(script.carouselBrief?.slides) ? script.carouselBrief.slides : undefined;
+        const existing = Array.isArray(script.carouselSlides) && script.carouselSlides.length > 0
+            ? script.carouselSlides
+            : briefSlides;
+        const rawBrief = input.brief ?? script.carouselBrief ?? piece?.visualAssetsBrief;
+        let brief: string | undefined;
+        if (typeof rawBrief === 'string') {
+            brief = rawBrief.trim() || undefined;
+        } else if (rawBrief && typeof rawBrief === 'object') {
+            const title = typeof rawBrief.title === 'string' ? rawBrief.title.trim() : '';
+            const visual = typeof script.visualBrief === 'string' ? script.visualBrief.trim() : '';
+            const direction = typeof script.visualDirection === 'string' ? script.visualDirection.trim() : '';
+            const parts = [
+                title ? `Carousel title: ${title}` : '',
+                visual || piece?.visualAssetsBrief || '',
+                direction ? `Visual direction: ${direction}` : '',
+            ].map((s) => String(s || '').trim()).filter(Boolean);
+            brief = parts.join('\n') || JSON.stringify(rawBrief).slice(0, 2000);
+        }
         return {
             brandContext: brand.promptContext,
             headline: input.headline || piece?.headline || post?.title || undefined,
-            brief: input.brief || script.carouselBrief || piece?.visualAssetsBrief || undefined,
+            brief,
             caption: piece?.adCopyFull || post?.content || undefined,
             platform: piece?.platform || undefined,
             existingSlides: existing,
@@ -513,18 +537,25 @@ export class CreativeService {
 
     private async sourcePhotos(job: CreativeJob, slides: Slide[], brand: CreativeBrand, plan: ImagePlan, onlyIndex?: number) {
         const used = new Set<string>();
+        let usedStockFallback = false;
         const results = await mapLimit(slides, 3, async (slide, i) => {
             if ((onlyIndex !== undefined && i !== onlyIndex) || !slide.imagePrompt || plan.mode === 'none') return null;
             const { image, errors } = await fetchImage(plan, this.photoRequest(slide, brand, job.format, i, used));
             if (image?.sourceId) used.add(image.sourceId);
+            if (image && plan.mode === 'generative' && image.kind === 'stock') {
+                usedStockFallback = true;
+            }
             if (!image) {
-                if (plan.mode === 'generative') {
+                if (plan.mode === 'generative' && !job.allowStockFallback) {
                     throw new CreativeError(502, 'IMAGE_PROVIDER_ERROR', `Could not create the photo for slide ${i + 1}: ${errors.join(' | ').slice(0, 400)}`);
                 }
-                job.warnings.push(`Slide ${i + 1}: no stock photo matched; rendered as a typographic slide.`);
+                job.warnings.push(`Slide ${i + 1}: no photo available; rendered as a typographic slide.`);
             }
             return image;
         });
+        if (usedStockFallback) {
+            job.warnings.push('AI image model was unavailable; used stock photos instead.');
+        }
         return results;
     }
 
@@ -866,7 +897,14 @@ export function createDefaultCreativeService(opts: { store: AssetStore; jobs?: J
         getLlm: async (companyId) => {
             const { AICompanyConfigService, aiProviderService } = aiMod();
             const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
-            return aiProviderService.getClient(settings);
+            const probe = await aiProviderService.getClient(settings);
+            if (!probe) return null;
+            return {
+                generate: async (prompt: string, options?: any) => {
+                    const out = await aiProviderService.generateWithFailover(settings, prompt, options || {}, { purpose: 'general' });
+                    return out.text;
+                },
+            };
         },
         getImageProviders: async (companyId) => resolveImageProviders({ companyMetadata: await companyMetadata(companyId) }),
     });
