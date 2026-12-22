@@ -1,4 +1,5 @@
 import { BRAND_RENDER_DEFAULTS, resolveBrandRendering, toBrandPromptContext, type BrandConsciousness } from '../brand-consciousness';
+import { buildLanguageDirective, getProjectContentLanguages } from '@workspace/ai';
 
 /**
  * The slice of the project's brand consciousness (WS1 `getProjectBrandConsciousness`) the creative engine needs.
@@ -28,9 +29,14 @@ export function normalizeHex(value: string | undefined | null, fallback: string)
     return `#${h.toUpperCase()}`;
 }
 
-export function toCreativeBrand(b: BrandConsciousness & { toPromptContext?: (o?: any) => string }, extra: { handle?: string } = {}): CreativeBrand {
+export function toCreativeBrand(
+    b: BrandConsciousness & { toPromptContext?: (o?: any) => string; metadata?: any },
+    extra: { handle?: string; carouselLanguage?: Parameters<typeof buildLanguageDirective>[0] } = {},
+): CreativeBrand {
     const r = resolveBrandRendering(b);
-    const promptContext = typeof b.toPromptContext === 'function' ? b.toPromptContext({ includeVisual: false }) : toBrandPromptContext(b, { includeVisual: false });
+    const basePrompt = typeof b.toPromptContext === 'function' ? b.toPromptContext({ includeVisual: false }) : toBrandPromptContext(b, { includeVisual: false });
+    const carouselLang = extra.carouselLanguage ?? getProjectContentLanguages(b).carousel;
+    const promptContext = [basePrompt, buildLanguageDirective(carouselLang, 'carousel')].filter(Boolean).join('\n\n');
     return {
         name: b.brandName || b.projectName || '',
         handle: extra.handle,

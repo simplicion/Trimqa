@@ -117,6 +117,7 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   late final _content = TextEditingController(text: _p?.content ?? jStr(widget.prefill['content']) ?? '');
   late final _hook = TextEditingController(text: _p?.hook ?? jStr(widget.prefill['hook']) ?? '');
   late final _firstComment = TextEditingController(text: _p?.firstComment ?? '');
+  Map<String, String>? _prevCaptionBackup;
   late DateTime? _scheduledFor = _p?.scheduledFor ?? widget.date;
   static const String _visibility = 'public';
 
@@ -908,7 +909,19 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                     'title': _title.text,
                     'content': _content.text,
                   },
+                  canUndo: _prevCaptionBackup != null,
+                  onUndo: () {
+                    final b = _prevCaptionBackup;
+                    if (b != null) {
+                      setState(() {
+                        _title.text = b['title'] ?? '';
+                        _content.text = b['content'] ?? '';
+                        _prevCaptionBackup = null;
+                      });
+                    }
+                  },
                   onTransformed: (updated, _) {
+                    _prevCaptionBackup = {'title': _title.text, 'content': _content.text};
                     setState(() {
                       if (updated['title'] != null && updated['title'].toString().isNotEmpty) {
                         _title.text = updated['title'].toString();

@@ -58,10 +58,10 @@ export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): Ca
     .map((s) => ROLE_ICON_MAP[String(s.role || "").toLowerCase()] ?? "sparkles");
 
   const showIcons = !/no\s+icon|without\s+icon|text\s+only/.test(p);
-  const motif = /grid/.test(p)
-    ? "grid"
-    : /dot/.test(p)
+  const motif = /dot\s*grid|\bdots?\b/.test(p)
     ? "dots"
+    : /\bgrid\b/.test(p)
+    ? "grid"
     : /ring|circle/.test(p)
     ? "corner_rings"
     : /line|diagonal/.test(p)
@@ -186,3 +186,4 @@ export async function designCarouselFromPrompt(params: {
     return fallback;
   }
 }
+

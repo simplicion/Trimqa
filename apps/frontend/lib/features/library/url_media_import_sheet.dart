@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import 'vault_provider.dart';
 
@@ -122,9 +123,7 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
 
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Successfully imported "$title" to Library!')),
-          );
+          showSuccess(context, 'Successfully imported "$title" to Library!');
         }
       } else {
         setState(() {
@@ -182,9 +181,7 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
 
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('AI Director created ${shorts.length} viral 9:16 shorts in Vault!')),
-          );
+          showSuccess(context, 'AI Director created ${shorts.length} viral 9:16 shorts in Vault!');
         }
       } else {
         setState(() {

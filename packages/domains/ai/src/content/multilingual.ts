@@ -1,4 +1,5 @@
 import {
+  CONTENT_LANGUAGES,
   DEFAULT_CONTENT_LANGUAGE_SPEC,
   buildLanguageDirectiveText,
   findContentLanguage,
@@ -73,7 +74,10 @@ export function detectLanguageFromInstruction(instruction: string): ContentLangu
     /\b(?:to|in|into)\s+(english|hindi|marathi|telugu|tamil|kannada|malayalam|bengali|gujarati|punjabi|urdu|odia|assamese|nepali|spanish|french|german|portuguese|italian|dutch|arabic|japanese|korean|chinese|russian|turkish|indonesian|malay|vietnamese|thai)\b/
   );
   if (nativeMatch) {
-    const entry = findContentLanguage(nativeMatch[1]);
+    const targetName = nativeMatch[1].toLowerCase();
+    const entry =
+      findContentLanguage(targetName) ??
+      CONTENT_LANGUAGES.find((l) => l.name.toLowerCase().startsWith(targetName));
     if (entry) {
       const wantsRoman = /\b(roman|english letters|latin|transliterat)\b/.test(text);
       return {
@@ -85,3 +89,4 @@ export function detectLanguageFromInstruction(instruction: string): ContentLangu
   }
   return null;
 }
+

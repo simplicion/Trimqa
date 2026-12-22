@@ -7,6 +7,7 @@ import '../../core/config/app_config.dart';
 import '../../core/payment/pay_bottom_sheet.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common.dart';
 import '../auth/auth_provider.dart';
 import '../auth/auth_repository.dart';
 
@@ -184,18 +185,11 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
       await ref.read(socialApiProvider).cancelBillingSubscription();
       await ref.read(sessionProvider.notifier).refreshEntitlement();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Plan cancelled. No refund will be issued.'),
-            backgroundColor: AppTheme.warning,
-          ),
-        );
+        showInfo(context, 'Plan cancelled. No refund will be issued.', color: const Color(0xFFB45309), icon: Icons.info_outline_rounded);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not cancel plan: $e'), backgroundColor: AppTheme.error),
-        );
+        showError(context, 'Could not cancel plan: $e');
       }
     } finally {
       if (mounted) setState(() => _isCancelling = false);
@@ -255,13 +249,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
 
       if (verifiedPaid) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('Payment successful. Creator access unlocked.'),
-              backgroundColor: AppTheme.success,
-              duration: const Duration(seconds: 4),
-            ),
-          );
+          showSuccess(context, 'Payment successful. Creator access unlocked.');
         }
       }
       await ref.read(sessionProvider.notifier).refreshEntitlement();
@@ -278,23 +266,12 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
         if (await canLaunchUrl(uri)) {
           await launchUrl(uri, mode: LaunchMode.externalApplication);
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: const Text('Payment page opened. Pull down to refresh after completing payment.'),
-                backgroundColor: AppTheme.primary,
-                duration: const Duration(seconds: 5),
-              ),
-            );
+            showInfo(context, 'Payment page opened. Pull down to refresh after completing payment.', color: AppTheme.primary);
           }
         }
       } catch (fallbackErr) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Could not start checkout: $e'),
-              backgroundColor: AppTheme.error,
-            ),
-          );
+          showError(context, 'Could not start checkout: $e');
         }
       }
     } finally {

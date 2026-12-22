@@ -12,6 +12,7 @@ import 'package:video_player/video_player.dart';
 import '../../core/native_engine/device_media_handoff_service.dart';
 import '../../core/native_engine/media_engine_service.dart';
 import '../../core/providers.dart';
+import '../../core/services/active_tasks_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/social_post.dart';
@@ -72,6 +73,35 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
 
   void _changed() {
     if (!mounted) return;
+    final exp = c.export;
+    if (exp != null) {
+      final tasks = ref.read(activeTasksProvider.notifier);
+      final taskId = 'export:${c.draftId ?? 'studio'}';
+      if (exp.error != null) {
+        tasks.upsert(ActiveTaskItem(
+          id: taskId,
+          kind: 'video_export',
+          title: 'Video Export',
+          stage: 'Failed',
+          progress: 0,
+          status: ActiveTaskStatus.failed,
+          errorMessage: exp.error.toString(),
+          updatedAt: DateTime.now(),
+        ));
+      } else if (exp.result != null) {
+        tasks.complete(taskId, stage: 'Export saved');
+      } else {
+        tasks.upsert(ActiveTaskItem(
+          id: taskId,
+          kind: 'video_export',
+          title: 'Video Export',
+          stage: exp.stage.isNotEmpty ? exp.stage : 'Rendering…',
+          progress: (exp.progress * 100).round().clamp(0, 99),
+          status: ActiveTaskStatus.running,
+          updatedAt: DateTime.now(),
+        ));
+      }
+    }
     final out = c.export?.result?.outputPath;
     if (out != null && _player == null) {
       final p = kIsWeb

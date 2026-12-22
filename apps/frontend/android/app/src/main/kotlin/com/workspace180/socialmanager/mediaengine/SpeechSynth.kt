@@ -21,6 +21,17 @@ object SpeechSynth {
     private const val INIT_TIMEOUT_S = 10L
     private const val SYNTH_TIMEOUT_S = 60L
 
+    private fun resolveAndApplyLanguage(tts: TextToSpeech, languageTag: String?): Locale? {
+        for (tag in TtsLocaleResolver.resolveCandidates(languageTag)) {
+            val locale = if (tag == "default") Locale.getDefault() else Locale.forLanguageTag(tag)
+            val result = tts.setLanguage(locale)
+            if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) {
+                return locale
+            }
+        }
+        return null
+    }
+
     fun synthesize(context: Context, text: String, outputPath: String, languageTag: String?, rate: Float, pitch: Float): Map<String, Any> {
         val clean = text.trim()
         if (clean.isEmpty()) throw MediaEngineError("INVALID_ARGS", "Type the narration text first")
@@ -57,10 +68,9 @@ object SpeechSynth {
             if (!ready.await(INIT_TIMEOUT_S, TimeUnit.SECONDS) || status != TextToSpeech.SUCCESS) {
                 throw MediaEngineError("TTS_NOT_AVAILABLE", "This phone has no text-to-speech engine ready. Install or enable one in Settings > Accessibility > Text-to-speech.")
             }
-            val locale = languageTag?.takeIf { it.isNotBlank() }?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
-            val lang = tts.setLanguage(locale)
-            if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
-                throw MediaEngineError("TTS_LANGUAGE_UNAVAILABLE", "No text-to-speech voice for ${locale.displayLanguage} on this phone. Download it in Settings > Text-to-speech.")
+            val locale = resolveAndApplyLanguage(tts, languageTag)
+            if (locale == null) {
+                throw MediaEngineError("TTS_LANGUAGE_UNAVAILABLE", "No text-to-speech voice for ${languageTag ?: "default"} on this phone. Download it in Settings > Text-to-speech.")
             }
             tts.setSpeechRate(rate.coerceIn(0.5f, 2f))
             tts.setPitch(pitch.coerceIn(0.5f, 2f))
@@ -88,10 +98,9 @@ object SpeechSynth {
             if (!ready.await(INIT_TIMEOUT_S, TimeUnit.SECONDS) || status != TextToSpeech.SUCCESS) {
                 throw MediaEngineError("TTS_NOT_AVAILABLE", "This phone has no text-to-speech engine ready.")
             }
-            val locale = languageTag?.takeIf { it.isNotBlank() }?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
-            val lang = tts.setLanguage(locale)
-            if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
-                throw MediaEngineError("TTS_LANGUAGE_UNAVAILABLE", "No text-to-speech voice for ${locale.displayLanguage} on this phone.")
+            val locale = resolveAndApplyLanguage(tts, languageTag)
+            if (locale == null) {
+                throw MediaEngineError("TTS_LANGUAGE_UNAVAILABLE", "No text-to-speech voice for ${languageTag ?: "default"} on this phone.")
             }
             tts.setSpeechRate(rate.coerceIn(0.5f, 2f))
             tts.setPitch(pitch.coerceIn(0.5f, 2f))

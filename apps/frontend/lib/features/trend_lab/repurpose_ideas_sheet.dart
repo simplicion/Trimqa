@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
+import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
@@ -252,6 +253,7 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
   bool _loading = true;
   Object? _error;
   Json? _draft;
+  Json? _prevDraft;
 
   @override
   void initState() {
@@ -382,6 +384,51 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
                                     const SizedBox(height: 6),
                                     Text(jStrList(d?['hashtags']).join(' '), style: TextStyle(color: AppTheme.accent, fontSize: 13)),
                                   ],
+                                ],
+                                if (d != null) ...[
+                                  const SizedBox(height: 14),
+                                  AiCommandEditBar(
+                                    projectId: widget.projectId,
+                                    contentType: widget.format == 'video'
+                                        ? 'video_script'
+                                        : widget.format == 'carousel'
+                                            ? 'carousel'
+                                            : 'text_post',
+                                    hintText: 'Ask AI: "Convert to Tenglish", "Hindi", "Shorten"...',
+                                    getCurrentContent: () => {
+                                      'title': widget.ideaTitle,
+                                      'script': jStrOr(jMap(d['script'])['teleprompterText'], ''),
+                                      'slides': jList(d['slides'], (m) => m),
+                                      'caption': jStrOr(d['caption'], ''),
+                                      'content': jStrOr(d['caption'], ''),
+                                      'hashtags': jStrList(d['hashtags']),
+                                    },
+                                    canUndo: _prevDraft != null,
+                                    onUndo: () {
+                                      if (_prevDraft != null) {
+                                        setState(() {
+                                          _draft = _prevDraft;
+                                          _prevDraft = null;
+                                        });
+                                      }
+                                    },
+                                    onTransformed: (updated, _) {
+                                      final next = Map<String, dynamic>.from(d);
+                                      if (updated['script'] != null) {
+                                        final nextScript = Map<String, dynamic>.from(jMap(next['script']));
+                                        nextScript['teleprompterText'] = updated['script'].toString();
+                                        next['script'] = nextScript;
+                                      }
+                                      if (updated['slides'] is List) next['slides'] = updated['slides'];
+                                      if (updated['caption'] != null) next['caption'] = updated['caption'].toString();
+                                      if (updated['content'] != null) next['caption'] = updated['content'].toString();
+                                      if (updated['hashtags'] is List) next['hashtags'] = updated['hashtags'];
+                                      setState(() {
+                                        _prevDraft = d;
+                                        _draft = next;
+                                      });
+                                    },
+                                  ),
                                 ],
                               ],
                             ),

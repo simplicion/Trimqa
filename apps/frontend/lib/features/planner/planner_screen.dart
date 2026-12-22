@@ -165,13 +165,20 @@ class _CalendarCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      (c.raw['errorMessage']?.toString().trim().isNotEmpty == true)
-                          ? c.raw['errorMessage'].toString()
-                          : (c.raw['metadata'] is Map &&
-                                  (c.raw['metadata'] as Map)['autopilot'] is Map &&
-                                  ((c.raw['metadata'] as Map)['autopilot'] as Map)['error'] != null)
-                              ? ((c.raw['metadata'] as Map)['autopilot'] as Map)['error'].toString()
-                              : 'Generation failed — tap Retry to start a fresh sprint.',
+                      () {
+                        final rawErr = c.raw['errorMessage'];
+                        if (rawErr != null && rawErr.toString().trim().isNotEmpty) {
+                          return rawErr.toString().trim();
+                        }
+                        final meta = c.raw['metadata'];
+                        final auto = meta is Map ? meta['autopilot'] : null;
+                        final errObj = auto is Map ? auto['error'] : null;
+                        if (errObj is Map && errObj['message']?.toString().trim().isNotEmpty == true) {
+                          return errObj['message'].toString().trim();
+                        }
+                        if (errObj is String && errObj.trim().isNotEmpty) return errObj.trim();
+                        return 'Generation failed — tap Retry to start a fresh sprint.';
+                      }(),
                       style: TextStyle(fontSize: 12, color: AppTheme.error),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,

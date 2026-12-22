@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/native_engine/edit_ir.dart';
+import '../../core/widgets/common.dart';
 import 'caption_catalog.dart';
 import 'caption_customize_sheet.dart';
 import 'caption_gallery.dart';
@@ -79,7 +80,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
     final next = await CaptionPresetsStore.save(name: name, templateId: t.id, overrides: _currentOverrides);
     if (!mounted) return;
     setState(() => _savedPresets = next);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved preset "$name".')));
+    showSuccess(context, 'Saved preset "$name".');
   }
 
   Future<void> _importPreset() async {
@@ -96,7 +97,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
     if (raw == null || raw.trim().isEmpty || !mounted) return;
     final parsed = CaptionPresetsStore.parseImportJson(raw);
     if (parsed == null || CaptionCatalog.byId(parsed.templateId) == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Invalid preset JSON or unknown templateId.')));
+      showError(context, 'Invalid preset JSON or unknown templateId.');
       return;
     }
     final next = await CaptionPresetsStore.save(name: parsed.name, templateId: parsed.templateId, overrides: parsed.overrides);
@@ -205,9 +206,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
                           widget.controller.setPendingCaptionOverrides(o);
                           if (!has) {
                             widget.controller.setSelectedCaptionTemplate(t.id);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('${t.name} customized for when captions are generated.')),
-                            );
+                            showSuccess(context, '${t.name} customized for when captions are generated.');
                             return;
                           }
                           widget.onEdit(
@@ -281,7 +280,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
                     onPressed: () async {
                       await Clipboard.setData(ClipboardData(text: CaptionPresetsStore.exportJson(p)));
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied "${p.name}" JSON to clipboard.')));
+                        showSuccess(context, 'Copied "${p.name}" JSON to clipboard.');
                       }
                     },
                   ),

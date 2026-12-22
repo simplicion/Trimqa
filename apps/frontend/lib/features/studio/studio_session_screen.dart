@@ -1324,9 +1324,7 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
                             _edit((ir) => TimelineOps.split(ir, c.playheadMs)),
                         onCopy: () {
                           c.copiedClip = ir.clips[sel];
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Copied Clip ${sel + 1}. Tap Paste to insert.')),
-                          );
+                          showInfo(context, 'Copied Clip ${sel + 1}. Tap Paste to insert.');
                           setState(() {});
                         },
                         onPaste: () {

@@ -732,12 +732,15 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     String titleText = out.title ?? 'Generated Carousel';
     List<Map>? prevSlidesBackup;
     final activeProj = ref.read(activeProjectProvider).valueOrNull;
+    final carouselLang = ref.read(brandVoiceProvider(_item.projectId)).valueOrNull?.contentLanguages.carousel;
+    final isRtlCarousel = carouselLang?.isRtl ?? false;
     final initialDesignMap = out.payload['designSpec'];
     CarouselDesignSpec activeDesign = initialDesignMap is Map
-        ? CarouselDesignSpec.fromJson(Map<String, dynamic>.from(initialDesignMap))
+        ? CarouselDesignSpec.fromJson(Map<String, dynamic>.from(initialDesignMap)).copyWith(rtl: isRtlCarousel)
         : CarouselDesignSpec.presets.first.copyWith(
             creatorName: (activeProj?.name ?? '').trim().isNotEmpty ? activeProj!.name.trim() : null,
             accent: AppTheme.primary,
+            rtl: isRtlCarousel,
           );
     final designPromptCtl = TextEditingController(text: activeDesign.userPrompt ?? '');
     final creatorNameCtl = TextEditingController(text: activeDesign.creatorName ?? (activeProj?.name ?? '').trim());
@@ -760,6 +763,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
           designSpec: spec.copyWith(
             creatorName: brandName.isNotEmpty ? brandName : null,
             creatorHandle: creatorHandleCtl.text.trim().isNotEmpty ? creatorHandleCtl.text.trim() : null,
+            rtl: isRtlCarousel,
           ),
           brandLabel: brandName.isNotEmpty ? brandName.toUpperCase() : 'TRIMQA',
           accent: spec.accent,
@@ -921,6 +925,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                                       'prompt': designPromptCtl.text.trim(),
                                       'creatorName': creatorNameCtl.text.trim(),
                                       'creatorHandle': creatorHandleCtl.text.trim(),
+                                      'rtl': isRtlCarousel,
                                     },
                                   );
                                   if (res['designSpec'] is Map) {

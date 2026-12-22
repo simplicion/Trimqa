@@ -133,9 +133,7 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
       _recipeCaptionTemplateId = CaptionCatalog.byId(r.captionTemplateId)?.id ?? 'SPOTLIGHT_WORD';
       _recipeStyleNotes = r.promptStyle;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Loaded recipe "${r.name}" (${r.aspect}, ${snappedDur}s).')),
-    );
+    showInfo(context, 'Loaded recipe "${r.name}" (${r.aspect}, ${snappedDur}s).');
   }
 
   Future<void> _saveCurrentAsRecipe() async {
@@ -162,7 +160,7 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
     final updated = await BrandEpisodeRecipesStore.save(recipe);
     if (!mounted) return;
     setState(() => _recipes = updated);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved recipe "$name".')));
+    showSuccess(context, 'Saved recipe "$name".');
   }
 
   Future<void> _importRecipeJson() async {
@@ -555,9 +553,7 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                             onPressed: () async {
                               await Clipboard.setData(ClipboardData(text: BrandEpisodeRecipesStore.exportJson(r)));
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Copied "${r.name}" recipe JSON.')),
-                                );
+                                showSuccess(context, 'Copied "${r.name}" recipe JSON.');
                               }
                             },
                           ),

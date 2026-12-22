@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
+import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/vault_item.dart';
@@ -273,6 +274,7 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
   Set<String> _platforms = {'instagram'};
   bool _busy = false;
   Map<String, Json> _results = const {};
+  Map<String, Json> _prevResults = const {};
   String? _activeResultPlatform;
 
   @override
@@ -684,6 +686,49 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
                     category: VaultNoteCategory.script,
                     tags: ['trend-lab', 'draft', _format, activeKey],
                   );
+                },
+              ),
+              const SizedBox(height: 10),
+              AiCommandEditBar(
+                projectId: widget.projectId,
+                contentType: _format == 'video' ? 'video_script' : _format == 'carousel' ? 'carousel' : 'text_post',
+                hintText: 'Ask AI: "Turn into Hinglish", "Tenglish", "Sharper hook"...',
+                getCurrentContent: () {
+                  final script = jMap(activeDraft['script']);
+                  return {
+                    'title': jStrOr(activeDraft['title'], _ideaCtl.text.trim()),
+                    'content': jStrOr(activeDraft['caption'], ''),
+                    'caption': jStrOr(activeDraft['caption'], ''),
+                    'script': jStrOr(script['teleprompterText'], ''),
+                    'slides': jList(activeDraft['slides'], (m) => m),
+                    'hashtags': jStrList(activeDraft['hashtags']),
+                  };
+                },
+                canUndo: _prevResults.containsKey(activeKey),
+                onUndo: () {
+                  final prev = _prevResults[activeKey];
+                  if (prev != null) {
+                    setState(() {
+                      _results = {..._results, activeKey: prev};
+                      _prevResults = {..._prevResults}..remove(activeKey);
+                    });
+                  }
+                },
+                onTransformed: (updated, _) {
+                  final next = Map<String, dynamic>.from(activeDraft);
+                  if (updated['script'] != null) {
+                    final nextScript = Map<String, dynamic>.from(jMap(next['script']));
+                    nextScript['teleprompterText'] = updated['script'].toString();
+                    next['script'] = nextScript;
+                  }
+                  if (updated['content'] != null) next['caption'] = updated['content'].toString();
+                  if (updated['caption'] != null) next['caption'] = updated['caption'].toString();
+                  if (updated['slides'] is List) next['slides'] = updated['slides'];
+                  if (updated['hashtags'] is List) next['hashtags'] = updated['hashtags'];
+                  setState(() {
+                    _prevResults = {..._prevResults, activeKey: activeDraft};
+                    _results = {..._results, activeKey: next};
+                  });
                 },
               ),
             ],

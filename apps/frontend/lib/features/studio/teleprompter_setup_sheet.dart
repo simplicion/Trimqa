@@ -119,8 +119,10 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
   int get _estReadSeconds {
     final words = _wordCount;
     if (words == 0) return 0;
-    // Average speaking speed ~ 130 words/min at 1.0x
-    final baseSeconds = (words / 130) * 60;
+    final pid = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
+    final langWpm = pid != null ? ref.read(brandVoiceProvider(pid)).valueOrNull?.contentLanguages.video.spokenWpm : null;
+    final wpm = (langWpm ?? 130).clamp(80, 200);
+    final baseSeconds = (words / wpm) * 60;
     return (baseSeconds / _speed).round();
   }
 

@@ -11,6 +11,7 @@ import {
 import {
   AICompanyConfigService,
   aiProviderService,
+  buildDeterministicCarouselDesign,
   buildLanguageDirective,
   designCarouselFromPrompt,
 } from "@workspace/ai";
@@ -19,8 +20,7 @@ function stripJson(raw: string): string {
   return raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
 }
 
-export async function repurposeSharedContent(params: {
-  companyId: string;
+export interface RepurposeBriefParams {
   sourcePlatform: string;
   sourceFormat: string;
   sourceTitle: string;
@@ -29,16 +29,14 @@ export async function repurposeSharedContent(params: {
   analysis: PostAnalysis | null;
   request: RepurposeRequest;
   brandContext?: string;
-  brandAccentHex?: string;
-  creatorName?: string;
   language?: ContentLanguageSpec;
-}): Promise<{ title: string; payload: any }> {
+}
+
+/** Pure brief builder exported for direct prompt-isolation & multilingual testing. */
+export function buildRepurposeSourceBrief(params: RepurposeBriefParams): { topicMode: "keep_original" | "adapt_to_brand"; sourceBrief: string } {
   const { targetFormat } = params.request;
   const topicMode = params.request.topicMode ?? "keep_original";
   const formatKey = targetFormat === "carousel" ? "carousel" : targetFormat === "text_post" ? "textPost" : "video";
-  const slideCount = Math.min(10, Math.max(3, params.request.slideCount ?? params.analysis?.recommendedSlideCount ?? 6));
-  const durationSec = Math.min(180, Math.max(12, params.request.durationSec ?? 45));
-
   const topicRule =
     topicMode === "adapt_to_brand"
       ? "TOPIC MODE: Adapt the core structure/hook framework of the source post into the user's brand niche below."
@@ -58,6 +56,27 @@ export async function repurposeSharedContent(params: {
   ]
     .filter(Boolean)
     .join("\n\n");
+  return { topicMode, sourceBrief };
+}
+
+export async function repurposeSharedContent(params: {
+  companyId: string;
+  sourcePlatform: string;
+  sourceFormat: string;
+  sourceTitle: string;
+  transcript: string;
+  slideTexts: string[];
+  analysis: PostAnalysis | null;
+  request: RepurposeRequest;
+  brandContext?: string;
+  brandAccentHex?: string;
+  creatorName?: string;
+  language?: ContentLanguageSpec;
+}): Promise<{ title: string; payload: any }> {
+  const { targetFormat } = params.request;
+  const slideCount = Math.min(10, Math.max(3, params.request.slideCount ?? params.analysis?.recommendedSlideCount ?? 6));
+  const durationSec = Math.min(180, Math.max(12, params.request.durationSec ?? 45));
+  const { topicMode, sourceBrief } = buildRepurposeSourceBrief(params);
 
   if (targetFormat === "carousel") {
     try {
@@ -123,12 +142,19 @@ export async function repurposeSharedContent(params: {
         emphasisWord: i === 0 ? "STOP" : undefined,
       };
     });
+    const fallbackDesign = buildDeterministicCarouselDesign({
+      prompt: params.request.designPrompt || "",
+      slides: slides.map((s) => ({ index: s.index, role: s.role, headline: s.headline, body: s.body })),
+      creatorName: params.creatorName,
+      brandAccentHex: params.brandAccentHex,
+    });
     const fallback = CarouselOutputPayloadSchema.parse({
       title: `${params.sourceTitle.slice(0, 70)} (Carousel)`,
       caption: `${params.analysis?.summary || params.sourceTitle}\n\nSave this breakdown and share it with your team.`,
       hashtags: ["#contentstrategy", "#growth", "#creator"],
       slideCount,
       slides,
+      designSpec: fallbackDesign,
     });
     return { title: fallback.title, payload: fallback };
   }

@@ -754,6 +754,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
   bool _isEditing = false;
   bool _saving = false;
   bool _regenerating = false;
+  Map<String, String>? _prevPieceBackup;
 
   late final _headline = TextEditingController(text: _currentPiece.headline);
   late final _adCopy = TextEditingController(text: _currentPiece.adCopyFull);
@@ -1264,7 +1265,30 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
             'hashtags': _hashtags.text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList(),
             'visualAssetsBrief': _visualBrief.text,
           },
+          canUndo: _prevPieceBackup != null,
+          onUndo: () {
+            final b = _prevPieceBackup;
+            if (b != null) {
+              setState(() {
+                _headline.text = b['headline'] ?? '';
+                _adCopy.text = b['adCopyFull'] ?? '';
+                _script.text = b['videoScriptOrHooks'] ?? '';
+                _cta.text = b['callToAction'] ?? '';
+                _hashtags.text = b['hashtags'] ?? '';
+                _visualBrief.text = b['visualAssetsBrief'] ?? '';
+                _prevPieceBackup = null;
+              });
+            }
+          },
           onTransformed: (updated, _) async {
+            _prevPieceBackup = {
+              'headline': _headline.text,
+              'adCopyFull': _adCopy.text,
+              'videoScriptOrHooks': _script.text,
+              'callToAction': _cta.text,
+              'hashtags': _hashtags.text,
+              'visualAssetsBrief': _visualBrief.text,
+            };
             setState(() {
               if (updated['headline'] != null) _headline.text = updated['headline'].toString();
               if (updated['adCopyFull'] != null) _adCopy.text = updated['adCopyFull'].toString();

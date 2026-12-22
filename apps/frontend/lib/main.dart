@@ -10,6 +10,7 @@ import 'core/media/asset_cache.dart';
 import 'core/native_engine/media_engine_service.dart';
 import 'core/providers.dart';
 import 'core/routing/app_router.dart';
+import 'core/services/active_tasks_service.dart';
 import 'core/services/push_notifications.dart';
 import 'core/share/share_intake_service.dart';
 import 'core/widgets/common.dart';
@@ -122,7 +123,7 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
         // Keep static AppTheme tokens synchronized with the resolved Theme brightness inside every route/sheet.
         final brightness = Theme.of(context).brightness;
         AppTheme.currentThemeMode = brightness == Brightness.light ? ThemeMode.light : ThemeMode.dark;
-        return child ?? const SizedBox.shrink();
+        return ActiveTasksPoller(child: child ?? const SizedBox.shrink());
       },
     );
   }

@@ -18,6 +18,8 @@ import { AiDetectionReport, TextHumanizer } from '../../craft/text-humanizer';
 import { runJsonAgent } from '../json-agent';
 import { AutopilotError, AutopilotLLM, UsageMeter } from '../llm';
 import { skillRegistry } from '../../../skills/skill-registry';
+import { buildLanguageDirective } from '../../multilingual';
+import type { ContentLanguageSpec } from '@workspace/video-contracts';
 
 export const DRAFT_FORMATS = ['video', 'carousel', 'text'] as const;
 export type DraftFormat = (typeof DRAFT_FORMATS)[number];
@@ -73,6 +75,7 @@ export async function runPlatformDraftAgent(params: {
     maxParagraphs?: number;
     maxLines?: number;
     keywords?: string[];
+    language?: ContentLanguageSpec;
     meter?: UsageMeter;
 }): Promise<PlatformDraft> {
     const idea = (params.idea || '').trim();
@@ -102,6 +105,7 @@ export async function runPlatformDraftAgent(params: {
         system: `You are a ${spec.label} content specialist who writes like the creator talks. You write platform-native posts that earn reach, and you never invent facts.`,
         prompt: [
             params.brandContext || '(no brand profile yet: write in a plain, direct voice)',
+            params.language ? buildLanguageDirective(params.language, format === 'video' ? 'video' : format === 'carousel' ? 'carousel' : 'textPost') : '',
             '',
             skillRegistry.buildSkillDirectives({
                 platform: params.platform,

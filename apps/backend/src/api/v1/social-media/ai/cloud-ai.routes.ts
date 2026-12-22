@@ -3,14 +3,17 @@ import { Router, Request, Response } from 'express';
 import {
     AICompanyConfigService,
     aiProviderService,
+    buildLanguageDirective,
     designCarouselFromPrompt,
     estimateCallCostUsd,
+    getProjectContentLanguages,
     transformContentWithAI,
     ModelPurpose,
 } from '@workspace/ai';
 import { prisma } from '@workspace/db';
 import {
     CarouselDesignRequestSchema,
+    ContentLanguageSpecSchema,
     ContentTransformRequestSchema,
 } from '@workspace/video-contracts';
 import { redis } from '../../../../config/redis';
@@ -157,12 +160,42 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
     });
 
+    const enforceAiRateAndBudget = async (req: Request, res: Response): Promise<{ spendKey: string; companyId?: string; userId: string } | null> => {
+        const user = (req as any).user || {};
+        const userId = String(user.id || user.email || 'anonymous');
+        const companyId = user.companyId ? String(user.companyId) : undefined;
+
+        const rateKey = `ai:rl:${userId}`;
+        const reqCount = await incrRate(rateKey, RATE_LIMIT_WINDOW_SEC);
+        if (reqCount > RATE_LIMIT_MAX_REQ) {
+            res.status(429).json({
+                success: false,
+                code: 'RATE_LIMITED',
+                error: 'Too many AI requests. Please wait a moment and try again.',
+            });
+            return null;
+        }
+
+        const billing = await checkBilling(userId, companyId, user.email).catch(() => null);
+        const isTrial = Boolean(billing && (billing as any).status === 'trial' && !(billing as any).hasActiveSubscription);
+        const budgetCapUsd = isTrial ? TRIAL_CAP_USD : PAID_MONTHLY_CAP_USD;
+        const spendKey = `ai:spend:${userId}:${monthBucket()}`;
+        const currentSpendUsd = await getSpend(spendKey);
+        if (currentSpendUsd >= budgetCapUsd) {
+            res.status(429).json({
+                success: false,
+                code: 'BUDGET_EXCEEDED',
+                error: isTrial
+                    ? 'Your free-trial AI allowance has been reached. Upgrade your plan to continue.'
+                    : 'Monthly AI fair-use allowance reached. Allowance resets next billing month.',
+            });
+            return null;
+        }
+        return { spendKey, companyId, userId };
+    };
+
     router.post('/complete', async (req: Request, res: Response) => {
         try {
-            const user = (req as any).user || {};
-            const userId = String(user.id || user.email || 'anonymous');
-            const companyId = user.companyId ? String(user.companyId) : undefined;
-
             const rawTask = String(req.body?.task || 'general').toLowerCase().trim();
             const task: CloudAiTask = (rawTask in TASK_POLICIES ? rawTask : 'general') as CloudAiTask;
             const policy = TASK_POLICIES[task];
@@ -176,31 +209,26 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                 return res.status(413).json({ success: false, code: 'PROMPT_TOO_LARGE', error: 'Prompt exceeds allowed length.' });
             }
 
-            // Burst rate limiting per user.
-            const rateKey = `ai:rl:${userId}`;
-            const reqCount = await incrRate(rateKey, RATE_LIMIT_WINDOW_SEC);
-            if (reqCount > RATE_LIMIT_MAX_REQ) {
-                return res.status(429).json({
-                    success: false,
-                    code: 'RATE_LIMITED',
-                    error: 'Too many AI requests. Please wait a moment and try again.',
-                });
-            }
+            const gate = await enforceAiRateAndBudget(req, res);
+            if (!gate) return;
+            const { spendKey, companyId } = gate;
 
-            // Fair-use monthly spend cap (trial vs active paid plan).
-            const billing = await checkBilling(userId, companyId, user.email).catch(() => null);
-            const isTrial = Boolean(billing && (billing as any).status === 'trial' && !(billing as any).hasActiveSubscription);
-            const budgetCapUsd = isTrial ? TRIAL_CAP_USD : PAID_MONTHLY_CAP_USD;
-            const spendKey = `ai:spend:${userId}:${monthBucket()}`;
-            const currentSpendUsd = await getSpend(spendKey);
-            if (currentSpendUsd >= budgetCapUsd) {
-                return res.status(429).json({
-                    success: false,
-                    code: 'BUDGET_EXCEEDED',
-                    error: isTrial
-                        ? 'Your free-trial AI allowance has been reached. Upgrade your plan to continue.'
-                        : 'Monthly AI fair-use allowance reached. Allowance resets next billing month.',
-                });
+            let langDirective = '';
+            const explicitLang = req.body?.languageSpec ? ContentLanguageSpecSchema.safeParse(req.body.languageSpec) : null;
+            if (explicitLang?.success) {
+                langDirective = buildLanguageDirective(explicitLang.data, task === 'script' || task === 'director2d' ? 'video' : 'textPost');
+            } else if (typeof req.body?.projectId === 'string' && req.body.projectId.trim() && companyId && (task === 'script' || task === 'ideas' || task === 'trend')) {
+                try {
+                    const prof = await (prisma as any).brandVoiceProfile?.findFirst?.({
+                        where: { companyId, projectId: req.body.projectId.trim() },
+                        select: { metadata: true },
+                    });
+                    if (prof) {
+                        const langs = getProjectContentLanguages(prof);
+                        const fmt = task === 'script' ? 'video' : 'textPost';
+                        langDirective = buildLanguageDirective(langs[fmt], fmt);
+                    }
+                } catch {}
             }
 
             const requestedMax = Number(req.body?.maxOutputTokens || policy.maxOutputTokens);
@@ -228,9 +256,10 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             }
 
             const settings = await getSettings(companyId, policy.purpose);
+            const baseSystem = langDirective ? `${systemPrompt}\n\n${langDirective}`.trim() : systemPrompt;
             const effectiveSystem = expectJson
-                ? `${systemPrompt}\n\nIMPORTANT: Return ONLY valid JSON matching the requested schema. No markdown fences or commentary.`.trim()
-                : systemPrompt;
+                ? `${baseSystem}\n\nIMPORTANT: Return ONLY valid JSON matching the requested schema. No markdown fences or commentary.`.trim()
+                : baseSystem;
 
             const configuredPrimary = String(process.env.AI_PROVIDER || '').toLowerCase().trim();
             const providerOrder =
@@ -304,6 +333,13 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             if (!parsed.success) {
                 return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'Provide contentType, currentContent, and instruction.' });
             }
+            const serialized = JSON.stringify(parsed.data.currentContent ?? {});
+            if (serialized.length > 16_000) {
+                return res.status(413).json({ success: false, code: 'PAYLOAD_TOO_LARGE', error: 'Content is too large to transform in a single pass (max 16 KB).' });
+            }
+
+            const gate = await enforceAiRateAndBudget(req, res);
+            if (!gate) return;
 
             let brandContext = '';
             if (parsed.data.projectId) {
@@ -329,6 +365,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                 request: parsed.data,
                 brandContext: brandContext || undefined,
             });
+            await incrSpend(gate.spendKey, 0.002, 40 * 24 * 3600);
             return res.json({ success: true, ...result });
         } catch (err) {
             return sendRouteError(res, err, 'cloud-ai-transform');
@@ -346,7 +383,11 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                 return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'Invalid carousel design request.' });
             }
 
+            const gate = await enforceAiRateAndBudget(req, res);
+            if (!gate) return;
+
             const designSpec = await designCarouselFromPrompt({ companyId, request: parsed.data });
+            await incrSpend(gate.spendKey, 0.001, 40 * 24 * 3600);
             return res.json({ success: true, designSpec });
         } catch (err) {
             return sendRouteError(res, err, 'cloud-ai-carousel-design');

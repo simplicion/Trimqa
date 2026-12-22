@@ -346,6 +346,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
   Color? ink,
   Color? accent,
   String brandLabel = 'TRIMQA',
+  String? fontFamily,
 }) async {
   final spec = designSpec ??
       CarouselDesignSpec(
@@ -436,6 +437,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
         fontSize: 132,
         fontWeight: FontWeight.w900,
         height: 0.95,
+        fontFamily: fontFamily,
       ),
     );
     yCursor += 112;
@@ -454,6 +456,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
       fontSize: 27,
       fontWeight: FontWeight.w800,
       letterSpacing: 2.2,
+      fontFamily: fontFamily,
       fontFamilyFallback: _indicFontFallback,
     ),
   );
@@ -468,7 +471,13 @@ Future<Uint8List> renderCarouselSlidePngBytes({
       maxWidth: contentW,
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.center,
-      style: TextStyle(color: spec.accent.withValues(alpha: 0.45), fontSize: 110, fontWeight: FontWeight.w900, height: 0.8),
+      style: TextStyle(
+        color: spec.accent.withValues(alpha: 0.45),
+        fontSize: 110,
+        fontWeight: FontWeight.w900,
+        height: 0.8,
+        fontFamily: fontFamily,
+      ),
     );
     yCursor += 64;
   }
@@ -488,6 +497,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
       fontSize: headSize,
       fontWeight: FontWeight.w800,
       height: 1.15,
+      fontFamily: fontFamily,
       fontFamilyFallback: _indicFontFallback,
     ),
     maxLines: 4,
@@ -518,6 +528,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
         fontSize: 34,
         fontWeight: FontWeight.w400,
         height: 1.44,
+        fontFamily: fontFamily,
         fontFamilyFallback: _indicFontFallback,
       ),
       maxLines: maxBodyLines,
@@ -542,6 +553,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
       fontSize: 22,
       fontWeight: FontWeight.w700,
       letterSpacing: 1.2,
+      fontFamily: fontFamily,
       fontFamilyFallback: _indicFontFallback,
     ),
     maxLines: 1,
@@ -554,7 +566,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
       maxWidth: 180,
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.right,
-      style: TextStyle(color: spec.accent, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 1.4),
+      style: TextStyle(color: spec.accent, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 1.4, fontFamily: fontFamily),
       maxLines: 1,
     );
   }
@@ -582,7 +594,10 @@ double _paintText(
     textAlign: textAlign,
     maxLines: maxLines,
     ellipsis: '…',
-  )..layout(maxWidth: maxWidth);
+  )..layout(
+      minWidth: textAlign == TextAlign.left ? 0 : maxWidth,
+      maxWidth: maxWidth,
+    );
   tp.paint(canvas, offset);
   return tp.height;
 }

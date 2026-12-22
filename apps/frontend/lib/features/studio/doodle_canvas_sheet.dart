@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/native_engine/edit_ir.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common.dart';
 import 'studio_controller.dart';
 import 'studio_tools.dart';
 import 'timeline_ops.dart';
@@ -502,7 +503,7 @@ class _DoodleCanvasSheetState extends State<DoodleCanvasSheet> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save doodle: $e')));
+        showError(context, 'Could not save doodle: $e');
       }
     } finally {
       if (mounted) setState(() => _saving = false);

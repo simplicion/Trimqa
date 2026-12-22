@@ -1867,7 +1867,7 @@ class _AdjustSheetState extends State<_AdjustSheet> {
     final next = await AdjustmentPresetsStore.save(name, f);
     if (mounted) {
       setState(() => _saved = next);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved adjustment "$name".')));
+      showSuccess(context, 'Saved adjustment "$name".');
     }
   }
 
@@ -3546,13 +3546,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
         );
       } else if (c.transcriptState == TranscriptState.failed) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Transcription failed: ${errorText(c.transcriptError ?? '')}',
-              ),
-            ),
-          );
+          showError(context, 'Transcription failed: ${errorText(c.transcriptError ?? '')}');
         }
       }
     } finally {
@@ -5579,8 +5573,7 @@ class _BrollSheetState extends ConsumerState<_BrollSheet> {
                 icon: Icon(Icons.movie_rounded),
                 label: Text('Add to Main Timeline (Video Track)'),
                 onPressed: () async {
-                  // Captured before the sheets close, so a failure can still be shown.
-                  final messenger = ScaffoldMessenger.of(context);
+                  // Sheets close before completion; errors surface through global snackbar.
                   Navigator.pop(ctx);
                   _close(context);
                   try {
@@ -5591,14 +5584,7 @@ class _BrollSheetState extends ConsumerState<_BrollSheet> {
                       label: '${v.provider}: ${v.author ?? v.id}',
                     );
                   } catch (e) {
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'This video could not be added: ${errorText(e)}',
-                        ),
-                        backgroundColor: AppTheme.error,
-                      ),
-                    );
+                    showGlobalError('This video could not be added: ${errorText(e)}');
                   }
                 },
               ),
@@ -5659,21 +5645,13 @@ class _BrollSheetState extends ConsumerState<_BrollSheet> {
                 icon: Icon(Icons.movie_rounded),
                 label: Text('Add to Main Timeline'),
                 onPressed: () async {
-                  // Captured before the sheets close, so a failure can still be shown.
-                  final messenger = ScaffoldMessenger.of(context);
+                  // Sheets close before completion; errors surface through global snackbar.
                   Navigator.pop(ctx);
                   _close(context);
                   try {
                     await widget.c.addVideoClip(f.path, label: f.name);
                   } catch (e) {
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'This video could not be added: ${errorText(e)}',
-                        ),
-                        backgroundColor: AppTheme.error,
-                      ),
-                    );
+                    showGlobalError('This video could not be added: ${errorText(e)}');
                   }
                 },
               ),
@@ -6711,21 +6689,13 @@ class _UploadsTabState extends ConsumerState<_UploadsTab> {
                 icon: Icon(Icons.movie_rounded),
                 label: Text('Add to Main Video Timeline'),
                 onPressed: () async {
-                  // Captured before the sheets close, so a failure can still be shown.
-                  final messenger = ScaffoldMessenger.of(context);
+                  // Sheets close before completion; errors surface through global snackbar.
                   Navigator.pop(ctx);
                   _close(context);
                   try {
                     await widget.c.addVideoClip(path, label: name);
                   } catch (e) {
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'This video could not be added: ${errorText(e)}',
-                        ),
-                        backgroundColor: AppTheme.error,
-                      ),
-                    );
+                    showGlobalError('This video could not be added: ${errorText(e)}');
                   }
                 },
               ),

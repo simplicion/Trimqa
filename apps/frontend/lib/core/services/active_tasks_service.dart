@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/auth/auth_provider.dart';
+import '../../features/planner/planner_providers.dart';
+import '../../features/projects/project_provider.dart';
+import '../providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
@@ -127,6 +133,132 @@ class ActiveTasksNotifier extends StateNotifier<List<ActiveTaskItem>> {
 final activeTasksProvider = StateNotifierProvider<ActiveTasksNotifier, List<ActiveTaskItem>>(
   (ref) => ActiveTasksNotifier(),
 );
+
+/// App-level background poller that hydrates in-flight `shared_content` and `calendar_swarm` jobs
+/// on launch/resume (so the Live Tasks pill appears immediately on Home) and polls every 5s ONLY
+/// while at least one task is running across any tab.
+class ActiveTasksPoller extends ConsumerStatefulWidget {
+  const ActiveTasksPoller({super.key, required this.child});
+  final Widget child;
+
+  @override
+  ConsumerState<ActiveTasksPoller> createState() => _ActiveTasksPollerState();
+}
+
+class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with WidgetsBindingObserver {
+  Timer? _timer;
+  bool _inFlight = false;
+  bool _foreground = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pollOnce());
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_foreground) return;
+      final hasRunning = ref.read(activeTasksProvider).any((t) => t.status == ActiveTaskStatus.running);
+      if (hasRunning) _pollOnce();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) unawaited(_pollOnce());
+  }
+
+  Future<void> _pollOnce() async {
+    if (_inFlight || !mounted) return;
+    final session = ref.read(sessionProvider).valueOrNull;
+    final project = ref.read(activeProjectProvider).valueOrNull;
+    if (session == null || project == null) return;
+    _inFlight = true;
+    try {
+      final api = ref.read(apiClientProvider);
+      final notifier = ref.read(activeTasksProvider.notifier);
+
+      // 1) Hydrate & track Shared Content processing jobs
+      try {
+        final res = await api.get('/api/v1/social-media/shared-content', query: {'projectId': project.id});
+        final items = res['items'];
+        if (items is List) {
+          for (final raw in items.whereType<Map>()) {
+            final id = raw['id']?.toString() ?? '';
+            if (id.isEmpty) continue;
+            final status = raw['status']?.toString() ?? '';
+            final title = raw['title']?.toString() ?? 'Shared post';
+            final stage = raw['stage']?.toString() ?? 'Analyzing…';
+            final progress = (raw['progress'] as num?)?.toInt() ?? 0;
+            final isRunning = status == 'queued' || status == 'extracting' || status == 'analyzing';
+            if (isRunning) {
+              notifier.upsert(ActiveTaskItem(
+                id: 'shared:$id',
+                kind: 'shared_content',
+                title: title,
+                stage: stage,
+                progress: progress,
+                status: ActiveTaskStatus.running,
+                updatedAt: DateTime.now(),
+                route: '/projects/${project.id}/shared_content',
+              ));
+            } else if (status == 'ready') {
+              notifier.complete('shared:$id', stage: 'Ready to repurpose');
+            } else if (status == 'failed') {
+              notifier.fail('shared:$id', raw['errorMessage']?.toString() ?? 'Analysis failed');
+            }
+          }
+        }
+      } catch (_) {}
+
+      // 2) Hydrate & track active Autopilot Calendar swarm job
+      final activeJobId = ref.read(activeAutopilotJobProvider(project.id));
+      if (activeJobId != null && activeJobId.isNotEmpty) {
+        try {
+          final job = await ref.read(socialApiProvider).getAutopilotJob(project.id, activeJobId);
+          notifier.upsert(ActiveTaskItem(
+            id: 'swarm:$activeJobId',
+            kind: 'calendar_swarm',
+            title: 'Content Calendar Sprint',
+            stage: job.stageLabel,
+            progress: job.progress,
+            status: job.isDone
+                ? ActiveTaskStatus.completed
+                : job.isFailed
+                    ? ActiveTaskStatus.failed
+                    : ActiveTaskStatus.running,
+            updatedAt: DateTime.now(),
+            route: '/planner',
+            errorMessage: job.errorMessage,
+          ));
+          if (job.isFinished) {
+            await ref.read(activeAutopilotJobProvider(project.id).notifier).clearActiveJob();
+          }
+        } catch (_) {}
+      }
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Re-hydrate immediately after sign-in or project switch.
+    ref.listen(activeProjectProvider, (prev, next) {
+      if (next.valueOrNull != null && prev?.valueOrNull?.id != next.valueOrNull?.id) {
+        unawaited(_pollOnce());
+      }
+    });
+    return widget.child;
+  }
+}
 
 /// Compact live progress pill displayed inside `workspaceAppBar` whenever background tasks are running or failed.
 class LiveTasksAppBarButton extends ConsumerWidget {
@@ -312,6 +444,44 @@ class ActiveTasksSheet extends ConsumerWidget {
                                   ),
                                 ),
                               ],
+                              if (t.status == ActiveTaskStatus.failed) ...[
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    key: Key('tasks.retry.${t.id}'),
+                                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                                    onPressed: () async {
+                                      if (t.kind == 'shared_content' && t.id.startsWith('shared:')) {
+                                        final itemId = t.id.substring('shared:'.length);
+                                        try {
+                                          await ref.read(apiClientProvider).post(
+                                            '/api/v1/social-media/shared-content/$itemId/retry',
+                                            body: {},
+                                          );
+                                          ref.read(activeTasksProvider.notifier).upsert(
+                                                t.copyWith(
+                                                  stage: 'Queued for retry…',
+                                                  progress: 5,
+                                                  status: ActiveTaskStatus.running,
+                                                  errorMessage: '',
+                                                  updatedAt: DateTime.now(),
+                                                ),
+                                                notify: false,
+                                              );
+                                        } catch (e) {
+                                          if (ctx.mounted) showError(ctx, 'Retry failed: $e');
+                                        }
+                                      } else {
+                                        Navigator.of(ctx).pop();
+                                        context.push(t.route ?? '/planner/new');
+                                      }
+                                    },
+                                    icon: const Icon(Icons.refresh_rounded, size: 15),
+                                    label: const Text('Retry', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -326,3 +496,4 @@ class ActiveTasksSheet extends ConsumerWidget {
     );
   }
 }
+

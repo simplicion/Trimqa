@@ -14,6 +14,7 @@ import { CraftPlatform, PLATFORM_CRAFT, toCraftPlatform } from '../../craft/plat
 import { runJsonAgent } from '../json-agent';
 import { AutopilotError, AutopilotLLM, UsageMeter } from '../llm';
 import type { AutopilotBrandContext, AutopilotPiece } from '../types';
+import { buildLanguageDirective } from '../../multilingual';
 
 export const SCENE_PURPOSES = ['hook', 'setup', 'value', 'proof', 'loop', 'cta'] as const;
 export const SHOT_TYPES = ['talking_head_close', 'talking_head_medium', 'wide', 'over_shoulder', 'screen_recording', 'product_close', 'hands_demo', 'b_roll', 'text_card'] as const;
@@ -152,6 +153,7 @@ export async function runProductionScriptAgent(params: {
         system: 'You are a short-form video director. You turn a finished script into a shot-by-shot plan one person can film on a phone. You plan visuals; you never change the words.',
         prompt: [
             brand.promptContext,
+            buildLanguageDirective(brand.contentLanguages?.video, 'video'),
             '',
             `Platform: ${spec.label}, ${spec.video.aspect}. A visual change is needed at least every 4 seconds; the hook must land inside ${spec.video.hookWindowSec} seconds.`,
             `Piece: ${piece.headline}. Topic: ${piece.topic}. Angle: ${piece.angle}.`,

@@ -229,7 +229,7 @@ jobs:
         working-directory: apps/frontend/android
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.workspace180.socialmanager.mediaengine.ReferenceParityMathTest" --tests "com.workspace180.socialmanager.ShareIntakeHelperTest" --no-daemon
+          ./gradlew :app:testDebugUnitTest --tests "com.workspace180.socialmanager.mediaengine.ReferenceParityMathTest" --tests "com.workspace180.socialmanager.mediaengine.TtsLocaleResolverTest" --tests "com.workspace180.socialmanager.ShareIntakeHelperTest" --no-daemon
 
       - name: Build Android Release App Bundle (AAB)
         working-directory: apps/frontend
