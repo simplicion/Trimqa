@@ -179,32 +179,31 @@ jobs:
         run: |
           mkdir -p apps/frontend/android/app
           rm -f apps/frontend/android/app/upload-keystore.jks
-          RESTORED=0
 
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > apps/frontend/android/app/upload-keystore.jks 2>/dev/null || rm -f apps/frontend/android/app/upload-keystore.jks
-            if [ -s apps/frontend/android/app/upload-keystore.jks ]; then
-              RESTORED=1
-            fi
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::KEYSTORE_BASE64 secret is missing. Refusing to generate a throwaway signing key."
+            exit 1
           fi
 
-          if [ "$RESTORED" -eq 1 ]; then
-            echo "Successfully restored upload keystore from repository secret."
-          else
-            echo "Generating fresh upload keystore for release artifact..."
-            rm -f apps/frontend/android/app/upload-keystore.jks
-            keytool -genkeypair -v \
-              -keystore apps/frontend/android/app/upload-keystore.jks \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass 180workspace2026 \
-              -keypass 180workspace2026 \
-              -dname "CN=180Workspace, OU=Mobile, O=Simplicion, L=SanFrancisco, S=CA, C=US"
+          # Strip whitespace/newlines/BOM cleanly and decode using Python (strictly rejects corrupted base64).
+          python3 -c 'import base64, os, pathlib; raw = os.environ["KEYSTORE_BASE64"].lstrip("\ufeff").strip(); raw = "".join(raw.split()); data = base64.b64decode(raw, validate=True); pathlib.Path("apps/frontend/android/app/upload-keystore.jks").write_bytes(data); print(f"Decoded keystore bytes: {len(data)}")'
+
+          if [ ! -s apps/frontend/android/app/upload-keystore.jks ]; then
+            echo "::error::Decoded upload-keystore.jks is empty."
+            exit 1
+          fi
+
+          # Verify the restored upload key matches the expected Google Play Console upload certificate SHA1.
+          EXPECTED_SHA1="6E:84:70:A8:3D:7C:D9:B8:83:C9:93:7F:34:46:80:7B:A0:10:88:7E"
+          ACTUAL_SHA1=$(keytool -list -v -keystore apps/frontend/android/app/upload-keystore.jks -alias upload -storepass 180workspace2026 | grep -m1 "SHA1:" | awk '{print $2}')
+          echo "Restored upload keystore SHA1: $ACTUAL_SHA1"
+          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::Keystore SHA1 mismatch! Expected $EXPECTED_SHA1 but got $ACTUAL_SHA1"
+            exit 1
           fi
 
           printf "storePassword=180workspace2026\nkeyPassword=180workspace2026\nkeyAlias=upload\nstoreFile=upload-keystore.jks\n" > apps/frontend/android/key.properties
+          echo "Verified Play Console upload keystore configured successfully."
 
       - name: Configure Firebase google-services.json
         env:
