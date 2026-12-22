@@ -359,9 +359,11 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
      * Runs an action chip the user confirmed. The project always comes from the action payload and is checked
      * against the caller's company before anything is written.
      */
-    static async executeAction(companyId: string, action: ManagerAction, deps: { regenerate?: PivotRegenerate; now?: Date } = {}) {
+    static async executeAction(companyId: string, action: ManagerAction, deps: { regenerate?: PivotRegenerate; now?: Date; conversationId?: string } = {}) {
         requireCompanyId(companyId);
         const payload = action?.payload && typeof action.payload === 'object' ? action.payload : {};
+        let result: any;
+        let summaryText = '';
         if (action?.type === 'update_calendar') {
             const projectId = await this.requireProject(companyId, payload.projectId);
             if (!projectId) throw new SocialDomainError('VALIDATION_FAILED', 400, 'projectId is required');
@@ -371,28 +373,38 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
                 { fromDay: payload.fromDay, newWinningFormat: String(payload.format || ''), pivotReason: 'Requested in 180 Manager' },
                 deps.now,
             );
-            return CalendarSubagent.executeCalendarPivot(companyId, projectId, proposal, deps);
-        }
-        if (action?.type === 'apply_director_rule') {
+            result = await CalendarSubagent.executeCalendarPivot(companyId, projectId, proposal, deps);
+            summaryText = `Calendar pivoted to ${String(payload.format || 'requested format')}.`;
+        } else if (action?.type === 'apply_director_rule') {
             const projectId = await this.requireProject(companyId, payload.projectId);
-            return DirectorSubagent.applyEditingRule(companyId, projectId || '', String(payload.rule || ''));
-        }
-        if (action?.type === 'create_milestone') {
+            result = await DirectorSubagent.applyEditingRule(companyId, projectId || '', String(payload.rule || ''));
+            summaryText = `Editing rule saved: "${String(payload.rule || '').slice(0, 120)}".`;
+        } else if (action?.type === 'create_milestone') {
             const projectId = await this.requireProject(companyId, payload.projectId);
             if (!projectId) throw new SocialDomainError('VALIDATION_FAILED', 400, 'projectId is required');
-            return MilestoneService.createMilestone(companyId, projectId, {
+            result = await MilestoneService.createMilestone(companyId, projectId, {
                 title: String(payload.title || ''),
                 targetCount: Number(payload.targetCount) || 30,
                 unit: String(payload.unit || 'videos'),
                 cadence: payload.cadence ? String(payload.cadence) : null,
             });
+            summaryText = `Milestone created: "${String(payload.title || '').slice(0, 100)}".`;
+        } else if (action?.type === 'update_milestone') {
+            result = await MilestoneService.updateMilestone(companyId, String(payload.milestoneId || ''), payload);
+            summaryText = 'Milestone updated.';
+        } else if (action?.type === 'delete_milestone') {
+            result = await MilestoneService.deleteMilestone(companyId, String(payload.milestoneId || ''));
+            summaryText = 'Milestone deleted.';
+        } else {
+            throw new SocialDomainError('UNSUPPORTED_ACTION', 400, `Action "${String(action?.type)}" runs in the app, not on the server.`);
         }
-        if (action?.type === 'update_milestone') {
-            return MilestoneService.updateMilestone(companyId, String(payload.milestoneId || ''), payload);
+        if (deps.conversationId && summaryText) {
+            const db = getDb();
+            const conv = await db.managerConversation.findFirst({ where: { id: String(deps.conversationId), companyId }, select: { id: true } }).catch(() => null);
+            if (conv) {
+                await db.managerMessage.create({ data: { conversationId: conv.id, senderType: 'manager', content: summaryText, delegatedAgent: 'manager' } }).catch(() => {});
+            }
         }
-        if (action?.type === 'delete_milestone') {
-            return MilestoneService.deleteMilestone(companyId, String(payload.milestoneId || ''));
-        }
-        throw new SocialDomainError('UNSUPPORTED_ACTION', 400, `Action "${String(action?.type)}" runs in the app, not on the server.`);
+        return result;
     }
 }

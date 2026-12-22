@@ -2969,6 +2969,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
   double? _fontSizePx;
   bool _removeFillers = true;
   bool _smartPacing = true;
+  bool _stressEmphasis = true;
   bool _autoGenerating = false;
 
   MobileEditIr _buildAutoCaptionsIr(MobileEditIr ir, List<TranscriptWord> transcriptWords, {
@@ -2996,6 +2997,9 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
       preRollMs: 45,
     );
     if (keywords) out = TimelineOps.enhanceCaptions(out);
+    if (_stressEmphasis && (widget.c.beatsMs?.isNotEmpty ?? false)) {
+      out = TimelineOps.highlightStressedWords(out, widget.c.beatsMs!);
+    }
     final tpl = CaptionCatalog.byId(chosenPreset);
     if (tpl != null) {
       final detected = widget.c.transcript?.language;
@@ -3308,12 +3312,12 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                                 decoration: BoxDecoration(
                                   color: word.highlight
                                       ? AppTheme.primary.withValues(alpha: 0.25)
-                                      : AppTheme.surface,
+                                      : Theme.of(context).colorScheme.surfaceContainer,
                                   borderRadius: BorderRadius.circular(4),
                                   border: Border.all(
                                     color: word.highlight
                                         ? AppTheme.primary
-                                        : AppTheme.border,
+                                        : Theme.of(context).colorScheme.outlineVariant,
                                     width: word.highlight ? 1.5 : 1,
                                   ),
                                 ),
@@ -3336,8 +3340,8 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                                             ? FontWeight.bold
                                             : FontWeight.normal,
                                         color: word.highlight
-                                            ? Colors.white
-                                            : AppTheme.textSecondary,
+                                            ? Theme.of(context).colorScheme.onSurface
+                                            : Theme.of(context).colorScheme.onSurfaceVariant,
                                       ),
                                     ),
                                   ],
@@ -3668,6 +3672,12 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
               selected: _smartPacing,
               onSelected: (v) => setState(() => _smartPacing = v),
             ),
+            FilterChip(
+              key: const ValueKey('captions-stress'),
+              label: const Text('Stress emphasis'),
+              selected: _stressEmphasis,
+              onSelected: (v) => setState(() => _stressEmphasis = v),
+            ),
           ],
         ),
         Text('Words per caption: $words'),
@@ -3772,13 +3782,13 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
-                    color: AppTheme.textSecondary,
+                    color: cs.onSurfaceVariant,
                   ),
                 ),
               ),
               Text(
                 '${_speech.length} line${_speech.length == 1 ? '' : 's'}',
-                style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
               ),
             ],
           ),
@@ -3797,10 +3807,10 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: AppTheme.surfaceElevated,
+                    color: cs.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
-                      color: AppTheme.border.withValues(alpha: 0.6),
+                      color: cs.outlineVariant,
                     ),
                   ),
                   child: Column(
@@ -3823,14 +3833,14 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                           Icon(
                             Icons.access_time_rounded,
                             size: 11,
-                            color: AppTheme.textMuted,
+                            color: cs.onSurfaceVariant,
                           ),
                           const SizedBox(width: 4),
                           Text(
                             timecode(cap.startMs),
                             style: TextStyle(
                               fontSize: 10,
-                              color: AppTheme.textMuted,
+                              color: cs.onSurfaceVariant,
                               fontFamily: 'monospace',
                             ),
                           ),
@@ -3873,7 +3883,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                                             : AppTheme.primary.withValues(
                                                 alpha: 0.25,
                                               ))
-                                      : AppTheme.surface,
+                                      : cs.surface,
                                   borderRadius: BorderRadius.circular(6),
                                   border: Border.all(
                                     color: word.highlight

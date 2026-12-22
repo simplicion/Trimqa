@@ -66,20 +66,13 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
   }
 
   Future<void> _savePreset(CaptionTemplate t) async {
-    final ctl = TextEditingController(text: '${t.name} Custom');
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Save custom preset'),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Preset name', border: OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctl.text.trim()), child: const Text('Save')),
-        ],
+      builder: (_) => _PresetTextDialog(
+        title: 'Save custom preset',
+        label: 'Preset name',
+        initialText: '${t.name} Custom',
+        actionLabel: 'Save',
       ),
     );
     if (name == null || name.isEmpty || !mounted) return;
@@ -90,21 +83,14 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
   }
 
   Future<void> _importPreset() async {
-    final ctl = TextEditingController();
     final raw = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Import preset JSON'),
-        content: TextField(
-          controller: ctl,
-          minLines: 4,
-          maxLines: 8,
-          decoration: const InputDecoration(hintText: '{"name":"...","templateId":"...","overrides":{...}}', border: OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctl.text), child: const Text('Import')),
-        ],
+      builder: (_) => const _PresetTextDialog(
+        title: 'Import preset JSON',
+        hint: '{"name":"...","templateId":"...","overrides":{...}}',
+        actionLabel: 'Import',
+        minLines: 4,
+        maxLines: 8,
       ),
     );
     if (raw == null || raw.trim().isEmpty || !mounted) return;
@@ -335,6 +321,61 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+class _PresetTextDialog extends StatefulWidget {
+  const _PresetTextDialog({
+    required this.title,
+    required this.actionLabel,
+    this.label,
+    this.hint,
+    this.initialText = '',
+    this.minLines = 1,
+    this.maxLines = 1,
+  });
+
+  final String title;
+  final String actionLabel;
+  final String? label;
+  final String? hint;
+  final String initialText;
+  final int minLines;
+  final int maxLines;
+
+  @override
+  State<_PresetTextDialog> createState() => _PresetTextDialogState();
+}
+
+class _PresetTextDialogState extends State<_PresetTextDialog> {
+  late final TextEditingController _ctl = TextEditingController(text: widget.initialText);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _ctl,
+        autofocus: true,
+        minLines: widget.minLines,
+        maxLines: widget.maxLines,
+        decoration: InputDecoration(
+          labelText: widget.label,
+          hintText: widget.hint,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.of(context).pop(_ctl.text.trim()), child: Text(widget.actionLabel)),
       ],
     );
   }

@@ -108,11 +108,13 @@ router.delete('/conversations/:id', async (req: Request, res: Response) => {
 router.post('/actions/execute', async (req: Request, res: Response) => {
     try {
         const companyId = getCompanyId(req);
-        const { action } = req.body;
+        const { action, conversationId } = req.body;
         if (!action || !action.type) {
             return res.status(400).json({ success: false, error: 'Valid action payload required' });
         }
-        const outcome = await ManagerOrchestratorService.executeAction(companyId, action);
+        const outcome = await ManagerOrchestratorService.executeAction(companyId, action, {
+            conversationId: typeof conversationId === 'string' ? conversationId : undefined,
+        });
         res.json({ success: true, result: outcome });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');

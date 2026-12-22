@@ -271,7 +271,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
           ...act.payload,
           if (act.payload['projectId'] == null) 'projectId': _effectiveProjectId,
         },
-      }),
+      }, conversationId: _conversationId),
     );
     if (!mounted) return;
     setState(() => _thinking = false);

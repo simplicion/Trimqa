@@ -346,7 +346,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 80));
       }
       expect(find.text('Templates & Customize (1 selected)'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('open-caption-templates')));
+      final openBtn = find.byKey(const ValueKey('open-caption-templates'));
+      await tester.ensureVisible(openBtn);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(openBtn);
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }

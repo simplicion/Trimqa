@@ -5,6 +5,7 @@ import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/social_account.dart';
+import '../projects/project_provider.dart';
 
 /// After OAuth returns `status=select`: the user picks which Pages / Instagram accounts / LinkedIn
 /// organisations / YouTube channels to connect (with Select All). Nothing is connected until they confirm.
@@ -130,17 +131,46 @@ class _AccountSelectionSheetState extends ConsumerState<AccountSelectionSheet> {
                   ),
                 ),
               for (final c in sel.candidates)
-                CheckboxListTile(
-                  value: _picked.contains(c.candidateId),
-                  onChanged: (on) => setState(() => on == true ? _picked.add(c.candidateId) : _picked.remove(c.candidateId)),
-                  secondary: CircleAvatar(
-                    backgroundColor: cs.surfaceContainer,
-                    foregroundImage: c.profileImageUrl == null ? null : NetworkImage(c.profileImageUrl!),
-                    child: Text(c.accountName.isEmpty ? '?' : c.accountName[0].toUpperCase()),
-                  ),
-                  title: Text(c.accountName, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text([c.kindLabel, if (c.username != null) '@${c.username}'].join(' · ')),
-                ),
+                () {
+                  final linked = ref.watch(activeProjectProvider).valueOrNull?.socialAccounts.any(
+                        (a) =>
+                            a.platform.name.toLowerCase() == sel.platform.toLowerCase() &&
+                            ((c.username != null && c.username!.isNotEmpty && (a.username ?? '').toLowerCase() == c.username!.toLowerCase()) ||
+                                a.accountName.toLowerCase() == c.accountName.toLowerCase()),
+                      ) ??
+                      false;
+                  return CheckboxListTile(
+                    value: _picked.contains(c.candidateId),
+                    onChanged: (on) => setState(() => on == true ? _picked.add(c.candidateId) : _picked.remove(c.candidateId)),
+                    secondary: CircleAvatar(
+                      backgroundColor: cs.surfaceContainer,
+                      foregroundImage: c.profileImageUrl == null ? null : NetworkImage(c.profileImageUrl!),
+                      child: Text(c.accountName.isEmpty ? '?' : c.accountName[0].toUpperCase()),
+                    ),
+                    title: Row(
+                      children: [
+                        Expanded(child: Text(c.accountName, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        if (linked) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: ValueKey('oauth-linked-${c.candidateId}'),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppTheme.success.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: AppTheme.success.withValues(alpha: 0.35)),
+                            ),
+                            child: Text(
+                              'Linked',
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.success),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    subtitle: Text([c.kindLabel, if (c.username != null) '@${c.username}'].join(' · ')),
+                  );
+                }(),
             ]);
           },
         ),

@@ -263,7 +263,7 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Drag to place. Captions stay inside the safe zone of:', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                  Text('Drag to place. Captions stay inside the safe zone of:', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
@@ -353,7 +353,7 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
           Text('Customize ${t.name}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           Text(
             'Changes ${widget.scopeLabel}. The template keeps its fonts, outline and motion style.',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
           if (nothing)
             const Padding(padding: EdgeInsets.only(top: 12), child: Text('This template has no adjustable settings.')),

@@ -26,6 +26,30 @@ function sendError(res: Response, err: any) {
 
 const companyOf = (req: Request) => (req as any).user?.companyId || (req as any).companyId;
 
+function extractYoutubeVideoId(raw: unknown): string | null {
+    const s = String(raw ?? '').trim();
+    if (!s) return null;
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+    try {
+        const u = new URL(s);
+        const host = u.hostname.toLowerCase();
+        if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+            const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+            return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+        }
+        if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+            const v = u.searchParams.get('v');
+            if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
+            const segs = u.pathname.split('/').filter(Boolean);
+            const marker = segs.findIndex((p) => p === 'shorts' || p === 'embed' || p === 'live');
+            if (marker >= 0 && segs[marker + 1] && /^[A-Za-z0-9_-]{11}$/.test(segs[marker + 1])) return segs[marker + 1];
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
 export function createTrendLabRouter(getService: () => TrendLabService = defaultService) {
     const router = Router({ mergeParams: true });
     const handle = (fn: (ctx: { svc: TrendLabService; companyId: string; projectId: string; req: Request }) => Promise<any>, status = 200) =>
@@ -47,6 +71,30 @@ export function createTrendLabRouter(getService: () => TrendLabService = default
     router.post('/reports/:reportId/scripts', handle(({ svc, companyId, projectId, req }) =>
         svc.createScript({ companyId, projectId, userId: (req as any).user?.id || '', reportId: String(req.params.reportId), body: req.body || {} }), 202));
     router.get('/scripts/:pieceId', handle(({ svc, companyId, projectId, req }) => svc.getScript({ companyId, projectId, pieceId: String(req.params.pieceId) })));
+    router.post('/youtube-transcript', async (req: Request, res: Response) => {
+        try {
+            const companyId = companyOf(req);
+            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            const videoId = extractYoutubeVideoId(req.body?.videoId ?? req.body?.url);
+            if (!videoId) return res.status(400).json({ success: false, code: 'INVALID_VIDEO_ID', error: 'Provide a valid YouTube videoId or URL.' });
+            const workerUrl = (process.env.TREND_WORKER_URL || 'http://127.0.0.1:4010').replace(/\/+$/, '');
+            const secret = process.env.TREND_WORKER_SECRET || '';
+            const languages = Array.isArray(req.body?.languages) ? req.body.languages.filter((l: unknown) => typeof l === 'string').slice(0, 5) : undefined;
+            const resp = await fetch(`${workerUrl}/youtube-transcript`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...(secret ? { 'X-Worker-Secret': secret } : {}) },
+                body: JSON.stringify({ videoId, ...(languages?.length ? { languages } : {}) }),
+                signal: AbortSignal.timeout(20_000),
+            });
+            const data: any = await resp.json().catch(() => null);
+            if (!resp.ok) {
+                return res.status(200).json({ success: true, available: false, videoId, reason: data?.detail || data?.error || `worker_http_${resp.status}` });
+            }
+            return res.json({ success: true, available: Boolean(data?.transcript || data?.segments?.length), videoId, ...data });
+        } catch (err: any) {
+            return res.status(200).json({ success: true, available: false, reason: 'worker_unavailable' });
+        }
+    });
     return router;
 }
 

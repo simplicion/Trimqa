@@ -987,8 +987,11 @@ class SocialApi {
     return ManagerTurnResponse.fromJson(jMap(r));
   }
 
-  Future<Map<String, dynamic>> executeManagerAction(Map<String, dynamic> action) async {
-    final r = await _api.post('$base/manager/actions/execute', body: {'action': action});
+  Future<Map<String, dynamic>> executeManagerAction(Map<String, dynamic> action, {String? conversationId}) async {
+    final r = await _api.post('$base/manager/actions/execute', body: {
+      'action': action,
+      if (conversationId != null && conversationId.isNotEmpty) 'conversationId': conversationId,
+    });
     return jMap(r);
   }
 

@@ -79,38 +79,19 @@ test('OAuth Start: Instagram Business Login constructs correct authorize URL', a
     assert.equal(session.status, 'pending');
 });
 
-test('OAuth Start: Threads constructs correct authorize URL with all 10 scopes', async () => {
-    process.env.THREADS_APP_ID = '1132232105894760';
-    process.env.THREADS_APP_SECRET = 'th_secret_test_456';
-
-    const result = await SocialOAuthService.start({
-        platform: 'threads',
-        companyId: COMPANY_ID,
-        userId: USER_ID,
-        projectId: PROJECT_ID,
-        redirectUri: REDIRECT_URI,
-        client: 'web',
-    });
-
-    assert.ok(result.url, 'must return authorize url');
-    assert.ok(result.url.startsWith('https://threads.net/oauth/authorize'), 'must use threads.net authorize URL');
-
-    const parsed = new URL(result.url);
-    assert.equal(parsed.searchParams.get('client_id'), '1132232105894760');
-    assert.equal(parsed.searchParams.get('response_type'), 'code');
-    assert.equal(parsed.searchParams.get('redirect_uri'), 'https://api.test.example/api/v1/social-media/accounts/oauth/threads/callback');
-
-    const scopes = parsed.searchParams.get('scope')?.split(',') || [];
-    assert.ok(scopes.includes('threads_basic'), 'scope threads_basic');
-    assert.ok(scopes.includes('threads_content_publish'), 'scope threads_content_publish');
-    assert.ok(scopes.includes('threads_delete'), 'scope threads_delete');
-    assert.ok(scopes.includes('threads_keyword_search'), 'scope threads_keyword_search');
-    assert.ok(scopes.includes('threads_manage_insights'), 'scope threads_manage_insights');
-    assert.ok(scopes.includes('threads_manage_mentions'), 'scope threads_manage_mentions');
-    assert.ok(scopes.includes('threads_manage_replies'), 'scope threads_manage_replies');
-    assert.ok(scopes.includes('threads_read_replies'), 'scope threads_read_replies');
-    assert.ok(scopes.includes('threads_profile_discovery'), 'scope threads_profile_discovery');
-    assert.ok(scopes.includes('threads_share_to_instagram'), 'scope threads_share_to_instagram');
+test('OAuth Start: removed Threads platform is rejected cleanly', async () => {
+    await assert.rejects(
+        () =>
+            SocialOAuthService.start({
+                platform: 'threads' as any,
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                projectId: PROJECT_ID,
+                redirectUri: REDIRECT_URI,
+                client: 'web',
+            }),
+        (err: any) => err?.code === 'UNSUPPORTED_PLATFORM'
+    );
 });
 
 test('State Validation & Tamper Protection: Rejects invalid or expired state signatures', async () => {
@@ -251,77 +232,11 @@ test('Instagram Business Login: Complete code exchange, account discovery, and v
     assert.equal(decrypted, 'ig_long_token_abc', 'Token vault must successfully decrypt stored token');
 });
 
-test('Threads OAuth: Complete code exchange, profile discovery, and long-lived token storage', async () => {
-    process.env.THREADS_APP_ID = '1132232105894760';
-    process.env.THREADS_APP_SECRET = 'th_secret_test_456';
-
-    const start = await SocialOAuthService.start({
-        platform: 'threads',
-        companyId: COMPANY_ID,
-        userId: USER_ID,
-        projectId: PROJECT_ID,
-        redirectUri: REDIRECT_URI,
-    });
-
-    mock = new FetchMock((c) => {
-        const u = new URL(c.url);
-        if (c.method === 'POST' && u.host === 'graph.threads.net' && u.pathname === '/oauth/access_token') {
-            assert.equal(c.body.client_id, '1132232105894760');
-            assert.equal(c.body.client_secret, 'th_secret_test_456');
-            assert.equal(c.body.grant_type, 'authorization_code');
-            assert.equal(c.body.code, 'valid_threads_code');
-            return json(200, { access_token: 'th_short_token_111', user_id: '9988776655' });
-        }
-        if (c.method === 'GET' && u.host === 'graph.threads.net' && u.pathname === '/access_token') {
-            assert.equal(u.searchParams.get('grant_type'), 'th_exchange_token');
-            assert.equal(u.searchParams.get('access_token'), 'th_short_token_111');
-            return json(200, { access_token: 'th_long_token_222', token_type: 'bearer', expires_in: 5184000 });
-        }
-        if (c.method === 'GET' && u.host === 'graph.threads.net' && u.pathname === '/v1.0/me') {
-            assert.equal(c.headers.authorization, 'Bearer th_long_token_222');
-            return json(200, {
-                id: '9988776655',
-                username: '180workspace_official',
-                name: '180 Workspace',
-                threads_profile_picture_url: 'https://cdn.example/threads_pic.png',
-                threads_biography: 'Automated Social Media Suite & Studio',
-            });
-        }
-    }).install();
-
-    const cbResult = await SocialOAuthService.callback('threads', {
-        code: 'valid_threads_code',
-        state: start.state,
-    });
-
-    assert.equal(cbResult.status, 'connected');
-    assert.ok(cbResult.redirectTo.includes('status=connected'));
-
-    // Check database account row
-    const account = fakeDb.socialAccount.rows.find((a) => a.platform === 'threads');
-    assert.ok(account, 'Threads SocialAccount row must be created');
-    assert.equal(account.platformAccountId, '9988776655');
-    assert.equal(account.username, '180workspace_official');
-    assert.equal(account.accountName, '180 Workspace');
-    assert.equal(account.metadata?.biography, 'Automated Social Media Suite & Studio');
-
-    // Check encrypted token in vault
-    const decrypted = await SocialTokenVault.getAccessToken({
-        id: account.id,
-        companyId: COMPANY_ID,
-        platform: 'threads',
-    });
-    assert.equal(decrypted, 'th_long_token_222', 'Threads token must decrypt accurately from vault');
-});
-
-test('Token Refresh: Instagram Business and Threads refresh handlers renew tokens', async () => {
+test('Token Refresh: Instagram Business refresh handler renews tokens', async () => {
     mock = new FetchMock((c) => {
         const u = new URL(c.url);
         if (u.host === 'graph.instagram.com' && u.pathname === '/refresh_access_token') {
             return json(200, { access_token: 'refreshed_ig_token', token_type: 'bearer', expires_in: 5184000 });
-        }
-        if (u.host === 'graph.threads.net' && u.pathname === '/refresh_access_token') {
-            return json(200, { access_token: 'refreshed_th_token', token_type: 'bearer', expires_in: 5184000 });
         }
     }).install();
 
@@ -330,9 +245,4 @@ test('Token Refresh: Instagram Business and Threads refresh handlers renew token
     assert.ok(igProvider.refresh, 'Instagram provider must support refresh');
     const refreshedIg = await igProvider.refresh!('old_ig_token');
     assert.equal(refreshedIg.accessToken, 'refreshed_ig_token');
-
-    const thProvider = getOAuthProvider('threads');
-    assert.ok(thProvider.refresh, 'Threads provider must support refresh');
-    const refreshedTh = await thProvider.refresh!('old_th_token');
-    assert.equal(refreshedTh.accessToken, 'refreshed_th_token');
 });
