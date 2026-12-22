@@ -259,9 +259,9 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
             void sendPushToUser({
               companyId: String(callerUser.companyId),
               userId: String(callerUser.id),
-              title: "Auto Keeper Complete",
-              body: count > 0 ? `${count} clip(s) ready in Library.` : "Your Auto Keeper job finished.",
-              data: { kind: "auto_keeper" },
+              title: "Auto Clipper Complete",
+              body: count > 0 ? `${count} clip(s) ready in Library.` : "Your Auto Clipper job finished.",
+              data: { kind: "auto_clipper" },
             }).catch(() => {});
           }
           return result;
@@ -270,9 +270,9 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
             void sendPushToUser({
               companyId: String(callerUser.companyId),
               userId: String(callerUser.id),
-              title: "Auto Keeper Failed",
+              title: "Auto Clipper Failed",
               body: sanitizeMediaError(jobErr),
-              data: { kind: "auto_keeper_error" },
+              data: { kind: "auto_clipper_error" },
             }).catch(() => {});
           }
           throw jobErr;

@@ -95,15 +95,36 @@ async function extractPdfSlides(pdfPath: string, outDir: string): Promise<{ text
   return { texts, imagePaths };
 }
 
-async function transcribeWithExistingPipeline(audioOrVideoPath: string): Promise<string | null> {
+async function transcribeWithExistingPipeline(audioOrVideoPath: string, companyId?: string): Promise<string | null> {
+  // 1) Lightweight cloud STT failover (Groq -> OpenAI -> Gemini) via existing media-transcription.ts
+  const mp3Path = `${audioOrVideoPath}.${Date.now()}.stt.mp3`;
   try {
-    const mod = await import("@workspace/ai");
-    if (typeof (mod as any).transcribeMediaFile === "function") {
-      const r = await (mod as any).transcribeMediaFile(audioOrVideoPath);
-      return typeof r?.text === "string" ? r.text.trim() : null;
+    const ffmpegBin = YtDlpService.getFfmpegPath() || "ffmpeg";
+    await execFileAsync(ffmpegBin, ["-y", "-i", audioOrVideoPath, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", mp3Path], {
+      timeout: 30_000,
+    });
+    if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 256 && fs.statSync(mp3Path).size <= 24 * 1024 * 1024) {
+      const { transcribeAudioBuffer } = await import("../../api/v1/media-editor/media-transcription");
+      const res = await transcribeAudioBuffer(fs.readFileSync(mp3Path), "shared_audio.mp3", "audio/mpeg");
+      if (res?.text?.trim()) return res.text.trim();
     }
   } catch {
-    // Fall through cleanly if no STT backend key configured
+    // Fall back to local Whisper if configured
+  } finally {
+    try {
+      fs.rmSync(mp3Path, { force: true });
+    } catch {}
+  }
+
+  // 2) Local on-device/server Whisper fallback via MediaTranscriber
+  try {
+    const { MediaTranscriber } = await import("@workspace/ai");
+    if (MediaTranscriber?.transcribe) {
+      const r = await MediaTranscriber.transcribe(audioOrVideoPath, { companyId });
+      if (!r.transcriptionFailed && r.fullTranscript?.trim()) return r.fullTranscript.trim();
+    }
+  } catch {
+    // No STT backend available
   }
   return null;
 }
@@ -265,10 +286,10 @@ export async function extractSharedContent(params: {
 
     // Audio transcription fallback when we have local video but no native transcript yet
     if (!transcript && localVideoPath) {
-      const stt = await transcribeWithExistingPipeline(localVideoPath);
+      const stt = await transcribeWithExistingPipeline(localVideoPath, params.companyId);
       if (stt) {
         transcript = stt;
-        notes.push("Transcribed audio via cloud STT");
+        notes.push("Transcribed audio via STT pipeline");
       }
     }
 

@@ -80,7 +80,7 @@ class ShareIntakeService {
     _started = true;
     _onIngested = onIngested;
 
-    if (kIsWeb || !Platform.isAndroid) return;
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onShareReceived' && call.arguments is Map) {
         final payload = IncomingSharePayload.fromMap(call.arguments as Map);

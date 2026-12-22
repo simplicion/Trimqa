@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/share/share_intake_service.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
+import 'package:social_studio_mobile/features/shared_content/carousel_slide_renderer.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_models.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_screen.dart';
 
@@ -12,9 +13,7 @@ void main() {
     expect(labels.contains('Auto Keeper'), isFalse);
     expect(labels.contains('Auto Clipper'), isTrue);
     expect(labels.contains('Shared Content'), isTrue);
-    final clipperIdx = labels.indexOf('Auto Clipper');
-    final sharedIdx = labels.indexOf('Shared Content');
-    expect(sharedIdx, clipperIdx + 1);
+    expect(labels.indexOf('Shared Content'), labels.indexOf('Auto Clipper') + 1);
   });
 
   test('IncomingSharePayload parses URL, text, platformHint, and media files', () {
@@ -32,7 +31,22 @@ void main() {
     expect(payload.files.length, 1);
   });
 
-  testWidgets('SharedContentDetailSheet flips Action buttons to View when outputs exist', (tester) async {
+  test('renderCarouselSlidePngBytes outputs valid 1080x1350 PNG bytes', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final bytes = await renderCarouselSlidePngBytes(
+      index: 1,
+      total: 5,
+      role: 'hook',
+      headline: 'Stop Losing Viewers in 2 Seconds',
+      body: 'Lead with tension, show proof quickly, close with one clear ask.',
+      brandLabel: 'TRIMQA',
+    );
+    expect(bytes.length, greaterThan(1000));
+    expect(bytes.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]); // PNG magic header
+  });
+
+  testWidgets('SharedContentDetailSheet flips Action buttons to View including View 2D Video and toggles transcript',
+      (tester) async {
     final itemWithoutOutputs = SharedContentItem.fromJson({
       'id': 's1',
       'projectId': 'p1',
@@ -42,6 +56,7 @@ void main() {
       'stage': 'done',
       'progress': 100,
       'title': 'Hook Formula Reel',
+      'transcript': 'Stop starting videos with hey guys.',
       'analysisJson': {
         'summary': 'Strong 3-second tension opener.',
         'hookScore': 84,
@@ -64,6 +79,10 @@ void main() {
     expect(find.text('Repurpose as Reel Script'), findsOneWidget);
     expect(find.text('Turn into Carousel (5 slides)'), findsOneWidget);
     expect(find.text('View Script'), findsNothing);
+
+    await tester.tap(find.text('Show Transcript / Slides'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Stop starting videos with hey guys.'), findsOneWidget);
 
     final itemWithOutputs = SharedContentItem.fromJson({
       'id': 's2',
@@ -89,6 +108,13 @@ void main() {
           'title': 'Carousel',
           'payloadJson': {'slides': []},
         },
+        {
+          'id': 'o3',
+          'outputType': 'video_2d',
+          'status': 'ready',
+          'title': '2D Video',
+          'payloadJson': {'localVideoPath': 'draft_1'},
+        },
       ],
     });
 
@@ -104,6 +130,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('View Script'), findsOneWidget);
     expect(find.text('View Carousel'), findsOneWidget);
-    expect(find.text('Make with 2D Animator'), findsOneWidget);
+    expect(find.text('View 2D Video'), findsOneWidget);
+  });
+
+  testWidgets('SharedContentDetailSheet orders Carousel button primary when sourceFormat is carousel', (tester) async {
+    final carouselItem = SharedContentItem.fromJson({
+      'id': 's3',
+      'projectId': 'p1',
+      'sourcePlatform': 'linkedin',
+      'sourceFormat': 'carousel',
+      'status': 'ready',
+      'stage': 'done',
+      'progress': 100,
+      'title': '5 Design Principles',
+      'outputs': [],
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SharedContentDetailSheet(initialItem: carouselItem, onChanged: () {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final carouselY = tester.getTopLeft(find.byKey(const Key('shared.action.carousel'))).dy;
+    final scriptY = tester.getTopLeft(find.byKey(const Key('shared.action.script'))).dy;
+    expect(carouselY, lessThan(scriptY));
   });
 }

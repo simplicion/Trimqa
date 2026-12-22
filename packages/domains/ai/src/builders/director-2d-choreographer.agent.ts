@@ -117,7 +117,7 @@ function buildDeterministicBeatsFromScript(lines: string[]): Array<{
       headline: shortHead,
       subline: sub,
       spokenLine: line,
-      read: isFirst ? "Stop the scroll with the core tension" : isLast ? "Land one clear action" : `Prove point #${i}`,
+      read: shortHead,
       layout: isFirst ? "Centered hero title + subtle accent badge" : visualType === "checklist" ? "Stacked crisp check rows" : "Single editorial card centered inside safe zone",
       cardVisuals: `Minimal high-contrast surface card with accent rule and crisp ${visualType} hierarchy`,
       motionChoreography: "Compound entrance (opacity 0->1, translateY +4%->0, scale 0.94->1.0 over 620ms) with subtle breathing hold and 280ms easeIn exit.",
@@ -130,6 +130,28 @@ function buildDeterministicBeatsFromScript(lines: string[]): Array<{
         : {}),
     };
   });
+}
+
+function hexToLinearRgb(hex: string): [number, number, number] | null {
+  const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const chan = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return [chan((n >> 16) & 0xff), chan((n >> 8) & 0xff), chan(n & 0xff)];
+}
+
+/** WCAG 2.1 contrast ratio between two hex colors (1.0 .. 21.0). */
+export function wcagContrastRatio(hexA: string, hexB: string): number {
+  const a = hexToLinearRgb(hexA);
+  const b = hexToLinearRgb(hexB);
+  if (!a || !b) return 7;
+  const lum = (r: number, g: number, bl: number) => 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  const l1 = lum(a[0], a[1], a[2]);
+  const l2 = lum(b[0], b[1], b[2]);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
 function sanitizeEasing(raw?: string): "easeOutCubic" | "easeOutBack" | "spring" | "easeInOutCubic" {
@@ -173,7 +195,19 @@ export async function choreograph2DBlueprint(input: Choreograph2DInput): Promise
         },
         { purpose: "director", providerOrder: ["gemini", "openai", "claude", "groq"] }
       );
-      const parsed = JSON.parse(stripCodeFences(res.text));
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(stripCodeFences(res.text));
+      } catch {
+        // 1-shot JSON repair pass before deterministic fallback.
+        const repaired = await aiProviderService.generateWithFailover(
+          settings,
+          `Convert this into strict valid JSON ONLY with keys title, templateId, artDirection, beats[]:\n\n${res.text.slice(0, 4500)}`,
+          { system: "Return ONLY valid JSON. No markdown fences or commentary.", max_tokens: 2200, temperature: 0, timeoutMs: 15_000 },
+          { purpose: "director", providerOrder: ["gemini", "openai", "claude", "groq"] }
+        );
+        parsed = JSON.parse(stripCodeFences(repaired.text));
+      }
       if (parsed && typeof parsed.artDirection === "string" && parsed.artDirection.trim()) {
         artDirection = parsed.artDirection.trim().slice(0, 580);
       }
@@ -273,8 +307,15 @@ export async function choreograph2DBlueprint(input: Choreograph2DInput): Promise
     nodes: scene.nodes.map((n: any) => ({
       ...n,
       ...(typeof n.kicker === "string" && n.kicker.length > 48 ? { kicker: n.kicker.slice(0, 48).trim() } : {}),
+      // Clamp primary node centers to safe margins (x in 0.10..0.90, y in 0.10..0.84) when not full-bleed backdrop
+      ...(typeof n.x === "number" && (n.width ?? 0) < 0.96 ? { x: Math.min(0.90, Math.max(0.10, n.x)) } : {}),
+      ...(typeof n.y === "number" && (n.height ?? 0) < 0.92 ? { y: Math.min(0.84, Math.max(0.10, n.y)) } : {}),
     })),
   }));
+
+  const candidateAccent = input.brandAccentHex && /^#[0-9a-f]{6}$/i.test(input.brandAccentHex) ? input.brandAccentHex : tpl.accent;
+  const safeAccent = wcagContrastRatio(tpl.bg, candidateAccent) >= 3.0 ? candidateAccent : tpl.accent;
+  const safeInk = wcagContrastRatio(tpl.bg, tpl.ink) >= 4.5 ? tpl.ink : wcagContrastRatio(tpl.bg, "#FFFFFF") >= 4.5 ? "#FFFFFF" : "#09090B";
 
   return SceneBlueprint2DSchema.parse({
     title: input.title.slice(0, 160),
@@ -285,8 +326,8 @@ export async function choreograph2DBlueprint(input: Choreograph2DInput): Promise
     palette: {
       background: tpl.bg,
       surface: tpl.surface,
-      ink: tpl.ink,
-      accent: input.brandAccentHex && /^#[0-9a-f]{6}$/i.test(input.brandAccentHex) ? input.brandAccentHex : tpl.accent,
+      ink: safeInk,
+      accent: safeAccent,
     },
     narrationLines,
     directionCards,

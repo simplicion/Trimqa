@@ -21,6 +21,7 @@ import '../common/feature_lock_view.dart';
 import '../manager/manager_copilot_sheet.dart';
 import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
+import '../shared_content/shared_content_screen.dart';
 import '../trend_lab/trend_lab_sheet.dart';
 
 /// One entry per web workspace tab (`/social-projects/:id?tab=`), plus mobile extras.
@@ -568,6 +569,9 @@ class _Overview extends ConsumerWidget {
                     icon: s.icon,
                     label: s.label,
                     color: s.tab == 'auto_clipper' ? AppTheme.accent : AppTheme.primary,
+                    badgeCount: s.tab == 'shared_content'
+                        ? (ref.watch(sharedContentBadgeCountProvider(project.id)).valueOrNull ?? 0)
+                        : 0,
                     onTap: () => context.push('/projects/${project.id}/${s.tab}'),
                   ),
               ],
@@ -1254,12 +1258,20 @@ class PostTile extends StatelessWidget {
 
 /// Fixed-width workspace tile for the scrollable home row.
 class _WorkspaceTile extends StatelessWidget {
-  const _WorkspaceTile({required this.icon, required this.label, required this.color, required this.onTap, this.isNew = false});
+  const _WorkspaceTile({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+    this.isNew = false,
+    this.badgeCount = 0,
+  });
   final IconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
   final bool isNew;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1271,6 +1283,22 @@ class _WorkspaceTile extends StatelessWidget {
             borderColor: isNew ? color.withValues(alpha: 0.6) : null,
             onTap: onTap,
             child: Stack(clipBehavior: Clip.none, children: [
+              if (badgeCount > 0)
+                Positioned(
+                  right: 2,
+                  top: -2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badgeCount > 99 ? '99+' : '$badgeCount',
+                      style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
               Center(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(icon, color: color, size: 20),

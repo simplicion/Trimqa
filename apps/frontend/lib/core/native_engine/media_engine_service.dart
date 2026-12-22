@@ -662,7 +662,7 @@ class MediaEngineService {
     return path ?? '';
   }
 
-  /// Shows or updates a background task progress notification (used by Auto Keeper).
+  /// Shows or updates a background task progress notification (used by Auto Clipper).
   static Future<void> showTaskProgressNotification({
     required String title,
     required String text,

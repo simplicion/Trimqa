@@ -24,6 +24,7 @@ Future<void> showAi2dCreatorSheet(
   String? initialPrompt,
   String? initialScript,
   String? initialTemplateId,
+  void Function(StudioDraft draft)? onDraftCreated,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -35,6 +36,7 @@ Future<void> showAi2dCreatorSheet(
       initialPrompt: initialPrompt,
       initialScript: initialScript,
       initialTemplateId: initialTemplateId,
+      onDraftCreated: onDraftCreated,
     ),
   );
 }
@@ -48,11 +50,13 @@ class Ai2dCreatorSheet extends ConsumerStatefulWidget {
     this.initialPrompt,
     this.initialScript,
     this.initialTemplateId,
+    this.onDraftCreated,
   });
   final String? projectId;
   final String? initialPrompt;
   final String? initialScript;
   final String? initialTemplateId;
+  final void Function(StudioDraft draft)? onDraftCreated;
 
   @override
   ConsumerState<Ai2dCreatorSheet> createState() => _Ai2dCreatorSheetState();
@@ -314,6 +318,7 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
       }
 
       await ref.read(studioDraftsProvider.notifier).save(draft);
+      widget.onDraftCreated?.call(draft);
       if (!mounted) return;
       Navigator.of(context).pop();
       context.push('/studio/session', extra: {'draft': draft});

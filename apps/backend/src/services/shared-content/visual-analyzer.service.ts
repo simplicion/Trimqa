@@ -149,37 +149,60 @@ export async function analyzeVisuals(params: {
     };
   }
 
-  // Production path: try Gemini/OpenAI vision through existing AICompanyConfigService + aiProviderService.
-  const preferredProvider =
-    mode === "gemini" ? "gemini" : mode === "openai" ? "openai" : undefined;
+  // Production path: try Gemini then OpenAI independently with 1-shot JSON repair retry.
+  const providersToTry: Array<"gemini" | "openai"> =
+    mode === "gemini" ? ["gemini"] : mode === "openai" ? ["openai"] : ["gemini", "openai"];
 
-  try {
-    const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "director" });
-    const scopedSettings = preferredProvider ? { ...settings, aiProvider: preferredProvider } : settings;
-    const contentParts: any[] = [
-      {
-        type: "text",
-        text: `Analyze these ${params.frames.length} sequential keyframes from a social media post/video. Return ONLY valid JSON: { "overallVisualStyle": "...", "shots": [{ "startMs": 0, "endMs": 2500, "description": "...", "framing": "close_up|medium|wide|screen|card", "onScreenText": "...", "energy": "low|medium|high", "visualStyleCue": "..." }] }. Describe only what is visible.`,
-      },
-    ];
-    for (const f of params.frames.slice(0, 12)) {
-      if (!fs.existsSync(f.path)) continue;
-      const b64 = fs.readFileSync(f.path).toString("base64");
-      contentParts.push({ type: "image", mediaType: "image/jpeg", data: b64 });
-    }
-    const client = await aiProviderService.getClient(scopedSettings, { purpose: "director" });
-    if (client?.generateAgentTurn) {
+  const parseShotJson = (raw: string) => {
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+    const parsed = JSON.parse(cleaned);
+    if (parsed && Array.isArray(parsed.shots) && parsed.shots.length > 0) return parsed;
+    return null;
+  };
+
+  const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "director" }).catch(
+    () => ({ settings: null as any })
+  );
+  if (!settings) {
+    return { modeUsed: "text_only", awaitingBridge: false, frameCount: params.frames.length };
+  }
+
+  const contentParts: any[] = [
+    {
+      type: "text",
+      text: `Analyze these ${params.frames.length} sequential keyframes from a social media post/video. Return ONLY valid JSON: { "overallVisualStyle": "...", "shots": [{ "startMs": 0, "endMs": 2500, "description": "...", "framing": "close_up|medium|wide|screen|card", "onScreenText": "...", "energy": "low|medium|high", "visualStyleCue": "..." }] }. Describe only what is visible.`,
+    },
+  ];
+  for (const f of params.frames.slice(0, 12)) {
+    if (!fs.existsSync(f.path)) continue;
+    const b64 = fs.readFileSync(f.path).toString("base64");
+    contentParts.push({ type: "image", mediaType: "image/jpeg", data: b64 });
+  }
+
+  for (const provider of providersToTry) {
+    try {
+      const client = await aiProviderService.getClient({ ...settings, aiProvider: provider }, { purpose: "director" });
+      if (!client?.generateAgentTurn) continue;
       const resp = await client.generateAgentTurn(
         "You are a concise visual analyst for short-form social content. Output strict JSON only.",
         [{ role: "user", content: contentParts }],
         [],
         { max_tokens: 1800, temperature: 0.2, timeoutMs: 30_000 }
       );
-      const cleaned = resp.text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-      const parsed = JSON.parse(cleaned);
-      if (parsed && Array.isArray(parsed.shots) && parsed.shots.length > 0) {
+      let parsed: any = null;
+      try {
+        parsed = parseShotJson(resp.text);
+      } catch {
+        // 1-shot JSON repair pass
+        const repaired = await client.generate(
+          `Fix this into valid JSON ONLY matching { "overallVisualStyle": string, "shots": [{ "startMs": number, "endMs": number, "description": string, "framing": string, "onScreenText": string, "energy": "low"|"medium"|"high" }] }:\n\n${resp.text.slice(0, 4000)}`,
+          { max_tokens: 1400, temperature: 0, timeoutMs: 15_000 }
+        );
+        parsed = parseShotJson(repaired);
+      }
+      if (parsed) {
         return {
-          modeUsed: (client.provider === "openai" ? "openai" : "gemini") as SharedVisionMode,
+          modeUsed: provider,
           awaitingBridge: false,
           frameCount: params.frames.length,
           shotLog: {
@@ -189,10 +212,30 @@ export async function analyzeVisuals(params: {
           },
         };
       }
+    } catch (err: any) {
+      console.warn(`[SharedVisualAnalyzer] ${provider} vision failed:`, err?.message || err);
     }
-  } catch (err: any) {
-    console.warn("[SharedVisualAnalyzer] Vision model unavailable, falling back to text-only:", err?.message || err);
   }
 
   return { modeUsed: "text_only", awaitingBridge: false, frameCount: params.frames.length };
+}
+
+/** Deletes abandoned bridge keyframe directories older than maxAgeMs (default 24h). */
+export function reapExpiredBridgeDirs(maxAgeMs = 24 * 60 * 60 * 1000): number {
+  const root = path.resolve(process.cwd(), "uploads", "shared-bridge");
+  if (!fs.existsSync(root)) return 0;
+  let removed = 0;
+  const now = Date.now();
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(root, entry.name);
+    try {
+      const st = fs.statSync(dir);
+      if (now - st.mtimeMs > maxAgeMs) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        removed++;
+      }
+    } catch {}
+  }
+  return removed;
 }

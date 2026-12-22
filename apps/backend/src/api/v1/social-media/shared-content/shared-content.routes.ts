@@ -16,9 +16,29 @@ import { companyOfUser, sendRouteError } from "../route-errors";
 import { extractSharedContent, type UploadedSharedFile } from "../../../../services/shared-content/extractor.service";
 import { analyzeSharedPost } from "../../../../services/shared-content/post-analyst.service";
 import { repurposeSharedContent } from "../../../../services/shared-content/repurpose.service";
-import { resolveVisionMode } from "../../../../services/shared-content/visual-analyzer.service";
+import { reapExpiredBridgeDirs, resolveVisionMode } from "../../../../services/shared-content/visual-analyzer.service";
+import { sendPushToUser } from "../../../../services/push/fcm.service";
 
 const router = Router();
+
+// Hourly orphan reaper for abandoned bridge keyframe directories (>24h old).
+const reaperTimer = setInterval(() => {
+  try {
+    reapExpiredBridgeDirs();
+  } catch {}
+}, 60 * 60 * 1000);
+if (typeof reaperTimer.unref === "function") reaperTimer.unref();
+
+function isBridgeAuthorized(req: Request): boolean {
+  if (resolveVisionMode() !== "bridge") return false;
+  const secret = (process.env.BRIDGE_ADMIN_SECRET || "").trim();
+  if (process.env.NODE_ENV === "production" && !secret) return false;
+  if (!secret) return true;
+  const got = String(req.headers["x-bridge-secret"] || "");
+  const a = Buffer.from(got);
+  const b = Buffer.from(secret);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 const sharedUpload = multer({
   storage: multer.diskStorage({
@@ -133,7 +153,32 @@ async function processSharedItemAsync(params: {
       brandContext: brand.text,
     });
 
-    await db().sharedContentItem.update({
+    let intelligenceId: string | null = null;
+    if (extracted.sourceFormat === "reel" || extracted.sourceFormat === "video") {
+      try {
+        const intel = await db().postVideoIntelligence.create({
+          data: {
+            companyId: params.companyId,
+            projectId: params.projectId,
+            assetUrl: extracted.canonicalUrl || extracted.sourceUrl || null,
+            durationSec: extracted.durationSec ?? null,
+            hookScore: analysis.hookScore ?? 0,
+            visualHookAnalysis: analysis.visualStyle || null,
+            audioHookTranscript: analysis.hook || null,
+            pacingScore: analysis.hasVisualAnalysis ? 78 : 65,
+            energyLevel: extracted.visual.shotLog?.shots?.[0]?.energy || "medium",
+            detectedFormat: extracted.sourceFormat,
+            speechTranscript: extracted.transcript || null,
+            viralityHypothesis: (analysis.whyItWorks || []).join(" · ") || null,
+          },
+        });
+        intelligenceId = intel?.id ?? null;
+      } catch {
+        // Optional enrichment link; never fail ingestion if table write skips
+      }
+    }
+
+    const updatedItem = await db().sharedContentItem.update({
       where: { id: params.itemId },
       data: {
         sourcePlatform: extracted.sourcePlatform,
@@ -150,6 +195,7 @@ async function processSharedItemAsync(params: {
         extractedFrameCount: extracted.visual.frameCount,
         shotLogJson: extracted.visual.shotLog ?? null,
         analysisJson: analysis,
+        intelligenceId,
         visionModeUsed: extracted.visual.modeUsed,
         status: "ready",
         stage: "done",
@@ -157,9 +203,18 @@ async function processSharedItemAsync(params: {
         errorMessage: null,
       },
     });
+    if (updatedItem?.userId) {
+      void sendPushToUser({
+        companyId: params.companyId,
+        userId: String(updatedItem.userId),
+        title: "Shared Content Ready",
+        body: `"${(extracted.title || "Post").slice(0, 70)}" is analyzed and ready to repurpose.`,
+        data: { kind: "shared_content_ready", itemId: params.itemId, projectId: params.projectId },
+      }).catch(() => {});
+    }
   } catch (err: any) {
     console.error("[shared-content] processing failed:", err?.message || err);
-    await db().sharedContentItem
+    const failedItem = await db().sharedContentItem
       .update({
         where: { id: params.itemId },
         data: {
@@ -168,7 +223,16 @@ async function processSharedItemAsync(params: {
           errorMessage: String(err?.message || "Failed to process shared content").slice(0, 400),
         },
       })
-      .catch(() => {});
+      .catch(() => null);
+    if (failedItem?.userId) {
+      void sendPushToUser({
+        companyId: params.companyId,
+        userId: String(failedItem.userId),
+        title: "Shared Content Failed",
+        body: String(err?.message || "Could not analyze shared post.").slice(0, 120),
+        data: { kind: "shared_content_error", itemId: params.itemId, projectId: params.projectId },
+      }).catch(() => {});
+    }
   } finally {
     for (const f of params.uploadedFiles) {
       try {
@@ -488,6 +552,39 @@ router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Res
   }
 });
 
+// PATCH /api/v1/social-media/shared-content/:id/outputs/:outputId (edit script/slides/title)
+router.patch("/:id/outputs/:outputId", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const existing = await db().sharedContentOutput.findFirst({
+      where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), companyId },
+    });
+    if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
+
+    const prevPayload = existing.payloadJson && typeof existing.payloadJson === "object" ? existing.payloadJson : {};
+    const nextPayload = { ...prevPayload };
+    if (typeof req.body?.script === "string") {
+      const cleaned = req.body.script.trim().slice(0, 12000);
+      nextPayload.script = cleaned;
+      nextPayload.lines = cleaned.split(/\n+/).map((s: string) => s.trim()).filter(Boolean).slice(0, 60);
+    }
+    if (typeof req.body?.caption === "string") nextPayload.caption = req.body.caption.slice(0, 2200);
+    if (Array.isArray(req.body?.slides)) nextPayload.slides = req.body.slides.slice(0, 10);
+
+    const updated = await db().sharedContentOutput.update({
+      where: { id: existing.id },
+      data: {
+        ...(typeof req.body?.title === "string" && req.body.title.trim() ? { title: req.body.title.trim().slice(0, 160) } : {}),
+        payloadJson: nextPayload,
+      },
+    });
+    return res.json({ success: true, output: updated });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:patch-output");
+  }
+});
+
 // DELETE /api/v1/social-media/shared-content/:id
 router.delete("/:id", async (req: Request, res: Response) => {
   try {
@@ -511,7 +608,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
 
 // ─── Dev/Testing Visual Analysis Bridge (strictly disabled outside SHARED_VISION_MODE=bridge) ──
 router.get("/:id/bridge-frames", async (req: Request, res: Response) => {
-  if (resolveVisionMode() !== "bridge") {
+  if (!isBridgeAuthorized(req)) {
     return res.status(404).json({ success: false, code: "DISABLED", error: "Vision bridge mode is disabled." });
   }
   const companyId = companyOfUser(req);
@@ -526,7 +623,7 @@ router.get("/:id/bridge-frames", async (req: Request, res: Response) => {
 });
 
 router.post("/:id/bridge-analysis", async (req: Request, res: Response) => {
-  if (resolveVisionMode() !== "bridge") {
+  if (!isBridgeAuthorized(req)) {
     return res.status(404).json({ success: false, code: "DISABLED", error: "Vision bridge mode is disabled." });
   }
   const companyId = companyOfUser(req);

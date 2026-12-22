@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,7 +13,9 @@ import '../../core/share/share_intake_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../studio/ai_2d_creator_sheet.dart';
+import '../studio/studio_drafts_service.dart';
 import '../studio/teleprompter_setup_sheet.dart';
+import 'carousel_slide_renderer.dart';
 import 'shared_content_models.dart';
 
 final sharedContentListProvider = FutureProvider.autoDispose
@@ -25,6 +28,17 @@ final sharedContentListProvider = FutureProvider.autoDispose
       .whereType<Map>()
       .map((e) => SharedContentItem.fromJson(Map<String, dynamic>.from(e)))
       .toList();
+});
+
+/// Live badge count for the Home screen `Shared Content` tile (processing + ready-unrepurposed items).
+final sharedContentBadgeCountProvider = FutureProvider.autoDispose
+    .family<int, String>((ref, projectId) async {
+  try {
+    final items = await ref.watch(sharedContentListProvider(projectId).future);
+    return items.where((i) => i.isProcessing || (i.status == 'ready' && i.outputs.isEmpty)).length;
+  } catch (_) {
+    return 0;
+  }
 });
 
 class SharedContentTab extends ConsumerStatefulWidget {
@@ -173,6 +187,7 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                 children: [
                   for (final s in const [
                     ('all', 'Any status'),
+                    ('processing', 'Processing'),
                     ('ready', 'Ready'),
                     ('repurposed', 'Repurposed'),
                     ('awaiting_vision_bridge', 'Bridge'),
@@ -199,8 +214,11 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                   WidgetsBinding.instance.addPostFrameCallback((_) => _ensurePolling(items));
                   final filtered = items.where((i) {
                     if (_platform != 'all' && i.sourcePlatform != _platform) return false;
+                    if (_status == 'processing' && !i.isProcessing) return false;
                     if (_status == 'repurposed' && i.outputs.isEmpty) return false;
-                    if (_status != 'all' && _status != 'repurposed' && i.status != _status) return false;
+                    if (_status != 'all' && _status != 'processing' && _status != 'repurposed' && i.status != _status) {
+                      return false;
+                    }
                     return true;
                   }).toList();
 
@@ -209,8 +227,8 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                       onRefresh: () async => ref.invalidate(sharedContentListProvider(widget.projectId)),
                       child: ListView(
                         padding: const EdgeInsets.all(24),
-                        children: [
-                          const SizedBox(height: 48),
+                        children: const [
+                          SizedBox(height: 48),
                           EmptyView(
                             icon: Icons.share_rounded,
                             title: 'No shared content yet',
@@ -383,12 +401,13 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
   bool _busy = false;
   String _busyLabel = '';
   int _carouselSlides = 6;
+  String _scriptAngle = 'Direct Take';
+  bool _showSourceText = false;
 
   @override
   void initState() {
     super.initState();
-    _item = widget.initialItem;
-    _carouselSlides = ((_item.analysis?['recommendedSlideCount'] as num?)?.toInt() ?? 6).clamp(3, 10);
+    _syncFrom(widget.initialItem);
   }
 
   @override
@@ -396,19 +415,41 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialItem.id != widget.initialItem.id ||
         oldWidget.initialItem.outputs.length != widget.initialItem.outputs.length) {
-      _item = widget.initialItem;
-      _carouselSlides = ((_item.analysis?['recommendedSlideCount'] as num?)?.toInt() ?? 6).clamp(3, 10);
+      _syncFrom(widget.initialItem);
     }
+  }
+
+  void _syncFrom(SharedContentItem item) {
+    _item = item;
+    _carouselSlides = ((item.analysis?['recommendedSlideCount'] as num?)?.toInt() ?? 6).clamp(3, 10);
   }
 
   Future<void> _reloadItem() async {
     try {
       final res = await ref.read(apiClientProvider).get('/api/v1/social-media/shared-content/${_item.id}');
       if (res['item'] is Map && mounted) {
-        setState(() => _item = SharedContentItem.fromJson(Map<String, dynamic>.from(res['item'] as Map)));
+        setState(() => _syncFrom(SharedContentItem.fromJson(Map<String, dynamic>.from(res['item'] as Map))));
         widget.onChanged();
       }
     } catch (_) {}
+  }
+
+  Future<void> _deleteItem() async {
+    final ok = await confirm(
+      context,
+      title: 'Delete shared item?',
+      message: 'This removes the imported post and its repurposed drafts.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await ref.read(apiClientProvider).delete('/api/v1/social-media/shared-content/${_item.id}');
+      widget.onChanged();
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+    }
   }
 
   Future<void> _repurpose(String targetFormat, {int? slideCount, String? angle}) async {
@@ -444,7 +485,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     }
   }
 
-  Future<void> _choreograph2d(SharedContentOutput scriptOut) async {
+  Future<void> _choreograph2d(SharedContentOutput scriptOut, {String? templateId}) async {
     setState(() {
       _busy = true;
       _busyLabel = '2D Director planning scenes...';
@@ -452,7 +493,10 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     try {
       final res = await ref.read(apiClientProvider).post(
         '/api/v1/social-media/shared-content/${_item.id}/outputs/${scriptOut.id}/choreograph-2d',
-        body: {'aspectRatio': '9:16'},
+        body: {
+          'aspectRatio': '9:16',
+          'templateId': ?templateId,
+        },
       );
       await _reloadItem();
       if (res['output'] is Map && mounted) {
@@ -468,6 +512,20 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     }
   }
 
+  Future<void> _attach2dDraft(SharedContentOutput bpOut, StudioDraft draft) async {
+    try {
+      await ref.read(apiClientProvider).post(
+        '/api/v1/social-media/shared-content/${_item.id}/outputs/${bpOut.id}/attach-video',
+        body: {
+          'localVideoPath': draft.id,
+          'title': draft.title,
+          'durationMs': draft.ir.clips.fold<int>(0, (m, c) => c.timelineEndMs > m ? c.timelineEndMs : m),
+        },
+      );
+      await _reloadItem();
+    } catch (_) {}
+  }
+
   void _openOutputViewer(SharedContentOutput out) {
     if (out.outputType == 'carousel') {
       _openCarouselViewer(out);
@@ -479,79 +537,124 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
   }
 
   void _openScriptViewer(SharedContentOutput out) {
-    final script = out.payload['script']?.toString() ?? '';
+    final ctlText = TextEditingController(text: out.payload['script']?.toString() ?? '');
     final hook = out.payload['hook']?.toString() ?? '';
     final existingBp = _item.latestBlueprint2d;
+    bool saving = false;
+
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.78,
-        maxChildSize: 0.95,
-        builder: (_, ctl) => ListView(
-          controller: ctl,
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          children: [
-            Text(out.title ?? 'Repurposed Script', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(12),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.80,
+          maxChildSize: 0.96,
+          builder: (_, scrollCtl) => ListView(
+            controller: scrollCtl,
+            padding: EdgeInsets.fromLTRB(20, 0, 20, MediaQuery.of(ctx).viewInsets.bottom + 28),
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(out.title ?? 'Repurposed Script',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  ),
+                  TextButton.icon(
+                    key: const Key('shared.saveScript'),
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            setSheetState(() => saving = true);
+                            try {
+                              await ref.read(apiClientProvider).patch(
+                                '/api/v1/social-media/shared-content/${_item.id}/outputs/${out.id}',
+                                body: {'script': ctlText.text},
+                              );
+                              await _reloadItem();
+                              if (ctx.mounted) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(content: Text('Script saved')),
+                                );
+                              }
+                            } catch (e) {
+                              if (ctx.mounted) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  SnackBar(content: Text('Save failed: $e')),
+                                );
+                              }
+                            } finally {
+                              if (ctx.mounted) setSheetState(() => saving = false);
+                            }
+                          },
+                    icon: const Icon(Icons.save_rounded, size: 18),
+                    label: Text(saving ? 'Saving...' : 'Save'),
+                  ),
+                ],
               ),
-              child: SelectableText(script, style: const TextStyle(fontSize: 14.5, height: 1.5)),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: script));
-                      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Script copied')));
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('Copy'),
-                  ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('shared.scriptField'),
+                controller: ctlText,
+                maxLines: 10,
+                minLines: 6,
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const Key('shared.shootVideo'),
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      showTeleprompterSetupSheet(
-                        context,
-                        projectId: _item.projectId,
-                        prefillScript: script,
-                        prefillHook: hook,
-                      );
-                    },
-                    icon: const Icon(Icons.videocam_rounded, size: 18),
-                    label: const Text('Shoot Video'),
+                style: const TextStyle(fontSize: 14.5, height: 1.5),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: ctlText.text));
+                        ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Script copied')));
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: const Text('Copy'),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            FilledButton.tonalIcon(
-              key: const Key('shared.make2d'),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                if (existingBp != null) {
-                  _openBlueprintViewer(existingBp);
-                } else {
-                  _choreograph2d(out);
-                }
-              },
-              icon: const Icon(Icons.auto_awesome_motion_rounded, size: 18),
-              label: Text(existingBp != null ? 'View 2D Animation Plan' : 'Make with 2D Animator'),
-            ),
-          ],
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('shared.shootVideo'),
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        showTeleprompterSetupSheet(
+                          context,
+                          projectId: _item.projectId,
+                          prefillScript: ctlText.text,
+                          prefillHook: hook,
+                        );
+                      },
+                      icon: const Icon(Icons.videocam_rounded, size: 18),
+                      label: const Text('Shoot Video'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FilledButton.tonalIcon(
+                key: const Key('shared.make2d'),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  if (existingBp != null) {
+                    _openBlueprintViewer(existingBp);
+                  } else {
+                    _choreograph2d(out);
+                  }
+                },
+                icon: const Icon(Icons.auto_awesome_motion_rounded, size: 18),
+                label: Text(existingBp != null ? 'View 2D Animation Plan' : 'Make with 2D Animator'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -561,63 +664,139 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     final slidesRaw = out.payload['slides'];
     final slides = slidesRaw is List ? slidesRaw.whereType<Map>().toList() : <Map>[];
     final caption = out.payload['caption']?.toString() ?? '';
+    List<String> slidePaths = [];
+    bool rendering = false;
+    bool creatingPost = false;
+
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.82,
-        maxChildSize: 0.96,
-        builder: (_, ctl) => ListView(
-          controller: ctl,
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          children: [
-            Text(out.title ?? 'Generated Carousel', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text('${slides.length} slides ready for posting', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-            const SizedBox(height: 12),
-            for (final s in slides)
-              Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('SLIDE ${s['index']} · ${(s['role'] ?? 'value').toString().toUpperCase()}',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary)),
-                      const SizedBox(height: 4),
-                      Text(s['headline']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                      if ((s['body'] ?? '').toString().isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(s['body'].toString(), style: const TextStyle(fontSize: 13.5, height: 1.4)),
-                      ],
-                    ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.85,
+          maxChildSize: 0.96,
+          builder: (_, ctl) => ListView(
+            controller: ctl,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+            children: [
+              Text(out.title ?? 'Generated Carousel', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text('${slides.length} slides ready', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+              const SizedBox(height: 12),
+
+              if (slidePaths.isNotEmpty) ...[
+                SizedBox(
+                  height: 180,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: slidePaths.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (_, i) => ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.file(File(slidePaths[i]), width: 144, height: 180, fit: BoxFit.cover),
+                    ),
                   ),
                 ),
+                const SizedBox(height: 14),
+              ],
+
+              OutlinedButton.icon(
+                key: const Key('shared.generateSlideImages'),
+                onPressed: rendering || slides.isEmpty
+                    ? null
+                    : () async {
+                        setSheetState(() => rendering = true);
+                        try {
+                          final generated = await generateCarouselSlideFiles(
+                            outputId: out.id,
+                            slides: slides,
+                            brandLabel: _item.platformLabel.toUpperCase(),
+                          );
+                          if (ctx.mounted) setSheetState(() => slidePaths = generated);
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(content: Text('Slide export failed: $e')),
+                            );
+                          }
+                        } finally {
+                          if (ctx.mounted) setSheetState(() => rendering = false);
+                        }
+                      },
+                icon: rendering
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.image_rounded, size: 18),
+                label: Text(slidePaths.isNotEmpty
+                    ? 'Regenerate Slide PNGs (${slidePaths.length})'
+                    : 'Generate Slide Images (1080×1350)'),
               ),
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              key: const Key('shared.createCarouselPost'),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                context.push(
-                  '/posts/new?projectId=${_item.projectId}',
-                  extra: {
-                    'prefill': {
-                      'title': out.title ?? _item.title ?? 'Carousel',
-                      'caption': caption,
-                      'mediaType': 'carousel',
-                    },
-                  },
-                );
-              },
-              icon: const Icon(Icons.send_rounded, size: 18),
-              label: const Text('Create Post Draft'),
-            ),
-          ],
+              const SizedBox(height: 12),
+
+              for (final s in slides)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('SLIDE ${s['index']} · ${(s['role'] ?? 'value').toString().toUpperCase()}',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary)),
+                        const SizedBox(height: 4),
+                        Text(s['headline']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                        if ((s['body'] ?? '').toString().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(s['body'].toString(), style: const TextStyle(fontSize: 13.5, height: 1.4)),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                key: const Key('shared.createCarouselPost'),
+                onPressed: creatingPost
+                    ? null
+                    : () async {
+                        setSheetState(() => creatingPost = true);
+                        String? linkedPostId = out.linkedPostId;
+                        try {
+                          if (linkedPostId == null) {
+                            final created = await ref.read(apiClientProvider).post(
+                              '/api/v1/social-media/shared-content/${_item.id}/outputs/${out.id}/create-post',
+                              body: {},
+                            );
+                            if (created['post'] is Map) linkedPostId = (created['post'] as Map)['id']?.toString();
+                            await _reloadItem();
+                          }
+                        } catch (_) {
+                          // Still open composer with prefill even if offline/server draft creation skips
+                        } finally {
+                          if (ctx.mounted) setSheetState(() => creatingPost = false);
+                        }
+                        if (!ctx.mounted || !mounted) return;
+                        Navigator.of(ctx).pop();
+                        context.push(
+                          '/posts/new?projectId=${_item.projectId}',
+                          extra: {
+                            'prefill': {
+                              'title': out.title ?? _item.title ?? 'Carousel',
+                              'content': caption, // Matches PostComposerScreen.prefill['content']!
+                              'mediaType': 'carousel',
+                              if (slidePaths.isNotEmpty) 'localMediaPath': slidePaths.first,
+                              'linkedPostId': ?linkedPostId,
+                            },
+                          },
+                        );
+                      },
+                icon: const Icon(Icons.send_rounded, size: 18),
+                label: Text(out.linkedPostId != null ? 'Open Post Composer' : 'Create Post Draft'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -626,82 +805,189 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
   void _openBlueprintViewer(SharedContentOutput out) {
     final bp = out.payload;
     final art = bp['artDirection']?.toString() ?? '';
-    final tplId = bp['templateId']?.toString() ?? 'obsidian_minimal';
+    String selectedTplId = bp['templateId']?.toString() ?? 'obsidian_minimal';
     final cardsRaw = bp['directionCards'];
     final cards = cardsRaw is List ? cardsRaw.whereType<Map>().toList() : <Map>[];
     final narration = bp['narrationLines'] is List
         ? (bp['narrationLines'] as List).map((e) => e.toString()).join('\n\n')
         : '';
-    final tpl = ProTemplatesCatalog.templates.firstWhere(
-      (t) => t.id == tplId,
-      orElse: () => ProTemplatesCatalog.templates.first,
-    );
 
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.85,
-        maxChildSize: 0.96,
-        builder: (_, ctl) => ListView(
-          controller: ctl,
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          children: [
-            const Text('2D Animation Direction Plan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text('Template: ${tpl.name} · ${cards.length} choreographed scenes',
-                style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w600, fontSize: 12.5)),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(art, style: const TextStyle(fontSize: 13.5, height: 1.45)),
-            ),
-            const SizedBox(height: 12),
-            for (final c in cards)
-              Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Scene ${c['sceneIndex']} · ${c['easing']} · SFX: ${c['sfx']}',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary)),
-                      const SizedBox(height: 4),
-                      Text(c['cardVisuals']?.toString() ?? '', style: const TextStyle(fontSize: 13)),
-                      const SizedBox(height: 2),
-                      Text(c['motionChoreography']?.toString() ?? '',
-                          style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                    ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final tpl = ProTemplatesCatalog.templates.firstWhere(
+            (t) => t.id == selectedTplId,
+            orElse: () => ProTemplatesCatalog.templates.first,
+          );
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.86,
+            maxChildSize: 0.96,
+            builder: (_, ctl) => ListView(
+              controller: ctl,
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+              children: [
+                const Text('2D Animation Direction Plan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text('${tpl.name} · ${cards.length} choreographed scenes',
+                    style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                const SizedBox(height: 10),
+                // 20 Pro Template horizontal picker
+                SizedBox(
+                  height: 36,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: ProTemplatesCatalog.templates.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (_, i) {
+                      final t = ProTemplatesCatalog.templates[i];
+                      return ChoiceChip(
+                        label: Text(t.name, style: const TextStyle(fontSize: 11.5)),
+                        selected: t.id == selectedTplId,
+                        onSelected: (_) => setSheetState(() => selectedTplId = t.id),
+                      );
+                    },
                   ),
                 ),
-              ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              key: const Key('shared.launch2dRender'),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                showAi2dCreatorSheet(
-                  context,
-                  projectId: _item.projectId,
-                  initialPrompt: _item.title ?? bp['title']?.toString(),
-                  initialScript: narration,
-                  initialTemplateId: tplId,
-                );
-              },
-              icon: const Icon(Icons.movie_creation_rounded, size: 18),
-              label: const Text('Generate 2D Animated Video'),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(art, style: const TextStyle(fontSize: 13.5, height: 1.45)),
+                ),
+                const SizedBox(height: 12),
+                for (final c in cards)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Scene ${c['sceneIndex']} · ${c['easing']} · SFX: ${c['sfx']}',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary)),
+                          const SizedBox(height: 4),
+                          Text(c['cardVisuals']?.toString() ?? '', style: const TextStyle(fontSize: 13)),
+                          const SizedBox(height: 2),
+                          Text(c['motionChoreography']?.toString() ?? '',
+                              style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  key: const Key('shared.launch2dRender'),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    showAi2dCreatorSheet(
+                      context,
+                      projectId: _item.projectId,
+                      initialPrompt: _item.title ?? bp['title']?.toString(),
+                      initialScript: narration,
+                      initialTemplateId: selectedTplId,
+                      onDraftCreated: (draft) => _attach2dDraft(out, draft),
+                    );
+                  },
+                  icon: const Icon(Icons.movie_creation_rounded, size: 18),
+                  label: const Text('Generate 2D Animated Video'),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
+    );
+  }
+
+  Widget _buildScriptButton(SharedContentOutput? scriptOut, {required bool primary}) {
+    final onTap = _busy
+        ? null
+        : () {
+            if (scriptOut != null) {
+              _openScriptViewer(scriptOut);
+            } else {
+              final fmt = _scriptAngle == 'Tutorial' ? 'tutorial_script' : 'reel_script';
+              _repurpose(fmt, angle: _scriptAngle);
+            }
+          };
+    final icon = Icon(scriptOut != null ? Icons.visibility_rounded : Icons.auto_awesome_rounded);
+    final label = Text(scriptOut != null ? 'View Script' : 'Repurpose as Reel Script');
+    return primary
+        ? FilledButton.icon(key: const Key('shared.action.script'), onPressed: onTap, icon: icon, label: label)
+        : FilledButton.tonalIcon(key: const Key('shared.action.script'), onPressed: onTap, icon: icon, label: label);
+  }
+
+  Widget _buildCarouselButton(SharedContentOutput? carouselOut, {required bool primary}) {
+    final onTap = _busy
+        ? null
+        : () {
+            if (carouselOut != null) {
+              _openCarouselViewer(carouselOut);
+            } else {
+              _repurpose('carousel', slideCount: _carouselSlides);
+            }
+          };
+    final icon = Icon(carouselOut != null ? Icons.view_carousel_rounded : Icons.auto_awesome_mosaic_rounded);
+    final label = Text(carouselOut != null ? 'View Carousel' : 'Turn into Carousel ($_carouselSlides slides)');
+    return primary
+        ? FilledButton.icon(key: const Key('shared.action.carousel'), onPressed: onTap, icon: icon, label: label)
+        : FilledButton.tonalIcon(key: const Key('shared.action.carousel'), onPressed: onTap, icon: icon, label: label);
+  }
+
+  Widget _buildTextPostButton(SharedContentOutput? textOut, {required bool primary}) {
+    final onTap = _busy
+        ? null
+        : () {
+            if (textOut != null) {
+              _openScriptViewer(textOut);
+            } else {
+              _repurpose('text_post');
+            }
+          };
+    final icon = Icon(textOut != null ? Icons.visibility_outlined : Icons.article_rounded);
+    final label = Text(textOut != null ? 'View Post Draft' : 'Turn into Text Post');
+    return primary
+        ? FilledButton.icon(key: const Key('shared.action.textPost'), onPressed: onTap, icon: icon, label: label)
+        : OutlinedButton.icon(key: const Key('shared.action.textPost'), onPressed: onTap, icon: icon, label: label);
+  }
+
+  Widget _buildProcessingTimeline() {
+    const steps = ['queued', 'extracting', 'analyzing', 'ready'];
+    final currentIdx = switch (_item.status) {
+      'queued' => 0,
+      'extracting' => 1,
+      'analyzing' || 'awaiting_vision_bridge' => 2,
+      'ready' => 3,
+      _ => 0,
+    };
+    return Row(
+      children: [
+        for (var i = 0; i < steps.length; i++) ...[
+          Icon(
+            i <= currentIdx ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+            size: 16,
+            color: i <= currentIdx ? AppTheme.primary : AppTheme.textMuted,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            steps[i][0].toUpperCase() + steps[i].substring(1),
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: i == currentIdx ? FontWeight.w700 : FontWeight.w500,
+              color: i <= currentIdx ? AppTheme.primary : AppTheme.textMuted,
+            ),
+          ),
+          if (i < steps.length - 1) const Expanded(child: Divider(indent: 6, endIndent: 6)),
+        ],
+      ],
     );
   }
 
@@ -716,6 +1002,32 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     final whyList = analysis?['whyItWorks'] is List
         ? (analysis!['whyItWorks'] as List).map((e) => e.toString()).toList()
         : const <String>[];
+    final hasSourceText = (_item.transcript?.isNotEmpty == true) || _item.slideTexts.isNotEmpty;
+
+    // Smart format-aware primary ordering
+    final primaryActions = switch (_item.sourceFormat) {
+      'carousel' => [
+          _buildCarouselButton(carouselOut, primary: true),
+          const SizedBox(height: 8),
+          _buildScriptButton(scriptOut, primary: false),
+          const SizedBox(height: 8),
+          _buildTextPostButton(textOut, primary: false),
+        ],
+      'text_post' => [
+          _buildTextPostButton(textOut, primary: true),
+          const SizedBox(height: 8),
+          _buildScriptButton(scriptOut, primary: false),
+          const SizedBox(height: 8),
+          _buildCarouselButton(carouselOut, primary: false),
+        ],
+      _ => [
+          _buildScriptButton(scriptOut, primary: true),
+          const SizedBox(height: 8),
+          _buildCarouselButton(carouselOut, primary: false),
+          const SizedBox(height: 8),
+          _buildTextPostButton(textOut, primary: false),
+        ],
+    };
 
     return Container(
       decoration: BoxDecoration(
@@ -724,7 +1036,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
       ),
       child: DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.80,
+        initialChildSize: 0.82,
         maxChildSize: 0.96,
         minChildSize: 0.45,
         builder: (_, ctl) => ListView(
@@ -741,17 +1053,45 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
             ),
             Row(
               children: [
-                Icon(_item.platformIcon, color: AppTheme.primary),
-                const SizedBox(width: 8),
-                Text('${_item.platformLabel} · ${_item.formatLabel}',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                const Spacer(),
-                if (_item.sourceUrl != null && _item.sourceUrl!.isNotEmpty)
-                  TextButton.icon(
-                    onPressed: () => launchUrl(Uri.parse(_item.sourceUrl!), mode: LaunchMode.externalApplication),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                    label: const Text('Open'),
+                if (_item.thumbnailUrl != null && _item.thumbnailUrl!.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      _item.thumbnailUrl!,
+                      width: 36,
+                      height: 36,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Icon(_item.platformIcon, color: AppTheme.primary),
+                    ),
                   ),
+                  const SizedBox(width: 10),
+                ] else ...[
+                  Icon(_item.platformIcon, color: AppTheme.primary),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${_item.platformLabel} · ${_item.formatLabel}',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      if (_item.authorHandle != null && _item.authorHandle!.isNotEmpty)
+                        Text(_item.authorHandle!, style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                    ],
+                  ),
+                ),
+                if (_item.sourceUrl != null && _item.sourceUrl!.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Open Original',
+                    onPressed: () => launchUrl(Uri.parse(_item.sourceUrl!), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 19),
+                  ),
+                IconButton(
+                  key: const Key('shared.delete'),
+                  tooltip: 'Delete Item',
+                  onPressed: _deleteItem,
+                  icon: Icon(Icons.delete_outline_rounded, size: 20, color: AppTheme.error),
+                ),
               ],
             ),
             const SizedBox(height: 6),
@@ -762,9 +1102,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
             const SizedBox(height: 12),
 
             if (_item.isProcessing) ...[
-              LinearProgressIndicator(value: _item.progress > 0 ? _item.progress / 100.0 : null),
+              _buildProcessingTimeline(),
               const SizedBox(height: 8),
-              Text('Analyzing post (${_item.stage.replaceAll('_', ' ')})...', style: TextStyle(color: AppTheme.textMuted)),
+              LinearProgressIndicator(value: _item.progress > 0 ? _item.progress / 100.0 : null),
               const SizedBox(height: 14),
             ],
 
@@ -813,7 +1153,34 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
+            ],
+
+            if (hasSourceText) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _showSourceText = !_showSourceText),
+                  icon: Icon(_showSourceText ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+                  label: Text(_showSourceText ? 'Hide Transcript / Slides' : 'Show Transcript / Slides'),
+                ),
+              ),
+              if (_showSourceText)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SelectableText(
+                    [
+                      if (_item.transcript?.isNotEmpty == true) _item.transcript!,
+                      ..._item.slideTexts,
+                    ].join('\n\n---\n\n'),
+                    style: const TextStyle(fontSize: 12.5, height: 1.45),
+                  ),
+                ),
             ],
 
             if (_busy) ...[
@@ -828,26 +1195,25 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
             ],
 
             const Text('Repurpose for Your Brand', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-            const SizedBox(height: 10),
-
-            // Stateful primary Reel / Tutorial Script button (flips to View Script once generated!)
-            FilledButton.icon(
-              key: const Key('shared.action.script'),
-              onPressed: _busy
-                  ? null
-                  : () {
-                      if (scriptOut != null) {
-                        _openScriptViewer(scriptOut);
-                      } else {
-                        _repurpose('reel_script');
-                      }
-                    },
-              icon: Icon(scriptOut != null ? Icons.visibility_rounded : Icons.auto_awesome_rounded),
-              label: Text(scriptOut != null ? 'View Script' : 'Repurpose as Reel Script'),
-            ),
             const SizedBox(height: 8),
 
-            // Slide count selector + Stateful Carousel button
+            // Angle selector for video/tutorial script generation
+            if (scriptOut == null) ...[
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final a in const ['Direct Take', 'Tutorial', 'Contrarian'])
+                    ChoiceChip(
+                      label: Text(a, style: const TextStyle(fontSize: 12)),
+                      selected: _scriptAngle == a,
+                      onSelected: (_) => setState(() => _scriptAngle = a),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+            ],
+
+            // Slide count selector
             if (carouselOut == null)
               Row(
                 children: [
@@ -865,36 +1231,8 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                   Text('$_carouselSlides', style: const TextStyle(fontWeight: FontWeight.w700)),
                 ],
               ),
-            FilledButton.tonalIcon(
-              key: const Key('shared.action.carousel'),
-              onPressed: _busy
-                  ? null
-                  : () {
-                      if (carouselOut != null) {
-                        _openCarouselViewer(carouselOut);
-                      } else {
-                        _repurpose('carousel', slideCount: _carouselSlides);
-                      }
-                    },
-              icon: Icon(carouselOut != null ? Icons.view_carousel_rounded : Icons.auto_awesome_mosaic_rounded),
-              label: Text(carouselOut != null ? 'View Carousel' : 'Turn into Carousel ($_carouselSlides slides)'),
-            ),
-            const SizedBox(height: 8),
 
-            OutlinedButton.icon(
-              key: const Key('shared.action.textPost'),
-              onPressed: _busy
-                  ? null
-                  : () {
-                      if (textOut != null) {
-                        _openScriptViewer(textOut);
-                      } else {
-                        _repurpose('text_post');
-                      }
-                    },
-              icon: Icon(textOut != null ? Icons.visibility_outlined : Icons.article_rounded),
-              label: Text(textOut != null ? 'View Post Draft' : 'Turn into Text Post'),
-            ),
+            ...primaryActions,
 
             if (scriptOut != null) ...[
               const SizedBox(height: 8),
@@ -904,16 +1242,27 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                     ? null
                     : () {
                         if (videoOut != null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('2D video attached and ready in Studio.')),
-                          );
+                          final draftId = videoOut.payload['localVideoPath']?.toString();
+                          final drafts = ref.read(studioDraftsProvider);
+                          final match = draftId != null ? drafts.where((d) => d.id == draftId).firstOrNull : null;
+                          if (match != null) {
+                            context.push('/studio/session', extra: {'draft': match});
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('2D video attached and saved in Studio.')),
+                            );
+                          }
                         } else if (bpOut != null) {
                           _openBlueprintViewer(bpOut);
                         } else {
                           _choreograph2d(scriptOut);
                         }
                       },
-                icon: Icon(bpOut != null ? Icons.play_circle_outline_rounded : Icons.auto_awesome_motion_rounded),
+                icon: Icon(videoOut != null
+                    ? Icons.video_library_rounded
+                    : bpOut != null
+                        ? Icons.play_circle_outline_rounded
+                        : Icons.auto_awesome_motion_rounded),
                 label: Text(videoOut != null
                     ? 'View 2D Video'
                     : bpOut != null

@@ -62,7 +62,22 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
       }));
       // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> Shared Content).
       unawaited(ref.read(shareIntakeProvider).start(
-        onIngested: (projectId, _) => ref.read(routerProvider).push('/projects/$projectId/shared_content'),
+        onIngested: (projectId, platform) {
+          final label = switch (platform) {
+            'instagram' => 'Instagram',
+            'youtube' => 'YouTube',
+            'facebook' => 'Facebook',
+            'linkedin' => 'LinkedIn',
+            _ => 'shared',
+          };
+          final navContext = ref.read(routerProvider).routerDelegate.navigatorKey.currentContext;
+          if (navContext != null) {
+            ScaffoldMessenger.maybeOf(navContext)?.showSnackBar(
+              SnackBar(content: Text('Received $label post — analyzing in Shared Content...')),
+            );
+          }
+          ref.read(routerProvider).push('/projects/$projectId/shared_content');
+        },
       ));
     });
     // After each sign-in, ask for the notification permission (Android 13+) and register this device's token.
