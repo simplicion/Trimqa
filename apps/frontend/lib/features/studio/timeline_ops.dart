@@ -774,33 +774,49 @@ class TimelineOps {
     'i mean',
   ];
 
+  static final _revealTriggerWord = RegExp(
+    r'^(but|however|actually|secret|truth|wait|listen|lekin|magar|par|kintu|kaani|\d)',
+    caseSensitive: false,
+  );
+
   /// Cuts every pause between words longer than [minGapMs] (plus the silence before the first and after the last
-  /// word), keeping [padMs] of air next to the words. Source-time [words]; works after splits and re-orders.
+  /// word), keeping breath padding next to words. When [protectBeforeReveal] is true, dramatic pauses before
+  /// numbers or contrast words (`but`, `lekin`, `secret`) retain up to [dramaticPadMs].
   static MobileEditIr removePauses(
     MobileEditIr ir,
     List<TranscriptWord> words, {
     int minGapMs = 500,
     int padMs = 100,
+    bool protectBeforeReveal = true,
+    int dramaticPadMs = 420,
   }) {
-    if (words.isEmpty)
+    if (words.isEmpty) {
       throw MediaEngineException(
         'NO_TRANSCRIPT',
         'Removing pauses needs a transcript. Transcribe the video first.',
       );
+    }
     final sorted = [...words]..sort((a, b) => a.startMs.compareTo(b.startMs));
     final cuts = <(int, int)>[];
     final srcEnd = ir.sources.isEmpty
         ? ir.durationMs
         : ir.sources.first.durationMs;
-    if (sorted.first.startMs - padMs >= minGapMs ~/ 2)
+    if (sorted.first.startMs - padMs >= minGapMs ~/ 2) {
       cuts.add((0, sorted.first.startMs - padMs));
+    }
     for (var i = 1; i < sorted.length; i++) {
       final gap = sorted[i].startMs - sorted[i - 1].endMs;
-      if (gap >= minGapMs)
-        cuts.add((sorted[i - 1].endMs + padMs, sorted[i].startMs - padMs));
+      final isReveal = protectBeforeReveal && _revealTriggerWord.hasMatch(sorted[i].text.trim());
+      final tailPad = isReveal ? dramaticPadMs : padMs;
+      if (gap >= (isReveal ? math.max(minGapMs, dramaticPadMs + 220) : minGapMs)) {
+        final cutStart = sorted[i - 1].endMs + padMs;
+        final cutEnd = sorted[i].startMs - tailPad;
+        if (cutEnd > cutStart + 80) cuts.add((cutStart, cutEnd));
+      }
     }
-    if (srcEnd - sorted.last.endMs - padMs >= minGapMs ~/ 2)
+    if (srcEnd - sorted.last.endMs - padMs >= minGapMs ~/ 2) {
       cuts.add((sorted.last.endMs + padMs, srcEnd));
+    }
     return _cutSourceRanges(ir, cuts, 'pause');
   }
 

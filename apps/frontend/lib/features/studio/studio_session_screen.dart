@@ -2186,7 +2186,6 @@ class _CroppedVideo extends StatelessWidget {
 }
 
 /// One title / caption as the preview draws it (draggable), on its own for tests.
-@visibleForTesting
 Widget captionPreviewLayer({
   Key? key,
   required EditIrCaption caption,

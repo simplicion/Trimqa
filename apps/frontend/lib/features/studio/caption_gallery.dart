@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -7,10 +8,6 @@ import '../../core/theme/app_theme.dart';
 import 'caption_catalog.dart';
 import 'caption_template_apply.dart';
 import 'studio_controller.dart';
-// The Studio preview's own caption painter (studio_session_screen.dart), so a gallery card draws captions exactly
-// as the preview does instead of a second renderer. It is marked @visibleForTesting there; the renderer owner is
-// asked to make it public (see docs/social-studio-mobile/CAPTIONS_V2.md).
-// ignore: invalid_use_of_visible_for_testing_member
 import 'studio_session_screen.dart' show captionPreviewLayer;
 import 'video_thumbnails.dart';
 
@@ -170,6 +167,27 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
     if (!widget.animate && _clock.isAnimating) _clock.stop();
   }
 
+  Future<bool> _isBrightEnough(String path) async {
+    try {
+      final bytes = await File(path).readAsBytes();
+      if (bytes.length < 1000) return false;
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 32, targetHeight: 32);
+      final frame = await codec.getNextFrame();
+      final bd = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      frame.image.dispose();
+      codec.dispose();
+      if (bd == null || bd.lengthInBytes < 4) return true;
+      var sum = 0.0;
+      final pxCount = bd.lengthInBytes ~/ 4;
+      for (var i = 0; i < bd.lengthInBytes; i += 4) {
+        sum += 0.299 * bd.getUint8(i) + 0.587 * bd.getUint8(i + 1) + 0.114 * bd.getUint8(i + 2);
+      }
+      return (sum / pxCount) >= 18.0;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<void> _loadFrames() async {
     final c = widget.controller;
     final clip = c.ir?.clips.firstOrNull;
@@ -187,7 +205,12 @@ class _CaptionGalleryState extends State<CaptionGallery> with SingleTickerProvid
             : const [500, 1200, 2000];
     final out = <String?>[];
     for (final at in sampleTimes) {
-      out.add(await VideoThumbnails.frameFor(path, atMs: at));
+      var frame = await VideoThumbnails.frameFor(path, atMs: at);
+      if (frame != null && !await _isBrightEnough(frame) && dur > 2000) {
+        // Retry slightly later in case frame landed on a black fade-in.
+        frame = await VideoThumbnails.frameFor(path, atMs: (at + dur ~/ 4).clamp(0, dur - 200)) ?? frame;
+      }
+      out.add(frame);
     }
     if (mounted) setState(() => _frames = out);
   }

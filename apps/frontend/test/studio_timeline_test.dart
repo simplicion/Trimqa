@@ -10,6 +10,7 @@ import 'package:social_studio_mobile/core/network/device_registration.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
+import 'package:social_studio_mobile/features/studio/caption_gallery.dart';
 import 'package:social_studio_mobile/features/studio/studio_controller.dart';
 import 'package:social_studio_mobile/features/studio/studio_session_screen.dart' show captionPreviewLayer;
 import 'package:flutter/material.dart';
@@ -241,16 +242,19 @@ void main() {
       ),
     ));
     await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    expect(find.byType(CaptionPresetCard), findsWidgets);
-    final hormozi = find.bySemanticsLabel(RegExp('^Caption style Spotlight Word'));
-    // The preset row is the horizontal list (the sheet also lists caption lines for keyword highlights).
-    final presetRow = find.byWidgetPredicate((w) => w is ListView && w.scrollDirection == Axis.horizontal);
-    await tester.dragUntilVisible(hormozi, presetRow, const Offset(-120, 0));
-    await tester.tap(hormozi);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Apply to all captions'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(CaptionGallery), findsOneWidget);
+    final spotlight = find.bySemanticsLabel(RegExp('^Caption template Spotlight Word'));
+    // The template row is the horizontal list inside CaptionGallery.
+    final presetRow = find.descendant(
+      of: find.byType(CaptionGallery),
+      matching: find.byWidgetPredicate((w) => w is ListView && w.scrollDirection == Axis.horizontal),
+    );
+    await tester.dragUntilVisible(spotlight, presetRow, const Offset(-120, 0));
+    await tester.tap(spotlight);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(c.ir!.captions.map((x) => (x.style['preset'], x.style['fontFamily'], x.style['highlightColor'])).toSet(),
         {('SPOTLIGHT_WORD', 'Montserrat', '#FACC15')});
   });
@@ -320,7 +324,8 @@ void main() {
       ),
     ));
     await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
   }
 
   testWidgets('Text tool adds a title, then edits the selected one (text, size, length) in one undo step', (tester) async {
@@ -363,7 +368,8 @@ void main() {
     await openTool(tester, StudioTool.captions);
     await tester.enterText(find.byType(TextField).first, 'typed by hand');
     await tester.tap(find.text('Add'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     final cap = c.ir!.captions.single;
     expect((cap.kind, cap.text, cap.startMs), ('caption', 'typed by hand', 2000));
     expect(cap.words, hasLength(3));

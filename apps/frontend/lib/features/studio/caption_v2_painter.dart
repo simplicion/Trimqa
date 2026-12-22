@@ -321,15 +321,19 @@ class CaptionV2Renderer {
     }
     _drawWordBoxes(canvas, spec, l, looks, t, alpha);
 
+    // Font Shuffle: cycle discrete style variants across ALL passes so strokes/shadow/glow match fill!
+    final shuffleStep = (tm.weightPulse.abs() > 0.01)
+        ? (((t - cap.startMs) / ((cap.style['loop'] is Map ? ((cap.style['loop'] as Map)['periodMs'] as num?)?.toDouble() : null) ?? 1000.0) * 4).floor() & 3)
+        : -1;
     final glow = spec.glow;
     if (glow != null && glow.radiusPx > 0 && glow.strength > 0) {
-      _textPass(canvas, l, looks, alpha * glow.strength, extraBlurPx, (p, lk) => (Paint()..color = Color(glow.color), glow.radiusPx * l.sf));
+      _textPass(canvas, l, looks, alpha * glow.strength, extraBlurPx, (p, lk) => (Paint()..color = Color(glow.color), glow.radiusPx * l.sf), shuffleStep: shuffleStep);
     }
     final sh = spec.shadow;
     if (sh != null) {
       canvas.save();
       canvas.translate(sh.xPx * l.sf, sh.yPx * l.sf);
-      _textPass(canvas, l, looks, alpha, extraBlurPx, (p, lk) => (Paint()..color = Color(sh.color), sh.blurPx * l.sf));
+      _textPass(canvas, l, looks, alpha, extraBlurPx, (p, lk) => (Paint()..color = Color(sh.color), sh.blurPx * l.sf), shuffleStep: shuffleStep);
       canvas.restore();
     }
     var acc = 0.0;
@@ -351,6 +355,7 @@ class CaptionV2Renderer {
             ..color = Color(s.color),
           0.0
         ),
+        shuffleStep: shuffleStep,
       );
     }
     ui.ColorFilter? hueFilter;
@@ -365,10 +370,6 @@ class CaptionV2Renderer {
         0, 0, 0, 1, 0,
       ]);
     }
-    // Font Shuffle: cycle discrete style variants (normal → italic → bold-italic → heavier weight) on quantized steps.
-    final shuffleStep = (tm.weightPulse.abs() > 0.01)
-        ? (((t - cap.startMs) / ((cap.style['loop'] is Map ? ((cap.style['loop'] as Map)['periodMs'] as num?)?.toDouble() : null) ?? 1000.0) * 4).floor() & 3)
-        : -1;
     _textPass(canvas, l, looks, alpha, extraBlurPx, (p, lk) {
       final solid = lk.color;
       if (solid == null && spec.gradientTop != null && spec.gradientBottom != null) {

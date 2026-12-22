@@ -186,6 +186,10 @@ void main() {
         expect(find.byKey(ValueKey(k)), findsNothing, reason: k);
       }
       await pumpSheet(tester, _template());
+      final posSection = find.byKey(const ValueKey('customize-sec-position'));
+      await tester.ensureVisible(posSection);
+      await tester.tap(posSection);
+      await tester.pumpAndSettle();
       for (final k in ['customize-colors', 'customize-size', 'customize-position', 'caption-drag-pad', 'customize-case', 'customize-words', 'customize-motion']) {
         expect(find.byKey(ValueKey(k)), findsOneWidget, reason: k);
       }

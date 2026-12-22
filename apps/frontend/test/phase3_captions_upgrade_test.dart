@@ -129,7 +129,9 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('customize-apply')));
+    final applyBtn = find.byKey(const ValueKey('customize-apply'));
+    await tester.ensureVisible(applyBtn);
+    await tester.tap(applyBtn);
     expect(applied?.colors['text'], '#FF5500');
     expect(applied?.sizePx, 72);
   });

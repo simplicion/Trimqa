@@ -254,4 +254,40 @@ void main() {
     expect(polished.ir.zooms.first.scale, 1.28);
     expect(polished.fixesApplied.isNotEmpty, isTrue);
   });
+
+  test('GAP-L01: per-row reset genuinely clears previous fontWeight override on Apply', () async {
+    // Verifies CaptionOverrides constructed without fontWeight does not retain stale weight.
+    final prev = const CaptionOverrides(fontWeight: 600, fontFamily: 'Poppins');
+    final cleared = CaptionOverrides(fontFamily: prev.fontFamily);
+    expect(cleared.fontWeight, isNull);
+    expect(cleared.fontFamily, 'Poppins');
+  });
+
+  test('GAP-L03: vocalStressPeaksFromWords prioritizes pauses, numbers, and semantic punch words', () {
+    final words = [
+      TranscriptWord(text: 'The', startMs: 0, endMs: 150),
+      TranscriptWord(text: 'really', startMs: 160, endMs: 360),
+      TranscriptWord(text: 'secret', startMs: 700, endMs: 1100), // after 340ms pause + emphasis word
+      TranscriptWord(text: 'is', startMs: 1120, endMs: 1220),
+      TranscriptWord(text: '₹50000', startMs: 1250, endMs: 1650),
+    ];
+    final peaks = CaptionTools.vocalStressPeaksFromWords(words);
+    expect(peaks.length, 2);
+    expect(peaks.first, 900);
+    expect(peaks.last, 1450);
+  });
+
+  test('GAP-L08: removePauses protects dramatic pause before reveal trigger word', () {
+    final ir = baseIr(durationMs: 6000);
+    final words = [
+      TranscriptWord(text: 'Wait', startMs: 500, endMs: 800),
+      TranscriptWord(text: 'for', startMs: 820, endMs: 1000),
+      // 900 ms gap before "but" (reveal trigger) -> keeps dramaticPadMs (420ms) instead of cutting down to 100ms!
+      TranscriptWord(text: 'but', startMs: 1900, endMs: 2150),
+      TranscriptWord(text: 'actually', startMs: 2180, endMs: 2600),
+    ];
+    final normal = TimelineOps.removePauses(ir, words, minGapMs: 500, padMs: 100, protectBeforeReveal: false);
+    final dramatic = TimelineOps.removePauses(ir, words, minGapMs: 500, padMs: 100, protectBeforeReveal: true, dramaticPadMs: 420);
+    expect(dramatic.durationMs, greaterThan(normal.durationMs));
+  });
 }

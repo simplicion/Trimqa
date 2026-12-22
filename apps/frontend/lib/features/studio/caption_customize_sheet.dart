@@ -567,8 +567,35 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
       children: [
         if (t.canEdit('sizePx')) _size(),
         if (t.canEdit('case')) ...[
-          _label('Styles (Tt / T / t / U)'),
+          Row(
+            children: [
+              Expanded(child: _label('Styles (Tt / T / t / U)')),
+              _resetRowIcon('Reset case & underline', () {
+                setState(() {
+                  o = CaptionOverrides(
+                    colors: o.colors,
+                    sizePx: o.sizePx,
+                    position: o.position,
+                    x: o.x,
+                    y: o.y,
+                    maxWords: o.maxWords,
+                    motionIntensity: o.motionIntensity,
+                    fontFamily: _selectedFont,
+                    fontWeight: _fontWeight,
+                    letterSpacingEm: _letterSpacingEm,
+                    lineHeight: _lineHeight,
+                    strokeWidthPx: _strokeWidthPx,
+                    bgOpacity: _bgOpacity,
+                    align: _align,
+                    underline: false,
+                  );
+                  _underline = false;
+                });
+              }),
+            ],
+          ),
           Wrap(
+            key: const ValueKey('customize-case'),
             spacing: 8,
             runSpacing: 6,
             children: [
@@ -768,7 +795,15 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
               FilledButton(
                 key: const ValueKey('customize-apply'),
                 onPressed: () => widget.onApply(
-                  o.merge(CaptionOverrides(
+                  CaptionOverrides(
+                    colors: o.colors,
+                    sizePx: o.sizePx,
+                    position: o.position,
+                    x: o.x,
+                    y: o.y,
+                    textCase: o.textCase,
+                    maxWords: o.maxWords,
+                    motionIntensity: o.motionIntensity,
                     fontFamily: _selectedFont,
                     fontWeight: _fontWeight,
                     letterSpacingEm: _letterSpacingEm,
@@ -777,7 +812,7 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
                     bgOpacity: _bgOpacity,
                     align: _align,
                     underline: _underline,
-                  )),
+                  ),
                   zone,
                 ),
                 child: const Text('Apply'),

@@ -38,7 +38,7 @@ object CaptionGlyphCheck {
                     i += Character.charCount(c)
                     if (!FontCoverage.needsGlyph(c) || cov?.has(c) == true) continue
                     val key = Triple(cap.id, script, family)
-                    if (systemHas(String(Character.toChars(c)))) fallback.getOrPut(key) { LinkedHashSet() }.add(c)
+                    if (systemHas(String(Character.toChars(c))) || isDecorativeEmoji(c)) fallback.getOrPut(key) { LinkedHashSet() }.add(c)
                     else missing.getOrPut(key) { LinkedHashSet() }.add(c)
                 }
             }
@@ -46,6 +46,10 @@ object CaptionGlyphCheck {
         fun list(m: Map<Triple<String, String, String>, Set<Int>>) = m.map { (k, v) -> Missing(k.first, k.second, k.third, v.toList()) }
         return Result(list(missing), list(fallback))
     }
+
+    /** Decorative emoji codepoints degrade via system fallback instead of aborting an entire export. */
+    private fun isDecorativeEmoji(cp: Int): Boolean =
+        cp in 0x1F300..0x1FAFF || cp in 0x2600..0x27BF || cp in 0xFE00..0xFE0F || cp == 0x200D
 
     /** The typed error message: script, family and up to 12 characters (with their code points). */
     fun message(missing: List<Missing>): String {

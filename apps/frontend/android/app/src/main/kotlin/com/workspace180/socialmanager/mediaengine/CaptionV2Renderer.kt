@@ -324,9 +324,13 @@ class CaptionV2Renderer(
         // Word state boxes (active / spoken / emphasis background) and the box that slides between words.
         drawWordBoxes(canvas, spec, cap, L, looks, t, alpha)
 
-        // 2–5. Glow, shadow, strokes (outermost first), fill.
+        // 2–5. Glow, shadow, strokes (outermost first), fill — apply shuffleStep to EVERY pass so outlines stay aligned.
+        val shuffleStep = if (kotlin.math.abs(tm.weightPulse) > 0.01) {
+            val period = (cap.style.loop?.ms ?: 1000L).toDouble().coerceAtLeast(100.0)
+            (kotlin.math.floor(((t - cap.startMs) / period) * 4.0).toInt() and 3)
+        } else -1
         spec.glow?.let { gl ->
-            if (gl.radiusPx > 0 && gl.strength > 0) textPass(canvas, L, looks, alpha * gl.strength, extraBlurPx) { p, lk ->
+            if (gl.radiusPx > 0 && gl.strength > 0) textPass(canvas, L, looks, alpha * gl.strength, extraBlurPx, shuffleStep = shuffleStep) { p, lk ->
                 paint.style = Paint.Style.FILL
                 paint.color = gl.color
                 paint.shader = null
@@ -336,7 +340,7 @@ class CaptionV2Renderer(
         spec.shadow?.let { sh ->
             canvas.save()
             canvas.translate((sh.xPx * L.sf).toFloat(), (sh.yPx * L.sf).toFloat())
-            textPass(canvas, L, looks, alpha, extraBlurPx) { _, _ ->
+            textPass(canvas, L, looks, alpha, extraBlurPx, shuffleStep = shuffleStep) { _, _ ->
                 paint.style = Paint.Style.FILL
                 paint.color = sh.color
                 paint.shader = null
@@ -347,7 +351,7 @@ class CaptionV2Renderer(
         val cumulative = spec.strokes.runningFold(0.0) { acc, s -> acc + s.widthPx }.drop(1)
         for (si in spec.strokes.indices.reversed()) {
             val s = spec.strokes[si]
-            textPass(canvas, L, looks, alpha, extraBlurPx) { _, _ ->
+            textPass(canvas, L, looks, alpha, extraBlurPx, shuffleStep = shuffleStep) { _, _ ->
                 paint.style = Paint.Style.STROKE
                 paint.strokeJoin = Paint.Join.ROUND
                 paint.strokeCap = Paint.Cap.ROUND
@@ -357,10 +361,6 @@ class CaptionV2Renderer(
                 0f
             }
         }
-        val shuffleStep = if (kotlin.math.abs(tm.weightPulse) > 0.01) {
-            val period = (cap.style.loop?.ms ?: 1000L).toDouble().coerceAtLeast(100.0)
-            (kotlin.math.floor(((t - cap.startMs) / period) * 4.0).toInt() and 3)
-        } else -1
         textPass(canvas, L, looks, alpha, extraBlurPx, fill = true, staticUnderline = cap.style.underline, shuffleStep = shuffleStep) { p, lk ->
             paint.style = Paint.Style.FILL
             val solid = lk.color

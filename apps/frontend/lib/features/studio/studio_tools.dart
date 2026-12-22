@@ -3449,8 +3449,11 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
       preRollMs: 45,
     );
     if (keywords) out = TimelineOps.enhanceCaptions(out);
-    if (_stressEmphasis && (widget.c.beatsMs?.isNotEmpty ?? false)) {
-      out = TimelineOps.highlightStressedWords(out, widget.c.beatsMs!);
+    if (_stressEmphasis) {
+      final speechPeaks = CaptionTools.vocalStressPeaksFromWords(transcriptWords);
+      if (speechPeaks.isNotEmpty) {
+        out = TimelineOps.highlightStressedWords(out, speechPeaks);
+      }
     }
     if (autoEmojis) out = CaptionTools.insertAutoEmojis(out);
     final tpl = CaptionCatalog.byId(chosenPreset);
@@ -3653,12 +3656,48 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     }
   }
 
+  /// A caption typed by hand at the playhead (works without a transcript).
+  final _manual = TextEditingController();
+
+  void _addManual() {
+    final c = widget.c;
+    final t = _manual.text.trim();
+    if (t.isEmpty) {
+      showError(context, 'Type the caption first.');
+      return;
+    }
+    final hasSpeech = c.ir!.captions.any((x) => x.kind == 'caption');
+    // About 0.45 s per word, like natural speech, between 1.2 s and 5 s.
+    final ms = (t.split(RegExp(r'\s+')).length * 450).clamp(1200, 5000);
+    final style = hasSpeech
+        ? null
+        : TimelineOps.captionStyle(
+            preset,
+            highlightColor: color,
+            positionY: y,
+            fontSizePx: _fontSizePx,
+          );
+    final at = c.playheadMs;
+    _close(context);
+    widget.onEdit(
+      (ir) => TimelineOps.addCaption(
+        ir,
+        t,
+        startMs: at,
+        durationMs: ms,
+        style: style,
+      ),
+      done: 'Caption added at ${timecode(at)}',
+    );
+  }
+
   /// Fix caption text: one field per speech caption while editing (caption id → controller).
   Map<String, TextEditingController>? _fixing;
   Object? _exportError;
 
   @override
   void dispose() {
+    _manual.dispose();
     for (final t in _fixing?.values ?? const <TextEditingController>[]) {
       t.dispose();
     }
@@ -3875,7 +3914,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
               ? 'Word-synced from the transcript (${c.words.length} words'
                     '${c.spokenLanguage == CaptionLanguages.auto && CaptionLanguages.isKnown(detected) ? ', detected ${CaptionLanguages.nameOf(detected!)}' : ''}).'
               : running
-              ? 'Transcribing speech…'
+              ? 'Transcribing speech… Tip: Keep captions 3–4 words per line for maximum Reels retention.'
               : 'Auto captions need a transcript. ${errorText(c.transcriptError ?? '')}',
         ),
         // Kalakar-class quick actions strip: Setup/.srt, Find & Replace, In/Hold/Out, Masking Add-on
@@ -3995,7 +4034,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                     recipe,
                     words: c.words,
                     faces: c.previewFaceBoxes,
-                    peakTimesMs: c.beatsMs ?? const [],
+                    peakTimesMs: CaptionTools.vocalStressPeaksFromWords(c.words),
                     languageCode: lang,
                   );
                   widget.onEdit(
@@ -4128,7 +4167,42 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
             ),
           ),
         ],
+        const SizedBox(height: 6),
+        // Manual captions: no transcript needed (silent reel, failed STT, or a line added by hand).
+        Text(
+          'Type a caption',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.textSecondary,
+          ),
+        ),
         const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('manual-caption-input'),
+                controller: _manual,
+                minLines: 1,
+                maxLines: 2,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _addManual(),
+                decoration: fieldDecoration(
+                  'Caption at ${timecode(c.playheadMs)}',
+                  hint: 'What is said here…',
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              key: const ValueKey('manual-caption-add'),
+              onPressed: _addManual,
+              child: const Text('Add'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             const Expanded(

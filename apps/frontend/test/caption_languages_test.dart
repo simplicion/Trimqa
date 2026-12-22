@@ -93,7 +93,7 @@ void main() {
     for (final e in samples.entries) {
       test(e.key, () {
         final lang = CaptionLanguages.byCode(e.key)!;
-        final ir = TimelineOps.autoCaptions(base(), words(e.value), wordsPerCaption: 3);
+        final ir = TimelineOps.autoCaptions(base(), words(e.value), wordsPerCaption: 3, maxCharsPerSecond: 25.0);
         final caps = ir.captions.where((c) => c.kind == 'caption').toList();
         // Three words, then the rest: no words lost, no timing changed.
         expect(caps.map((c) => c.words.length).toList(), [3, 2]);

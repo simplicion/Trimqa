@@ -353,7 +353,12 @@ class CaptionTemplateApply {
     if (o.motionIntensity != null) st['motionIntensity'] = o.motionIntensity;
     if (o.fontFamily != null && o.fontFamily!.trim().isNotEmpty) st['fontFamily'] = o.fontFamily!.trim();
     if (o.fontWeight != null) st['fontWeight'] = o.fontWeight!.clamp(100, 900);
-    if (o.strokeWidthPx != null) st['strokeWidthPx'] = o.strokeWidthPx!.clamp(0.0, 20.0);
+    if (o.strokeWidthPx != null) {
+      st['strokeWidthPx'] = o.strokeWidthPx!.clamp(0.0, 20.0);
+      if (o.strokeWidthPx! > 0.05 && st['strokeColor'] == null) {
+        st['strokeColor'] = '#000000';
+      }
+    }
     if (o.align != null) st['align'] = o.align;
     if (o.underline != null) st['underline'] = o.underline;
 

@@ -1,4 +1,5 @@
 import '../../core/native_engine/edit_ir.dart';
+import '../../core/network/audio_transcription_service.dart';
 
 /// Pure caption helpers: subtitle files, key-word picks, and fonts for non-Latin scripts. Captions never
 /// get emoji. The key-word and font rules match `packages/video-contracts/src/caption-enhance.ts`
@@ -178,6 +179,28 @@ class CaptionTools {
 
   /// True when [w] is a filler/stop word that should never receive automatic emphasis or emoji.
   static bool isStopWord(String w) => _stop.contains(_bare(w)) || _bare(w).runes.length < 3;
+
+  /// Estimates vocal emphasis peak timestamps (ms) from speech prosody rather than
+  /// musical beat detection: pause-preceded punch words (`>= 220 ms` breath), numbers/currency,
+  /// money/warning keywords, and exclamation/question emphasis words.
+  static List<int> vocalStressPeaksFromWords(List<TranscriptWord> words) {
+    final peaks = <int>[];
+    for (var i = 0; i < words.length; i++) {
+      final w = words[i];
+      final text = w.text.trim();
+      if (isStopWord(text)) continue;
+      final gapBefore = i == 0 ? 0 : w.startMs - words[i - 1].endMs;
+      final isSemantic = RegExp(r'[$₹€£%0-9]').hasMatch(text) ||
+          _moneyKeywords.contains(_bare(text)) ||
+          _warningKeywords.contains(_bare(text));
+      final isExclaimed = text.endsWith('!') || text.endsWith('?');
+      final isAfterPause = gapBefore >= 220 && _bare(text).runes.length >= 4;
+      if (isSemantic || isExclaimed || isAfterPause) {
+        peaks.add((w.startMs + w.endMs) ~/ 2);
+      }
+    }
+    return peaks;
+  }
 
   /// Returns a tasteful contextual emoji for [word], or null when none fits.
   static String? suggestEmojiForWord(String word) {
