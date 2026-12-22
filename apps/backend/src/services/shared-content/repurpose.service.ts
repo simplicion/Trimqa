@@ -1,0 +1,151 @@
+import {
+  CarouselOutputPayloadSchema,
+  ScriptOutputPayloadSchema,
+  type PostAnalysis,
+  type RepurposeRequest,
+} from "@workspace/video-contracts";
+import { AICompanyConfigService, aiProviderService } from "@workspace/ai";
+
+function stripJson(raw: string): string {
+  return raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+}
+
+export async function repurposeSharedContent(params: {
+  companyId: string;
+  sourcePlatform: string;
+  sourceFormat: string;
+  sourceTitle: string;
+  transcript: string;
+  slideTexts: string[];
+  analysis: PostAnalysis | null;
+  request: RepurposeRequest;
+  brandContext?: string;
+}): Promise<{ title: string; payload: any }> {
+  const { targetFormat } = params.request;
+  const slideCount = Math.min(10, Math.max(3, params.request.slideCount ?? params.analysis?.recommendedSlideCount ?? 6));
+  const durationSec = Math.min(180, Math.max(12, params.request.durationSec ?? 45));
+
+  const sourceBrief = [
+    `SOURCE: ${params.sourcePlatform} ${params.sourceFormat} — "${params.sourceTitle}"`,
+    params.analysis ? `ANALYSIS SUMMARY: ${params.analysis.summary}\nCORE ANGLE: ${params.analysis.coreAngle}\nVISUAL STYLE: ${params.analysis.visualStyle}` : "",
+    params.transcript ? `SOURCE TRANSCRIPT / TEXT (learn structure, NEVER copy verbatim):\n${params.transcript.slice(0, 5000)}` : "",
+    params.slideTexts.length ? `SOURCE SLIDES / CAPTION:\n${params.slideTexts.slice(0, 10).join("\n---\n").slice(0, 3500)}` : "",
+    params.brandContext ? `USER BRAND CONTEXT:\n${params.brandContext}` : "",
+    params.request.angle ? `REQUESTED ANGLE: ${params.request.angle}` : "",
+    params.request.instructions ? `CUSTOM INSTRUCTIONS: ${params.request.instructions}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  if (targetFormat === "carousel") {
+    try {
+      const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
+      const res = await aiProviderService.generateWithFailover(
+        settings,
+        `${sourceBrief}\n\nCreate an ORIGINAL ${slideCount}-slide carousel (Slide 1 hook, Slide 2 tension, middle slides 1 idea each, proof slide, final single CTA). Return ONLY valid JSON: { "title", "caption", "hashtags": string[], "slideCount": ${slideCount}, "slides": [{ "index": 1, "role": "hook|tension|value|proof|cta", "headline", "body", "visualPrompt", "emphasisWord" }] }.`,
+        {
+          system: "You write original, minimalist high-retention carousels matching the brand voice. Return strict JSON only. Never plagiarize the source creator.",
+          max_tokens: 2000,
+          temperature: 0.45,
+          timeoutMs: 28_000,
+        },
+        { purpose: "general", providerOrder: ["gemini", "openai", "claude", "groq"] }
+      );
+      const parsed = JSON.parse(stripJson(res.text));
+      const validated = CarouselOutputPayloadSchema.parse({
+        ...parsed,
+        slideCount: Array.isArray(parsed?.slides) ? Math.min(10, Math.max(3, parsed.slides.length)) : slideCount,
+      });
+      return { title: validated.title, payload: validated };
+    } catch (err: any) {
+      console.warn("[SharedRepurpose] Carousel deterministic fallback:", err?.message || err);
+    }
+
+    const slides = Array.from({ length: slideCount }, (_, i) => {
+      const role = i === 0 ? "hook" : i === 1 ? "tension" : i === slideCount - 1 ? "cta" : i === slideCount - 2 ? "proof" : "value";
+      return {
+        index: i + 1,
+        role: role as "hook" | "tension" | "value" | "proof" | "cta",
+        headline:
+          i === 0
+            ? params.analysis?.hook?.slice(0, 90) || `Why ${params.sourceTitle.slice(0, 60)} matters`
+            : i === slideCount - 1
+            ? "Save this framework for your next post"
+            : `Key Insight #${i}`,
+        body:
+          i === 0
+            ? params.analysis?.summary?.slice(0, 180) || "Swipe through the core takeaway adapted for your audience."
+            : i === slideCount - 1
+            ? "Comment which step you are testing first."
+            : params.analysis?.beats?.[i - 1]?.summary || "Keep one focused idea per slide with clean visual whitespace.",
+        visualPrompt: `Minimalist editorial 1080x1350 slide (${role}), crisp sans-serif headline, generous margins, clean dark or cream background with one accent highlight.`,
+        emphasisWord: i === 0 ? "STOP" : undefined,
+      };
+    });
+    const fallback = CarouselOutputPayloadSchema.parse({
+      title: `${params.sourceTitle.slice(0, 70)} (Carousel)`,
+      caption: `${params.analysis?.summary || params.sourceTitle}\n\nSave this breakdown and share it with your team.`,
+      hashtags: ["#contentstrategy", "#growth", "#creator"],
+      slideCount,
+      slides,
+    });
+    return { title: fallback.title, payload: fallback };
+  }
+
+  // Reel script / tutorial script / text post
+  try {
+    const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
+    const formatGuide =
+      targetFormat === "tutorial_script"
+        ? `Write a clear step-by-step ~${durationSec}s tutorial video script (teleprompter-ready spoken lines, 1 idea per line, zero hashtags inside script).`
+        : targetFormat === "text_post"
+        ? `Write a punchy LinkedIn/Facebook text post with strong opening hook, clean line breaks, and 1 CTA.`
+        : `Write a crisp ~${durationSec}s vertical Reel/Short script (3s hook -> tension -> value beats -> CTA; teleprompter-ready spoken lines, zero hashtags inside script).`;
+    const res = await aiProviderService.generateWithFailover(
+      settings,
+      `${sourceBrief}\n\n${formatGuide}\nReturn ONLY valid JSON: { "title", "hook", "script", "lines": string[], "estimatedDurationSec": ${durationSec}, "caption", "hashtags": string[], "cta" }.`,
+      {
+        system: "You are a senior creator scriptwriter. Re-author original content strictly in the user's brand voice; never copy source text verbatim. Return strict JSON only.",
+        max_tokens: 1800,
+        temperature: 0.45,
+        timeoutMs: 28_000,
+      },
+      { purpose: "general", providerOrder: ["gemini", "openai", "claude", "groq"] }
+    );
+    const parsed = JSON.parse(stripJson(res.text));
+    const lines = Array.isArray(parsed?.lines) && parsed.lines.length
+      ? parsed.lines.map((l: any) => String(l || "").trim()).filter(Boolean)
+      : String(parsed?.script || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const validated = ScriptOutputPayloadSchema.parse({
+      title: String(parsed?.title || params.sourceTitle).slice(0, 160),
+      hook: String(parsed?.hook || lines[0] || "").slice(0, 300),
+      script: String(parsed?.script || lines.join("\n\n")).slice(0, 12000),
+      lines: lines.slice(0, 60),
+      estimatedDurationSec: Math.min(300, Math.max(8, Number(parsed?.estimatedDurationSec) || durationSec)),
+      caption: String(parsed?.caption || "").slice(0, 2200),
+      hashtags: Array.isArray(parsed?.hashtags) ? parsed.hashtags.map(String).slice(0, 15) : [],
+      cta: String(parsed?.cta || "").slice(0, 240),
+    });
+    return { title: validated.title, payload: validated };
+  } catch (err: any) {
+    console.warn("[SharedRepurpose] Script deterministic fallback:", err?.message || err);
+  }
+
+  const lines = [
+    params.analysis?.hook || `Most creators miss this about ${params.sourceTitle.slice(0, 60)}.`,
+    "Here is the simple structure that actually holds attention.",
+    params.analysis?.coreAngle || "Focus on one concrete takeaway and show the proof clearly.",
+    "Save this and try it on your next upload.",
+  ];
+  const fallback = ScriptOutputPayloadSchema.parse({
+    title: `${params.sourceTitle.slice(0, 70)} (${targetFormat === "tutorial_script" ? "Tutorial" : targetFormat === "text_post" ? "Post" : "Reel"})`,
+    hook: lines[0],
+    script: lines.join("\n\n"),
+    lines,
+    estimatedDurationSec: durationSec,
+    caption: params.analysis?.summary || params.sourceTitle,
+    hashtags: ["#contentcreator", "#videoediting"],
+    cta: "Save this and try it on your next upload.",
+  });
+  return { title: fallback.title, payload: fallback };
+}

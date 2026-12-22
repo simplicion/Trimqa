@@ -21,21 +21,38 @@ import 'caption_catalog.dart';
 Future<void> showAi2dCreatorSheet(
   BuildContext context, {
   String? projectId,
+  String? initialPrompt,
+  String? initialScript,
+  String? initialTemplateId,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => Ai2dCreatorSheet(projectId: projectId),
+    builder: (_) => Ai2dCreatorSheet(
+      projectId: projectId,
+      initialPrompt: initialPrompt,
+      initialScript: initialScript,
+      initialTemplateId: initialTemplateId,
+    ),
   );
 }
 
 enum Ai2dInputMode { promptOnly, voiceTo2d, editVideo }
 
 class Ai2dCreatorSheet extends ConsumerStatefulWidget {
-  const Ai2dCreatorSheet({super.key, this.projectId});
+  const Ai2dCreatorSheet({
+    super.key,
+    this.projectId,
+    this.initialPrompt,
+    this.initialScript,
+    this.initialTemplateId,
+  });
   final String? projectId;
+  final String? initialPrompt;
+  final String? initialScript;
+  final String? initialTemplateId;
 
   @override
   ConsumerState<Ai2dCreatorSheet> createState() => _Ai2dCreatorSheetState();
@@ -68,6 +85,17 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialPrompt != null && widget.initialPrompt!.trim().isNotEmpty) {
+      _promptCtl.text = widget.initialPrompt!.trim();
+    }
+    if (widget.initialScript != null && widget.initialScript!.trim().isNotEmpty) {
+      _scriptCtl.text = widget.initialScript!.trim();
+      _showScriptEditor = true;
+    }
+    if (widget.initialTemplateId != null &&
+        ProTemplatesCatalog.templates.any((t) => t.id == widget.initialTemplateId)) {
+      _selectedTemplateId = widget.initialTemplateId!;
+    }
     _loadRecipes();
   }
 

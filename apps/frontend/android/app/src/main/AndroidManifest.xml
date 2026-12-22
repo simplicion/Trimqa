@@ -53,6 +53,32 @@
                 <data android:scheme="180social" />
                 <data android:scheme="socialstudio" />
             </intent-filter>
+            <!-- OS Share Sheet targets: share any post, Reel, Short, image, carousel PDF, or text from LinkedIn, Instagram, YouTube, Facebook -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
         </activity>
         <!-- Keeps renders alive in the background (mediaengine/RenderForegroundService.kt).
              mediaProcessing is used on Android 15+, dataSync on Android 10-14. -->

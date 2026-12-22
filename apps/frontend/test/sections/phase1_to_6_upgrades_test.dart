@@ -35,11 +35,11 @@ void main() {
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);
   });
 
-  appTest('V3 Phase 2: Auto Keeper sheet shows unified title and all platforms supported badge', (tester) async {
+  appTest('V3 Phase 2: Auto Clipper sheet shows unified title and all platforms supported badge', (tester) async {
     final b = seededBackend();
     await pumpApp(tester, b, location: '/projects/p1/auto_clipper');
 
-    expect(find.text('Auto Keeper'), findsWidgets);
+    expect(find.text('Auto Clipper'), findsWidgets);
     expect(find.text('All platforms supported'), findsOneWidget);
     expect(find.textContaining('Convert long videos into viral'), findsNothing);
   });

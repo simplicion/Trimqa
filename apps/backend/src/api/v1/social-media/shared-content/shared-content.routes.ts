@@ -1,0 +1,583 @@
+import crypto from "crypto";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { Router, Request, Response } from "express";
+import multer from "multer";
+import { prisma } from "@workspace/db";
+import { SocialPostService } from "@workspace/social-media";
+import { choreograph2DBlueprint } from "@workspace/ai";
+import {
+  BridgeVisionInjectionSchema,
+  RepurposeRequestSchema,
+  SharedContentIngestSchema,
+} from "@workspace/video-contracts";
+import { companyOfUser, sendRouteError } from "../route-errors";
+import { extractSharedContent, type UploadedSharedFile } from "../../../../services/shared-content/extractor.service";
+import { analyzeSharedPost } from "../../../../services/shared-content/post-analyst.service";
+import { repurposeSharedContent } from "../../../../services/shared-content/repurpose.service";
+import { resolveVisionMode } from "../../../../services/shared-content/visual-analyzer.service";
+
+const router = Router();
+
+const sharedUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      const dir = path.join(os.tmpdir(), "trimqa-shared-uploads");
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (_req, file, cb) => {
+      const safeExt = path.extname(file.originalname || "").replace(/[^a-zA-Z0-9.]/g, "").slice(0, 10) || ".bin";
+      cb(null, `sh_${Date.now()}_${crypto.randomUUID().slice(0, 8)}${safeExt}`);
+    },
+  }),
+  limits: { fileSize: 250 * 1024 * 1024, files: 12 },
+});
+
+const db = () => prisma as any;
+
+async function loadBrandContext(companyId: string, projectId: string): Promise<{ text: string; accent?: string }> {
+  try {
+    const profile = await db().brandVoiceProfile.findFirst({
+      where: { companyId, projectId },
+      orderBy: { updatedAt: "desc" },
+    });
+    if (!profile) return { text: "" };
+    const lines = [
+      profile.brandName ? `Brand: ${profile.brandName}` : "",
+      profile.industry ? `Industry: ${profile.industry}` : "",
+      profile.brandPositioning ? `Positioning: ${profile.brandPositioning}` : "",
+      profile.tone ? `Tone: ${profile.tone}` : "",
+      profile.targetAudience ? `Audience: ${profile.targetAudience}` : "",
+      Array.isArray(profile.forbiddenWords) && profile.forbiddenWords.length
+        ? `Avoid words: ${profile.forbiddenWords.join(", ")}`
+        : "",
+    ].filter(Boolean);
+    return {
+      text: lines.join("\n"),
+      accent: typeof profile.secondaryColor === "string" ? profile.secondaryColor : typeof profile.primaryColor === "string" ? profile.primaryColor : undefined,
+    };
+  } catch {
+    return { text: "" };
+  }
+}
+
+async function processSharedItemAsync(params: {
+  itemId: string;
+  companyId: string;
+  projectId: string;
+  rawUrl?: string;
+  rawSharedText?: string;
+  sourceHint?: any;
+  formatHint?: any;
+  uploadedFiles: UploadedSharedFile[];
+}) {
+  try {
+    await db().sharedContentItem.update({
+      where: { id: params.itemId },
+      data: { status: "extracting", stage: "extracting_media", progress: 25 },
+    });
+
+    const extracted = await extractSharedContent({
+      companyId: params.companyId,
+      itemId: params.itemId,
+      rawUrl: params.rawUrl,
+      rawSharedText: params.rawSharedText,
+      sourceHint: params.sourceHint,
+      formatHint: params.formatHint,
+      uploadedFiles: params.uploadedFiles,
+    });
+
+    if (extracted.visual.awaitingBridge) {
+      await db().sharedContentItem.update({
+        where: { id: params.itemId },
+        data: {
+          sourcePlatform: extracted.sourcePlatform,
+          sourceFormat: extracted.sourceFormat,
+          sourceUrl: extracted.sourceUrl,
+          canonicalUrl: extracted.canonicalUrl,
+          rawSharedText: extracted.rawSharedText,
+          authorHandle: extracted.authorHandle,
+          title: extracted.title,
+          thumbnailUrl: extracted.thumbnailUrl,
+          durationSec: extracted.durationSec,
+          transcript: extracted.transcript,
+          slideTextsJson: extracted.slideTexts,
+          extractedFrameCount: extracted.visual.frameCount,
+          bridgeDir: extracted.visual.bridgeDir ?? null,
+          visionModeUsed: "bridge",
+          status: "awaiting_vision_bridge",
+          stage: "awaiting_vision_bridge",
+          progress: 65,
+        },
+      });
+      return;
+    }
+
+    await db().sharedContentItem.update({
+      where: { id: params.itemId },
+      data: { status: "analyzing", stage: "analyzing_structure", progress: 70 },
+    });
+
+    const brand = await loadBrandContext(params.companyId, params.projectId);
+    const analysis = await analyzeSharedPost({
+      companyId: params.companyId,
+      platform: extracted.sourcePlatform,
+      format: extracted.sourceFormat,
+      title: extracted.title,
+      authorHandle: extracted.authorHandle,
+      transcript: extracted.transcript,
+      slideTexts: extracted.slideTexts,
+      shotLog: extracted.visual.shotLog,
+      brandContext: brand.text,
+    });
+
+    await db().sharedContentItem.update({
+      where: { id: params.itemId },
+      data: {
+        sourcePlatform: extracted.sourcePlatform,
+        sourceFormat: extracted.sourceFormat,
+        sourceUrl: extracted.sourceUrl,
+        canonicalUrl: extracted.canonicalUrl,
+        rawSharedText: extracted.rawSharedText,
+        authorHandle: extracted.authorHandle,
+        title: extracted.title,
+        thumbnailUrl: extracted.thumbnailUrl,
+        durationSec: extracted.durationSec,
+        transcript: extracted.transcript,
+        slideTextsJson: extracted.slideTexts,
+        extractedFrameCount: extracted.visual.frameCount,
+        shotLogJson: extracted.visual.shotLog ?? null,
+        analysisJson: analysis,
+        visionModeUsed: extracted.visual.modeUsed,
+        status: "ready",
+        stage: "done",
+        progress: 100,
+        errorMessage: null,
+      },
+    });
+  } catch (err: any) {
+    console.error("[shared-content] processing failed:", err?.message || err);
+    await db().sharedContentItem
+      .update({
+        where: { id: params.itemId },
+        data: {
+          status: "failed",
+          stage: "failed",
+          errorMessage: String(err?.message || "Failed to process shared content").slice(0, 400),
+        },
+      })
+      .catch(() => {});
+  } finally {
+    for (const f of params.uploadedFiles) {
+      try {
+        fs.rmSync(f.path, { force: true });
+      } catch {}
+    }
+  }
+}
+
+function summarizeOutputs(outputs: any[]): Record<string, any> {
+  const map: Record<string, any> = {};
+  for (const o of outputs || []) {
+    if (!map[o.outputType] || new Date(o.updatedAt) > new Date(map[o.outputType].updatedAt)) {
+      map[o.outputType] = {
+        id: o.id,
+        outputType: o.outputType,
+        status: o.status,
+        title: o.title,
+        linkedPostId: o.linkedPostId,
+        updatedAt: o.updatedAt,
+      };
+    }
+  }
+  return map;
+}
+
+// POST /api/v1/social-media/shared-content/ingest
+router.post("/ingest", sharedUpload.array("files", 12), async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const parsed = SharedContentIngestSchema.safeParse({
+      projectId: req.body?.projectId,
+      url: req.body?.url || undefined,
+      sharedText: req.body?.sharedText || undefined,
+      sourceHint: req.body?.sourceHint || undefined,
+      formatHint: req.body?.formatHint || undefined,
+    });
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, code: "INVALID_INPUT", error: "Provide a valid projectId and URL, text, or media file(s)." });
+    }
+
+    const uploadedFiles: UploadedSharedFile[] = Array.isArray(req.files)
+      ? (req.files as Express.Multer.File[]).map((f) => ({
+          path: f.path,
+          originalname: f.originalname,
+          mimetype: f.mimetype,
+          size: f.size,
+        }))
+      : [];
+
+    if (!parsed.data.url && !parsed.data.sharedText && uploadedFiles.length === 0) {
+      return res.status(400).json({ success: false, code: "EMPTY_SHARE", error: "Share a URL, post text, image, video, or PDF carousel." });
+    }
+
+    const item = await db().sharedContentItem.create({
+      data: {
+        companyId,
+        projectId: parsed.data.projectId,
+        userId: (req as any).user?.id ?? null,
+        sourcePlatform: parsed.data.sourceHint ?? "unknown",
+        sourceFormat: parsed.data.formatHint ?? "unknown",
+        sourceUrl: parsed.data.url ?? null,
+        rawSharedText: parsed.data.sharedText ?? null,
+        status: "queued",
+        stage: "queued",
+        progress: 5,
+      },
+    });
+
+    // Fire-and-forget async extraction (client polls or receives refresh).
+    void processSharedItemAsync({
+      itemId: item.id,
+      companyId,
+      projectId: parsed.data.projectId,
+      rawUrl: parsed.data.url,
+      rawSharedText: parsed.data.sharedText,
+      sourceHint: parsed.data.sourceHint,
+      formatHint: parsed.data.formatHint,
+      uploadedFiles,
+    });
+
+    return res.status(202).json({ success: true, item });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:ingest");
+  }
+});
+
+// GET /api/v1/social-media/shared-content?projectId=...&status=...&platform=...
+router.get("/", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const where: any = { companyId };
+    if (typeof req.query.projectId === "string" && req.query.projectId.trim()) where.projectId = req.query.projectId.trim();
+    if (typeof req.query.status === "string" && req.query.status.trim() && req.query.status !== "all") {
+      where.status = req.query.status.trim();
+    }
+    if (typeof req.query.platform === "string" && req.query.platform.trim() && req.query.platform !== "all") {
+      where.sourcePlatform = req.query.platform.trim();
+    }
+
+    const rows = await db().sharedContentItem.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: 80,
+      include: { outputs: { orderBy: { updatedAt: "desc" } } },
+    });
+
+    const items = rows.map((r: any) => ({
+      ...r,
+      bridgeDir: undefined, // never leak internal filesystem path
+      outputsByType: summarizeOutputs(r.outputs),
+    }));
+    return res.json({ success: true, items });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:list");
+  }
+});
+
+// GET /api/v1/social-media/shared-content/:id
+router.get("/:id", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const row = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), companyId },
+      include: { outputs: { orderBy: { updatedAt: "desc" } } },
+    });
+    if (!row) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    return res.json({
+      success: true,
+      item: { ...row, bridgeDir: undefined, outputsByType: summarizeOutputs(row.outputs) },
+    });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:get");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/:id/repurpose
+router.post("/:id/repurpose", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const parsed = RepurposeRequestSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, code: "INVALID_REQUEST", error: "Invalid repurpose options." });
+    }
+
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), companyId },
+    });
+    if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    const brand = await loadBrandContext(companyId, item.projectId);
+    const result = await repurposeSharedContent({
+      companyId,
+      sourcePlatform: item.sourcePlatform,
+      sourceFormat: item.sourceFormat,
+      sourceTitle: item.title || "Shared Content",
+      transcript: item.transcript || "",
+      slideTexts: Array.isArray(item.slideTextsJson) ? item.slideTextsJson : [],
+      analysis: item.analysisJson || null,
+      request: parsed.data,
+      brandContext: brand.text,
+    });
+
+    const output = await db().sharedContentOutput.create({
+      data: {
+        sharedItemId: item.id,
+        companyId,
+        outputType: parsed.data.targetFormat,
+        title: result.title,
+        status: "ready",
+        payloadJson: result.payload,
+      },
+    });
+
+    return res.status(201).json({ success: true, output });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:repurpose");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/:id/outputs/:outputId/choreograph-2d
+router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), companyId },
+    });
+    if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    const scriptOut = await db().sharedContentOutput.findFirst({
+      where: { id: String(req.params.outputId), sharedItemId: item.id, companyId },
+    });
+    if (!scriptOut) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Script output not found" });
+
+    const payload = scriptOut.payloadJson || {};
+    const lines: string[] = Array.isArray(payload.lines) && payload.lines.length
+      ? payload.lines.map(String)
+      : String(payload.script || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) {
+      return res.status(400).json({ success: false, code: "EMPTY_SCRIPT", error: "Script has no spoken lines to animate." });
+    }
+
+    const brand = await loadBrandContext(companyId, item.projectId);
+    const blueprint = await choreograph2DBlueprint({
+      companyId,
+      title: String(req.body?.title || scriptOut.title || item.title || "2D Video"),
+      scriptLines: lines,
+      brandContext: brand.text,
+      brandAccentHex: brand.accent,
+      templateId: typeof req.body?.templateId === "string" ? req.body.templateId : undefined,
+      aspectRatio: ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16",
+      sourceVisualStyle: item.analysisJson?.visualStyle,
+      instructions: typeof req.body?.instructions === "string" ? req.body.instructions : undefined,
+    });
+
+    const bpOutput = await db().sharedContentOutput.create({
+      data: {
+        sharedItemId: item.id,
+        companyId,
+        outputType: "blueprint_2d",
+        title: `${blueprint.title} (2D Plan)`,
+        status: "ready",
+        payloadJson: blueprint,
+      },
+    });
+
+    return res.status(201).json({ success: true, output: bpOutput, blueprint });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:choreograph-2d");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/:id/outputs/:outputId/create-post
+router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    const out = await db().sharedContentOutput.findFirst({
+      where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), companyId },
+    });
+    if (!item || !out) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
+
+    const p = out.payloadJson || {};
+    const post = await SocialPostService.createPost(
+      {
+        projectId: item.projectId,
+        title: out.title || item.title || "Repurposed Post",
+        content: String(p.caption || p.script || out.title || ""),
+        mediaType: out.outputType === "carousel" ? "carousel" : out.outputType === "video_2d" ? "video" : "document",
+        metadata: {
+          hashtags: Array.isArray(p.hashtags) ? p.hashtags : [],
+          sourceSharedItemId: item.id,
+          sourceOutputId: out.id,
+          ...(Array.isArray(req.body?.platforms) ? { platforms: req.body.platforms } : {}),
+        },
+      },
+      (req as any).user?.id
+    );
+
+    const updated = await db().sharedContentOutput.update({
+      where: { id: out.id },
+      data: { linkedPostId: post.id },
+    });
+    return res.status(201).json({ success: true, post, output: updated });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:create-post");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/:id/outputs/:outputId/attach-video
+router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    const localVideoPath = typeof req.body?.localVideoPath === "string" ? req.body.localVideoPath : undefined;
+    const videoUrl = typeof req.body?.videoUrl === "string" ? req.body.videoUrl : undefined;
+    if (!localVideoPath && !videoUrl) {
+      return res.status(400).json({ success: false, code: "VIDEO_REQUIRED", error: "Provide localVideoPath or videoUrl." });
+    }
+
+    const videoOut = await db().sharedContentOutput.create({
+      data: {
+        sharedItemId: item.id,
+        companyId,
+        outputType: "video_2d",
+        title: String(req.body?.title || `${item.title || "2D Video"}`),
+        status: "ready",
+        payloadJson: {
+          blueprintOutputId: String(req.params.outputId),
+          localVideoPath,
+          videoUrl,
+          templateId: req.body?.templateId,
+          durationMs: req.body?.durationMs,
+        },
+      },
+    });
+    return res.status(201).json({ success: true, output: videoOut });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:attach-video");
+  }
+});
+
+// DELETE /api/v1/social-media/shared-content/:id
+router.delete("/:id", async (req: Request, res: Response) => {
+  try {
+    const companyId = companyOfUser(req);
+    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+    const existing = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    if (existing.bridgeDir) {
+      try {
+        fs.rmSync(existing.bridgeDir, { recursive: true, force: true });
+      } catch {}
+    }
+    await db().sharedContentItem.delete({ where: { id: existing.id } });
+    return res.json({ success: true, deletedId: existing.id });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:delete");
+  }
+});
+
+// ─── Dev/Testing Visual Analysis Bridge (strictly disabled outside SHARED_VISION_MODE=bridge) ──
+router.get("/:id/bridge-frames", async (req: Request, res: Response) => {
+  if (resolveVisionMode() !== "bridge") {
+    return res.status(404).json({ success: false, code: "DISABLED", error: "Vision bridge mode is disabled." });
+  }
+  const companyId = companyOfUser(req);
+  if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+  const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+  if (!item || !item.bridgeDir || !fs.existsSync(item.bridgeDir)) {
+    return res.status(404).json({ success: false, code: "NO_FRAMES", error: "No bridge frames available." });
+  }
+  const manifestPath = path.join(item.bridgeDir, "pending_manifest.json");
+  const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, "utf8")) : { frames: [] };
+  return res.json({ success: true, manifest });
+});
+
+router.post("/:id/bridge-analysis", async (req: Request, res: Response) => {
+  if (resolveVisionMode() !== "bridge") {
+    return res.status(404).json({ success: false, code: "DISABLED", error: "Vision bridge mode is disabled." });
+  }
+  const companyId = companyOfUser(req);
+  if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+
+  const parsed = BridgeVisionInjectionSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, code: "INVALID_SHOTLOG", error: "Invalid visual analysis JSON." });
+  }
+
+  const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+  if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+  const shotLog = {
+    version: "shotlog/1",
+    overallVisualStyle: parsed.data.overallVisualStyle,
+    shots: parsed.data.shots,
+  };
+  const brand = await loadBrandContext(companyId, item.projectId);
+  const analysis = await analyzeSharedPost({
+    companyId,
+    platform: item.sourcePlatform,
+    format: parsed.data.detectedFormat || item.sourceFormat,
+    title: item.title || "Shared Content",
+    authorHandle: item.authorHandle,
+    transcript: item.transcript || "",
+    slideTexts: Array.isArray(item.slideTextsJson) ? item.slideTextsJson : [],
+    shotLog,
+    brandContext: brand.text,
+  });
+
+  if (item.bridgeDir) {
+    try {
+      fs.rmSync(item.bridgeDir, { recursive: true, force: true });
+    } catch {}
+  }
+
+  const updated = await db().sharedContentItem.update({
+    where: { id: item.id },
+    data: {
+      sourceFormat: parsed.data.detectedFormat || item.sourceFormat,
+      shotLogJson: shotLog,
+      analysisJson: analysis,
+      bridgeDir: null,
+      visionModeUsed: "bridge",
+      status: "ready",
+      stage: "done",
+      progress: 100,
+    },
+  });
+  return res.json({ success: true, item: updated });
+});
+
+export default router;

@@ -11,9 +11,11 @@ import 'core/native_engine/media_engine_service.dart';
 import 'core/providers.dart';
 import 'core/routing/app_router.dart';
 import 'core/services/push_notifications.dart';
+import 'core/share/share_intake_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'features/auth/auth_provider.dart';
+import 'features/projects/project_provider.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -58,10 +60,22 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
       unawaited(ref.read(pushServiceProvider.notifier).init(navigate: (location) => ref.read(routerProvider).push(location)).then((_) {
         if (ref.read(sessionProvider).valueOrNull != null) unawaited(ref.read(pushServiceProvider.notifier).enable());
       }));
+      // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> Shared Content).
+      unawaited(ref.read(shareIntakeProvider).start(
+        onIngested: (projectId, _) => ref.read(routerProvider).push('/projects/$projectId/shared_content'),
+      ));
     });
     // After each sign-in, ask for the notification permission (Android 13+) and register this device's token.
     ref.listenManual(sessionProvider, (prev, next) {
-      if (prev?.valueOrNull == null && next.valueOrNull != null) unawaited(ref.read(pushServiceProvider.notifier).enable());
+      if (prev?.valueOrNull == null && next.valueOrNull != null) {
+        unawaited(ref.read(pushServiceProvider.notifier).enable());
+        unawaited(ref.read(shareIntakeProvider).flushPending());
+      }
+    });
+    ref.listenManual(activeProjectProvider, (prev, next) {
+      if (prev?.valueOrNull == null && next.valueOrNull != null) {
+        unawaited(ref.read(shareIntakeProvider).flushPending());
+      }
     });
   }
 

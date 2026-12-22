@@ -17,9 +17,45 @@ import java.io.File
 
 @UnstableApi
 class MainActivity : FlutterActivity() {
+    private var shareChannel: MethodChannel? = null
+    private var initialSharePayload: Map<String, Any?>? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (ShareIntakeHelper.isShareIntent(intent)) {
+            val payload = ShareIntakeHelper.extractPayload(this, intent)
+            if (payload != null) {
+                val ch = shareChannel
+                if (ch != null) {
+                    runOnUiThread { ch.invokeMethod("onShareReceived", payload) }
+                } else {
+                    initialSharePayload = payload
+                }
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(MediaEnginePlugin())
+        // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> Trimqa).
+        if (ShareIntakeHelper.isShareIntent(intent)) {
+            initialSharePayload = ShareIntakeHelper.extractPayload(this, intent)
+            intent.action = Intent.ACTION_MAIN
+        }
+        shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/share_intake").also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialShare" -> {
+                        val out = initialSharePayload
+                        initialSharePayload = null
+                        result.success(out)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
         // Stable install key for device-slot reuse after a reinstall. ANDROID_ID (API 26+) is scoped to this app's
         // signing key + user + device and survives uninstall/reinstall; the server stores it only hashed per user.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/device")

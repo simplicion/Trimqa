@@ -1001,3 +1001,68 @@ model TrendSignalCache {
 
   @@index([expiresAt])
 }
+
+/// Content shared into Trimqa from the OS share sheet (LinkedIn, Instagram, YouTube, Facebook)
+/// or direct URL / media / PDF paste. Multi-tenant scoped by companyId + projectId.
+model SharedContentItem {
+  id                  String                @id @default(uuid())
+  companyId           String
+  projectId           String
+  userId              String?
+  /// youtube | instagram | facebook | linkedin | unknown
+  sourcePlatform      String                @default("unknown")
+  /// reel | video | carousel | text_post | image | unknown
+  sourceFormat        String                @default("unknown")
+  sourceUrl           String?               @db.Text
+  canonicalUrl        String?               @db.Text
+  rawSharedText       String?               @db.Text
+  authorHandle        String?
+  title               String?
+  thumbnailUrl        String?               @db.Text
+  /// queued | extracting | analyzing | awaiting_vision_bridge | ready | failed
+  status              String                @default("queued")
+  stage               String                @default("queued")
+  progress            Int                   @default(0)
+  errorMessage        String?               @db.Text
+  durationSec         Float?
+  transcript          String?               @db.Text
+  slideTextsJson      Json?
+  extractedFrameCount Int                   @default(0)
+  /// dev/testing bridge directory token (never exposed as public URL)
+  bridgeDir           String?               @db.Text
+  shotLogJson         Json?
+  analysisJson        Json?
+  intelligenceId      String?
+  visionModeUsed      String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  outputs             SharedContentOutput[]
+
+  @@index([companyId, projectId, createdAt])
+  @@index([companyId, status])
+}
+
+/// Stateful repurposed outputs derived from a SharedContentItem.
+/// Presence of a ready record flips the UI button from Action ("Repurpose") to "View".
+model SharedContentOutput {
+  id            String            @id @default(uuid())
+  sharedItemId  String
+  companyId     String
+  /// reel_script | tutorial_script | carousel | text_post | blueprint_2d | video_2d
+  outputType    String
+  title         String?
+  /// draft | generating | ready | failed
+  status        String            @default("ready")
+  payloadJson   Json
+  linkedPostId  String?
+  linkedDraftId String?
+  errorMessage  String?           @db.Text
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  sharedItem    SharedContentItem @relation(fields: [sharedItemId], references: [id], onDelete: Cascade)
+
+  @@index([sharedItemId, outputType])
+  @@index([companyId, createdAt])
+}

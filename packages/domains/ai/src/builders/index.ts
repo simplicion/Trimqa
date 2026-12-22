@@ -9,3 +9,4 @@ export * from './vision-shot-log';
 export * from './story-planner';
 export * from './director-agent';
 export * from './visual-critic';
+export * from './director-2d-choreographer.agent';

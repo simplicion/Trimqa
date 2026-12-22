@@ -33,7 +33,8 @@ class ProjectSection {
   static const all = [
     ProjectSection('content', 'Content', Icons.view_list_rounded),
     ProjectSection('engagement', 'Engagement', Icons.bolt_rounded),
-    ProjectSection('auto_clipper', 'Auto Keeper', Icons.movie_filter_rounded),
+    ProjectSection('auto_clipper', 'Auto Clipper', Icons.movie_filter_rounded),
+    ProjectSection('shared_content', 'Shared Content', Icons.share_rounded),
   ];
 
   static ProjectSection? byTab(String tab) =>

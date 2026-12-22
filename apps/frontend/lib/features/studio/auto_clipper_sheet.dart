@@ -65,7 +65,7 @@ class AutoKeeperJobState {
   }
 }
 
-/// Persists & polls Auto Keeper background jobs across sheet close / app minimize / restart,
+/// Persists & polls Auto Clipper background jobs across sheet close / app minimize / restart,
 /// updating device notifications continuously until completion.
 class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
   AutoKeeperJobNotifier(this._ref) : super(const AutoKeeperJobState()) {
@@ -91,7 +91,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
         jobId: jobId,
         aspectRatio: data['aspectRatio']?.toString() ?? '9:16',
         targetDurationSec: (data['targetDurationSec'] as num?)?.toInt() ?? 45,
-        statusText: 'Resuming Auto Keeper job in background...',
+        statusText: 'Resuming Auto Clipper job in background...',
       );
       _startPolling(jobId);
     } catch (_) {}
@@ -140,13 +140,13 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
       stepIndex: 0,
       statusText: localVideoPath != null
           ? 'Uploading video from device...'
-          : 'Queueing Auto Keeper extraction...',
+          : 'Queueing Auto Clipper extraction...',
       aspectRatio: aspectRatio,
       targetDurationSec: targetDurationSec,
     );
 
     unawaited(MediaEngineService.showTaskProgressNotification(
-      title: 'Auto Keeper',
+      title: 'Auto Clipper',
       text: state.statusText,
       progressPercent: state.progress,
     ));
@@ -171,7 +171,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
               statusText: 'Uploading video ($pct%)...',
             );
             unawaited(MediaEngineService.showTaskProgressNotification(
-              title: 'Auto Keeper',
+              title: 'Auto Clipper',
               text: 'Uploading source video ($pct%)',
               progressPercent: pct,
             ));
@@ -199,7 +199,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
       );
 
       if (res['success'] != true) {
-        throw StateError('${res['message'] ?? 'Failed to start Auto Keeper job.'}');
+        throw StateError('${res['message'] ?? 'Failed to start Auto Clipper job.'}');
       }
 
       final ticket = res['ticket'];
@@ -213,7 +213,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
           statusText: 'Transcribing and finding high-retention clips...',
         );
         unawaited(MediaEngineService.showTaskProgressNotification(
-          title: 'Auto Keeper',
+          title: 'Auto Clipper',
           text: 'Processing clips in background...',
           progressPercent: 40,
         ));
@@ -237,7 +237,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
         statusText: msg,
       );
       unawaited(MediaEngineService.notifyTaskCompleteNotification(
-        title: 'Auto Keeper failed',
+        title: 'Auto Clipper failed',
         text: msg,
         isError: true,
       ));
@@ -274,10 +274,10 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
       } else if (status == 'failed') {
         _pollTimer?.cancel();
         await _clearSavedJob();
-        final err = formatAutoKeeperError(job['error'] ?? 'Auto Keeper job failed.');
+        final err = formatAutoKeeperError(job['error'] ?? 'Auto Clipper job failed.');
         state = state.copyWith(isRunning: false, error: err, clearJobId: true);
         unawaited(MediaEngineService.notifyTaskCompleteNotification(
-          title: 'Auto Keeper failed',
+          title: 'Auto Clipper failed',
           text: err,
           isError: true,
         ));
@@ -291,7 +291,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
                     : 'Compiling cropped clips & subtitles...';
         state = state.copyWith(progress: pct, stepIndex: stepIdx, statusText: label);
         unawaited(MediaEngineService.showTaskProgressNotification(
-          title: 'Auto Keeper ($pct%)',
+          title: 'Auto Clipper ($pct%)',
           text: label,
           progressPercent: pct,
         ));
@@ -307,7 +307,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
     String aspectRatio,
   ) async {
     for (final s in shorts) {
-      final title = s['title']?.toString() ?? 'Auto Keeper Clip';
+      final title = s['title']?.toString() ?? 'Auto Clipper Clip';
       final localPath = s['videoPath']?.toString() ?? s['videoUrl']?.toString();
       final durSec = (s['durationSec'] as num?)?.toInt() ?? targetDurationSec;
       await _ref.read(vaultItemsProvider.notifier).addItem(
@@ -328,8 +328,8 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
       statusText: '${shorts.length} clip(s) ready',
     );
     unawaited(MediaEngineService.notifyTaskCompleteNotification(
-      title: 'Auto Keeper Complete',
-      text: '${shorts.length} clip(s) ready in Library & Auto Keeper.',
+      title: 'Auto Clipper Complete',
+      text: '${shorts.length} clip(s) ready in Library & Auto Clipper.',
     ));
   }
 
@@ -371,7 +371,7 @@ String formatAutoKeeperError(dynamic err) {
   return str;
 }
 
-/// Shows the dedicated, studio-grade Auto Keeper modal sheet.
+/// Shows the dedicated, studio-grade Auto Clipper modal sheet.
 void showAutoClipperStudioSheet(BuildContext context, {String? projectId, String? initialUrl}) {
   showModalBottomSheet(
     context: context,
@@ -541,7 +541,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
   void _postDirectlyToPlatforms(Map<String, dynamic> short) {
     final activeProject = ref.read(activeProjectProvider).valueOrNull;
     final projId = widget.projectId ?? activeProject?.id ?? '';
-    final title = short['title']?.toString() ?? 'Auto Keeper Clip';
+    final title = short['title']?.toString() ?? 'Auto Clipper Clip';
     final hook = short['hookText']?.toString() ?? '';
     final videoMedia = short['videoUrl']?.toString() ?? short['videoPath']?.toString() ?? '';
 
@@ -611,7 +611,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                 const SizedBox(width: 12),
                 const Expanded(
                   child: Text(
-                    'Auto Keeper',
+                    'Auto Clipper',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -705,7 +705,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(_localVideoName ?? 'Selected Video', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      Text('Ready for background Auto Keeper processing', style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
+                      Text('Ready for background Auto Clipper processing', style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
                     ],
                   ),
                 ),
@@ -1004,7 +1004,7 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
           ),
           const SizedBox(height: 20),
           Text(
-            'Auto Keeper in Progress (${jobState.progress}%)',
+            'Auto Clipper in Progress (${jobState.progress}%)',
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
