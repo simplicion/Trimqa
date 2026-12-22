@@ -279,6 +279,10 @@ export const MobileCaptionStyleSchema = z.object({
   /** Field-level provenance (caption-provenance.ts): what the Director last wrote, and fields the creator changed. */
   templateApplied: TemplateAppliedSchema.optional(),
   userEdited: UserEditedSchema.optional(),
+  /** Static underline toggle (CaptionCustomizeSheet). */
+  underline: z.boolean().optional(),
+  /** Align override (start | center | end). */
+  align: z.enum(["start", "center", "end"]).optional(),
   /** The catalog template the caption is drawn with, and the light changes on top of it (written by the phone too). */
   captionTemplate: z.string().max(64).optional(),
   captionOverrides: CaptionOverridesSchema.partial().passthrough().optional(),

@@ -1,5 +1,12 @@
 import type { Request, Response, NextFunction } from "express";
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
 import multer from "multer";
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Mobile transcription: the phone uploads the clip's AUDIO ONLY (m4a/wav/...), and we return
@@ -57,6 +64,87 @@ export interface TranscriptionResponse {
    * failed (bad answer).
    */
   alignment?: "aligned" | "off" | "unsupported" | "unavailable" | "failed";
+  /** True when the optional FFmpeg pre-STT cleanup pass ran before transcription. */
+  enhanced?: boolean;
+  /** Echoed script mode (`native` | `roman_mix` | `roman_only`). */
+  scriptMode?: ScriptMode;
+}
+
+export type ScriptMode = "native" | "roman_mix" | "roman_only";
+
+export function normalizeScriptMode(raw: unknown): ScriptMode {
+  const v = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (v === "roman_mix" || v === "roman_only") return v;
+  return "native";
+}
+
+const ROMAN_MIX_HINT =
+  "Transcribe strictly in Roman Latin letters only (e.g. Hinglish/Tenglish style; do NOT output Devanagari, Telugu, Tamil, Bengali, or Arabic script). Keep English words in English.";
+const ROMAN_ONLY_HINT =
+  "Transcribe strictly in ASCII Roman Latin letters only with phonetic spelling; do NOT output non-Latin scripts.";
+
+export function buildTranscriptionPrompt(userPrompt?: string, scriptMode: ScriptMode = "native"): string | undefined {
+  const parts: string[] = [];
+  if (scriptMode === "roman_mix") parts.push(ROMAN_MIX_HINT);
+  else if (scriptMode === "roman_only") parts.push(ROMAN_ONLY_HINT);
+  const cleanUser = userPrompt?.trim();
+  if (cleanUser) parts.push(cleanUser);
+  if (parts.length === 0) return undefined;
+  return parts.join(" ").slice(0, 500);
+}
+
+/**
+ * Optional FFmpeg pre-STT audio cleanup pass: band-limits speech (80 Hz–8 kHz),
+ * applies gentle FFT denoise, and normalizes loudness (-16 LUFS).
+ * Always falls back gracefully to the original buffer if FFmpeg is missing or fails.
+ */
+export async function enhanceAudioBuffer(
+  audio: Buffer,
+  filename: string,
+  mimeType: string,
+  options: { ffmpegBin?: string; timeoutMs?: number } = {}
+): Promise<{ buffer: Buffer; filename: string; mimeType: string; enhanced: boolean }> {
+  const ext = path.extname(filename || "").toLowerCase() || ".m4a";
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "trimqa-stt-"));
+  const inPath = path.join(tmpDir, `in${ext}`);
+  const outPath = path.join(tmpDir, "enhanced.m4a");
+  try {
+    await fs.writeFile(inPath, audio);
+    const bin = options.ffmpegBin || process.env.FFMPEG_PATH || "ffmpeg";
+    await execFileAsync(
+      bin,
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        inPath,
+        "-af",
+        "highpass=f=80,lowpass=f=8000,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "64k",
+        outPath,
+      ],
+      { timeout: options.timeoutMs ?? 25_000 }
+    );
+    const outBuf = await fs.readFile(outPath);
+    if (outBuf.length < 256) {
+      return { buffer: audio, filename, mimeType, enhanced: false };
+    }
+    return { buffer: outBuf, filename: "enhanced.m4a", mimeType: "audio/mp4", enhanced: true };
+  } catch (err: any) {
+    console.warn("[Transcribe] enhanceAudio skipped (passthrough):", err?.code || err?.message || err);
+    return { buffer: audio, filename, mimeType, enhanced: false };
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 export interface SpeakerTurn {
@@ -489,8 +577,22 @@ export async function transcribeHandler(req: Request, res: Response) {
     return res.status(400).json({ success: false, error: "AUDIO_FILE_REQUIRED", message: "Upload the clip audio as multipart field 'audio'." });
   }
   const language = normalizeRequestLanguage(req.body?.language);
+  const scriptMode = normalizeScriptMode(req.body?.scriptMode);
+  const wantEnhance = req.body?.enhanceAudio === true || String(req.body?.enhanceAudio || "").toLowerCase() === "true";
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 500) : "";
-  const prompt = rawPrompt.length > 0 ? rawPrompt : undefined;
+  const prompt = buildTranscriptionPrompt(rawPrompt, scriptMode);
+
+  let audioBuffer = file.buffer;
+  let audioFilename = file.originalname;
+  let audioMime = file.mimetype;
+  let enhanced = false;
+  if (wantEnhance) {
+    const resEnhance = await enhanceAudioBuffer(audioBuffer, audioFilename, audioMime);
+    audioBuffer = resEnhance.buffer;
+    audioFilename = resEnhance.filename;
+    audioMime = resEnhance.mimeType;
+    enhanced = resEnhance.enhanced;
+  }
 
   // Resolve STT keys directly from the Super Admin Panel AI Vault / Company Settings
   let resolvedOpenaiKey: string | undefined = process.env.OPENAI_API_KEY;
@@ -517,16 +619,16 @@ export async function transcribeHandler(req: Request, res: Response) {
 
   try {
     const data = await transcribeWithSpeakers(
-      file.buffer,
-      file.originalname,
-      file.mimetype,
+      audioBuffer,
+      audioFilename,
+      audioMime,
       language,
       fetch,
       { openaiKey: resolvedOpenaiKey, groqKey: resolvedGroqKey, geminiKey: resolvedGeminiKey },
       process.env,
       prompt
     );
-    return res.status(200).json({ success: true, data });
+    return res.status(200).json({ success: true, data: { ...data, enhanced, scriptMode } });
   } catch (err: any) {
     if (err instanceof TranscriptionUnavailableError) {
       return res.status(503).json({ success: false, error: "TRANSCRIPTION_UNAVAILABLE", message: "Transcription is not configured on the server." });

@@ -973,7 +973,11 @@ export const CAPTION_TEMPLATES: readonly CaptionTemplate[] = [
     v2: {
       typography: { fonts: { latin: "Poppins", ...INDIC_FONTS }, weight: 800, sizePx: 58, sizeRangePx: range(58), lineHeight: 1.12 },
       paint: { fill: { type: "solid", color: "#FFFFFF" }, shadow: { xPx: 0, yPx: 3, blurPx: 10, color: "#00000099" } },
-      words: { resting: { opacity: 0.9 }, active: { color: "#052E16", scale: 1.06, background: { color: "#34D399", paddingPx: 10, radiusPx: 10 } } },
+      words: {
+        resting: { opacity: 0.9 },
+        active: { color: "#052E16", scale: 1.06, background: { color: "#34D399", paddingPx: 10, radiusPx: 10 } },
+        emphasis: { color: "#052E16", scale: 1.06, background: { color: "#34D399", paddingPx: 10, radiusPx: 10 } },
+      },
       motion: { groupEnter: { type: "spring-pop", durationMs: 160 }, groupExit: { type: "fade", durationMs: 120 }, activeWord: { type: "box-slide", durationMs: 140 } },
       layout: { position: "lower-third", maxLines: 2, safeZone: "reels" },
       grouping: { mode: "phrase", maxWords: 4, pauseBreakMs: 320 },

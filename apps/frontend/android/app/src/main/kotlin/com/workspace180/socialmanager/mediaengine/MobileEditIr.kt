@@ -191,6 +191,8 @@ data class IrCaptionStyle(
     val motionIntensity: Double = 1.0,
     /** Editor case key (`textCase`: none | upper | title); wins over `uppercase` when set to upper / title. */
     val textCase: String = "none",
+    /** Static underline decoration (from CaptionCustomizeSheet). */
+    val underline: Boolean = false,
 )
 
 data class IrCaption(
@@ -553,6 +555,7 @@ data class MobileEditIr(
                         springStiffness = actMot?.optJSONObject("easing")?.optDouble("stiffness", 300.0) ?: 300.0,
                         springDamping = actMot?.optJSONObject("easing")?.optDouble("damping", 18.0) ?: 18.0,
                         motionIntensity = motObj?.optDouble("intensity", 1.0) ?: 1.0,
+                        underline = s.optBoolean("underline", false),
                     ),
                 )
             }

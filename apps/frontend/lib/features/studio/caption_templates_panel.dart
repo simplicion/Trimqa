@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/network/api_client.dart';
 import '../../core/native_engine/edit_ir.dart';
+import '../../core/providers.dart';
 import '../../core/widgets/common.dart';
 import 'caption_catalog.dart';
 import 'caption_customize_sheet.dart';
@@ -25,6 +28,7 @@ class CaptionTemplatesPanel extends StatefulWidget {
     this.captionIds,
     this.brandColors = const [],
     this.animate = true,
+    this.api,
   });
 
   final StudioController controller;
@@ -32,6 +36,7 @@ class CaptionTemplatesPanel extends StatefulWidget {
   final Set<String>? captionIds;
   final List<String> brandColors;
   final bool animate;
+  final ApiClient? api;
 
   @override
   State<CaptionTemplatesPanel> createState() => _CaptionTemplatesPanelState();
@@ -41,12 +46,23 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
   List<CustomCaptionPreset> _savedPresets = const [];
   List<CommunityCaptionPreset> _community = RemoteCaptionCatalogService.starterCommunity;
   int _tab = 0; // 0 = Built-in, 1 = My Presets, 2 = Community
+  String _communitySort = 'popular';
+  bool _syncingCommunity = false;
 
   @override
   void initState() {
     super.initState();
     _loadSavedPresets();
     _loadCommunity();
+  }
+
+  ApiClient? _resolveApi() {
+    if (widget.api != null) return widget.api;
+    try {
+      return ProviderScope.containerOf(context, listen: false).read(apiClientProvider);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _loadSavedPresets() async {
@@ -57,6 +73,67 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
   Future<void> _loadCommunity() async {
     final cached = await RemoteCaptionCatalogService.loadCached();
     if (mounted) setState(() => _community = cached);
+    if (!StudioFeatureFlags.communityTemplates) return;
+    final api = _resolveApi();
+    if (api == null) return;
+    if (mounted) setState(() => _syncingCommunity = true);
+    final synced = await RemoteCaptionCatalogService.sync(api, sort: _communitySort);
+    if (mounted) {
+      setState(() {
+        _community = synced;
+        _syncingCommunity = false;
+      });
+    }
+  }
+
+  Future<void> _shareToCommunity(CustomCaptionPreset p) async {
+    final api = _resolveApi();
+    if (api == null) {
+      showError(context, 'Connect online to share presets to Community.');
+      return;
+    }
+    final handle = await showDialog<String>(
+      context: context,
+      builder: (_) => const _PresetTextDialog(
+        title: 'Share to Community',
+        label: 'Your creator @handle',
+        hint: '@yourhandle',
+        initialText: '@',
+        actionLabel: 'Publish',
+      ),
+    );
+    if (handle == null || handle.trim().length < 2 || !mounted) return;
+    try {
+      final created = await RemoteCaptionCatalogService.publish(
+        api,
+        name: p.name,
+        handle: handle.trim(),
+        templateId: p.templateId,
+        overrides: p.overrides,
+      );
+      if (!mounted) return;
+      if (created == null) {
+        showError(context, 'Could not publish preset. Please check your @handle.');
+        return;
+      }
+      setState(() {
+        _community = [created, ..._community.where((c) => c.id != created.id)];
+        _tab = 2;
+      });
+      showSuccess(context, 'Published "${created.name}" to Community as ${created.handle}.');
+    } catch (e) {
+      if (mounted) showError(context, 'Could not publish preset: $e');
+    }
+  }
+
+  List<CommunityCaptionPreset> get _sortedCommunity {
+    final list = [..._community];
+    if (_communitySort == 'new') {
+      list.sort((a, b) => (b.isNew ? 1 : 0).compareTo(a.isNew ? 1 : 0));
+    } else {
+      list.sort((a, b) => b.likes.compareTo(a.likes));
+    }
+    return list;
   }
 
   void _applyCommunityPreset(CommunityCaptionPreset p) {
@@ -373,22 +450,61 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
                   runSpacing: 8,
                   children: [
                     for (final p in _savedPresets)
-                      InputChip(
-                        label: Text(p.name),
-                        onPressed: () => _applySavedPreset(p),
-                        onDeleted: () async {
-                          final next = await CaptionPresetsStore.remove(p.id);
-                          if (mounted) setState(() => _savedPresets = next);
-                        },
-                        avatar: IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          tooltip: 'Copy preset JSON',
-                          icon: const Icon(Icons.copy_rounded, size: 14),
-                          onPressed: () async {
-                            await Clipboard.setData(ClipboardData(text: CaptionPresetsStore.exportJson(p)));
-                            if (context.mounted) showSuccess(context, 'Copied "${p.name}" JSON to clipboard.');
-                          },
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: cs.outlineVariant),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: () => _applySavedPreset(p),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _PresetSwatch(templateId: p.templateId, overrides: p.overrides),
+                                  const SizedBox(width: 8),
+                                  Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            if (showCommunity)
+                              IconButton(
+                                key: ValueKey('preset-share-${p.id}'),
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.all(4),
+                                constraints: const BoxConstraints(),
+                                tooltip: 'Share to Community',
+                                icon: const Icon(Icons.public_rounded, size: 15),
+                                onPressed: () => _shareToCommunity(p),
+                              ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.all(4),
+                              constraints: const BoxConstraints(),
+                              tooltip: 'Copy preset JSON',
+                              icon: const Icon(Icons.copy_rounded, size: 14),
+                              onPressed: () async {
+                                await Clipboard.setData(ClipboardData(text: CaptionPresetsStore.exportJson(p)));
+                                if (context.mounted) showSuccess(context, 'Copied "${p.name}" JSON to clipboard.');
+                              },
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.all(4),
+                              constraints: const BoxConstraints(),
+                              tooltip: 'Delete preset',
+                              icon: const Icon(Icons.close_rounded, size: 14),
+                              onPressed: () async {
+                                final next = await CaptionPresetsStore.remove(p.id);
+                                if (mounted) setState(() => _savedPresets = next);
+                              },
+                            ),
+                          ],
                         ),
                       ),
                   ],
@@ -397,11 +513,46 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final p in _community)
+              Row(
+                children: [
+                  ChoiceChip(
+                    key: const ValueKey('community-sort-popular'),
+                    label: const Text('Popular'),
+                    selected: _communitySort == 'popular',
+                    onSelected: (_) {
+                      setState(() => _communitySort = 'popular');
+                      _loadCommunity();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    key: const ValueKey('community-sort-new'),
+                    label: const Text('New'),
+                    selected: _communitySort == 'new',
+                    onSelected: (_) {
+                      setState(() => _communitySort = 'new');
+                      _loadCommunity();
+                    },
+                  ),
+                  const Spacer(),
+                  if (_syncingCommunity)
+                    const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                  else
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Refresh community presets',
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      onPressed: _loadCommunity,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              for (final p in _sortedCommunity)
                 Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
                     dense: true,
+                    leading: _PresetSwatch(templateId: p.templateId, overrides: p.overrides),
                     title: Row(
                       children: [
                         Flexible(child: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700))),
@@ -511,6 +662,82 @@ class _PresetTextDialogState extends State<_PresetTextDialog> {
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.of(context).pop(_ctl.text.trim()), child: Text(widget.actionLabel)),
       ],
+    );
+  }
+}
+
+/// Compact visual preview swatch for saved and community caption presets.
+class _PresetSwatch extends StatelessWidget {
+  const _PresetSwatch({required this.templateId, required this.overrides});
+  final String templateId;
+  final CaptionOverrides overrides;
+
+  Color _parseHex(Object? raw, Color fallback) {
+    if (raw is! String) return fallback;
+    final clean = raw.trim().replaceFirst('#', '');
+    if (clean.length == 6) {
+      final v = int.tryParse('FF$clean', radix: 16);
+      if (v != null) return Color(v);
+    } else if (clean.length == 8) {
+      final v = int.tryParse('${clean.substring(6, 8)}${clean.substring(0, 6)}', radix: 16);
+      if (v != null) return Color(v);
+    }
+    return fallback;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tpl = CaptionCatalog.byId(templateId);
+    final v2 = tpl?.styleV2;
+    final paint = v2?['paint'] is Map ? v2!['paint'] as Map : const {};
+    final fill = paint['fill'] is Map ? paint['fill'] as Map : const {};
+    final bg = paint['background'] is Map ? paint['background'] as Map : const {};
+    final words = v2?['words'] is Map ? v2!['words'] as Map : const {};
+    final active = words['active'] is Map ? words['active'] as Map : const {};
+    final activeBg = active['background'] is Map ? active['background'] as Map : const {};
+
+    final textColor = _parseHex(overrides.colors['text'] ?? fill['color'] ?? fill['top'], Colors.white);
+    final accentColor = _parseHex(
+      overrides.colors['active'] ?? activeBg['color'] ?? active['color'],
+      const Color(0xFF34D399),
+    );
+    final cardBg = bg['mode'] != null && bg['mode'] != 'none'
+        ? _parseHex(overrides.colors['background'] ?? bg['color'], const Color(0xFF111827))
+        : const Color(0xFF0F172A);
+
+    return Container(
+      width: 48,
+      height: 30,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: accentColor.withValues(alpha: 0.65), width: 1.2),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('A', style: TextStyle(color: textColor, fontWeight: FontWeight.w900, fontSize: 12, height: 1)),
+          const SizedBox(width: 2),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+            decoration: BoxDecoration(
+              color: activeBg['color'] != null ? accentColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: Text(
+              'a',
+              style: TextStyle(
+                color: activeBg['color'] != null ? const Color(0xFF052E16) : accentColor,
+                fontWeight: FontWeight.w900,
+                fontSize: 11,
+                height: 1,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

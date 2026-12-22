@@ -19,8 +19,10 @@ import 'caption_fonts.dart';
 import 'caption_languages.dart';
 import 'caption_template_apply.dart';
 import 'clip_analysis.dart';
+import 'custom_font_store.dart';
 import 'sticker_maker.dart';
 import 'studio_drafts_service.dart';
+import 'studio_telemetry.dart';
 import 'timeline_merge.dart';
 import 'face_track.dart';
 import 'timeline_ops.dart';
@@ -317,13 +319,20 @@ class StudioController extends ChangeNotifier {
 
   /// Spoken language sent to the transcriber; `auto` lets the server detect it.
   String spokenLanguage = CaptionLanguages.auto;
+  String captionScriptMode = 'native';
+  bool captionEnhanceAudio = false;
 
   /// Changes the spoken language and transcribes again. Captions already on the timeline are kept
   /// until the creator regenerates them.
-  Future<void> setSpokenLanguage(String code) async {
-    if (code == spokenLanguage || transcriptState == TranscriptState.running) return;
+  Future<void> setSpokenLanguage(String code, {String? scriptMode, bool? enhanceAudio}) async {
+    final nextScript = scriptMode ?? captionScriptMode;
+    final nextEnhance = enhanceAudio ?? captionEnhanceAudio;
+    final changed = code != spokenLanguage || nextScript != captionScriptMode || nextEnhance != captionEnhanceAudio;
+    if (!changed || transcriptState == TranscriptState.running) return;
     spokenLanguage = code;
-    await transcribe();
+    captionScriptMode = nextScript;
+    captionEnhanceAudio = nextEnhance;
+    await transcribe(enhanceAudio: nextEnhance, scriptMode: nextScript);
   }
 
   /// The speech captions in another language or script (server AI, words only): caption id → new text.
@@ -486,6 +495,9 @@ class StudioController extends ChangeNotifier {
     _redo.clear();
     playheadMs = 0;
     selectedClip = null;
+    if (!kIsWeb) {
+      unawaited(CustomFontStore.load());
+    }
     _notify();
     if (!kIsWeb) {
       if (info.displayWidth > 1080 || info.displayHeight > 1080) {
@@ -532,6 +544,9 @@ class StudioController extends ChangeNotifier {
       sourcePaths['main'] = draft.sourcePath;
     }
     _ir = _migrateLocalOverlays(draft.ir);
+    if (!kIsWeb) {
+      unawaited(CustomFontStore.load());
+    }
     // Every other source of the draft is analysed again (the analysis is not stored in the draft).
     for (final id in _ir!.clips.map((c) => c.assetId).toSet()) {
       final p = pathForAsset(id);
@@ -729,8 +744,15 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  static String _transcriptCacheKey(String path, int sizeBytes, int modifiedMs, String? language) {
-    final raw = '$path|$sizeBytes|$modifiedMs|${language ?? 'auto'}';
+  static String _transcriptCacheKey(
+    String path,
+    int sizeBytes,
+    int modifiedMs,
+    String? language, {
+    String scriptMode = 'native',
+    bool enhanceAudio = false,
+  }) {
+    final raw = '$path|$sizeBytes|$modifiedMs|${language ?? 'auto'}|$scriptMode|${enhanceAudio ? 'enh' : 'raw'}';
     var h1 = 0x811c9dc5;
     var h2 = 0x9e3779b9;
     for (final unit in raw.codeUnits) {
@@ -742,7 +764,12 @@ class StudioController extends ChangeNotifier {
     return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
   }
 
-  Future<File?> _transcriptCacheFile(String sourcePath, String? language) async {
+  Future<File?> _transcriptCacheFile(
+    String sourcePath,
+    String? language, {
+    String scriptMode = 'native',
+    bool enhanceAudio = false,
+  }) async {
     if (kIsWeb) return null;
     try {
       final src = File(sourcePath);
@@ -751,7 +778,14 @@ class StudioController extends ChangeNotifier {
       final dir = await getTemporaryDirectory();
       final cacheDir = Directory('${dir.path}/transcript_cache');
       if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
-      final key = _transcriptCacheKey(sourcePath, stat.size, stat.modified.millisecondsSinceEpoch, language);
+      final key = _transcriptCacheKey(
+        sourcePath,
+        stat.size,
+        stat.modified.millisecondsSinceEpoch,
+        language,
+        scriptMode: scriptMode,
+        enhanceAudio: enhanceAudio,
+      );
       return File('${cacheDir.path}/$key.json');
     } catch (_) {
       return null;
@@ -800,16 +834,32 @@ class StudioController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> transcribe() async {
+  Future<void> transcribe({bool? enhanceAudio, String? scriptMode}) async {
     final path = sourcePath;
     if (path == null || transcriptState == TranscriptState.running) return;
+    final useEnhance = enhanceAudio ?? captionEnhanceAudio;
+    final useScriptMode = scriptMode ?? captionScriptMode;
+    captionEnhanceAudio = useEnhance;
+    captionScriptMode = useScriptMode;
+    final sw = Stopwatch()..start();
     transcriptState = TranscriptState.running;
     transcriptError = null;
     _notify();
     try {
       final langCode = CaptionLanguages.transcriptionCodeOf(spokenLanguage);
-      final cacheFile = await _transcriptCacheFile(path, langCode);
+      StudioTelemetry.record('transcribe.start', {
+        'language': langCode,
+        'scriptMode': useScriptMode,
+        'enhanceAudio': useEnhance,
+      });
+      final cacheFile = await _transcriptCacheFile(
+        path,
+        langCode,
+        scriptMode: useScriptMode,
+        enhanceAudio: useEnhance,
+      );
       var t = await _readCachedTranscript(cacheFile);
+      final cached = t != null;
       if (t == null) {
         final audioPath = await MediaEngineService.getOutputAudioPath(
           'stt_${DateTime.now().millisecondsSinceEpoch}.m4a',
@@ -825,7 +875,13 @@ class StudioController extends ChangeNotifier {
           );
         }
         final hint = (script?.trim().isNotEmpty ?? false) ? script!.trim() : hook?.trim();
-        t = await transcriber.transcribe(audio.path, language: langCode, prompt: hint);
+        t = await transcriber.transcribe(
+          audio.path,
+          language: langCode,
+          prompt: hint,
+          enhanceAudio: useEnhance,
+          scriptMode: useScriptMode,
+        );
         if (!kIsWeb) {
           unawaited(File(audio.path).delete().catchError((_) => File(audio.path)));
         }
@@ -833,6 +889,15 @@ class StudioController extends ChangeNotifier {
           unawaited(_writeCachedTranscript(cacheFile, t));
         }
       }
+      sw.stop();
+      StudioTelemetry.record('transcribe.done', {
+        'language': t.language,
+        'words': t.words.length,
+        'durationMs': sw.elapsedMilliseconds,
+        'cached': cached,
+        'enhanced': useEnhance,
+        'scriptMode': useScriptMode,
+      });
       transcript = t;
       transcriptState = TranscriptState.ready;
       // Speech ranges drive music ducking; recompute them for the current cut.
@@ -2321,7 +2386,15 @@ class StudioController extends ChangeNotifier {
     if (working.captions.isNotEmpty) {
       onStage('Preparing caption fonts…');
       final (paths, fontWarnings) = await CaptionFonts.resolveForExport(working);
-      fontPaths = paths;
+      final merged = Map<String, String>.from(paths);
+      try {
+        for (final cf in await CustomFontStore.load()) {
+          merged[cf.family] = cf.path;
+        }
+      } catch (e, st) {
+        StudioTelemetry.recordError('custom_fonts.load', e, st);
+      }
+      fontPaths = merged;
       warnings.addAll(fontWarnings);
     }
     // The renderer reads local files only: stock clips placed on the main track are downloaded first.
@@ -2392,6 +2465,15 @@ class StudioController extends ChangeNotifier {
       );
       export = ExportState(stage: 'Rendering…', warnings: warnings);
       _notify();
+      final exportSw = Stopwatch()..start();
+      StudioTelemetry.record('export.start', {
+        'overlayMode': exportSettings.overlayMode,
+        'maxShortSide': exportSettings.maxShortSide ?? 'project',
+        'fps': exportSettings.fps ?? working.canvas.fps,
+        'quality': exportSettings.quality,
+        'captions': working.captions.length,
+        'durationMs': working.durationMs,
+      });
       final done = Completer<void>();
       _renderSub =
           MediaEngineService.renderEditIr(
@@ -2407,6 +2489,14 @@ class StudioController extends ChangeNotifier {
             settings: exportSettings,
           ).listen(
             (p) {
+              if (p.state == RenderState.completed) {
+                exportSw.stop();
+                StudioTelemetry.record('export.done', {
+                  'overlayMode': exportSettings.overlayMode,
+                  'elapsedMs': exportSw.elapsedMilliseconds,
+                  'warnings': warnings.length + (p.result?.warnings.length ?? 0),
+                });
+              }
               export = ExportState(
                 progress: p.progress,
                 stage: p.state == RenderState.completed ? 'Done' : 'Rendering…',
@@ -2419,6 +2509,11 @@ class StudioController extends ChangeNotifier {
               _notify();
             },
             onError: (Object e) {
+              exportSw.stop();
+              StudioTelemetry.recordError('export', e, null, {
+                'overlayMode': exportSettings.overlayMode,
+                'elapsedMs': exportSw.elapsedMilliseconds,
+              });
               export = ExportState(error: e, warnings: warnings);
               _notify();
               if (!done.isCompleted) done.complete();
@@ -2429,7 +2524,10 @@ class StudioController extends ChangeNotifier {
             cancelOnError: true,
           );
       await done.future;
-    } catch (e) {
+    } catch (e, st) {
+      StudioTelemetry.recordError('export.prep', e, st, {
+        'overlayMode': exportSettings.overlayMode,
+      });
       export = ExportState(error: e, warnings: warnings);
       _notify();
     }

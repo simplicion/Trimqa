@@ -57,10 +57,10 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
   void initState() {
     super.initState();
     final v2Typo = widget.template.styleV2['typography'];
-    if (v2Typo is Map && v2Typo['fonts'] is Map) {
-      _selectedFont = (v2Typo['fonts'] as Map)['latin'] as String?;
-    }
-    _selectedFont ??= legacy['fontFamily'] as String? ?? 'Inter';
+    final v2Layout = widget.template.styleV2['layout'];
+    _selectedFont = widget.initial.fontFamily ?? (v2Typo is Map && v2Typo['fonts'] is Map ? (v2Typo['fonts'] as Map)['latin'] as String? : null) ?? legacy['fontFamily'] as String? ?? 'Inter';
+    _align = widget.initial.align ?? (v2Layout is Map ? v2Layout['align'] as String? : null) ?? 'center';
+    _underline = widget.initial.underline ?? false;
     CustomFontStore.load().then((list) {
       if (mounted) setState(() => _customFonts = list);
     });
@@ -546,7 +546,14 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
               ),
               FilledButton(
                 key: const ValueKey('customize-apply'),
-                onPressed: () => widget.onApply(o, zone),
+                onPressed: () => widget.onApply(
+                  o.merge(CaptionOverrides(
+                    fontFamily: _selectedFont,
+                    align: _align,
+                    underline: _underline,
+                  )),
+                  zone,
+                ),
                 child: const Text('Apply'),
               ),
             ],

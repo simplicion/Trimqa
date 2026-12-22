@@ -74,7 +74,16 @@ class AudioTranscriptionService {
   /// [language] is an ISO-639-1 code, or `auto` to let the server detect what is spoken
   /// ([Transcript.language] then carries the detected code).
   /// [prompt] optionally supplies Teleprompter / brand hotwords to improve proper-noun accuracy.
-  Future<Transcript> transcribe(String audioPath, {String language = 'auto', String? prompt, CancelToken? cancelToken}) async {
+  /// [enhanceAudio] requests an optional FFmpeg cleanup pass (80Hz–8kHz bandpass + denoise + loudnorm) on the server.
+  /// [scriptMode] controls Romanized output (`native` | `roman_mix` | `roman_only`).
+  Future<Transcript> transcribe(
+    String audioPath, {
+    String language = 'auto',
+    String? prompt,
+    bool enhanceAudio = false,
+    String scriptMode = 'native',
+    CancelToken? cancelToken,
+  }) async {
     await _device.ensureToken();
     final trimmedPrompt = prompt?.trim();
     Future<Json> call() => _api.upload(
@@ -86,6 +95,8 @@ class AudioTranscriptionService {
             'language': language,
             if (trimmedPrompt != null && trimmedPrompt.isNotEmpty)
               'prompt': trimmedPrompt.length > 500 ? trimmedPrompt.substring(0, 500) : trimmedPrompt,
+            if (enhanceAudio) 'enhanceAudio': 'true',
+            if (scriptMode != 'native') 'scriptMode': scriptMode,
           },
           device: true,
           cancelToken: cancelToken,

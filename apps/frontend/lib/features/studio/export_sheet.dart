@@ -515,7 +515,22 @@ class _ExportSettingsFormState extends State<_ExportSettingsForm> {
               onSelected: (_) =>
                   setState(() => s = s.copyWith(maxShortSide: p)),
             ),
+          ChoiceChip(
+            key: const Key('export.res.2160'),
+            label: Text(short >= 2160 ? '4K (2160p)' : '4K (max native)'),
+            selected: s.maxShortSide == 2160,
+            onSelected: (_) =>
+                setState(() => s = s.copyWith(maxShortSide: 2160)),
+          ),
         ]),
+        if (s.maxShortSide == 2160 && short < 2160)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Source canvas is ${short}p — export keeps crisp native ${short}p without blurry upscaling.',
+              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+            ),
+          ),
         group('Frame rate', [
           ChoiceChip(
             label: Text('$canvasFps fps (project)'),
@@ -550,6 +565,35 @@ class _ExportSettingsFormState extends State<_ExportSettingsForm> {
             onSelected: (_) => setState(() => s = s.copyWith(overlayMode: 'blue_screen')),
           ),
         ]),
+        if (s.overlayMode != 'video')
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: (s.overlayMode == 'green_screen' ? Colors.green : Colors.blue).withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: (s.overlayMode == 'green_screen' ? Colors.green : Colors.blue).withValues(alpha: 0.45),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.layers_outlined,
+                  size: 16,
+                  color: s.overlayMode == 'green_screen' ? Colors.greenAccent : Colors.lightBlueAccent,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Background video is replaced with solid ${s.overlayMode == 'green_screen' ? 'chroma green' : 'chroma blue'}; crisp captions & audio export for Premiere, CapCut, or DaVinci Resolve.',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
         group('Quality', [
           ChoiceChip(
             label: Text('Standard'),

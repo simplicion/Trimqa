@@ -6777,11 +6777,15 @@ const List<CaptionTemplate> generatedCaptionTemplates = <CaptionTemplate>[
           'blurPx': 0,
         },
         'emphasis': <String, dynamic>{
-          'color': null,
-          'scale': 1,
+          'color': '#052E16',
+          'scale': 1.06,
           'opacity': 1,
           'yOffsetPx': 0,
-          'background': null,
+          'background': <String, dynamic>{
+            'color': '#34D399',
+            'paddingPx': 10,
+            'radiusPx': 10,
+          },
           'blurPx': 0,
         },
       },

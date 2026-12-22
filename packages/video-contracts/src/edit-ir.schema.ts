@@ -148,9 +148,22 @@ export const TransitionSchema = z.object({
 export type Transition = z.infer<typeof TransitionSchema>;
 
 /** Text motion (CapCut-style in / out / loop). Same maths on the phone preview and the Android renderer. */
-export const TEXT_ENTER_TYPES = ["fade", "slide_up", "slide_down", "slide_left", "slide_right", "pop", "typewriter"] as const;
-export const TEXT_EXIT_TYPES = ["fade", "slide_up", "slide_down", "slide_left", "slide_right", "pop"] as const;
-export const TEXT_LOOP_TYPES = ["pulse", "wiggle", "bounce", "float"] as const;
+export const TEXT_ENTER_TYPES = [
+  "fade", "pop", "zoom", "scale",
+  "slide_up", "slide_down", "slide_left", "slide_right",
+  "rise_up", "rise_down", "blur_rise",
+  "hook_left", "hook_right", "punch", "slam", "wobble", "drop", "bounce", "spin_in",
+  "typewriter", "type_on", "expand",
+  "flicker", "glitch", "soft_focus",
+  "spring-pop", "scale-down-in", "blur-in", "mask-wipe",
+] as const;
+export const TEXT_EXIT_TYPES = TEXT_ENTER_TYPES;
+export const TEXT_LOOP_TYPES = [
+  "float", "pulse", "sway", "drift", "wave",
+  "jitter", "shake", "jiggle", "flicker",
+  "rainbow", "font_shuffle",
+  "wiggle", "bounce",
+] as const;
 const motionMs = z.number().int().min(50).max(5000);
 export const TextEnterSchema = z.object({ type: z.enum(TEXT_ENTER_TYPES), durationMs: motionMs });
 export const TextExitSchema = z.object({ type: z.enum(TEXT_EXIT_TYPES), durationMs: motionMs });

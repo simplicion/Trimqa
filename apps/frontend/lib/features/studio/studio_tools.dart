@@ -29,6 +29,7 @@ import 'caption_languages.dart';
 import 'caption_motion_picker.dart';
 import 'caption_setup_sheet.dart';
 import 'caption_template_apply.dart';
+import 'secondary_captions_sheet.dart';
 import 'caption_templates_panel.dart';
 import 'caption_tools.dart';
 import 'clip_extra_sheets.dart';
@@ -1922,33 +1923,6 @@ class _AdjustSheetState extends State<_AdjustSheet> {
     );
   }
 
-  Widget _tabBtn(int idx, String label) => Expanded(
-    child: InkWell(
-      key: Key('adjust.tab.$idx'),
-      onTap: () => setState(() => _tab = idx),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: _tab == idx ? AppTheme.primary : Colors.transparent,
-              width: 2,
-            ),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: _tab == idx ? FontWeight.w700 : FontWeight.w500,
-            color: _tab == idx ? AppTheme.textPrimary : AppTheme.textMuted,
-          ),
-        ),
-      ),
-    ),
-  );
-
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -3494,7 +3468,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     return out;
   }
 
-  Future<void> _autoGenerate() async {
+  Future<void> _autoGenerate({bool? enhanceAudio, String? scriptMode}) async {
     final c = widget.c;
     final hasExisting = (c.ir?.captions.any((x) => x.kind == 'caption') ?? false);
     if (hasExisting) {
@@ -3513,9 +3487,12 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
     }
     setState(() => _autoGenerating = true);
     try {
-      if (c.transcriptState != TranscriptState.ready) {
+      final settingsChanged =
+          (enhanceAudio != null && enhanceAudio != c.captionEnhanceAudio) ||
+          (scriptMode != null && scriptMode != c.captionScriptMode);
+      if (c.transcriptState != TranscriptState.ready || settingsChanged) {
         if (c.transcriptState != TranscriptState.running) {
-          await c.transcribe();
+          await c.transcribe(enhanceAudio: enhanceAudio, scriptMode: scriptMode);
         } else {
           while (c.transcriptState == TranscriptState.running && mounted) {
             await Future.delayed(const Duration(milliseconds: 200));
@@ -3910,10 +3887,12 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                   final res = await showCaptionSetupSheet(
                     context,
                     initialLanguage: c.spokenLanguage == CaptionLanguages.auto ? 'hi' : c.spokenLanguage,
+                    initialEnhanceAudio: c.captionEnhanceAudio,
                     initialAutoEmojis: _keywords,
                   );
                   if (res == null || !mounted) return;
                   if (res.importedCaptions != null && res.importedCaptions!.isNotEmpty) {
+                    if (!context.mounted) return;
                     _close(context);
                     widget.onEdit(
                       (ir) => ir.copyWith(
@@ -3926,9 +3905,17 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                       done: 'Imported ${res.importedCaptions!.length} .srt caption cues',
                     );
                   } else {
-                    c.setSpokenLanguage(res.languageCode);
                     setState(() => _keywords = res.autoEmojis);
-                    await _autoGenerate();
+                    await c.setSpokenLanguage(
+                      res.languageCode,
+                      scriptMode: res.scriptMode,
+                      enhanceAudio: res.enhanceAudio,
+                    );
+                    if (!mounted) return;
+                    await _autoGenerate(
+                      enhanceAudio: res.enhanceAudio,
+                      scriptMode: res.scriptMode,
+                    );
                   }
                 },
               ),
@@ -3984,6 +3971,21 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                         done: 'Updated caption motion',
                       );
                     },
+                  ),
+                ),
+              if (has && StudioFeatureFlags.secondaryCaptions)
+                ActionChip(
+                  key: const Key('captions.secondary'),
+                  avatar: const Icon(Icons.subtitles_outlined, size: 16),
+                  label: Text(
+                    secondaryCaptionCount(c.ir!) > 0
+                        ? 'Dual (${secondaryCaptionCount(c.ir!)})'
+                        : 'Dual Captions',
+                  ),
+                  onPressed: () => showSecondaryCaptionsSheet(
+                    context,
+                    controller: c,
+                    onEdit: widget.onEdit,
                   ),
                 ),
               ActionChip(

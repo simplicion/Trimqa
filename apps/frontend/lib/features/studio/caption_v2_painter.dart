@@ -231,16 +231,26 @@ class CaptionV2Renderer {
 
   void _drawFrame(Canvas canvas, EditIrCaption cap, CaptionSpecV2 spec, _Layout l, double t, double w, double h) {
     final g = captionGroupMotion(spec, cap.startMs, cap.endMs, t, h);
-    if (g.opacity <= 0.001) return;
+    final tm = textMotionAt(cap.style, cap.startMs, cap.endMs, t.round());
+    final combinedOpacity = g.opacity * tm.opacity;
+    if (combinedOpacity <= 0.001) return;
     final tr = textTransformAt(cap.style, cap.startMs, cap.endMs, t.round());
+    final staticUnderline = cap.style['underline'] == true;
+    final hueShift = tm.hueShiftDeg;
     canvas.save();
-    canvas.translate(0, g.dy);
-    final blockScale = g.scale * tr.scale;
-    if (tr.rotationDeg != 0) {
+    canvas.translate(tm.dx * w, g.dy + tm.dy * h);
+    final totalRot = tr.rotationDeg + tm.rotationDeg;
+    if (totalRot != 0) {
       canvas.translate(l.cx, l.cy);
-      canvas.rotate(tr.rotationDeg * math.pi / 180);
+      canvas.rotate(totalRot * math.pi / 180);
       canvas.translate(-l.cx, -l.cy);
     }
+    if (tm.skewXDeg.abs() > 0.05) {
+      canvas.translate(l.cx, l.cy);
+      canvas.skew(math.tan(tm.skewXDeg * math.pi / 180), 0);
+      canvas.translate(-l.cx, -l.cy);
+    }
+    final blockScale = g.scale * tr.scale * tm.scale;
     if (blockScale != 1) {
       canvas.translate(l.cx, l.cy);
       canvas.scale(blockScale, blockScale);
@@ -251,14 +261,16 @@ class CaptionV2Renderer {
       final ww = l.blockW * g.wipe;
       canvas.clipRect(l.rtl ? Rect.fromLTRB(left + l.blockW - ww, -1e5, left + l.blockW, 1e5) : Rect.fromLTRB(left, -1e5, left + ww, 1e5));
     }
-    final alpha = g.opacity;
+    final alpha = combinedOpacity;
+    final extraBlurPx = g.blurPx + tm.blurPx;
+    final effectiveReveal = g.reveal >= 0 ? math.min(g.reveal, tm.reveal) : (tm.reveal < 0.999 ? tm.reveal : -1.0);
 
-    var budget = g.reveal >= 0 && l.allStatic ? (l.graphemes * g.reveal).ceil() : 1 << 30;
+    var budget = effectiveReveal >= 0 && l.allStatic ? (l.graphemes * effectiveReveal).ceil() : 1 << 30;
     final looks = <_Look>[];
     for (var i = 0; i < l.items.length; i++) {
       final p = l.items[i];
       var shown = p.text;
-      if (g.reveal >= 0) {
+      if (effectiveReveal >= 0) {
         final ends = CaptionTextEngine.graphemeEnds(p.text);
         int take;
         if (l.allStatic) {
@@ -277,7 +289,7 @@ class CaptionV2Renderer {
     if (bgSpec.mode != 'none') {
       final paint = Paint()
         ..color = Color(withAlpha(bgSpec.color, bgSpec.opacity * alpha))
-        ..maskFilter = _blur(g.blurPx * l.sf);
+        ..maskFilter = _blur(extraBlurPx * l.sf);
       final r = bgSpec.radiusPx * l.sf;
       final bpad = bgSpec.paddingPx * l.sf;
       final adv = l.size * spec.lineHeight;
@@ -300,13 +312,13 @@ class CaptionV2Renderer {
 
     final glow = spec.glow;
     if (glow != null && glow.radiusPx > 0 && glow.strength > 0) {
-      _textPass(canvas, l, looks, alpha * glow.strength, g.blurPx, (p, lk) => (Paint()..color = Color(glow.color), glow.radiusPx * l.sf));
+      _textPass(canvas, l, looks, alpha * glow.strength, extraBlurPx, (p, lk) => (Paint()..color = Color(glow.color), glow.radiusPx * l.sf));
     }
     final sh = spec.shadow;
     if (sh != null) {
       canvas.save();
       canvas.translate(sh.xPx * l.sf, sh.yPx * l.sf);
-      _textPass(canvas, l, looks, alpha, g.blurPx, (p, lk) => (Paint()..color = Color(sh.color), sh.blurPx * l.sf));
+      _textPass(canvas, l, looks, alpha, extraBlurPx, (p, lk) => (Paint()..color = Color(sh.color), sh.blurPx * l.sf));
       canvas.restore();
     }
     var acc = 0.0;
@@ -318,7 +330,7 @@ class CaptionV2Renderer {
         l,
         looks,
         alpha,
-        g.blurPx,
+        extraBlurPx,
         (p, lk) => (
           Paint()
             ..style = PaintingStyle.stroke
@@ -330,7 +342,19 @@ class CaptionV2Renderer {
         ),
       );
     }
-    _textPass(canvas, l, looks, alpha, g.blurPx, (p, lk) {
+    ui.ColorFilter? hueFilter;
+    if (hueShift > 0.5) {
+      final rad = hueShift * math.pi / 180.0;
+      final c = math.cos(rad), s = math.sin(rad);
+      const lumR = 0.213, lumG = 0.715, lumB = 0.072;
+      hueFilter = ui.ColorFilter.matrix([
+        lumR + c * (1 - lumR) + s * (-lumR), lumG + c * (-lumG) + s * (-lumG), lumB + c * (-lumB) + s * (1 - lumB), 0, 0,
+        lumR + c * (-lumR) + s * 0.143, lumG + c * (1 - lumG) + s * 0.140, lumB + c * (-lumB) + s * (-0.283), 0, 0,
+        lumR + c * (-lumR) + s * (-(1 - lumR)), lumG + c * (-lumG) + s * lumG, lumB + c * (1 - lumB) + s * lumB, 0, 0,
+        0, 0, 0, 1, 0,
+      ]);
+    }
+    _textPass(canvas, l, looks, alpha, extraBlurPx, (p, lk) {
       final solid = lk.color;
       if (solid == null && spec.gradientTop != null && spec.gradientBottom != null) {
         final base = l.baselines[p.line];
@@ -338,12 +362,13 @@ class CaptionV2Renderer {
         return (
           Paint()
             ..color = const Color(0xFFFFFFFF)
+            ..colorFilter = hueFilter
             ..shader = ui.Gradient.linear(Offset(0, base + l.ascent), Offset(0, base + l.descent), [Color(withAlpha(spec.gradientTop!, a)), Color(withAlpha(spec.gradientBottom!, a))]),
           0.0
         );
       }
-      return (Paint()..color = Color(solid ?? spec.fillColor), 0.0);
-    }, fill: true);
+      return (Paint()..color = Color(solid ?? spec.fillColor)..colorFilter = hueFilter, 0.0);
+    }, fill: true, staticUnderline: staticUnderline);
     canvas.restore();
   }
 
@@ -389,7 +414,7 @@ class CaptionV2Renderer {
     }
   }
 
-  void _textPass(Canvas canvas, _Layout l, List<_Look> looks, double alpha, double groupBlurPx, (Paint, double) Function(_Placed, _Look) setup, {bool fill = false}) {
+  void _textPass(Canvas canvas, _Layout l, List<_Look> looks, double alpha, double groupBlurPx, (Paint, double) Function(_Placed, _Look) setup, {bool fill = false, bool staticUnderline = false}) {
     for (var i = 0; i < l.items.length; i++) {
       final p = l.items[i];
       final lk = looks[i];
@@ -418,11 +443,12 @@ class CaptionV2Renderer {
         _drawText(canvas, lk.shown, p.style, Paint()..color = Color(withAlpha(lk.sweepColor, alpha * lk.opacity)), textX, base);
         canvas.restore();
       }
-      if (fill && lk.underline > 0) {
-        final uw = p.width * lk.underline;
+      if (fill && (lk.underline > 0 || staticUnderline)) {
+        final uw = p.width * (staticUnderline ? 1.0 : lk.underline);
         final y = base + l.descent * 0.55;
         final left = p.rtl ? textX + p.width - uw : textX;
-        canvas.drawRect(Rect.fromLTWH(left, y, uw, l.size * 0.07), Paint()..color = Color(withAlpha(lk.sweepColor, alpha * lk.opacity)));
+        final uColor = lk.underline > 0 ? lk.sweepColor : (lk.color ?? 0xFFFFFFFF);
+        canvas.drawRect(Rect.fromLTWH(left, y, uw, l.size * 0.07), Paint()..color = Color(withAlpha(uColor, alpha * lk.opacity)));
       }
       canvas.restore();
     }

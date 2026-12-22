@@ -232,26 +232,50 @@ class CaptionV2Renderer(
 
     private fun drawFrame(canvas: Canvas, cap: IrCaption, spec: CaptionSpecV2, L: Layout, t: Double, w: Float, h: Float) {
         val g = CaptionV2Motion.group(spec, cap.startMs, cap.endMs, t, L.sf.toDouble(), h.toDouble())
-        if (g.opacity <= 0.001) return
+        val tm = TextMotion.at(cap.style.enter, cap.style.exit, cap.style.loop, cap.startMs, cap.endMs, t)
+        val combinedOpacity = g.opacity * tm.opacity
+        if (combinedOpacity <= 0.001) return
         val tr = TextTransform.at(cap.style, cap.startMs, cap.endMs, t)
 
         canvas.save()
-        canvas.translate(0f, g.dy.toFloat())
-        val blockScale = (g.scale * tr.scale).toFloat()
-        if (tr.rotationDeg != 0.0) canvas.rotate(tr.rotationDeg.toFloat(), L.cx, L.cy)
+        canvas.translate((tm.dx * w).toFloat(), g.dy.toFloat() + (tm.dy * h).toFloat())
+        val totalRot = tr.rotationDeg + tm.rotationDeg
+        if (totalRot != 0.0) canvas.rotate(totalRot.toFloat(), L.cx, L.cy)
+        if (kotlin.math.abs(tm.skewXDeg) > 0.05) {
+            val skew = kotlin.math.tan(tm.skewXDeg * kotlin.math.PI / 180.0).toFloat()
+            canvas.translate(L.cx, L.cy)
+            canvas.skew(skew, 0f)
+            canvas.translate(-L.cx, -L.cy)
+        }
+        val blockScale = (g.scale * tr.scale * tm.scale).toFloat()
         if (blockScale != 1f) canvas.scale(blockScale, blockScale, L.cx, L.cy)
         if (g.wipe < 1.0) {
             val left = L.cx - L.blockW / 2
             val ww = (L.blockW * g.wipe).toFloat()
             if (L.rtl) canvas.clipRect(left + L.blockW - ww, -1e5f, left + L.blockW, 1e5f) else canvas.clipRect(left, -1e5f, left + ww, 1e5f)
         }
-        val alpha = g.opacity
+        val alpha = combinedOpacity
+        val extraBlurPx = g.blurPx + tm.blurPx
+        val savedColorFilter = paint.colorFilter
+        if (tm.hueShiftDeg > 0.5) {
+            val rad = tm.hueShiftDeg * kotlin.math.PI / 180.0
+            val c = kotlin.math.cos(rad).toFloat()
+            val s = kotlin.math.sin(rad).toFloat()
+            val lumR = 0.213f; val lumG = 0.715f; val lumB = 0.072f
+            paint.colorFilter = android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                lumR + c * (1 - lumR) + s * (-lumR), lumG + c * (-lumG) + s * (-lumG), lumB + c * (-lumB) + s * (1 - lumB), 0f, 0f,
+                lumR + c * (-lumR) + s * 0.143f, lumG + c * (1 - lumG) + s * 0.140f, lumB + c * (-lumB) + s * (-0.283f), 0f, 0f,
+                lumR + c * (-lumR) + s * (-(1 - lumR)), lumG + c * (-lumG) + s * lumG, lumB + c * (1 - lumB) + s * lumB, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            ))
+        }
+        val effectiveReveal = if (g.reveal >= 0) min(g.reveal, tm.reveal) else if (tm.reveal < 0.999) tm.reveal else -1.0
 
         // Typewriter: graphemes shown, in reading order.
-        var budget = if (g.reveal >= 0 && L.allStatic) ceil(L.graphemes * g.reveal).toInt() else Int.MAX_VALUE
+        var budget = if (effectiveReveal >= 0 && L.allStatic) ceil(L.graphemes * effectiveReveal).toInt() else Int.MAX_VALUE
         val looks = L.items.mapIndexed { idx, p ->
             var shown = p.text
-            if (g.reveal >= 0) {
+            if (effectiveReveal >= 0) {
                 val ends = CaptionIcu.api.graphemeEnds(p.text)
                 val take = if (L.allStatic) min(budget, ends.size).also { budget -= it } else {
                     val span = max(1L, p.word.endMs - p.word.startMs).toDouble()
@@ -266,7 +290,7 @@ class CaptionV2Renderer(
         val bgSpec = spec.background
         if (bgSpec.mode != "none") {
             bgPaint.color = withAlpha(bgSpec.color, bgSpec.opacity * alpha)
-            bgPaint.maskFilter = blurFilter(g.blurPx * L.sf)
+            bgPaint.maskFilter = blurFilter(extraBlurPx * L.sf)
             val r = (bgSpec.radiusPx * L.sf).toFloat()
             val bpad = (bgSpec.paddingPx * L.sf).toFloat()
             val adv = L.size * spec.lineHeight.toFloat()
@@ -292,7 +316,7 @@ class CaptionV2Renderer(
 
         // 2–5. Glow, shadow, strokes (outermost first), fill.
         spec.glow?.let { gl ->
-            if (gl.radiusPx > 0 && gl.strength > 0) textPass(canvas, L, looks, alpha * gl.strength, g.blurPx) { p, lk ->
+            if (gl.radiusPx > 0 && gl.strength > 0) textPass(canvas, L, looks, alpha * gl.strength, extraBlurPx) { p, lk ->
                 paint.style = Paint.Style.FILL
                 paint.color = gl.color
                 paint.shader = null
@@ -302,7 +326,7 @@ class CaptionV2Renderer(
         spec.shadow?.let { sh ->
             canvas.save()
             canvas.translate((sh.xPx * L.sf).toFloat(), (sh.yPx * L.sf).toFloat())
-            textPass(canvas, L, looks, alpha, g.blurPx) { _, _ ->
+            textPass(canvas, L, looks, alpha, extraBlurPx) { _, _ ->
                 paint.style = Paint.Style.FILL
                 paint.color = sh.color
                 paint.shader = null
@@ -313,7 +337,7 @@ class CaptionV2Renderer(
         val cumulative = spec.strokes.runningFold(0.0) { acc, s -> acc + s.widthPx }.drop(1)
         for (si in spec.strokes.indices.reversed()) {
             val s = spec.strokes[si]
-            textPass(canvas, L, looks, alpha, g.blurPx) { _, _ ->
+            textPass(canvas, L, looks, alpha, extraBlurPx) { _, _ ->
                 paint.style = Paint.Style.STROKE
                 paint.strokeJoin = Paint.Join.ROUND
                 paint.strokeCap = Paint.Cap.ROUND
@@ -323,7 +347,7 @@ class CaptionV2Renderer(
                 0f
             }
         }
-        textPass(canvas, L, looks, alpha, g.blurPx, fill = true) { p, lk ->
+        textPass(canvas, L, looks, alpha, extraBlurPx, fill = true, staticUnderline = cap.style.underline) { p, lk ->
             paint.style = Paint.Style.FILL
             val solid = lk.color
             if (solid == null && spec.gradientTop != null && spec.gradientBottom != null) {
@@ -336,6 +360,8 @@ class CaptionV2Renderer(
             }
             0f
         }
+        paint.colorFilter = savedColorFilter
+        paint.maskFilter = null
         canvas.restore()
     }
 
@@ -377,7 +403,7 @@ class CaptionV2Renderer(
     }
 
     /** Draws every visible word with the paint [setup] configures; [setup] returns the layer's own blur radius. */
-    private inline fun textPass(canvas: Canvas, L: Layout, looks: List<WordLook>, alpha: Double, groupBlurPx: Double, fill: Boolean = false, setup: (Placed, WordLook) -> Float) {
+    private inline fun textPass(canvas: Canvas, L: Layout, looks: List<WordLook>, alpha: Double, groupBlurPx: Double, fill: Boolean = false, staticUnderline: Boolean = false, setup: (Placed, WordLook) -> Float) {
         L.items.forEachIndexed { i, p ->
             val lk = looks[i]
             if (lk.shown.isEmpty() || lk.opacity <= 0f) return@forEachIndexed
@@ -407,11 +433,12 @@ class CaptionV2Renderer(
                 canvas.drawText(lk.shown, textX, base, paint)
                 canvas.restore()
             }
-            if (fill && lk.underline > 0f) {
+            if (fill && (lk.underline > 0f || staticUnderline)) {
                 paint.shader = null
                 paint.maskFilter = null
-                paint.color = withAlpha(lk.sweepColor, alpha * lk.opacity)
-                val uw = p.width * lk.underline
+                val uColor = if (lk.underline > 0f) lk.sweepColor else (lk.color ?: CaptionSpecV2.WHITE)
+                paint.color = withAlpha(uColor, alpha * lk.opacity)
+                val uw = p.width * (if (staticUnderline) 1f else lk.underline)
                 val y = base + L.descent * 0.55f
                 val th = L.size * 0.07f
                 val left = if (p.rtl) textX + p.width - uw else textX

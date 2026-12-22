@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/network/api_client.dart';
 import 'caption_catalog.dart';
 import 'caption_template_apply.dart';
+import 'studio_telemetry.dart';
 
 /// A community-shared caption preset fetched from the backend manifest (`@handle` credit, JSON-only overrides).
 class CommunityCaptionPreset {
@@ -135,19 +136,24 @@ class RemoteCaptionCatalogService {
     }
   }
 
-  static Future<List<CommunityCaptionPreset>> sync(ApiClient? api) async {
+  static Future<List<CommunityCaptionPreset>> sync(ApiClient? api, {String sort = 'popular'}) async {
     final fallback = await loadCached();
     if (api == null) return fallback;
+    final sw = Stopwatch()..start();
     try {
-      final res = await api.get('/api/v1/social-media/caption-templates');
+      final res = await api.get('/api/v1/social-media/caption-templates?sort=${Uri.encodeQueryComponent(sort)}');
       final raw = res['community'];
       if (raw is! List) return fallback;
       final parsed = raw.map(CommunityCaptionPreset.fromJson).whereType<CommunityCaptionPreset>().toList();
       if (parsed.isEmpty) return fallback;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_cacheKey, jsonEncode({'community': parsed.map((e) => e.toJson()).toList()}));
+      sw.stop();
+      StudioTelemetry.record('community_catalog.sync', {'count': parsed.length, 'sort': sort, 'ms': sw.elapsedMilliseconds});
       return parsed;
-    } catch (_) {
+    } catch (e) {
+      sw.stop();
+      StudioTelemetry.recordError('community_catalog.sync', e, null, {'sort': sort, 'ms': sw.elapsedMilliseconds});
       return fallback;
     }
   }
@@ -168,6 +174,8 @@ class RemoteCaptionCatalogService {
         'overrides': overrides.toJson(),
       },
     );
-    return CommunityCaptionPreset.fromJson(res['preset']);
+    final preset = CommunityCaptionPreset.fromJson(res['preset']);
+    StudioTelemetry.record('community_catalog.publish', {'templateId': templateId, 'ok': preset != null});
+    return preset;
   }
 }

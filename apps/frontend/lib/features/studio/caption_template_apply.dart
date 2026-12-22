@@ -20,6 +20,9 @@ class CaptionOverrides {
     this.textCase,
     this.maxWords,
     this.motionIntensity,
+    this.fontFamily,
+    this.align,
+    this.underline,
   });
 
   /// Colour roles → `#RRGGBB`: text, active, stroke, background, emphasis.
@@ -35,6 +38,11 @@ class CaptionOverrides {
   final int? maxWords;
   final double? motionIntensity;
 
+  /// Universal Kalakar-class typography overrides.
+  final String? fontFamily;
+  final String? align;
+  final bool? underline;
+
   static const colorRoles = ['text', 'active', 'stroke', 'background', 'emphasis'];
   static const positionPresets = ['lower-third', 'center', 'upper-third', 'custom'];
 
@@ -47,7 +55,10 @@ class CaptionOverrides {
       position == null &&
       textCase == null &&
       maxWords == null &&
-      motionIntensity == null;
+      motionIntensity == null &&
+      fontFamily == null &&
+      align == null &&
+      underline == null;
 
   /// The editable field each set key belongs to.
   List<String> get fields => [
@@ -69,6 +80,9 @@ class CaptionOverrides {
     textCase: other.textCase ?? textCase,
     maxWords: other.maxWords ?? maxWords,
     motionIntensity: other.motionIntensity ?? motionIntensity,
+    fontFamily: other.fontFamily ?? fontFamily,
+    align: other.align ?? align,
+    underline: other.underline ?? underline,
   );
 
   Map<String, dynamic> toJson() => {
@@ -78,6 +92,9 @@ class CaptionOverrides {
     'case': ?textCase,
     'maxWords': ?maxWords,
     'motionIntensity': ?motionIntensity,
+    'fontFamily': ?fontFamily,
+    'align': ?align,
+    'underline': ?underline,
   };
 
   factory CaptionOverrides.fromJson(Object? j) {
@@ -93,6 +110,9 @@ class CaptionOverrides {
       textCase: j['case'] as String?,
       maxWords: (j['maxWords'] as num?)?.toInt(),
       motionIntensity: (j['motionIntensity'] as num?)?.toDouble(),
+      fontFamily: j['fontFamily'] as String?,
+      align: j['align'] as String?,
+      underline: j['underline'] is bool ? j['underline'] as bool : null,
     );
   }
 }
@@ -193,6 +213,14 @@ class CaptionTemplateApply {
           _sub(out, 'motion')['intensity'] = o.motionIntensity;
       }
     }
+    if (o.fontFamily != null && o.fontFamily!.trim().isNotEmpty) {
+      final typo = _sub(out, 'typography');
+      final fonts = _sub(typo, 'fonts');
+      fonts['latin'] = o.fontFamily!.trim();
+    }
+    if (o.align != null && const {'start', 'center', 'end'}.contains(o.align)) {
+      _sub(out, 'layout')['align'] = o.align;
+    }
     return (spec: out, rejected: rejected);
   }
 
@@ -236,6 +264,9 @@ class CaptionTemplateApply {
       textCase: t.canEdit('case') ? overrides.textCase : null,
       maxWords: t.canEdit('maxWords') ? overrides.maxWords : null,
       motionIntensity: t.canEdit('motionIntensity') ? overrides.motionIntensity : null,
+      fontFamily: overrides.fontFamily,
+      align: overrides.align,
+      underline: overrides.underline,
     );
     final st = baseStyle(t);
     final v2Layout = t.styleV2['layout'];
@@ -256,6 +287,9 @@ class CaptionTemplateApply {
     }
     if (o.maxWords != null) st['maxWords'] = o.maxWords;
     if (o.motionIntensity != null) st['motionIntensity'] = o.motionIntensity;
+    if (o.fontFamily != null && o.fontFamily!.trim().isNotEmpty) st['fontFamily'] = o.fontFamily!.trim();
+    if (o.align != null) st['align'] = o.align;
+    if (o.underline != null) st['underline'] = o.underline;
 
     // Position: the preset's (or the dragged) centre, kept inside the safe zone.
     var x = (st['positionX'] as num?)?.toDouble() ?? 0.5;

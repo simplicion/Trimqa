@@ -13,6 +13,9 @@ import {
   normalizeRequestLanguage,
   resolveDetectedLanguage,
   sttProviderOrder,
+  normalizeScriptMode,
+  buildTranscriptionPrompt,
+  enhanceAudioBuffer,
 } from "./media-transcription";
 
 const withKeys = async (keys: { groq?: string; openai?: string }, fn: () => Promise<void>) => {
@@ -180,6 +183,25 @@ test("provider errors result in TranscriptionFailedError", async () => {
 test("accepted mime types cover what Android/iOS recorders produce", () => {
   for (const m of ["audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav"]) assert.ok(ALLOWED_AUDIO_MIME_TYPES.has(m), m);
   assert.ok(!ALLOWED_AUDIO_MIME_TYPES.has("video/mp4"), "video uploads are refused (audio only)");
+});
+
+test("normalizeScriptMode and buildTranscriptionPrompt inject Roman Latin hints for Hinglish/Tenglish", () => {
+  assert.equal(normalizeScriptMode("roman_mix"), "roman_mix");
+  assert.equal(normalizeScriptMode("ROMAN_ONLY"), "roman_only");
+  assert.equal(normalizeScriptMode("unknown"), "native");
+  assert.equal(buildTranscriptionPrompt(undefined, "native"), undefined);
+  const mix = buildTranscriptionPrompt("Trimqa app", "roman_mix")!;
+  assert.match(mix, /Roman Latin letters/i);
+  assert.match(mix, /Trimqa app/);
+  assert.ok(mix.length <= 500);
+});
+
+test("enhanceAudioBuffer falls back cleanly to original audio when ffmpeg binary is unavailable", async () => {
+  const raw = Buffer.from("fake-audio-bytes-for-passthrough");
+  const out = await enhanceAudioBuffer(raw, "clip.m4a", "audio/mp4", { ffmpegBin: "__nonexistent_ffmpeg_bin__" });
+  assert.equal(out.enhanced, false);
+  assert.deepEqual(out.buffer, raw);
+  assert.equal(out.filename, "clip.m4a");
 });
 
 const liveWav = process.env.LIVE_TEST_WAV;
