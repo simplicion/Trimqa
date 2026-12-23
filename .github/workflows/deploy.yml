@@ -231,6 +231,10 @@ jobs:
         working-directory: apps/frontend
         run: flutter pub get
 
+      - name: Generate Gradle Wrapper & Android Config
+        working-directory: apps/frontend
+        run: flutter build apk --config-only --release
+
       - name: Run Android Kotlin JVM Unit Tests (All 15 Suites)
         working-directory: apps/frontend/android
         run: |

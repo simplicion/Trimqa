@@ -46,6 +46,7 @@ Future<void> _registerAppFonts() async {
     'Syne': impact,
     'Baloo 2': segoeBold,
     'Anton': impact,
+    'Archivo Black': impact,
     'Bebas Neue': impact,
     'Playfair Display': georgiaBold,
     'Noto Serif': georgiaBold,
