@@ -27,6 +27,8 @@ jobs:
           USER: ${{ secrets.EC2_USERNAME || 'ubuntu' }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
         run: |
           if [ -z "$HOST" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
             echo "Missing EC2_HOST or EC2_SSH_KEY repository secret."
@@ -38,10 +40,14 @@ jobs:
 
           OPENAI_B64=$(printf "%s" "$OPENAI_API_KEY" | tr -d '\r\n' | base64 -w 0)
           GEMINI_B64=$(printf "%s" "$GEMINI_API_KEY" | tr -d '\r\n' | base64 -w 0)
+          YT_ID_B64=$(printf "%s" "$YOUTUBE_CLIENT_ID" | tr -d '\r\n' | base64 -w 0)
+          YT_SEC_B64=$(printf "%s" "$YOUTUBE_CLIENT_SECRET" | tr -d '\r\n' | base64 -w 0)
 
           {
             printf "export OPENAI_B64=%q\n" "$OPENAI_B64"
             printf "export GEMINI_B64=%q\n" "$GEMINI_B64"
+            printf "export YT_ID_B64=%q\n" "$YT_ID_B64"
+            printf "export YT_SEC_B64=%q\n" "$YT_SEC_B64"
             cat << 'EOF'
             set -e
             set +x
@@ -88,7 +94,9 @@ jobs:
             }
             upsert_env_from_b64 "OPENAI_API_KEY" "$OPENAI_B64"
             upsert_env_from_b64 "GEMINI_API_KEY" "$GEMINI_B64"
-            unset OPENAI_B64 GEMINI_B64
+            upsert_env_from_b64 "YOUTUBE_CLIENT_ID" "$YT_ID_B64"
+            upsert_env_from_b64 "YOUTUBE_CLIENT_SECRET" "$YT_SEC_B64"
+            unset OPENAI_B64 GEMINI_B64 YT_ID_B64 YT_SEC_B64
             chmod 600 apps/backend/.env
 
             echo "=== [4/6] Installing dependencies, generating Prisma client, & syncing schema ==="
@@ -225,11 +233,11 @@ jobs:
           flutter build apk --release --split-per-abi --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=180_CLIENT_ID="180_client_e87f2d5fcf3a20b6613ca1f0b10bb3de"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../../trimqa-release.apk
 
-      - name: Run Android Kotlin JVM Unit Tests
+      - name: Run Android Kotlin JVM Unit Tests (All 15 Suites)
         working-directory: apps/frontend/android
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.workspace180.socialmanager.mediaengine.ReferenceParityMathTest" --tests "com.workspace180.socialmanager.mediaengine.TtsLocaleResolverTest" --tests "com.workspace180.socialmanager.mediaengine.TextMotionTest" --tests "com.workspace180.socialmanager.ShareIntakeHelperTest" --no-daemon
+          ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Build Android Release App Bundle (AAB)
         working-directory: apps/frontend

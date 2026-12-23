@@ -12,6 +12,7 @@ import 'package:social_studio_mobile/features/director/ai_2d_director_service.da
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
 import 'package:social_studio_mobile/features/director/local_director_planner.dart';
 import 'package:social_studio_mobile/features/studio/scene_2d_painter.dart';
+import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
 
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
@@ -48,7 +49,15 @@ class _FakeTranscriber extends Fake implements AudioTranscriptionService {
   int calls = 0;
 
   @override
-  Future<Transcript> transcribe(String audioPath, {String language = 'auto', dynamic cancelToken}) async {
+  Future<Transcript> transcribe(
+    String audioPath, {
+    String language = 'auto',
+    String? prompt,
+    bool enhanceAudio = false,
+    String scriptMode = 'native',
+    dynamic cancelToken,
+    dynamic onProgress,
+  }) async {
     calls++;
     if (fail) throw Exception('network offline');
     return transcript!;
@@ -237,6 +246,8 @@ void main() {
   });
 
   appTest('Studio tab shows AI 2D Video action and searchable 20-template sheet filters cleanly', (tester) async {
+    StudioFeatureFlags.ai2dVideo = true;
+    addTearDown(StudioFeatureFlags.resetDefaults);
     await pumpApp(tester, seededBackend(), location: '/studio');
     await settle(tester);
 
@@ -253,6 +264,11 @@ void main() {
     await tester.pump();
     expect(find.text('Architect Blueprint'), findsOneWidget);
     expect(find.byKey(const Key('ai2d.tpl.obsidian_minimal')), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('ai2d.draftScriptBtn')),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.byKey(const Key('ai2d.draftScriptBtn')), findsOneWidget);
   });
 

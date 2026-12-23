@@ -134,6 +134,36 @@ final activeTasksProvider = StateNotifierProvider<ActiveTasksNotifier, List<Acti
   (ref) => ActiveTasksNotifier(),
 );
 
+class ServerNotificationItem {
+  const ServerNotificationItem({
+    required this.id,
+    required this.type,
+    required this.title,
+    required this.message,
+    required this.isRead,
+    required this.createdAt,
+    this.link,
+  });
+
+  final String id;
+  final String type;
+  final String title;
+  final String message;
+  final bool isRead;
+  final DateTime createdAt;
+  final String? link;
+
+  IconData get icon => switch (type) {
+        'auto_post_published' => Icons.check_circle_rounded,
+        'auto_post_scheduled' => Icons.schedule_send_rounded,
+        'auto_post_ready' => Icons.view_carousel_rounded,
+        'auto_post_failed' || 'social_publish_failed' => Icons.error_outline_rounded,
+        _ => Icons.notifications_rounded,
+      };
+}
+
+final serverNotificationsProvider = StateProvider<List<ServerNotificationItem>>((ref) => const []);
+
 /// App-level background poller that hydrates in-flight `shared_content` and `calendar_swarm` jobs
 /// on launch/resume (so the Live Tasks pill appears immediately on Home) and polls every 5s ONLY
 /// while at least one task is running across any tab.
@@ -243,6 +273,25 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
           }
         } catch (_) {}
       }
+      // 3) Hydrate server Notification Center items (auto-posted, ready-to-review, scheduled, failed)
+      try {
+        final notifRes = await api.get('/api/v1/social-media/notifications', query: {'limit': '25'});
+        final rawItems = notifRes['items'];
+        if (rawItems is List && mounted) {
+          ref.read(serverNotificationsProvider.notifier).state = rawItems
+              .whereType<Map>()
+              .map((m) => ServerNotificationItem(
+                    id: (m['id'] ?? '').toString(),
+                    type: (m['type'] ?? 'system').toString(),
+                    title: (m['title'] ?? '').toString(),
+                    message: (m['message'] ?? '').toString(),
+                    isRead: m['isRead'] == true,
+                    createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
+                    link: m['link']?.toString(),
+                  ))
+              .toList();
+        }
+      } catch (_) {}
     } finally {
       _inFlight = false;
     }
@@ -267,15 +316,21 @@ class LiveTasksAppBarButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = ref.watch(activeTasksProvider);
+    final notifications = ref.watch(serverNotificationsProvider);
+    final unreadCount = notifications.where((n) => !n.isRead).length;
     final running = tasks.where((t) => t.status == ActiveTaskStatus.running).toList();
     final failed = tasks.where((t) => t.status == ActiveTaskStatus.failed).toList();
-    if (running.isEmpty && failed.isEmpty) return const SizedBox.shrink();
+    if (running.isEmpty && failed.isEmpty && unreadCount == 0) return const SizedBox.shrink();
 
     final isRunning = running.isNotEmpty;
     final avgPct = isRunning
         ? (running.fold<int>(0, (s, t) => s + t.progress.clamp(0, 100)) / running.length).round()
         : 0;
-    final color = isRunning ? AppTheme.primary : AppTheme.error;
+    final color = isRunning
+        ? AppTheme.primary
+        : failed.isNotEmpty
+            ? AppTheme.error
+            : AppTheme.success;
 
     return Padding(
       padding: const EdgeInsets.only(right: 4),
@@ -299,11 +354,17 @@ class LiveTasksAppBarButton extends ConsumerWidget {
                   height: 12,
                   child: CircularProgressIndicator(strokeWidth: 2, color: color),
                 )
+              else if (failed.isNotEmpty)
+                Icon(Icons.error_outline_rounded, size: 14, color: color)
               else
-                Icon(Icons.error_outline_rounded, size: 14, color: color),
+                Icon(Icons.notifications_active_rounded, size: 14, color: color),
               const SizedBox(width: 6),
               Text(
-                isRunning ? (running.length == 1 ? '$avgPct%' : '${running.length} · $avgPct%') : '${failed.length} failed',
+                isRunning
+                    ? (running.length == 1 ? '$avgPct%' : '${running.length} · $avgPct%')
+                    : failed.isNotEmpty
+                        ? '${failed.length} failed'
+                        : '$unreadCount new',
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
               ),
             ],
@@ -330,6 +391,8 @@ class ActiveTasksSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = ref.watch(activeTasksProvider);
+    final notifications = ref.watch(serverNotificationsProvider);
+    final hasUnread = notifications.any((n) => !n.isRead);
     final hasFinished = tasks.any((t) => t.status != ActiveTaskStatus.running);
 
     return SafeArea(
@@ -344,15 +407,36 @@ class ActiveTasksSheet extends ConsumerWidget {
                 const Expanded(
                   child: Text('Live Tasks & Progress', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 ),
+                if (hasUnread)
+                  TextButton(
+                    onPressed: () async {
+                      try {
+                        await ref.read(apiClientProvider).post('/api/v1/social-media/notifications/read', body: {'all': true});
+                        ref.read(serverNotificationsProvider.notifier).state = [
+                          for (final n in notifications)
+                            ServerNotificationItem(
+                              id: n.id,
+                              type: n.type,
+                              title: n.title,
+                              message: n.message,
+                              isRead: true,
+                              createdAt: n.createdAt,
+                              link: n.link,
+                            ),
+                        ];
+                      } catch (_) {}
+                    },
+                    child: const Text('Mark read'),
+                  ),
                 if (hasFinished)
                   TextButton(
                     onPressed: () => ref.read(activeTasksProvider.notifier).clearFinished(),
-                    child: const Text('Clear finished'),
+                    child: const Text('Clear tasks'),
                   ),
               ],
             ),
             const SizedBox(height: 8),
-            if (tasks.isEmpty)
+            if (tasks.isEmpty && notifications.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 28),
                 child: Column(
@@ -366,12 +450,77 @@ class ActiveTasksSheet extends ConsumerWidget {
               )
             else
               ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.55),
-                child: ListView.separated(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.6),
+                child: ListView(
                   shrinkWrap: true,
-                  itemCount: tasks.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (ctx, i) {
+                  children: [
+                    if (notifications.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text('Notifications', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                      ),
+                      for (final n in notifications.take(10))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Material(
+                            color: AppTheme.surfaceElevated,
+                            borderRadius: BorderRadius.circular(14),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () {
+                                final link = n.link;
+                                if (link != null && link.startsWith('/')) {
+                                  Navigator.of(context).pop();
+                                  context.push(link);
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: n.isRead ? AppTheme.border : AppTheme.primary.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      n.icon,
+                                      size: 18,
+                                      color: n.type.contains('failed')
+                                          ? AppTheme.error
+                                          : n.type == 'auto_post_published'
+                                              ? AppTheme.success
+                                              : AppTheme.primary,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800, fontSize: 13)),
+                                          const SizedBox(height: 2),
+                                          Text(n.message, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (tasks.isNotEmpty) const SizedBox(height: 8),
+                    ],
+                    if (tasks.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text('Live Tasks', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                      ),
+                    ],
+                    for (var i = 0; i < tasks.length; i++) ...[
+                      () {
                     final t = tasks[i];
                     final statusColor = switch (t.status) {
                       ActiveTaskStatus.running => AppTheme.primary,
@@ -386,7 +535,7 @@ class ActiveTasksSheet extends ConsumerWidget {
                         onTap: t.route == null
                             ? null
                             : () {
-                                Navigator.of(ctx).pop();
+                                Navigator.of(context).pop();
                                 context.push(t.route!);
                               },
                         child: Container(
@@ -470,10 +619,10 @@ class ActiveTasksSheet extends ConsumerWidget {
                                                 notify: false,
                                               );
                                         } catch (e) {
-                                          if (ctx.mounted) showError(ctx, 'Retry failed: $e');
+                                          if (context.mounted) showError(context, 'Retry failed: $e');
                                         }
                                       } else {
-                                        Navigator.of(ctx).pop();
+                                        Navigator.of(context).pop();
                                         context.push(t.route ?? '/planner/new');
                                       }
                                     },
@@ -487,7 +636,10 @@ class ActiveTasksSheet extends ConsumerWidget {
                         ),
                       ),
                     );
-                  },
+                      }(),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
                 ),
               ),
           ],

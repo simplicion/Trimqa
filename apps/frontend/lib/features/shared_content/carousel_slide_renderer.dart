@@ -6,6 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/media/gallery_saver.dart';
+import '../../core/media/social_media_image_prep.dart';
+
 /// Prompt-driven visual spec for 1080×1350 Carousel PNGs (mirrors `CarouselDesignSpecSchema`).
 class CarouselDesignSpec {
   const CarouselDesignSpec({
@@ -602,7 +605,8 @@ double _paintText(
   return tp.height;
 }
 
-/// Renders all slides to PNG files inside temporary app storage and returns their paths.
+/// Renders all slides to Instagram/Facebook/LinkedIn-ready 1080×1350 (4:5) JPEG files on Android
+/// (with PNG fallback on web/desktop, auto-converted to JPEG by the server on publish).
 Future<List<String>> generateCarouselSlideFiles({
   required String outputId,
   required List<Map> slides,
@@ -628,9 +632,48 @@ Future<List<String>> generateCarouselSlideFiles({
       accent: accent,
       brandLabel: brandLabel,
     );
-    final file = File('${dir.path}/slide_${stamp}_${String.fromCharCode(48 + ((i + 1) ~/ 10))}${(i + 1) % 10}.png');
-    await file.writeAsBytes(bytes, flush: true);
-    paths.add(file.path);
+    final numTag = '${String.fromCharCode(48 + ((i + 1) ~/ 10))}${(i + 1) % 10}';
+    final pngFile = File('${dir.path}/slide_${stamp}_$numTag.png');
+    await pngFile.writeAsBytes(bytes, flush: true);
+    final prepared = await SocialMediaImagePrep.prepareForUpload(
+      pngFile.path,
+      outPath: '${dir.path}/slide_${stamp}_$numTag.jpg',
+      forceAspect: SocialMediaImagePrep.defaultCarouselAspect,
+      maxWidth: 1080,
+      quality: 92,
+    );
+    if (prepared.path != pngFile.path) {
+      await pngFile.delete().catchError((_) => pngFile);
+    }
+    paths.add(prepared.path);
   }
   return paths;
+}
+
+/// Renders carousel slide dicts (`headline`, `body`, `role`) into 1080×1350 PNGs and saves each to the phone gallery.
+Future<int> saveCarouselSlidesToGallery(
+  List<Map<String, dynamic>> slides, {
+  String brandLabel = 'TRIMQA',
+  CarouselDesignSpec? designSpec,
+}) async {
+  var saved = 0;
+  final stamp = DateTime.now().millisecondsSinceEpoch;
+  for (var i = 0; i < slides.length; i++) {
+    final s = slides[i];
+    final bytes = await renderCarouselSlidePngBytes(
+      index: i + 1,
+      total: slides.length,
+      role: (s['role'] ?? (i == 0 ? 'HOOK' : (i == slides.length - 1 ? 'CTA' : 'POINT'))).toString(),
+      headline: (s['headline'] ?? s['title'] ?? '').toString(),
+      body: (s['body'] ?? s['text'] ?? '').toString(),
+      brandLabel: brandLabel,
+      designSpec: designSpec,
+    );
+    final ok = await GallerySaver.saveImageBytes(
+      bytes,
+      name: 'Trimqa_Carousel_${stamp}_slide_${i + 1}.png',
+    );
+    if (ok) saved++;
+  }
+  return saved;
 }

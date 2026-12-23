@@ -6,6 +6,8 @@ import dotenv from 'dotenv';
 dotenv.config({ path: path.resolve(process.cwd(), '.env'), override: true });
 dotenv.config({ path: path.resolve(__dirname, '../.env'), override: true });
 
+import fs from 'fs';
+import crypto from 'crypto';
 import express, { Request, Response, NextFunction } from 'express';
 import http from 'http';
 import cors from 'cors';
@@ -16,6 +18,7 @@ import rateLimit from 'express-rate-limit';
 import { protect, AuthenticatedRequest } from './middleware/auth';
 import authRoutes from './routes/auth.routes';
 import filesRoutes from './routes/files.routes';
+import { isR2Configured, uploadBufferToR2 } from './services/storage/r2-storage';
 
 // Import existing social media & media editor routers from workspace
 const socialMediaRoutes = require('./api/v1/social-media/index').default;
@@ -106,7 +109,56 @@ app.use(
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Static file serving for uploads
-app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
+const uploadsDir = path.resolve(process.cwd(), 'uploads');
+app.use('/uploads', express.static(uploadsDir));
+
+// Wire automatic JPEG + aspect-ratio normalization & automated carousel storage
+// (uses R2 when configured; otherwise writes into local /uploads so every path works seamlessly).
+try {
+    const {
+        setPublishMediaUploader,
+        setPublishMediaReader,
+        setAutomationAssetStore,
+    } = require('@workspace/social-media');
+    const storeBytes = async (key: string, body: Buffer, contentType: string) => {
+        if (isR2Configured()) {
+            const out = await uploadBufferToR2(body, key, contentType);
+            return out.url;
+        }
+        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+        const keyHash = crypto.createHash('sha1').update(String(key || '')).digest('hex').slice(0, 12);
+        const safeBase = path.basename(key).replace(/[^a-zA-Z0-9._-]/g, '_');
+        const safeName = `${keyHash}_${safeBase}`;
+        await fs.promises.writeFile(path.join(uploadsDir, safeName), body);
+        const baseUrl = (process.env.API_BASE_URL || `http://localhost:${process.env.PORT || 4007}`).replace(/\/+$/, '');
+        return `${baseUrl}/uploads/${safeName}`;
+    };
+    setPublishMediaUploader(storeBytes);
+    setAutomationAssetStore({ put: storeBytes });
+    setPublishMediaReader(async (url: string) => {
+        const m = /\/uploads\/([^/?#]+)$/.exec(String(url || ''));
+        if (!m) return null;
+        const safeName = path.basename(decodeURIComponent(m[1]));
+        const fullPath = path.join(uploadsDir, safeName);
+        if (!fullPath.startsWith(uploadsDir + path.sep)) return null;
+        try {
+            const bytes = await fs.promises.readFile(fullPath);
+            const lower = safeName.toLowerCase();
+            const contentType = lower.endsWith('.png')
+                ? 'image/png'
+                : lower.endsWith('.webp')
+                  ? 'image/webp'
+                  : lower.endsWith('.gif')
+                    ? 'image/gif'
+                    : 'image/jpeg';
+            return { bytes, contentType };
+        } catch {
+            return null;
+        }
+    });
+} catch (err: any) {
+    console.warn('[Trimqa] Could not register publish media normalizer:', err?.message || err);
+}
 app.use('/public', express.static(path.resolve(__dirname, '../public')));
 app.use('/logo', express.static(path.resolve(__dirname, '../public/logo')));
 
@@ -243,6 +295,14 @@ server.listen(PORT, () => {
     console.log(`🚀 Trimqa Dedicated Backend running on port ${PORT}`);
     console.log(`📡 Base URL: http://localhost:${PORT}`);
     console.log(`🔗 Health Check: http://localhost:${PORT}/health`);
+    if (process.env.DISABLE_SCHEDULER !== 'true') {
+        try {
+            const { SocialPublishScheduler } = require('@workspace/social-media');
+            SocialPublishScheduler.start();
+        } catch (err: any) {
+            console.warn('[Trimqa] Could not start SocialPublishScheduler:', err?.message || err);
+        }
+    }
 });
 
 export default app;

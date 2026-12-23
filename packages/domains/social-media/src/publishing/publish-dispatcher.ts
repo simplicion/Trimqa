@@ -17,6 +17,7 @@ import type { MediaItem, PublishFormat, PublishInput } from '../adapters/types';
 import { PublishPlatform, intEnv, isPlatformConfigured, isSimulationMode, normalizePlatform, requireAppCredentials, credentialEnvNames } from './config';
 import { PublishError, isPublishError, toPublishError } from './errors';
 import { getDb, guessMime, isPdfUrl, isVideoUrl, timing } from './http';
+import { hasPublishMediaUploader, normalizePublishInputMedia } from './social-media-normalizer';
 import { SocialTokenVault } from './token-vault';
 import { PrismaAgentEventStore, createAgentRunEmitter } from '@workspace/ai/agent-runs';
 
@@ -206,7 +207,14 @@ export class PublishDispatcher {
                             }
                         }
                         if (account.reauthRequired) issues.push(`${account.accountName} must be reconnected.`);
-                        issues.push(...getPublisher(platform).validate(buildPublishInput(post, v, account, platform)));
+                        const rawIssues = getPublisher(platform).validate(buildPublishInput(post, v, account, platform));
+                        const autoFixable = (msg: string) =>
+                            hasPublishMediaUploader() &&
+                            platform === 'instagram' &&
+                            (/only accepts JPEG images/i.test(msg) ||
+                                /Carousel image \d+ aspect ratio|Instagram image aspect ratio/i.test(msg) ||
+                                /must match slide 1's aspect ratio/i.test(msg));
+                        issues.push(...rawIssues.filter((m) => !autoFixable(m)));
                     } catch (e: any) {
                         issues.push(e.message);
                     }
@@ -475,7 +483,10 @@ export class PublishDispatcher {
                 }
             }
             const publisher = getPublisher(platform);
-            const input = buildPublishInput(post, variant, account, platform);
+            const rawInput = buildPublishInput(post, variant, account, platform);
+            // Automatically convert PNG/WebP/out-of-ratio images and harmonize carousel slide ratios to JPEG
+            // before strict platform validation so Instagram/Facebook/LinkedIn accept phone & slide uploads.
+            const { input } = await normalizePublishInputMedia(rawInput);
             const issues = publisher.validate(input);
             if (issues.length) throw new PublishError('VALIDATION_FAILED', issues.join(' '), { platform, details: { issues } });
             const outcome = await publisher.publish(input, token);
@@ -506,6 +517,31 @@ export class PublishDispatcher {
             const err = toPublishError(e, platform || variant.platform);
             if (err.code === 'REAUTH_REQUIRED' && account && !account.isSimulated) {
                 await SocialTokenVault.markReauthRequired(account.id, err.message).catch(() => null);
+                // Auto-pause content automation so expired tokens don't spam retries.
+                if (asObj(post.metadata).source === 'content_automation' && post.projectId && db.brandVoiceProfile?.findFirst && db.brandVoiceProfile?.update) {
+                    const bv = await db.brandVoiceProfile.findFirst({ where: { projectId: post.projectId, companyId: post.companyId } }).catch(() => null);
+                    if (bv) {
+                        const bvMeta = asObj(bv.metadata);
+                        const ca = asObj(bvMeta.contentAutomation);
+                        if (ca.enabled) {
+                            await db.brandVoiceProfile.update({
+                                where: { id: bv.id },
+                                data: { metadata: { ...bvMeta, contentAutomation: { ...ca, pausedReason: `${platform} needs reconnection (${err.message.slice(0, 120)})` } } },
+                            }).catch(() => null);
+                        }
+                    }
+                    if (post.createdById && db.notification?.create) {
+                        await db.notification.create({
+                            data: {
+                                userId: post.createdById,
+                                type: 'auto_post_failed',
+                                title: `Auto-Post paused: reconnect ${platform}`,
+                                message: `Your ${platform} connection expired. Reconnect it in Social Accounts and save Automation to resume.`,
+                                link: `/projects/${post.projectId}/accounts`,
+                            },
+                        }).catch(() => null);
+                    }
+                }
             }
             const accDbId = account && !account.isSimulated ? account.id : undefined;
             await db.socialPostVariant.update({
@@ -566,6 +602,8 @@ export class PublishDispatcher {
         }
 
         const history = Array.isArray(post.history) ? post.history : [];
+        const postMeta = asObj(post.metadata);
+        const isAutoPost = postMeta.source === 'content_automation';
         const data: Record<string, any> = {
             status,
             publishedLinks,
@@ -573,6 +611,13 @@ export class PublishDispatcher {
             publishLeaseUntil: null,
             nextPublishAttemptAt: retryAt,
         };
+        if (isAutoPost && (status === 'published' || status === 'partially_published')) {
+            data.metadata = {
+                ...postMeta,
+                autoPosted: true,
+                autoPostedAt: new Date(timing.now()).toISOString(),
+            };
+        }
         if (!note) {
             data.publishAttemptCount = attemptsSoFar;
             data.history = [
@@ -593,6 +638,11 @@ export class PublishDispatcher {
         // Scheduled publishing runs unattended: a final failure (no retry left) must reach a person with the reason.
         if (!note && opts.trigger === 'scheduler' && !retryAt && (status === 'failed' || status === 'partially_published')) {
             await this.notifyPublishFailure(post, errors, status).catch((e) => console.warn('[publish] failure notification not sent:', e?.message));
+        }
+        // Automated Carousel/Text Posts notify the creator immediately when live.
+        if (!note && isAutoPost && (status === 'published' || status === 'partially_published')) {
+            const livePlatforms = variants.filter((v) => v.publishStatus === 'published').map((v) => String(v.platform));
+            await this.notifyAutoPostPublished(post, livePlatforms, status).catch((e) => console.warn('[publish] auto-post notification not sent:', e?.message));
         }
 
         const variantResults: VariantResult[] = variants.map((v) => ({
@@ -632,6 +682,26 @@ export class PublishDispatcher {
             post: { ...updated, variants },
             retryScheduledFor: retryAt ? retryAt.toISOString() : null,
         };
+    }
+
+    static async notifyAutoPostPublished(post: any, livePlatforms: string[], status: string) {
+        if (!post.createdById) return;
+        const db = getDb();
+        if (!db.notification?.create) return;
+        const meta = asObj(post.metadata);
+        const kindLabel = meta.automationKind === 'carousel' || post.mediaType === 'carousel' ? 'Carousel' : 'Text Post';
+        const label = post.title || String(post.content || '').slice(0, 60) || `Automated ${kindLabel}`;
+        await db.notification.create({
+            data: {
+                userId: post.createdById,
+                type: 'auto_post_published',
+                title: status === 'published' ? `Auto-Posted ${kindLabel}: ${label}` : `Partly Auto-Posted ${kindLabel}: ${label}`,
+                message: livePlatforms.length
+                    ? `Published live to ${livePlatforms.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Tap to view post & links.`
+                    : `Your automated ${kindLabel.toLowerCase()} has been published.`,
+                link: `/posts/${post.id}`,
+            },
+        });
     }
 
     /**

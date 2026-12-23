@@ -812,7 +812,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
             children: [
               Text(titleText, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               const SizedBox(height: 4),
-              Text('${slides.length} slides ready · 1080×1350 PNG', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+              Text('${slides.length} slides ready · 1080×1350 (4:5 JPEG)', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
               const SizedBox(height: 12),
 
               if (slidePaths.isNotEmpty) ...[
@@ -954,8 +954,8 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                         rendering
                             ? 'Designing & rendering...'
                             : slidePaths.isNotEmpty
-                                ? 'Apply Design & Regenerate PNGs (${slidePaths.length})'
-                                : 'Apply Design & Render PNGs (1080×1350)',
+                                ? 'Apply Design & Regenerate Slides (${slidePaths.length})'
+                                : 'Apply Design & Render Slides (4:5 JPEG)',
                       ),
                     ),
                   ],

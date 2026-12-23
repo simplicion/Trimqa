@@ -85,7 +85,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'Cloud');
     await tester.pump();
-    expect(find.text('180 Cloud AI & Flexible Billing'), findsOneWidget);
+    expect(find.text('Trimqa Cloud AI & Flexible Billing'), findsOneWidget);
     expect(find.text('What Instagram Rewards'), findsNothing);
   });
 

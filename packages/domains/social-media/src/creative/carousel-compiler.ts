@@ -48,6 +48,8 @@ export interface RenderedSlide {
     width: number;
     height: number;
     png: Buffer;
+    /** Instagram/Meta/LinkedIn-ready JPEG (quality 92, flattened opaque) at exact width×height. */
+    jpeg: Buffer;
     truncated: boolean;
     /** Lowest contrast among normal-size text elements. */
     minContrast: number;
@@ -545,6 +547,7 @@ async function renderOne(
         width: W,
         height: H,
         png: c.toBuffer('image/png'),
+        jpeg: c.toBuffer('image/jpeg', 92),
         truncated,
         minContrast,
         contrastOk,

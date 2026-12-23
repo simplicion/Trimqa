@@ -42,7 +42,9 @@ import 'studio_feature_flags.dart';
 import 'sticker_maker.dart';
 import 'motion_graphics_sheet.dart';
 import 'studio_session_screen.dart' show timecode;
+import 'custom_font_store.dart';
 import 'text_motion.dart';
+import 'text_style_pickers.dart';
 import 'text_templates.dart';
 import 'timeline_ops.dart';
 import 'vector_stickers.dart';
@@ -55,7 +57,7 @@ enum StudioTool {
   trim('Trim', Icons.straighten_rounded),
   music('Music', Icons.music_note_rounded),
   voiceover('Voiceover', Icons.mic_rounded),
-  broll('B-roll', Icons.layers_rounded),
+  broll('Overlay', Icons.layers_rounded),
   zoom('Zoom', Icons.zoom_in_rounded),
   filter('Filters', Icons.filter_vintage_rounded),
   adjust('Adjust', Icons.tune_rounded),
@@ -2684,16 +2686,6 @@ class _TextSheetState extends State<_TextSheet> {
     'VIP',
     'NOW',
   ];
-  static const _fonts = [
-    'Inter',
-    'Anton',
-    'Montserrat',
-    'Poppins',
-    'Syne',
-    'Outfit',
-    'Roboto',
-    'Bebas Neue',
-  ];
   static const _textColors = [
     ('#FFFFFF', 'White'),
     ('#FFE600', 'Yellow'),
@@ -2836,11 +2828,10 @@ class _TextSheetState extends State<_TextSheet> {
     final previewStyle = _buildStyle();
     final ex = _existing;
 
-    return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.78,
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
           _Title(
             ex == null
                 ? 'Add text'
@@ -2951,198 +2942,133 @@ class _TextSheetState extends State<_TextSheet> {
           ),
           SizedBox(height: 12),
 
-          // Google Font Family
-          Text(
-            'Font Style',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: AppTheme.textSecondary,
-            ),
+          // Clean dropdown rows opening dedicated bottom sheets (Font, Color, Box, Word Highlight, Animation, Effects).
+          StylePickerRow(
+            key: const ValueKey('text.picker.font'),
+            label: 'Font Style',
+            valueLabel: _fontFamily,
+            leading: const Icon(Icons.font_download_rounded, size: 18),
+            onTap: () async {
+              final custom = await CustomFontStore.load();
+              if (!context.mounted) return;
+              final picked = await showFontPickerSheet(
+                context,
+                selectedFont: _fontFamily,
+                customFonts: custom,
+                onImportFont: () => CustomFontStore.pickAndImport(),
+              );
+              if (picked != null && mounted) setState(() => _fontFamily = picked);
+            },
           ),
-          SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final f in {..._fonts, _fontFamily})
-                  Padding(
-                    padding: EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(f),
-                      selected: _fontFamily == f,
-                      onSelected: (_) => setState(() => _fontFamily = f),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          SizedBox(height: 12),
-
-          // Text Colors
-          Text(
-            'Text Color',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: AppTheme.textSecondary,
-            ),
-          ),
-          SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final (hex, label) in _textColors)
-                  Padding(
-                    padding: EdgeInsets.only(right: 8),
-                    child: Semantics(
-                      button: true,
-                      selected: _textColor == hex,
-                      label: 'Text colour $label',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () => setState(() => _textColor = hex),
-                        child: Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: _swatch(hex),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: _textColor == hex
-                                  ? AppTheme.primary
-                                  : AppTheme.border,
-                              width: _textColor == hex ? 3 : 1,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          SizedBox(height: 12),
-
-          // Highlight / Background
-          Text(
-            'Highlight Box',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: AppTheme.textSecondary,
-            ),
-          ),
-          SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final (hex, label) in _bgColors)
-                ChoiceChip(
-                  label: Text(label),
-                  selected: _bgColor == hex,
-                  onSelected: (_) => setState(() => _bgColor = hex),
-                ),
-            ],
-          ),
-          SizedBox(height: 12),
-
-          // Word highlighting
-          Text(
-            'Word highlight',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: AppTheme.textSecondary,
-            ),
-          ),
-          SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final (animKey, animLabel) in _animations)
-                ChoiceChip(
-                  label: Text(animLabel),
-                  selected: _animation == animKey,
-                  onSelected: (_) => setState(() => _animation = animKey),
-                ),
-            ],
-          ),
-          SizedBox(height: 12),
-
-          // Motion: the same In / Out / Loop the export renders.
-          for (final (label, types, value, set) in [
-            ('In', textEnterTypes, _enter, (String? v) => _enter = v),
-            ('Out', textExitTypes, _exit, (String? v) => _exit = v),
-            ('Loop', textLoopTypes, _loop, (String? v) => _loop = v),
-          ]) ...[
-            Text(
-              'Animation: $label',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.textSecondary,
+          const SizedBox(height: 8),
+          StylePickerRow(
+            key: const ValueKey('text.picker.color'),
+            label: 'Text Color',
+            valueLabel: _textColors.where((e) => e.$1.toUpperCase() == _textColor.toUpperCase()).firstOrNull?.$2 ?? _textColor,
+            leading: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: _swatch(_textColor),
+                shape: BoxShape.circle,
+                border: Border.all(color: AppTheme.border),
               ),
             ),
-            SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                ChoiceChip(
-                  label: Text('None'),
-                  selected: value == null,
-                  onSelected: (_) => setState(() => set(null)),
-                ),
-                for (final t in types)
-                  ChoiceChip(
-                    label: Text(textMotionLabels[t] ?? t),
-                    selected: value == t,
-                    onSelected: (_) => setState(() => set(t)),
-                  ),
-              ],
-            ),
-            SizedBox(height: 12),
-          ],
-
-          // Effects: Stroke, Shadow, Glow
-          Text(
-            'Effects & Styling',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: AppTheme.textSecondary,
-            ),
+            onTap: () async {
+              final picked = await showColorPickerSheet(
+                context,
+                title: 'Text Color',
+                selectedHex: _textColor,
+                options: _textColors,
+              );
+              if (picked != null && mounted) setState(() => _textColor = picked);
+            },
           ),
-          SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            children: [
-              FilterChip(
-                label: Text('Drop Shadow'),
-                selected: _shadow,
-                onSelected: (v) => setState(() => _shadow = v),
-              ),
-              FilterChip(
-                label: Text('Neon Glow'),
-                selected: _glow,
-                onSelected: (v) => setState(() => _glow = v),
-              ),
-              for (final (w, label) in const [
-                (0, 'No Stroke'),
-                (6, 'Outline'),
-                (10, 'Thick outline'),
-              ])
-                ChoiceChip(
-                  label: Text(label),
-                  selected: _strokeWidth == w,
-                  onSelected: (_) => setState(() => _strokeWidth = w),
-                ),
-            ],
+          const SizedBox(height: 8),
+          StylePickerRow(
+            key: const ValueKey('text.picker.bg'),
+            label: 'Highlight Box',
+            valueLabel: _bgColors.where((e) => e.$1 == _bgColor).firstOrNull?.$2 ?? (_bgColor == null ? 'None' : 'Custom'),
+            leading: const Icon(Icons.highlight_rounded, size: 18),
+            onTap: () async {
+              final picked = await showOptionPickerSheet<String>(
+                context,
+                title: 'Highlight Box',
+                selected: _bgColor ?? '',
+                options: [for (final (hex, label) in _bgColors) (hex ?? '', label)],
+              );
+              if (picked != null && mounted) setState(() => _bgColor = picked.isEmpty ? null : picked);
+            },
           ),
-          SizedBox(height: 12),
+          const SizedBox(height: 8),
+          StylePickerRow(
+            key: const ValueKey('text.picker.wordHighlight'),
+            label: 'Word Highlight',
+            valueLabel: _animations.where((e) => e.$1 == _animation).firstOrNull?.$2 ?? 'None',
+            leading: const Icon(Icons.text_fields_rounded, size: 18),
+            onTap: () async {
+              final picked = await showOptionPickerSheet<String>(
+                context,
+                title: 'Word Highlight',
+                selected: _animation,
+                options: _animations,
+              );
+              if (picked != null && mounted) setState(() => _animation = picked);
+            },
+          ),
+          const SizedBox(height: 8),
+          StylePickerRow(
+            key: const ValueKey('text.picker.animation'),
+            label: 'Animation (In / Loop / Out)',
+            valueLabel: [
+              'In: ${_enter == null ? 'None' : (textMotionLabels[_enter] ?? _enter!)}',
+              'Loop: ${_loop == null ? 'None' : (textMotionLabels[_loop] ?? _loop!)}',
+              'Out: ${_exit == null ? 'None' : (textMotionLabels[_exit] ?? _exit!)}',
+            ].join(' · '),
+            leading: const Icon(Icons.animation_rounded, size: 18),
+            onTap: () async {
+              final picked = await showAnimationTabsSheet(
+                context,
+                initialEnter: _enter,
+                initialLoop: _loop,
+                initialExit: _exit,
+              );
+              if (picked != null && mounted) {
+                setState(() {
+                  _enter = picked.enter;
+                  _loop = picked.loop;
+                  _exit = picked.exit;
+                });
+              }
+            },
+          ),
+          const SizedBox(height: 8),
+          StylePickerRow(
+            key: const ValueKey('text.picker.effects'),
+            label: 'Effects & Styling',
+            valueLabel: [
+              if (_shadow) 'Shadow',
+              if (_glow) 'Glow',
+              if (_strokeWidth >= 10) 'Thick outline' else if (_strokeWidth > 0) 'Outline' else 'No outline',
+            ].join(' · '),
+            leading: const Icon(Icons.auto_fix_high_rounded, size: 18),
+            onTap: () async {
+              final picked = await showEffectsStylingSheet(
+                context,
+                initialShadow: _shadow,
+                initialGlow: _glow,
+                initialStrokeWidth: _strokeWidth,
+              );
+              if (picked != null && mounted) {
+                setState(() {
+                  _shadow = picked.shadow;
+                  _glow = picked.glow;
+                  _strokeWidth = picked.strokeWidth;
+                });
+              }
+            },
+          ),
+          const SizedBox(height: 12),
 
           // Font Size & Duration
           Row(
@@ -3291,8 +3217,7 @@ class _TextSheetState extends State<_TextSheet> {
               ),
           ],
         ],
-      ),
-    );
+      );
   }
 }
 
@@ -3417,9 +3342,9 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
   String? color;
   double y = 0.72;
   double? _fontSizePx;
-  bool _removeFillers = true;
-  bool _smartPacing = true;
-  bool _stressEmphasis = true;
+  final bool _removeFillers = true;
+  final bool _smartPacing = true;
+  final bool _stressEmphasis = true;
   bool _autoEmojis = false;
   bool _autoGenerating = false;
 
@@ -3580,7 +3505,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
   }
 
   /// Auto key-word emphasis applied when captions are added or regenerated.
-  bool _keywords = true;
+  final bool _keywords = true;
 
   /// Captions picked in the list below: templates and Customize then change only these (empty = all captions).
   final Set<String> _selected = {};
@@ -3657,47 +3582,12 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
   }
 
   /// A caption typed by hand at the playhead (works without a transcript).
-  final _manual = TextEditingController();
-
-  void _addManual() {
-    final c = widget.c;
-    final t = _manual.text.trim();
-    if (t.isEmpty) {
-      showError(context, 'Type the caption first.');
-      return;
-    }
-    final hasSpeech = c.ir!.captions.any((x) => x.kind == 'caption');
-    // About 0.45 s per word, like natural speech, between 1.2 s and 5 s.
-    final ms = (t.split(RegExp(r'\s+')).length * 450).clamp(1200, 5000);
-    final style = hasSpeech
-        ? null
-        : TimelineOps.captionStyle(
-            preset,
-            highlightColor: color,
-            positionY: y,
-            fontSizePx: _fontSizePx,
-          );
-    final at = c.playheadMs;
-    _close(context);
-    widget.onEdit(
-      (ir) => TimelineOps.addCaption(
-        ir,
-        t,
-        startMs: at,
-        durationMs: ms,
-        style: style,
-      ),
-      done: 'Caption added at ${timecode(at)}',
-    );
-  }
-
   /// Fix caption text: one field per speech caption while editing (caption id → controller).
   Map<String, TextEditingController>? _fixing;
   Object? _exportError;
 
   @override
   void dispose() {
-    _manual.dispose();
     for (final t in _fixing?.values ?? const <TextEditingController>[]) {
       t.dispose();
     }
@@ -4018,50 +3908,52 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                     },
                   ),
                 ),
-              ActionChip(
-                key: const Key('captions.recipes'),
-                avatar: const Icon(Icons.auto_fix_high_rounded, size: 16),
-                label: const Text('Edit Like…'),
-                onPressed: () async {
-                  final recipe = await showHumanEditorRecipesSheet(context);
-                  if (recipe == null || !mounted) return;
-                  final detected = c.transcript?.language;
-                  final lang = detected != null && detected != 'und' ? detected : c.spokenLanguage;
-                  final baseIr = c.ir;
-                  if (baseIr == null) return;
-                  final report = applyHumanEditorRecipe(
-                    baseIr,
-                    recipe,
-                    words: c.words,
-                    faces: c.previewFaceBoxes,
-                    peakTimesMs: CaptionTools.vocalStressPeaksFromWords(c.words),
-                    languageCode: lang,
-                  );
-                  widget.onEdit(
-                    (_) => report.ir,
-                    done: '${recipe.name} applied (craft score ${report.score}/100)',
-                  );
-                },
-              ),
-              if (c.words.length >= 6 && detectRetakes(c.words).isNotEmpty)
+              if (StudioFeatureFlags.aiSuggestions) ...[
                 ActionChip(
-                  key: const Key('captions.cutRetakes'),
-                  avatar: const Icon(Icons.content_cut_rounded, size: 16),
-                  label: Text('Cut Retakes (${detectRetakes(c.words).length})'),
-                  onPressed: () {
-                    final retakes = detectRetakes(c.words);
+                  key: const Key('captions.recipes'),
+                  avatar: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                  label: const Text('Edit Like…'),
+                  onPressed: () async {
+                    final recipe = await showHumanEditorRecipesSheet(context);
+                    if (recipe == null || !mounted) return;
+                    final detected = c.transcript?.language;
+                    final lang = detected != null && detected != 'und' ? detected : c.spokenLanguage;
+                    final baseIr = c.ir;
+                    if (baseIr == null) return;
+                    final report = applyHumanEditorRecipe(
+                      baseIr,
+                      recipe,
+                      words: c.words,
+                      faces: c.previewFaceBoxes,
+                      peakTimesMs: CaptionTools.vocalStressPeaksFromWords(c.words),
+                      languageCode: lang,
+                    );
                     widget.onEdit(
-                      (ir) {
-                        var next = ir;
-                        for (final r in retakes.reversed) {
-                          next = TimelineOps.removeRange(next, r.startMs, r.endMs);
-                        }
-                        return next;
-                      },
-                      done: 'Removed ${retakes.length} retake${retakes.length == 1 ? '' : 's'}',
+                      (_) => report.ir,
+                      done: '${recipe.name} applied (craft score ${report.score}/100)',
                     );
                   },
                 ),
+                if (c.words.length >= 6 && detectRetakes(c.words).isNotEmpty)
+                  ActionChip(
+                    key: const Key('captions.cutRetakes'),
+                    avatar: const Icon(Icons.content_cut_rounded, size: 16),
+                    label: Text('Cut Retakes (${detectRetakes(c.words).length})'),
+                    onPressed: () {
+                      final retakes = detectRetakes(c.words);
+                      widget.onEdit(
+                        (ir) {
+                          var next = ir;
+                          for (final r in retakes.reversed) {
+                            next = TimelineOps.removeRange(next, r.startMs, r.endMs);
+                          }
+                          return next;
+                        },
+                        done: 'Removed ${retakes.length} retake${retakes.length == 1 ? '' : 's'}',
+                      );
+                    },
+                  ),
+              ],
               if (has && StudioFeatureFlags.secondaryCaptions)
                 ActionChip(
                   key: const Key('captions.secondary'),
@@ -4077,15 +3969,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                     onEdit: widget.onEdit,
                   ),
                 ),
-              ActionChip(
-                key: const Key('captions.behindSubject'),
-                avatar: const Icon(Icons.accessibility_new_rounded, size: 16),
-                label: Text(StudioFeatureFlags.subjectMasking ? 'Behind Subject' : 'Behind Subject · Soon'),
-                onPressed: () => showInfo(
-                  context,
-                  'Captions Behind Subject runs in the cloud as a V1.2 Pro add-on so your phone stays fast and cool.',
-                ),
-              ),
+
             ],
           ),
         ),
@@ -4168,41 +4052,6 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
           ),
         ],
         const SizedBox(height: 6),
-        // Manual captions: no transcript needed (silent reel, failed STT, or a line added by hand).
-        Text(
-          'Type a caption',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                key: const ValueKey('manual-caption-input'),
-                controller: _manual,
-                minLines: 1,
-                maxLines: 2,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _addManual(),
-                decoration: fieldDecoration(
-                  'Caption at ${timecode(c.playheadMs)}',
-                  hint: 'What is said here…',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.tonal(
-              key: const ValueKey('manual-caption-add'),
-              onPressed: _addManual,
-              child: const Text('Add'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
         Row(
           children: [
             const Expanded(
@@ -4272,14 +4121,23 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              Text('Highlight'),
-              SizedBox(width: 8),
+              const Text('Highlight'),
+              const SizedBox(width: 8),
               ChoiceChip(
-                label: Text('Preset'),
+                label: const Text('Preset'),
                 selected: color == null,
-                onSelected: (_) => setState(() => color = null),
+                onSelected: (_) {
+                  setState(() => color = null);
+                  if (has) {
+                    widget.onEdit((ir) => TimelineOps.applyCaptionTemplate(
+                      ir,
+                      c.selectedCaptionTemplateId ?? preset,
+                      languageCode: c.transcript?.language ?? c.spokenLanguage,
+                    ));
+                  }
+                },
               ),
-              SizedBox(width: 8),
+              const SizedBox(width: 8),
               for (final hex in [
                 '#FFE600',
                 '#22D3EE',
@@ -4292,20 +4150,26 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                   selected: color == hex,
                   label: 'Highlight $hex',
                   child: GestureDetector(
-                    onTap: () => setState(() => color = hex),
+                    onTap: () {
+                      setState(() => color = hex);
+                      if (has) {
+                        widget.onEdit((ir) => TimelineOps.applyCaptionTemplate(
+                          ir,
+                          c.selectedCaptionTemplateId ?? preset,
+                          overrides: CaptionOverrides(colors: {'active': hex}, sizePx: _fontSizePx),
+                          languageCode: c.transcript?.language ?? c.spokenLanguage,
+                        ));
+                      }
+                    },
                     child: Container(
-                      width: 36,
-                      height: 36,
-                      margin: EdgeInsets.only(right: 8),
+                      width: 34,
+                      height: 34,
+                      margin: const EdgeInsets.only(right: 8),
                       decoration: BoxDecoration(
-                        color: Color(
-                          int.parse('FF${hex.substring(1)}', radix: 16),
-                        ),
+                        color: Color(int.parse('FF${hex.substring(1)}', radix: 16)),
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: color == hex
-                              ? AppTheme.primary
-                              : AppTheme.border,
+                          color: color == hex ? AppTheme.primary : AppTheme.border,
                           width: color == hex ? 3 : 1,
                         ),
                       ),
@@ -4315,100 +4179,60 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
             ],
           ),
         ),
-        SizedBox(height: 8),
+        const SizedBox(height: 10),
         Text(
-          'Caption font size',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textSecondary,
-          ),
+          'Text size: ${(_fontSizePx ?? 64).round()} px',
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
         ),
-        SizedBox(height: 4),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: Text('Preset default'),
-                selected: _fontSizePx == null,
-                onSelected: (_) => setState(() => _fontSizePx = null),
-              ),
-              SizedBox(width: 6),
-              ChoiceChip(
-                label: Text('Compact (42px)'),
-                selected: _fontSizePx == 42.0,
-                onSelected: (_) => setState(() => _fontSizePx = 42.0),
-              ),
-              SizedBox(width: 6),
-              ChoiceChip(
-                label: Text('Standard (56px)'),
-                selected: _fontSizePx == 56.0,
-                onSelected: (_) => setState(() => _fontSizePx = 56.0),
-              ),
-              SizedBox(width: 6),
-              ChoiceChip(
-                label: Text('Bold (70px)'),
-                selected: _fontSizePx == 70.0,
-                onSelected: (_) => setState(() => _fontSizePx = 70.0),
-              ),
-              SizedBox(width: 6),
-              ChoiceChip(
-                label: Text('Massive Viral (88px)'),
-                selected: _fontSizePx == 88.0,
-                onSelected: (_) => setState(() => _fontSizePx = 88.0),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            FilterChip(
-              key: const ValueKey('captions-keywords'),
-              label: const Text('Highlight key words'),
-              selected: _keywords,
-              onSelected: (v) => setState(() => _keywords = v),
-            ),
-            FilterChip(
-              key: const ValueKey('captions-fillers'),
-              label: const Text('Remove filler words'),
-              selected: _removeFillers,
-              onSelected: (v) => setState(() => _removeFillers = v),
-            ),
-            FilterChip(
-              key: const ValueKey('captions-pacing'),
-              label: const Text('Smart pacing (CPS)'),
-              selected: _smartPacing,
-              onSelected: (v) => setState(() => _smartPacing = v),
-            ),
-            FilterChip(
-              key: const ValueKey('captions-stress'),
-              label: const Text('Stress emphasis'),
-              selected: _stressEmphasis,
-              onSelected: (v) => setState(() => _stressEmphasis = v),
-            ),
-          ],
-        ),
-        Text('Words per caption: $words'),
         Slider(
+          key: const ValueKey('captions-font-size-slider'),
+          value: (_fontSizePx ?? 64).clamp(36.0, 110.0),
+          min: 36.0,
+          max: 110.0,
+          divisions: 37,
+          onChanged: (v) => setState(() => _fontSizePx = v.roundToDouble()),
+          onChangeEnd: (v) {
+            if (has) {
+              widget.onEdit((ir) => TimelineOps.applyCaptionTemplate(
+                ir,
+                c.selectedCaptionTemplateId ?? preset,
+                overrides: CaptionOverrides(
+                  colors: color != null ? {'active': color!} : const {},
+                  sizePx: v.roundToDouble(),
+                ),
+                languageCode: c.transcript?.language ?? c.spokenLanguage,
+              ));
+            }
+          },
+        ),
+        Text(
+          'Words per caption: $words',
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+        ),
+        Slider(
+          key: const ValueKey('captions-words-slider'),
           value: words.toDouble(),
           min: 1,
           max: 6,
           divisions: 5,
           onChanged: (v) => setState(() => words = v.round()),
-        ),
-        SegmentedButton<double>(
-          segments: [
-            ButtonSegment(value: 0.25, label: Text('Top')),
-            ButtonSegment(value: 0.5, label: Text('Middle')),
-            ButtonSegment(value: 0.72, label: Text('Bottom')),
-          ],
-          selected: {y},
-          onSelectionChanged: (v) => setState(() => y = v.first),
+          onChangeEnd: (v) {
+            if (has && ready && c.words.isNotEmpty) {
+              widget.onEdit((ir) => _buildAutoCaptionsIr(
+                ir,
+                c.words,
+                chosenPreset: c.selectedCaptionTemplateId ?? preset,
+                chosenWords: v.round(),
+                chosenColor: color,
+                chosenY: y,
+                chosenFontSize: _fontSizePx,
+                keywords: true,
+                autoEmojis: _autoEmojis,
+                removeFillers: true,
+                smartPacing: true,
+              ));
+            }
+          },
         ),
         SizedBox(height: 12),
         if (has)
@@ -4847,7 +4671,7 @@ class _MusicSheetState extends ConsumerState<_MusicSheet> {
   late bool duck = m?.duck?.enabled ?? true;
   late bool fades = (m?.fadeInMs ?? 500) > 0;
   final _query = TextEditingController(text: 'upbeat');
-  bool _busy = false;
+  final bool _busy = false;
   bool _searching = false;
   List<StockAudioResult>? _results;
   String? _previewingUrl;
@@ -5003,23 +4827,22 @@ class _MusicSheetState extends ConsumerState<_MusicSheet> {
     final file = files.firstOrNull;
     final path = file?.path;
     if (file == null || path == null || !mounted) return;
-    setState(() => _busy = true);
-    List<int>? bytes;
-    try {
-      bytes = await XFile(path).readAsBytes();
-    } catch (_) {}
+    await _previewPlayer?.dispose();
+    _previewPlayer = null;
     if (!mounted) return;
-    final url = await guarded(
-      context,
-      () => ref
-          .read(socialApiProvider)
-          .uploadFile(path, fileBytes: bytes, filename: file.name),
+    _close(context);
+    widget.onEdit(
+      (ir) => TimelineOps.setMusic(
+        ir,
+        source: widget.c.localOverlaySource(path, label: file.name),
+        title: file.name,
+        volumeDb: vol,
+        fadeInMs: fades ? 500 : 0,
+        fadeOutMs: fades ? 1000 : 0,
+        duckUnderSpeech: duck,
+      ),
+      done: 'Music added from phone',
     );
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (url != null) {
-      _applyTrack(url, file.name, null);
-    }
   }
 
   Widget _buildCurrentTrackCard(
@@ -5416,6 +5239,14 @@ class _MusicSheetState extends ConsumerState<_MusicSheet> {
           // Active Music Card (if any)
           if (m != null) _buildCurrentTrackCard(context, m!, hasSpeech),
 
+          OutlinedButton.icon(
+            key: const ValueKey('music.fromPhone'),
+            onPressed: _busy ? null : _upload,
+            icon: const Icon(Icons.audio_file_rounded, size: 18),
+            label: const Text('Add Music from Phone'),
+          ),
+          const SizedBox(height: 10),
+
           // Search Input Row
           Row(
             children: [
@@ -5691,9 +5522,11 @@ class _BrollSheetState extends ConsumerState<_BrollSheet> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _searchVideos(_query.text);
-    });
+    if (StudioFeatureFlags.broll) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchVideos(_query.text);
+      });
+    }
   }
 
   @override
@@ -5896,16 +5729,100 @@ class _BrollSheetState extends ConsumerState<_BrollSheet> {
     );
   }
 
+  Future<void> _fromGalleryImage() async {
+    setState(() => _busy = true);
+    final XFile? file;
+    try {
+      file = await ImagePicker().pickImage(source: ImageSource.gallery);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (file == null || !mounted) return;
+    _close(context);
+    widget.onEdit(
+      (ir) => TimelineOps.addBroll(
+        ir,
+        widget.c.localOverlaySource(file!.path, label: file.name),
+        startMs: widget.c.playheadMs,
+        durationMs: (seconds * 1000).round(),
+      ),
+      done: 'Image overlay added',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final overlays = widget.c.ir!.overlays;
-    return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.78,
-      child: ListView(
-        padding: EdgeInsets.zero,
+    if (!StudioFeatureFlags.broll) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Title(
-            'B-roll Cutaways & Clips',
+            'Overlays',
+            subtitle: 'Add an image or video overlay at ${timecode(widget.c.playheadMs)}.',
+          ),
+          FilledButton.icon(
+            key: const ValueKey('overlay.addImage'),
+            onPressed: _busy ? null : _fromGalleryImage,
+            icon: const Icon(Icons.add_photo_alternate_rounded),
+            label: const Text('Add Image Overlay from Phone'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const ValueKey('overlay.addVideo'),
+            onPressed: _busy ? null : _fromGallery,
+            icon: const Icon(Icons.video_library_rounded),
+            label: const Text('Add Video Overlay from Phone'),
+          ),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: LinearProgressIndicator(),
+            ),
+          const SizedBox(height: 12),
+          Text('Overlay duration: ${seconds.toStringAsFixed(1)}s'),
+          Slider(
+            value: seconds,
+            min: 1,
+            max: 15,
+            divisions: 28,
+            onChanged: (v) => setState(() => seconds = v),
+          ),
+          if (overlays.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Active Overlays',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+            ),
+            for (final o in overlays)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  o.isImage ? Icons.photo_rounded : Icons.layers_rounded,
+                  color: AppTheme.accentBlue,
+                ),
+                title: Text('${o.source['query'] ?? o.source['label'] ?? o.source['kind']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${timecode(o.timelineStartMs)} – ${timecode(o.timelineEndMs)}'),
+                trailing: IconButton(
+                  icon: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
+                  onPressed: () {
+                    _close(context);
+                    widget.onEdit((ir) => TimelineOps.removeOverlay(ir, o.id));
+                  },
+                ),
+              ),
+          ],
+        ],
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+          _Title(
+            'Overlays & B-roll',
             subtitle:
                 'Overlay from ${timecode(widget.c.playheadMs)} or add to main timeline.',
           ),
@@ -6174,8 +6091,7 @@ class _BrollSheetState extends ConsumerState<_BrollSheet> {
               ),
           ],
         ],
-      ),
-    );
+      );
   }
 }
 

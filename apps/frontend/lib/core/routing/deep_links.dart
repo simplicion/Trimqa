@@ -92,7 +92,7 @@ class DeepLinkService {
       case 'social-projects':
       case 'projects':
         if (segments.length > 1) {
-          final tab = uri.queryParameters['tab'] ?? 'calendar';
+          final tab = uri.queryParameters['tab'] ?? 'content';
           return '/projects/${segments[1]}/$tab';
         }
         return '/projects';

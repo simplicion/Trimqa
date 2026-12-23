@@ -110,7 +110,7 @@ test('POST carousels -> 202 job, GET job -> completed with slide URLs attached t
         await service.idle();
         const after = await call('GET', `/projects/p1/creative/jobs/${start.body.job.id}`);
         assert.equal(after.body.job.slides[2].title, '57%');
-        assert.match(after.body.job.result.mediaUrls[2], /slide-03-v2\.png$/);
+        assert.match(after.body.job.result.mediaUrls[2], /slide-03-v2\.jpg$/);
 
         const status = await call('GET', '/projects/p1/creative/status');
         assert.equal(status.status, 200);

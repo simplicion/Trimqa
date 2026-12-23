@@ -32,11 +32,19 @@ void main() {
       await settle(tester);
 
       expect(find.byType(TeleprompterSetupSheet), findsOneWidget);
-      await tester.enterText(find.byType(TextField).last, 'Line 1 updated once');
+      await tester.enterText(find.widgetWithText(TextField, 'Line 1 before edit'), 'Line 1 updated once');
       await settle(tester);
 
-      final startBtn = find.widgetWithText(ElevatedButton, 'Open Teleprompter Camera');
-      await tester.ensureVisible(startBtn);
+      final startBtn = find.text('Open Teleprompter Camera');
+      await tester.scrollUntilVisible(
+        startBtn,
+        240,
+        scrollable: find.descendant(
+          of: find.byType(TeleprompterSetupSheet),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await settle(tester);
       await tester.tap(startBtn);
       await settle(tester);
 

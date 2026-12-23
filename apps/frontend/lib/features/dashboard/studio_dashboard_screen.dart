@@ -20,10 +20,12 @@ import '../auth/auth_provider.dart';
 import '../command_center/channel_analytics_sheet.dart';
 import '../common/feature_lock_view.dart';
 import '../manager/manager_copilot_sheet.dart';
+import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
 import '../shared_content/shared_content_screen.dart';
 import '../trend_lab/trend_lab_sheet.dart';
+import 'home_upcoming_calendar.dart';
 
 /// One entry per web workspace tab (`/social-projects/:id?tab=`), plus mobile extras.
 class ProjectSection {
@@ -33,7 +35,6 @@ class ProjectSection {
   final IconData icon;
 
   static const all = [
-    ProjectSection('content', 'Content', Icons.view_list_rounded),
     ProjectSection('engagement', 'Engagement', Icons.bolt_rounded),
     ProjectSection('auto_clipper', 'Auto Clipper', Icons.movie_filter_rounded),
     ProjectSection('shared_content', 'Shared Content', Icons.share_rounded),
@@ -42,17 +43,37 @@ class ProjectSection {
   static ProjectSection? byTab(String tab) =>
       all.where((s) => s.tab == tab).firstOrNull ??
       switch (tab) {
-        'publishing' => const ProjectSection('publishing', 'Publishing', Icons.send_rounded),
-        'brand' => const ProjectSection('brand', 'Identity', Icons.badge_rounded),
-        'accounts' => const ProjectSection('accounts', 'Social Accounts', Icons.hub_rounded),
-        'calendar' => const ProjectSection('calendar', 'Calendar', Icons.calendar_month_rounded),
+        'content' => const ProjectSection(
+          'content',
+          'Content',
+          Icons.view_list_rounded,
+        ),
+        'publishing' => const ProjectSection(
+          'publishing',
+          'Publishing',
+          Icons.send_rounded,
+        ),
+        'brand' => const ProjectSection(
+          'brand',
+          'Identity',
+          Icons.badge_rounded,
+        ),
+        'accounts' => const ProjectSection(
+          'accounts',
+          'Social Accounts',
+          Icons.hub_rounded,
+        ),
         'inbox' => const ProjectSection('inbox', 'Inbox', Icons.forum_rounded),
         _ => null,
       };
 }
 
 /// Standard workspace app bar: project switcher, sync badge, account profile & channels sheet.
-PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<Widget> actions = const []}) {
+PreferredSizeWidget workspaceAppBar(
+  BuildContext context,
+  WidgetRef ref, {
+  List<Widget> actions = const [],
+}) {
   return AppBar(
     centerTitle: false,
     titleSpacing: 16,
@@ -123,13 +144,21 @@ PreferredSizeWidget workspaceAppBar(BuildContext context, WidgetRef ref, {List<W
                               fit: BoxFit.cover,
                               errorBuilder: (_, _, _) => Text(
                                 initial,
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                           )
                         : Text(
                             initial,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
                           ),
                   ),
                 ),
@@ -156,15 +185,29 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
         builder: (_, sheetRef, child) {
           final session = sheetRef.watch(sessionProvider).valueOrNull;
           final project = sheetRef.watch(activeProjectProvider).valueOrNull;
-          final socialAccounts = project?.socialAccounts ?? const <SocialAccount>[];
+          final socialAccounts =
+              project?.socialAccounts ?? const <SocialAccount>[];
           final themeMode = sheetRef.watch(themeModeProvider);
-          final isDark = themeMode == ThemeMode.dark ||
-              (themeMode == ThemeMode.system && MediaQuery.of(sheetContext).platformBrightness == Brightness.dark);
-          final sheetBg = isDark ? const Color(0xFF18181B) : const Color(0xFFFFFFFF);
-          final sheetText = isDark ? const Color(0xFFFAFAFA) : const Color(0xFF09090B);
-          final sheetSub = isDark ? const Color(0xFFA1A1AA) : const Color(0xFF52525B);
-          final sheetBorder = isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7);
-          final sheetChipBg = isDark ? const Color(0xFF121214) : const Color(0xFFF4F4F5);
+          final isDark =
+              themeMode == ThemeMode.dark ||
+              (themeMode == ThemeMode.system &&
+                  MediaQuery.of(sheetContext).platformBrightness ==
+                      Brightness.dark);
+          final sheetBg = isDark
+              ? const Color(0xFF18181B)
+              : const Color(0xFFFFFFFF);
+          final sheetText = isDark
+              ? const Color(0xFFFAFAFA)
+              : const Color(0xFF09090B);
+          final sheetSub = isDark
+              ? const Color(0xFFA1A1AA)
+              : const Color(0xFF52525B);
+          final sheetBorder = isDark
+              ? const Color(0xFF27272A)
+              : const Color(0xFFE4E4E7);
+          final sheetChipBg = isDark
+              ? const Color(0xFF121214)
+              : const Color(0xFFF4F4F5);
           final userName = (session?.user.name ?? '').trim();
           final userEmail = (session?.user.email ?? '').trim();
           final initial = userName.isNotEmpty
@@ -175,7 +218,9 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
           return Material(
             color: sheetBg,
             shape: RoundedRectangleBorder(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(20),
+              ),
               side: BorderSide(color: sheetBorder),
             ),
             child: SafeArea(
@@ -208,7 +253,9 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                             color: AppTheme.primary,
                           ),
                           alignment: Alignment.center,
-                          child: session?.user.imageUrl != null && session!.user.imageUrl!.isNotEmpty
+                          child:
+                              session?.user.imageUrl != null &&
+                                  session!.user.imageUrl!.isNotEmpty
                               ? ClipOval(
                                   child: Image.network(
                                     session.user.imageUrl!,
@@ -216,15 +263,24 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                                     width: 48,
                                     height: 48,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (context, error, stackTrace) => Text(
-                                      initial,
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 19),
-                                    ),
+                                    errorBuilder:
+                                        (context, error, stackTrace) => Text(
+                                          initial,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 19,
+                                          ),
+                                        ),
                                   ),
                                 )
                               : Text(
                                   initial,
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 19),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 19,
+                                  ),
                                 ),
                         ),
                         const SizedBox(width: 12),
@@ -234,7 +290,11 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                             children: [
                               Text(
                                 userName.isNotEmpty ? userName : 'Account',
-                                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: sheetText),
+                                style: TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: sheetText,
+                                ),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -242,7 +302,10 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                                 const SizedBox(height: 2),
                                 Text(
                                   userEmail,
-                                  style: TextStyle(fontSize: 12, color: sheetSub),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: sheetSub,
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -265,13 +328,19 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         ),
                         IconButton(
                           key: const Key('profile.theme.toggle'),
-                          tooltip: isDark ? 'Switch to light mode' : 'Switch to dark mode',
+                          tooltip: isDark
+                              ? 'Switch to light mode'
+                              : 'Switch to dark mode',
                           icon: Icon(
-                            isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                            isDark
+                                ? Icons.light_mode_rounded
+                                : Icons.dark_mode_rounded,
                             size: 21,
                             color: isDark ? AppTheme.warning : AppTheme.primary,
                           ),
-                          onPressed: () => sheetRef.read(themeModeProvider.notifier).setThemeMode(nextMode),
+                          onPressed: () => sheetRef
+                              .read(themeModeProvider.notifier)
+                              .setThemeMode(nextMode),
                         ),
                       ],
                     ),
@@ -280,157 +349,235 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                     Divider(color: sheetBorder, height: 1),
                     const SizedBox(height: 10),
 
-                  // Current Creator Plan Card (replaces standalone Settings screen)
-                  Builder(builder: (_) {
-                    final billing = session?.entitlement.creatorBilling;
-                    String planTitle = 'No Active Plan';
-                    String badgeText = 'Subscribe';
-                    Color badgeColor = AppTheme.warning;
-                    String planSub = 'Tap to choose custom days or \$20/mo';
-                    if (billing?.hasActiveSubscription == true) {
-                      planTitle = 'Monthly Plan';
-                      badgeText = billing!.cancelAtPeriodEnd ? 'Cancelled' : '\$20/mo';
-                      badgeColor = billing.cancelAtPeriodEnd ? AppTheme.warning : AppTheme.success;
-                      final end = billing.subscriptionEndDate;
-                      planSub = end != null
-                          ? '${billing.cancelAtPeriodEnd ? 'No refund · Ends' : 'Active until'} ${DateFormat.yMMMd().format(end)}'
-                          : 'Active monthly subscription';
-                    } else if (billing?.hasActivePass == true) {
-                      planTitle = 'Daily Pass';
-                      badgeText = '${billing!.passDaysRemaining}d left';
-                      badgeColor = billing.cancelAtPeriodEnd ? AppTheme.warning : AppTheme.primary;
-                      final end = billing.subscriptionEndDate;
-                      planSub = end != null
-                          ? '${billing.cancelAtPeriodEnd ? 'No refund · Ends' : 'Active until'} ${DateFormat.yMMMd().format(end)}'
-                          : '${billing.passDaysRemaining} days remaining';
-                    } else if (billing?.isTrial == true && (billing?.trialDaysRemaining ?? 0) > 0) {
-                      planTitle = 'Free Trial';
-                      badgeText = '${billing!.trialDaysRemaining}d left';
-                      badgeColor = AppTheme.warning;
-                      planSub = 'Tap to upgrade or add custom days';
-                    }
-                    return Material(
-                      key: const Key('profile.planTile'),
-                      color: Colors.transparent,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                        leading: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: AppDecorations.iconBadge(badgeColor, radius: 10),
-                          child: Icon(Icons.workspace_premium_rounded, color: badgeColor, size: 20),
-                        ),
-                        title: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                planTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: sheetText),
+                    // Current Creator Plan Card (replaces standalone Settings screen)
+                    Builder(
+                      builder: (_) {
+                        final billing = session?.entitlement.creatorBilling;
+                        String planTitle = 'No Active Plan';
+                        String badgeText = 'Subscribe';
+                        Color badgeColor = AppTheme.warning;
+                        String planSub = 'Tap to choose custom days or \$20/mo';
+                        if (billing?.hasActiveSubscription == true) {
+                          planTitle = 'Monthly Plan';
+                          badgeText = billing!.cancelAtPeriodEnd
+                              ? 'Cancelled'
+                              : '\$20/mo';
+                          badgeColor = billing.cancelAtPeriodEnd
+                              ? AppTheme.warning
+                              : AppTheme.success;
+                          final end = billing.subscriptionEndDate;
+                          planSub = end != null
+                              ? '${billing.cancelAtPeriodEnd ? 'No refund · Ends' : 'Active until'} ${DateFormat.yMMMd().format(end)}'
+                              : 'Active monthly subscription';
+                        } else if (billing?.hasActivePass == true) {
+                          planTitle = 'Daily Pass';
+                          badgeText = '${billing!.passDaysRemaining}d left';
+                          badgeColor = billing.cancelAtPeriodEnd
+                              ? AppTheme.warning
+                              : AppTheme.primary;
+                          final end = billing.subscriptionEndDate;
+                          planSub = end != null
+                              ? '${billing.cancelAtPeriodEnd ? 'No refund · Ends' : 'Active until'} ${DateFormat.yMMMd().format(end)}'
+                              : '${billing.passDaysRemaining} days remaining';
+                        } else if (billing?.isTrial == true &&
+                            (billing?.trialDaysRemaining ?? 0) > 0) {
+                          planTitle = 'Free Trial';
+                          badgeText = '${billing!.trialDaysRemaining}d left';
+                          badgeColor = AppTheme.warning;
+                          planSub = 'Tap to upgrade or add custom days';
+                        }
+                        return Material(
+                          key: const Key('profile.planTile'),
+                          color: Colors.transparent,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 2,
+                            ),
+                            leading: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: AppDecorations.iconBadge(
+                                badgeColor,
+                                radius: 10,
+                              ),
+                              child: Icon(
+                                Icons.workspace_premium_rounded,
+                                color: badgeColor,
+                                size: 20,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: AppDecorations.statusBanner(badgeColor, radius: 999),
-                              child: Text(
-                                badgeText,
-                                style: TextStyle(color: badgeColor, fontSize: 10.5, fontWeight: FontWeight.w700),
-                              ),
+                            title: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    planTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 14,
+                                      color: sheetText,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: AppDecorations.statusBanner(
+                                    badgeColor,
+                                    radius: 999,
+                                  ),
+                                  child: Text(
+                                    badgeText,
+                                    style: TextStyle(
+                                      color: badgeColor,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        subtitle: Text(
-                          planSub,
-                          style: TextStyle(fontSize: 11.5, color: sheetSub),
-                        ),
-                        trailing: Icon(Icons.chevron_right_rounded, size: 20, color: sheetSub),
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const FeatureLockView()),
-                          );
-                        },
-                      ),
-                    );
-                  }),
-
-                  if (project != null) ...[
-                    Material(
-                      color: Colors.transparent,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                        leading: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
-                          child: Icon(Icons.hub_rounded, color: AppTheme.primary, size: 20),
-                        ),
-                        title: Text(
-                          'Social Accounts',
-                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: sheetText),
-                        ),
-                        subtitle: Text(
-                          '${socialAccounts.length} ${socialAccounts.length == 1 ? 'social account' : 'social accounts'} connected',
-                          style: TextStyle(fontSize: 11.5, color: sheetSub),
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: AppDecorations.card(color: sheetChipBg, radius: 999),
-                              child: Text(
-                                '${socialAccounts.length}',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sheetText),
-                              ),
+                            subtitle: Text(
+                              planSub,
+                              style: TextStyle(fontSize: 11.5, color: sheetSub),
                             ),
-                            const SizedBox(width: 4),
-                            Icon(Icons.chevron_right_rounded, size: 20, color: sheetSub),
-                          ],
-                        ),
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          context.push('/projects/${project.id}/accounts');
-                        },
-                      ),
+                            trailing: Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: sheetSub,
+                            ),
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const FeatureLockView(),
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
                     ),
+
+                    if (project != null) ...[
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
+                          ),
+                          leading: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: AppDecorations.iconBadge(
+                              AppTheme.primary,
+                              radius: 10,
+                            ),
+                            child: Icon(
+                              Icons.hub_rounded,
+                              color: AppTheme.primary,
+                              size: 20,
+                            ),
+                          ),
+                          title: Text(
+                            'Social Accounts',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                              color: sheetText,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${socialAccounts.length} ${socialAccounts.length == 1 ? 'social account' : 'social accounts'} connected',
+                            style: TextStyle(fontSize: 11.5, color: sheetSub),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: AppDecorations.card(
+                                  color: sheetChipBg,
+                                  radius: 999,
+                                ),
+                                child: Text(
+                                  '${socialAccounts.length}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: sheetText,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: sheetSub,
+                              ),
+                            ],
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            context.push('/projects/${project.id}/accounts');
+                          },
+                        ),
+                      ),
+                      _ProfileSheetTile(
+                        icon: Icons.badge_rounded,
+                        iconColor: AppTheme.accentBlue,
+                        title: 'Identity',
+                        subtitle:
+                            'Brand voice, tone & identity guidelines for ${project.name}',
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          context.push('/projects/${project.id}/brand');
+                        },
+                      ),
+                      _ProfileSheetTile(
+                        icon: Icons.auto_mode_rounded,
+                        iconColor: AppTheme.success,
+                        title: 'Auto-Post Carousels & Text',
+                        subtitle: 'Schedule automatic carousel & text posting on IG, FB & LinkedIn',
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          context.push('/projects/${project.id}/auto-publish');
+                        },
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    const InlineSyncStatusSection(),
+                    const SizedBox(height: 10),
                     _ProfileSheetTile(
-                      icon: Icons.badge_rounded,
-                      iconColor: AppTheme.accentBlue,
-                      title: 'Identity',
-                      subtitle: 'Brand voice, tone & identity guidelines for ${project.name}',
-                      onTap: () {
+                      icon: Icons.logout_rounded,
+                      iconColor: AppTheme.error,
+                      title: 'Sign out',
+                      titleColor: AppTheme.error,
+                      subtitle: '',
+                      onTap: () async {
+                        final notifier = ref.read(sessionProvider.notifier);
                         Navigator.of(sheetContext).pop();
-                        context.push('/projects/${project.id}/brand');
+                        final ok = await confirm(
+                          context,
+                          title: 'Sign out?',
+                          message: 'Queued offline changes stay on this device until you sign back in.',
+                          action: 'Sign out',
+                        );
+                        if (ok) await notifier.logout();
                       },
                     ),
                   ],
-                  const SizedBox(height: 8),
-                  const InlineSyncStatusSection(),
-                  const SizedBox(height: 10),
-                  _ProfileSheetTile(
-                    icon: Icons.logout_rounded,
-                    iconColor: AppTheme.error,
-                    title: 'Sign out',
-                    titleColor: AppTheme.error,
-                    subtitle: '',
-                    onTap: () async {
-                      final notifier = ref.read(sessionProvider.notifier);
-                      Navigator.of(sheetContext).pop();
-                      final ok = await confirm(
-                        context,
-                        title: 'Sign out?',
-                        message: 'Queued offline changes stay on this device until you sign back in.',
-                        action: 'Sign out',
-                      );
-                      if (ok) await notifier.logout();
-                    },
-                  ),
-                ],
+                ),
               ),
-            ),
             ),
           );
         },
@@ -483,7 +630,11 @@ class _ProfileSheetTile extends StatelessWidget {
                 subtitle,
                 style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
               ),
-        trailing: Icon(Icons.chevron_right_rounded, size: 20, color: cs.onSurfaceVariant),
+        trailing: Icon(
+          Icons.chevron_right_rounded,
+          size: 20,
+          color: cs.onSurfaceVariant,
+        ),
         onTap: onTap,
       ),
     );
@@ -501,8 +652,14 @@ class StudioDashboardScreen extends ConsumerWidget {
       appBar: workspaceAppBar(context, ref),
       body: active.when(
         // Page load: a skeleton, not a spinner (ui-architecture §5).
-        loading: () => SingleChildScrollView(padding: EdgeInsets.all(16), child: UniversalSkeleton(type: SkeletonType.projects)),
-        error: (e, _) => ErrorView(error: e, onRetry: () => ref.invalidate(allProjectsProvider)),
+        loading: () => SingleChildScrollView(
+          padding: EdgeInsets.all(16),
+          child: UniversalSkeleton(type: SkeletonType.projects),
+        ),
+        error: (e, _) => ErrorView(
+          error: e,
+          onRetry: () => ref.invalidate(allProjectsProvider),
+        ),
         data: (project) => project == null
             ? EmptyView(
                 icon: Icons.business_center_rounded,
@@ -516,28 +673,52 @@ class StudioDashboardScreen extends ConsumerWidget {
       floatingActionButton: active.valueOrNull == null
           ? null
           : FloatingActionButton.extended(
-              heroTag: 'home.create',
-              onPressed: () => context.push('/posts/new?projectId=${active.valueOrNull!.id}'),
-              icon: Icon(Icons.add_rounded),
-              label: Text('Create content'),
+              heroTag: 'home.content',
+              onPressed: () => context.push(
+                '/projects/${active.valueOrNull!.id}/content',
+              ),
+              icon: const Icon(Icons.view_list_rounded),
+              label: const Text('Content'),
             ),
     );
   }
 }
 
-class _Overview extends ConsumerWidget {
+class _Overview extends ConsumerStatefulWidget {
   const _Overview({required this.project});
   final Project project;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Overview> createState() => _OverviewState();
+}
+
+class _OverviewState extends ConsumerState<_Overview> {
+  final _upcomingKey = GlobalKey();
+
+  void _scrollToUpcoming() {
+    final ctx = _upcomingKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final project = widget.project;
     final dashboard = ref.watch(projectDashboardProvider(project.id));
     final activity = ref.watch(projectActivityProvider(project.id));
 
     final now = DateTime.now();
 
     return RefreshIndicator(
-      onRefresh: () async => ref.refreshProjectData(project.id),
+      onRefresh: () async {
+        ref.refreshProjectData(project.id);
+        ref.invalidate(projectPostsProvider);
+      },
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         children: [
@@ -554,37 +735,58 @@ class _Overview extends ConsumerWidget {
                   label: 'Trend Lab',
                   color: AppTheme.accent,
                   isNew: true,
-                  onTap: () => showTrendLabSheet(context, projectId: project.id),
+                  onTap: () =>
+                      showTrendLabSheet(context, projectId: project.id),
                 ),
                 for (final s in ProjectSection.all)
                   _WorkspaceTile(
                     icon: s.icon,
                     label: s.label,
-                    color: s.tab == 'auto_clipper' ? AppTheme.accent : AppTheme.primary,
+                    color: s.tab == 'auto_clipper'
+                        ? AppTheme.accent
+                        : AppTheme.primary,
                     badgeCount: s.tab == 'shared_content'
-                        ? (ref.watch(sharedContentBadgeCountProvider(project.id)).valueOrNull ?? 0)
+                        ? (ref
+                                  .watch(
+                                    sharedContentBadgeCountProvider(project.id),
+                                  )
+                                  .valueOrNull ??
+                              0)
                         : 0,
-                    onTap: () => context.push('/projects/${project.id}/${s.tab}'),
+                    onTap: () =>
+                        context.push('/projects/${project.id}/${s.tab}'),
                   ),
               ],
             ),
           ),
           const SizedBox(height: 8),
           dashboard.when(
-            loading: () => Padding(padding: EdgeInsets.all(32), child: LoadingView()),
-            error: (e, _) => ErrorView(error: e, compact: true, onRetry: () => ref.invalidate(projectDashboardProvider(project.id))),
+            loading: () =>
+                Padding(padding: EdgeInsets.all(32), child: LoadingView()),
+            error: (e, _) => ErrorView(
+              error: e,
+              compact: true,
+              onRetry: () =>
+                  ref.invalidate(projectDashboardProvider(project.id)),
+            ),
             data: (d) {
               final scheduledThisWeek = d.metric('postsScheduledThisWeek');
-              final scheduledThisMonth = d.metrics['postsScheduledThisMonth'] ?? project.metrics.scheduledPosts;
+              final scheduledThisMonth =
+                  d.metrics['postsScheduledThisMonth'] ??
+                  project.metrics.scheduledPosts;
               final postedThisMonth = d.metric('postsPublishedThisMonth');
-              final filteredAttention = d.attentionItems.where((item) =>
-                  item.type != 'approval_required' &&
-                  item.type != 'overdue_task' &&
-                  item.type != 'unread_inbox' &&
-                  !item.type.toLowerCase().contains('approval') &&
-                  !item.type.toLowerCase().contains('overdue') &&
-                  !item.type.toLowerCase().contains('unread') &&
-                  !item.title.toLowerCase().contains('inquir')).toList();
+              final filteredAttention = d.attentionItems
+                  .where(
+                    (item) =>
+                        item.type != 'approval_required' &&
+                        item.type != 'overdue_task' &&
+                        item.type != 'unread_inbox' &&
+                        !item.type.toLowerCase().contains('approval') &&
+                        !item.type.toLowerCase().contains('overdue') &&
+                        !item.type.toLowerCase().contains('unread') &&
+                        !item.title.toLowerCase().contains('inquir'),
+                  )
+                  .toList();
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -595,23 +797,48 @@ class _Overview extends ConsumerWidget {
                       Padding(
                         padding: EdgeInsets.only(bottom: 8),
                         child: SectionCard(
-                          borderColor: item.priority == 'high' ? AppTheme.error.withValues(alpha: 0.5) : null,
-                          child: Row(children: [
-                            Icon(_attentionIcon(item.type), color: item.priority == 'high' ? AppTheme.error : AppTheme.warning),
-                            SizedBox(width: 12),
-                            Expanded(
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(item.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                if (item.description != null && item.description!.trim().isNotEmpty)
-                                  Text(item.description!, style: Theme.of(context).textTheme.bodyMedium),
-                              ]),
-                            ),
-                            if (item.targetTab != null)
-                              TextButton(
-                                onPressed: () => context.push('/projects/${project.id}/${item.targetTab}'),
-                                child: Text('Resolve'),
+                          borderColor: item.priority == 'high'
+                              ? AppTheme.error.withValues(alpha: 0.5)
+                              : null,
+                          child: Row(
+                            children: [
+                              Icon(
+                                _attentionIcon(item.type),
+                                color: item.priority == 'high'
+                                    ? AppTheme.error
+                                    : AppTheme.warning,
                               ),
-                          ]),
+                              SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item.title,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    if (item.description != null &&
+                                        item.description!.trim().isNotEmpty)
+                                      Text(
+                                        item.description!,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodyMedium,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (item.targetTab != null)
+                                TextButton(
+                                  onPressed: () => context.push(
+                                    '/projects/${project.id}/${item.targetTab}',
+                                  ),
+                                  child: Text('Resolve'),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                   ],
@@ -627,29 +854,48 @@ class _Overview extends ConsumerWidget {
                     children: [
                       Expanded(
                         child: SectionCard(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Icon(Icons.rocket_launch_rounded, color: AppTheme.success, size: 20),
+                                  Icon(
+                                    Icons.rocket_launch_rounded,
+                                    color: AppTheme.success,
+                                    size: 20,
+                                  ),
                                   Text(
                                     '$postedThisMonth',
-                                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.textPrimary,
+                                    ),
                                   ),
                                 ],
                               ),
                               const SizedBox(height: 6),
                               Text(
                                 'Posted this month',
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textPrimary,
+                                ),
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 '${d.metric('postsDraftCount')} drafts · Delivered MTD',
-                                style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: AppTheme.textMuted,
+                                ),
                               ),
                             ],
                           ),
@@ -658,32 +904,53 @@ class _Overview extends ConsumerWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: SectionCard(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                          onTap: () => context.push('/projects/${project.id}/calendar'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                          onTap: _scrollToUpcoming,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Icon(Icons.calendar_month_rounded, color: AppTheme.accent, size: 20),
+                                  Icon(
+                                    Icons.calendar_month_rounded,
+                                    color: AppTheme.accent,
+                                    size: 20,
+                                  ),
                                   Text(
                                     '$scheduledThisMonth',
-                                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.textPrimary,
+                                    ),
                                   ),
                                 ],
                               ),
                               const SizedBox(height: 6),
                               Text(
                                 'Scheduled & Runway',
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textPrimary,
+                                ),
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                (scheduledThisMonth == 0 && scheduledThisWeek == 0 && postedThisMonth == 0)
+                                (scheduledThisMonth == 0 &&
+                                        scheduledThisWeek == 0 &&
+                                        postedThisMonth == 0)
                                     ? 'No posts queued yet'
                                     : 'This week: $scheduledThisWeek queued',
-                                style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: AppTheme.textMuted,
+                                ),
                               ),
                             ],
                           ),
@@ -694,7 +961,10 @@ class _Overview extends ConsumerWidget {
                   const SizedBox(height: 8),
                   // Cadence Velocity Progress
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
                     decoration: AppDecorations.card(
                       color: AppTheme.surfaceElevated,
                       borderColor: AppTheme.borderSubtle,
@@ -702,18 +972,30 @@ class _Overview extends ConsumerWidget {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.trending_up_rounded, size: 14, color: AppTheme.accent),
+                        Icon(
+                          Icons.trending_up_rounded,
+                          size: 14,
+                          color: AppTheme.accent,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             '$postedThisMonth delivered · $scheduledThisMonth in queue',
-                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textSecondary,
+                            ),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         Text(
                           '${((postedThisMonth + scheduledThisMonth) == 0 ? 0 : (postedThisMonth / (postedThisMonth + scheduledThisMonth) * 100)).toInt()}% delivered',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.accent),
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.accent,
+                          ),
                         ),
                       ],
                     ),
@@ -728,66 +1010,71 @@ class _Overview extends ConsumerWidget {
                   _buildLeadsCard(context, ref, project),
                   const SizedBox(height: 10),
 
-                  // 5. Upcoming Content Section (with Next Drop spotlight)
+                  // 5. Upcoming Content Section (inline month calendar + next 3 upcoming posts only)
                   SectionHeader(
                     'Upcoming content',
-                    trailing: TextButton(onPressed: () => context.push('/projects/${project.id}/calendar'), child: const Text('Calendar')),
-                  ),
-                  if (d.upcomingContent.isEmpty)
-                    SectionCard(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          Icon(Icons.event_available_rounded, color: AppTheme.textMuted, size: 20),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'No upcoming posts scheduled.',
-                              style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => context.push('/projects/${project.id}/calendar'),
-                            child: const Text('Schedule post'),
-                          ),
-                        ],
+                    trailing: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
-                    )
-                  else ...[
-                    _buildNextDropSpotlightCard(context, d.upcomingContent.first),
-                    if (d.upcomingContent.length > 1) ...[
-                      const SizedBox(height: 6),
-                      for (final post in d.upcomingContent.skip(1).take(5)) PostTile(post: post),
-                    ],
-                  ],
+                      onPressed: () => context.push('/projects/${project.id}/auto-publish'),
+                      icon: Icon(Icons.auto_mode_rounded, size: 15, color: AppTheme.success),
+                      label: Text('Auto-Post', style: TextStyle(fontSize: 11.5, color: AppTheme.success, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  HomeUpcomingCalendar(
+                    key: _upcomingKey,
+                    projectId: project.id,
+                    dashboardUpcoming: d.upcomingContent,
+                    spotlightBuilder: (post) =>
+                        _buildNextDropSpotlightCard(context, post),
+                  ),
                 ],
               );
             },
           ),
           SectionHeader('Recent activity'),
           activity.when(
-            loading: () => Padding(padding: EdgeInsets.all(16), child: LoadingView()),
-            error: (e, _) => ErrorView(error: e, compact: true, onRetry: () => ref.invalidate(projectActivityProvider(project.id))),
+            loading: () =>
+                Padding(padding: EdgeInsets.all(16), child: LoadingView()),
+            error: (e, _) => ErrorView(
+              error: e,
+              compact: true,
+              onRetry: () =>
+                  ref.invalidate(projectActivityProvider(project.id)),
+            ),
             data: (items) => items.isEmpty
                 ? SectionCard(child: Text('No activity yet.'))
                 : SectionCard(
                     padding: EdgeInsets.zero,
-                    child: Column(children: [
-                      for (final a in items)
-                        ListTile(
-                          dense: true,
-                          leading: Icon(
+                    child: Column(
+                      children: [
+                        for (final a in items)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
                               a.type == 'task'
                                   ? Icons.assignment_rounded
                                   : a.type == 'approval'
-                                      ? Icons.verified_rounded
-                                      : Icons.article_rounded,
-                              color: AppTheme.textSecondary),
-                          title: Text(a.title),
-                          subtitle: Text([a.action, a.description].whereType<String>().join(' · ')),
-                          trailing: Text(timeAgo(a.timestamp), style: Theme.of(context).textTheme.labelSmall),
-                        ),
-                    ]),
+                                  ? Icons.verified_rounded
+                                  : Icons.article_rounded,
+                              color: AppTheme.textSecondary,
+                            ),
+                            title: Text(a.title),
+                            subtitle: Text(
+                              [
+                                a.action,
+                                a.description,
+                              ].whereType<String>().join(' · '),
+                            ),
+                            trailing: Text(
+                              timeAgo(a.timestamp),
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
           ),
         ],
@@ -795,8 +1082,14 @@ class _Overview extends ConsumerWidget {
     );
   }
 
-  Widget _buildMilestonesBox(BuildContext context, WidgetRef ref, Project project) {
-    final milestones = ref.watch(projectMilestonesProvider(project.id)).valueOrNull ?? const [];
+  Widget _buildMilestonesBox(
+    BuildContext context,
+    WidgetRef ref,
+    Project project,
+  ) {
+    final milestones =
+        ref.watch(projectMilestonesProvider(project.id)).valueOrNull ??
+        const [];
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: AppDecorations.card(
@@ -819,13 +1112,21 @@ class _Overview extends ConsumerWidget {
                         'Milestones',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: AppTheme.textPrimary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 6),
                     Text(
                       '${milestones.length}/3',
-                      style: TextStyle(fontSize: 11, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.textMuted,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),
@@ -833,14 +1134,22 @@ class _Overview extends ConsumerWidget {
               const SizedBox(width: 4),
               TextButton(
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                onPressed: () => show180ManagerCopilot(context, projectId: project.id),
+                onPressed: () =>
+                    show180ManagerCopilot(context, projectId: project.id),
                 child: Text(
                   milestones.isEmpty ? 'Set via AI' : 'Manage',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.primary,
+                  ),
                 ),
               ),
             ],
@@ -849,58 +1158,80 @@ class _Overview extends ConsumerWidget {
             const SizedBox(height: 6),
             Text(
               'No active milestones. Command Trimqa Manager AI to set up to 3 goals (e.g. "30 videos in a month, 1 video per day").',
-              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.35),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: AppTheme.textSecondary,
+                height: 1.35,
+              ),
             ),
           ] else ...[
             const SizedBox(height: 8),
             for (final m in milestones.take(3)) ...[
-              Builder(builder: (_) {
-                final title = '${m['title'] ?? 'Milestone'}';
-                final current = (m['currentCount'] as num?)?.toInt() ?? 0;
-                final target = ((m['targetCount'] as num?)?.toInt() ?? 1).clamp(1, 999999);
-                final unit = '${m['unit'] ?? 'videos'}';
-                final cadence = m['cadence'] as String?;
-                final pct = (current / target).clamp(0.0, 1.0);
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              Builder(
+                builder: (_) {
+                  final title = '${m['title'] ?? 'Milestone'}';
+                  final current = (m['currentCount'] as num?)?.toInt() ?? 0;
+                  final target = ((m['targetCount'] as num?)?.toInt() ?? 1)
+                      .clamp(1, 999999);
+                  final unit = '${m['unit'] ?? 'videos'}';
+                  final cadence = m['cadence'] as String?;
+                  final pct = (current / target).clamp(0.0, 1.0);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '$current / $target $unit',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (cadence != null && cadence.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            cadence,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: AppTheme.textMuted,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '$current / $target $unit',
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
-                          ),
                         ],
-                      ),
-                      if (cadence != null && cadence.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(cadence, style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
-                      ],
-                      const SizedBox(height: 5),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: pct,
-                          minHeight: 5,
-                          backgroundColor: AppTheme.surface,
-                          valueColor: AlwaysStoppedAnimation<Color>(pct >= 1.0 ? AppTheme.success : AppTheme.primary),
+                        const SizedBox(height: 5),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: pct,
+                            minHeight: 5,
+                            backgroundColor: AppTheme.surface,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              pct >= 1.0 ? AppTheme.success : AppTheme.primary,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              }),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ],
           ],
         ],
@@ -909,7 +1240,8 @@ class _Overview extends ConsumerWidget {
   }
 
   Widget _buildLeadsCard(BuildContext context, WidgetRef ref, Project project) {
-    final leads = ref.watch(projectLeadsProvider(project.id)).valueOrNull ?? const [];
+    final leads =
+        ref.watch(projectLeadsProvider(project.id)).valueOrNull ?? const [];
     final latest = leads.firstOrNull;
     return SectionCard(
       padding: const EdgeInsets.all(14),
@@ -920,7 +1252,11 @@ class _Overview extends ConsumerWidget {
             width: 36,
             height: 36,
             decoration: AppDecorations.iconBadge(AppTheme.success, radius: 10),
-            child: Icon(Icons.person_pin_rounded, color: AppTheme.success, size: 20),
+            child: Icon(
+              Icons.person_pin_rounded,
+              color: AppTheme.success,
+              size: 20,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -929,7 +1265,11 @@ class _Overview extends ConsumerWidget {
               children: [
                 Text(
                   'Leads Captured',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: AppTheme.textPrimary,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -938,7 +1278,10 @@ class _Overview extends ConsumerWidget {
                       : 'Latest: ${latest['handle'] ?? latest['name'] ?? 'Lead'} · ${latest['email'] ?? latest['phone'] ?? latest['need'] ?? 'View details'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppTheme.textSecondary,
+                  ),
                 ),
               ],
             ),
@@ -946,14 +1289,25 @@ class _Overview extends ConsumerWidget {
           const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-            decoration: AppDecorations.statusBanner(AppTheme.success, radius: 999),
+            decoration: AppDecorations.statusBanner(
+              AppTheme.success,
+              radius: 999,
+            ),
             child: Text(
               '${leads.length}',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.success),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.success,
+              ),
             ),
           ),
           const SizedBox(width: 4),
-          Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 18,
+            color: AppTheme.textMuted,
+          ),
         ],
       ),
     );
@@ -965,12 +1319,15 @@ class _Overview extends ConsumerWidget {
     Project project,
     DateTime now,
   ) {
-    final summariesAsync = ref.watch(projectPlatformSummariesProvider(project.id));
+    final summariesAsync = ref.watch(
+      projectPlatformSummariesProvider(project.id),
+    );
     final metricsAsync = ref.watch(projectLiveMetricsProvider(project.id));
     final accounts = project.socialAccounts;
 
     final liveViewsByPlat = <String, num>{};
-    for (final m in metricsAsync.valueOrNull ?? const <Map<String, dynamic>>[]) {
+    for (final m
+        in metricsAsync.valueOrNull ?? const <Map<String, dynamic>>[]) {
       final p = (m['platform'] as String? ?? '').toLowerCase();
       final v = (m['views'] as num?) ?? (m['reach'] as num?) ?? 0;
       if (p.isNotEmpty) liveViewsByPlat[p] = (liveViewsByPlat[p] ?? 0) + v;
@@ -1027,7 +1384,10 @@ class _Overview extends ConsumerWidget {
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: AppDecorations.statusBanner(AppTheme.accent, radius: 6),
+                decoration: AppDecorations.statusBanner(
+                  AppTheme.accent,
+                  radius: 6,
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1049,7 +1409,11 @@ class _Overview extends ConsumerWidget {
               Expanded(
                 child: Text(
                   fmtDateTime(post.scheduledFor),
-                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppTheme.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1073,13 +1437,19 @@ class _Overview extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
           ),
-          if (post.hook != null && post.hook!.trim().isNotEmpty && post.hook != post.displayTitle) ...[
+          if (post.hook != null &&
+              post.hook!.trim().isNotEmpty &&
+              post.hook != post.displayTitle) ...[
             const SizedBox(height: 4),
             Text(
               'Hook: "${post.hook}"',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: AppTheme.textSecondary),
+              style: TextStyle(
+                fontSize: 11,
+                fontStyle: FontStyle.italic,
+                color: AppTheme.textSecondary,
+              ),
             ),
           ],
         ],
@@ -1088,13 +1458,13 @@ class _Overview extends ConsumerWidget {
   }
 
   static IconData _attentionIcon(String type) => switch (type) {
-        'approval_required' => Icons.verified_rounded,
-        'publishing_failed' => Icons.report_rounded,
-        'overdue_task' => Icons.alarm_rounded,
-        'unread_inbox' => Icons.mark_chat_unread_rounded,
-        'reauth_needed' => Icons.link_off_rounded,
-        _ => Icons.info_rounded,
-      };
+    'approval_required' => Icons.verified_rounded,
+    'publishing_failed' => Icons.report_rounded,
+    'overdue_task' => Icons.alarm_rounded,
+    'unread_inbox' => Icons.mark_chat_unread_rounded,
+    'reauth_needed' => Icons.link_off_rounded,
+    _ => Icons.info_rounded,
+  };
 }
 
 class _CompactPlatformCard extends StatelessWidget {
@@ -1115,12 +1485,12 @@ class _CompactPlatformCard extends StatelessWidget {
   final VoidCallback onTapCard;
 
   String _shortName() => switch (platform) {
-        SocialPlatform.youtube => 'YouTube',
-        SocialPlatform.facebook => 'Facebook',
-        SocialPlatform.instagram => 'Instagram',
-        SocialPlatform.linkedin => 'LinkedIn',
-        _ => platform.label,
-      };
+    SocialPlatform.youtube => 'YouTube',
+    SocialPlatform.facebook => 'Facebook',
+    SocialPlatform.instagram => 'Instagram',
+    SocialPlatform.linkedin => 'LinkedIn',
+    _ => platform.label,
+  };
 
   String _lastAge(DateTime? dt) {
     if (dt == null) return '—';
@@ -1136,12 +1506,16 @@ class _CompactPlatformCard extends StatelessWidget {
     final views = jInt(summary?['totalViews']) ?? fallbackViews;
     final uploaded = jInt(summary?['totalVideosUploaded']) ?? 0;
     final engRate = (summary?['engagementRate'] as num?)?.toDouble() ?? 0.0;
-    final latest = summary?['latestVideo'] is Map ? jMap(summary!['latestVideo']) : null;
+    final latest = summary?['latestVideo'] is Map
+        ? jMap(summary!['latestVideo'])
+        : null;
     final latestDate = latest == null ? null : jDate(latest['publishedAt']);
 
     return SectionCard(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-      borderColor: connected ? platform.color.withValues(alpha: 0.4) : AppTheme.borderSubtle,
+      borderColor: connected
+          ? platform.color.withValues(alpha: 0.4)
+          : AppTheme.borderSubtle,
       onTap: onTapCard,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1153,7 +1527,11 @@ class _CompactPlatformCard extends StatelessWidget {
             child: Text(
               _shortName(),
               maxLines: 1,
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 10.5, color: AppTheme.textPrimary),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 10.5,
+                color: AppTheme.textPrimary,
+              ),
             ),
           ),
           const SizedBox(height: 6),
@@ -1162,26 +1540,40 @@ class _CompactPlatformCard extends StatelessWidget {
             child: Text(
               loading ? '…' : _formatCompact(views),
               maxLines: 1,
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: connected ? AppTheme.textPrimary : AppTheme.textMuted),
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 14,
+                color: connected ? AppTheme.textPrimary : AppTheme.textMuted,
+              ),
             ),
           ),
           Text(
             'views',
-            style: TextStyle(fontSize: 8.5, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+            style: TextStyle(
+              fontSize: 8.5,
+              color: AppTheme.textMuted,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: 5),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               '$uploaded ${uploaded == 1 ? 'post' : 'posts'}',
-              style: TextStyle(fontSize: 9.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                fontSize: 9.5,
+                color: AppTheme.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           const SizedBox(height: 2),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              engRate > 0 ? '${engRate.toStringAsFixed(1)}% ER' : _lastAge(latestDate),
+              engRate > 0
+                  ? '${engRate.toStringAsFixed(1)}% ER'
+                  : _lastAge(latestDate),
               style: TextStyle(
                 fontSize: 9,
                 fontWeight: FontWeight.w700,
@@ -1215,23 +1607,52 @@ class PostTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.only(bottom: 8),
-        child: SectionCard(
-          padding: EdgeInsets.all(12),
-          onTap: () => context.push('/posts/${post.id}'),
-          child: Row(children: [
-            Container(
-              width: 4,
-              height: 40,
-              decoration: BoxDecoration(color: post.status.color, borderRadius: BorderRadius.circular(2)),
+    padding: EdgeInsets.only(bottom: 8),
+    child: SectionCard(
+      padding: EdgeInsets.all(12),
+      onTap: () => context.push('/posts/${post.id}'),
+      child: Row(
+        children: [
+          Container(
+            width: 4,
+            height: 40,
+            decoration: BoxDecoration(
+              color: post.status.color,
+              borderRadius: BorderRadius.circular(2),
             ),
-            SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(post.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  post.displayTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
                 SizedBox(height: 4),
                 Row(children: [
                   for (final p in post.platforms) Padding(padding: EdgeInsets.only(right: 4), child: Icon(p.icon, size: 14, color: p.color)),
+                  if (post.isAutoGenerated) ...[
+                    Container(
+                      margin: const EdgeInsets.only(right: 5),
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: (post.isAutoPosted ? AppTheme.success : AppTheme.primary).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        post.isAutoPosted ? 'AUTO-POSTED' : 'AUTO',
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w800,
+                          color: post.isAutoPosted ? AppTheme.success : AppTheme.primary,
+                        ),
+                      ),
+                    ),
+                  ],
                   Flexible(
                     child: Text(
                       '${post.status.label} · ${fmtDateTime(post.scheduledFor)}${post.versionNumber > 1 ? ' · v${post.versionNumber}' : ''}',
@@ -1239,13 +1660,16 @@ class PostTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                ]),
-              ]),
-            ),
-            ?trailing,
-          ]),
+                ],
+              ),
+            ],
+          ),
         ),
-      );
+        ?trailing,
+      ],
+      ),
+    ),
+  );
 }
 
 /// Fixed-width workspace tile for the scrollable home row.
@@ -1267,32 +1691,43 @@ class _WorkspaceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: SizedBox(
-          width: 76,
-          child: SectionCard(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            borderColor: isNew ? color.withValues(alpha: 0.6) : null,
-            onTap: onTap,
-            child: Stack(clipBehavior: Clip.none, children: [
-              if (badgeCount > 0)
-                Positioned(
-                  right: 2,
-                  top: -2,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      badgeCount > 99 ? '99+' : '$badgeCount',
-                      style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
+    padding: const EdgeInsets.only(right: 8),
+    child: SizedBox(
+      width: 76,
+      child: SectionCard(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        borderColor: isNew ? color.withValues(alpha: 0.6) : null,
+        onTap: onTap,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            if (badgeCount > 0)
+              Positioned(
+                right: 2,
+                top: -2,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badgeCount > 99 ? '99+' : '$badgeCount',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-              Center(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ),
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   Icon(icon, color: color, size: 20),
                   const SizedBox(height: 4),
                   Text(
@@ -1300,18 +1735,31 @@ class _WorkspaceTile extends StatelessWidget {
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, height: 1.1),
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      height: 1.1,
+                    ),
                   ),
-                ]),
+                ],
               ),
-              if (isNew)
-                Positioned(
-                  top: -2,
-                  right: -2,
-                  child: Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+            ),
+            if (isNew)
+              Positioned(
+                top: -2,
+                right: -2,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-            ]),
-          ),
+              ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 }

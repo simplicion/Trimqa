@@ -10,6 +10,20 @@ export interface PlatformConstraints {
     maxCaptionLength: number;
     maxHashtags: number;
     supportedAspectRatios: string[];
+    /** Allowed ratios specifically for feed images & carousels (empty = unsupported, e.g. YouTube). */
+    carouselImageAspectRatios: string[];
+    /** Allowed ratios for videos / Reels / Shorts. */
+    videoAspectRatios: string[];
+    /** Minimum & maximum image width/height numeric aspect ratio (undefined if images unsupported). */
+    minImageAspect?: number;
+    maxImageAspect?: number;
+    /** Maximum carousel slides / images in a single post (0 if unsupported). */
+    maxCarouselItems: number;
+    /** Minimum carousel slides / images in a carousel post (0 if unsupported). */
+    minCarouselItems: number;
+    /** Platform strictly requires JPEG images on its API (Instagram Graph API rejects PNG/WebP). */
+    requiresJpegForImages: boolean;
+    maxImageSizeMB: number;
     maxVideoDurationSeconds: number;
     minVideoDurationSeconds: number;
     maxMediaSizeMB: number;
@@ -21,30 +35,55 @@ export const PLATFORM_LIMITS: Record<string, PlatformConstraints> = {
     instagram: {
         maxCaptionLength: 2200,
         maxHashtags: 30,
-        supportedAspectRatios: ['1:1', '4:5', '9:16', '16:9'],
-        maxVideoDurationSeconds: 900, // 15 mins for standard video, 90s for Reels
+        // Feed images & carousels strictly require 4:5 (0.8) .. 1.91:1; Reels/Stories use 9:16 video.
+        supportedAspectRatios: ['4:5', '1:1', '1.91:1'],
+        carouselImageAspectRatios: ['4:5', '1:1', '1.91:1'],
+        videoAspectRatios: ['9:16', '4:5', '1:1'],
+        minImageAspect: 0.8,
+        maxImageAspect: 1.91,
+        minCarouselItems: 2,
+        maxCarouselItems: 10,
+        requiresJpegForImages: true,
+        maxImageSizeMB: 8,
+        maxVideoDurationSeconds: 900, // 15 mins for standard video/Reels via Graph API
         minVideoDurationSeconds: 3,
-        maxMediaSizeMB: 100,
+        maxMediaSizeMB: 300,
         supportsFirstComment: true,
         supportsPdfCarousel: false,
     },
     linkedin: {
         maxCaptionLength: 3000,
         maxHashtags: 15, // Best practice limit
-        supportedAspectRatios: ['1:1', '16:9', '9:16', '4:5'],
-        maxVideoDurationSeconds: 900, // 15 mins
+        supportedAspectRatios: ['4:5', '1:1', '1.91:1', '16:9', '9:16'],
+        carouselImageAspectRatios: ['4:5', '1:1', '1.91:1'],
+        videoAspectRatios: ['1:1', '4:5', '16:9', '9:16'],
+        minImageAspect: 0.8,
+        maxImageAspect: 1.91,
+        minCarouselItems: 2,
+        maxCarouselItems: 20,
+        requiresJpegForImages: false,
+        maxImageSizeMB: 10,
+        maxVideoDurationSeconds: 1800, // 30 mins
         minVideoDurationSeconds: 3,
-        maxMediaSizeMB: 200,
+        maxMediaSizeMB: 500,
         supportsFirstComment: false,
         supportsPdfCarousel: true,
     },
     facebook: {
         maxCaptionLength: 63206,
         maxHashtags: 30,
-        supportedAspectRatios: ['1:1', '4:5', '9:16', '16:9'],
-        maxVideoDurationSeconds: 14400, // 240 mins
+        supportedAspectRatios: ['4:5', '1:1', '1.91:1', '16:9', '9:16'],
+        carouselImageAspectRatios: ['4:5', '1:1', '1.91:1'],
+        videoAspectRatios: ['9:16', '4:5', '1:1', '16:9'],
+        minImageAspect: 0.8,
+        maxImageAspect: 1.91,
+        minCarouselItems: 2,
+        maxCarouselItems: 30,
+        requiresJpegForImages: false,
+        maxImageSizeMB: 10,
+        maxVideoDurationSeconds: 14400, // 240 mins (Reels 3-90s)
         minVideoDurationSeconds: 1,
-        maxMediaSizeMB: 500,
+        maxMediaSizeMB: 1024,
         supportsFirstComment: true,
         supportsPdfCarousel: false,
     },
@@ -52,13 +91,62 @@ export const PLATFORM_LIMITS: Record<string, PlatformConstraints> = {
         maxCaptionLength: 5000,
         maxHashtags: 15,
         supportedAspectRatios: ['9:16', '16:9'],
-        maxVideoDurationSeconds: 43200, // 12 hours (Shorts <= 60s)
+        carouselImageAspectRatios: [],
+        videoAspectRatios: ['9:16', '16:9'],
+        minCarouselItems: 0,
+        maxCarouselItems: 0,
+        requiresJpegForImages: false,
+        maxImageSizeMB: 10,
+        maxVideoDurationSeconds: 43200, // 12 hours (Shorts <= 180s)
         minVideoDurationSeconds: 1,
         maxMediaSizeMB: 500,
         supportsFirstComment: true,
         supportsPdfCarousel: false,
     }
 };
+
+export type RecommendedFormat = 'carousel' | 'image' | 'reel' | 'short' | 'video' | 'story';
+
+/**
+ * Returns the single canonical aspect ratio & pixel dimensions accepted safely across all requested platforms.
+ * - Carousel / feed image across IG, FB, LI -> `4:5` (`1080×1350`, JPEG)
+ * - Short video / Reel / Short / Story -> `9:16` (`1080×1920`)
+ * - Long-form video / YouTube standard -> `16:9` (`1920×1080`)
+ */
+export function recommendedRatioFor(
+    format: RecommendedFormat,
+    platforms: string[] = ['instagram', 'facebook', 'linkedin', 'youtube'],
+): { ratio: string; width: number; height: number; mimeType: string; notes: string } {
+    const lower = platforms.map((p) => p.toLowerCase());
+    if (format === 'carousel' || format === 'image') {
+        const supports = lower.filter((p) => (PLATFORM_LIMITS[p]?.carouselImageAspectRatios.length ?? 0) > 0);
+        return {
+            ratio: '4:5',
+            width: 1080,
+            height: 1350,
+            mimeType: 'image/jpeg',
+            notes: supports.length
+                ? `4:5 (1080×1350) JPEG fits ${supports.join(', ')}. Instagram requires JPEG in [4:5, 1.91:1].`
+                : '4:5 (1080×1350) JPEG (carousels are not supported on YouTube).',
+        };
+    }
+    if (format === 'reel' || format === 'short' || format === 'story') {
+        return {
+            ratio: '9:16',
+            width: 1080,
+            height: 1920,
+            mimeType: 'video/mp4',
+            notes: '9:16 vertical MP4 works across IG Reels, FB Reels (3–90s), YT Shorts (≤180s), and LinkedIn.',
+        };
+    }
+    return {
+        ratio: '16:9',
+        width: 1920,
+        height: 1080,
+        mimeType: 'video/mp4',
+        notes: '16:9 landscape MP4 is optimal for YouTube Video, Facebook Feed, and LinkedIn.',
+    };
+}
 
 export interface MediaValidationResult {
     valid: boolean;
@@ -87,10 +175,18 @@ export class PlatformMediaGuard {
         }
     ): MediaValidationResult {
         const plat = platform.toLowerCase();
-        const limits = PLATFORM_LIMITS[plat] || {
+        const limits: PlatformConstraints = PLATFORM_LIMITS[plat] || {
             maxCaptionLength: 2000,
             maxHashtags: 30,
-            supportedAspectRatios: ['1:1', '16:9', '9:16'],
+            supportedAspectRatios: ['4:5', '1:1', '1.91:1', '16:9', '9:16'],
+            carouselImageAspectRatios: ['4:5', '1:1', '1.91:1'],
+            videoAspectRatios: ['9:16', '4:5', '1:1', '16:9'],
+            minImageAspect: 0.8,
+            maxImageAspect: 1.91,
+            minCarouselItems: 2,
+            maxCarouselItems: 10,
+            requiresJpegForImages: false,
+            maxImageSizeMB: 10,
             maxVideoDurationSeconds: 600,
             minVideoDurationSeconds: 1,
             maxMediaSizeMB: 100,

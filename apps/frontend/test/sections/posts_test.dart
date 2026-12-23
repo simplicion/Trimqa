@@ -17,7 +17,7 @@ Future<void> _fillComposer(WidgetTester tester) async {
 }
 
 Future<void> _tapCreate(WidgetTester tester) async {
-  await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Next'));
+  await tapVisible(tester, find.text('Next'));
   if (find.text('Create Post').evaluate().isNotEmpty) {
     await tapVisible(tester, find.text('Create Post'));
   }
@@ -60,7 +60,8 @@ void main() {
     await _fillComposer(tester);
     await _tapCreate(tester);
     expect(find.text('socialAccountId does not belong to this project'), findsOneWidget);
-    expect(find.widgetWithText(ElevatedButton, 'Next'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Next'), 250, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Next'), findsOneWidget);
   });
 
   appTest('Offline: a create while offline is queued, shown on the sync badge, and replayed with the same key', (tester) async {

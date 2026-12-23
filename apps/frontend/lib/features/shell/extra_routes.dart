@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
+import '../automation/content_automation_screen.dart';
 import '../inbox/conversation_screen.dart';
 import '../inbox/inbox_screen.dart';
 import '../info/more_info_screen.dart';
@@ -106,8 +107,16 @@ List<RouteBase> extraRoutes() => [
         builder: (_, s) => LeadsScreen(projectId: s.pathParameters['id']!),
       ),
       GoRoute(
+        path: '/projects/:id/auto-publish',
+        builder: (_, s) => ContentAutomationScreen(projectId: s.pathParameters['id']!),
+      ),
+      GoRoute(
         path: '/projects/:id/:tab',
-        redirect: (_, s) => s.pathParameters['tab'] == 'media' ? '/library' : null,
+        redirect: (_, s) => switch (s.pathParameters['tab']) {
+          'media' => '/library',
+          'calendar' => '/home',
+          _ => null,
+        },
         builder: (_, s) => ProjectWorkspaceScreen(
           projectId: s.pathParameters['id']!,
           tab: s.pathParameters['tab']!,

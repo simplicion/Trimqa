@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/media/gallery_saver.dart';
 import '../../core/native_engine/device_media_handoff_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -408,6 +409,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
         bool savingToFolder = false;
+        bool savingToGallery = false;
+        bool savedToGallery = false;
         bool added = false;
 
         return StatefulBuilder(
@@ -519,6 +522,50 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
                     ),
 
                   const SizedBox(height: 12),
+
+                  OutlinedButton.icon(
+                    key: const ValueKey('camera.saveToGallery'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: AppRadius.smAll),
+                    ),
+                    icon: savingToGallery
+                        ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Icon(
+                            savedToGallery ? Icons.download_done_rounded : Icons.download_rounded,
+                            size: 18,
+                            color: savedToGallery ? AppTheme.success : AppTheme.textPrimary,
+                          ),
+                    label: Text(
+                      savedToGallery
+                          ? 'Saved to Phone Gallery'
+                          : (savingToGallery ? 'Saving to Phone…' : 'Save Video to Phone'),
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                    onPressed: (savingToGallery || savedToGallery)
+                        ? null
+                        : () async {
+                            setModalState(() => savingToGallery = true);
+                            try {
+                              final ok = await GallerySaver.saveVideo(
+                                file.path,
+                                name: 'Trimqa_${DateTime.now().millisecondsSinceEpoch}.mp4',
+                              );
+                              setModalState(() {
+                                savingToGallery = false;
+                                savedToGallery = ok;
+                              });
+                              if (ok && mounted) {
+                                showSuccess(context, 'Video saved to your phone gallery (Movies/Trimqa).');
+                              }
+                            } catch (e) {
+                              setModalState(() => savingToGallery = false);
+                              if (mounted) showError(context, 'Could not save to gallery: $e');
+                            }
+                          },
+                  ),
+
+                  const SizedBox(height: 10),
 
                   Row(
                     children: [

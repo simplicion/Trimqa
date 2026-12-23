@@ -11,6 +11,8 @@ import calendarPieceRoutes from './calendar-pieces/calendar-piece.routes';
 import autopilotRoutes from './autopilot/autopilot.routes';
 import trendLabRoutes from './trend-lab/trend-lab.routes';
 import creativeRoutes from './creative/creative.routes';
+import contentAutomationRoutes from './automation/content-automation.routes';
+import notificationsRoutes from './notifications/notifications.routes';
 import engagementRoutes from './engagement/engagement.routes';
 import agentOsRoutes from './projects/agent-os.routes';
 import managerRoutes from './manager/manager.routes';
@@ -46,6 +48,10 @@ router.use('/projects/:id/autopilot', autopilotRoutes);
 router.use('/projects/:id/trend-lab', trendLabRoutes);
 // Creative engine (WS3): carousels / static posts, also before the generic project routes.
 router.use('/projects/:id/creative', creativeRoutes);
+// Automated Carousel & Text Post publishing settings, capabilities, manual trigger & history.
+router.use('/projects/:id/automation', contentAutomationRoutes);
+// In-app Notification Center (auto-posted, ready-to-review, failed, scheduled alerts).
+router.use('/notifications', notificationsRoutes);
 // Social OS: run inspector, media index/search, agent memory (/projects/:id/agent-runs, /media-*, /agent-memory).
 router.use('/projects/:id', agentOsRoutes);
 router.use('/projects', socialProjectRoutes);

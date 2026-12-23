@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/features/studio/text_motion.dart';
@@ -18,7 +20,7 @@ void main() {
   test('fade in then fade out', () {
     final s = style(enter: {'type': 'fade', 'durationMs': 400}, exit: {'type': 'fade', 'durationMs': 400});
     expect(textMotionAt(s, 1000, 3000, 1000).opacity, 0);
-    expect(textMotionAt(s, 1000, 3000, 1200).opacity, closeTo(0.875, 1e-9)); // easeOutCubic(0.5)
+    expect(textMotionAt(s, 1000, 3000, 1200).opacity, closeTo(math.sin(math.pi / 4), 1e-9)); // easeOutSine(0.5) — matches TextMotion.kt
     expect(textMotionAt(s, 1000, 3000, 2000).opacity, 1);
     expect(textMotionAt(s, 1000, 3000, 3000).opacity, 0);
   });

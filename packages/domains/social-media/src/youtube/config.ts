@@ -30,7 +30,7 @@ export const DEFAULT_YOUTUBE_SCOPES = [
 export const DEFAULT_YOUTUBE_CONFIG: YouTubeApiConfig = {
     baseUrl: 'https://www.googleapis.com/youtube/v3',
     uploadUrl: 'https://www.googleapis.com/upload/youtube/v3/videos',
-    analyticsUrl: 'https://youtubeanalytics.googleapis.com/v1',
+    analyticsUrl: 'https://youtubeanalytics.googleapis.com/v2',
     authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
     tokenUrl: 'https://oauth2.googleapis.com/token',
     timeoutMs: 30000,

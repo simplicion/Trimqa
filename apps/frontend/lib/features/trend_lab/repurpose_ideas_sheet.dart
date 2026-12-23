@@ -9,6 +9,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
 import '../library/save_to_folder_sheet.dart';
+import '../shared_content/carousel_slide_renderer.dart' show saveCarouselSlidesToGallery;
 
 void showRepurposeIdeasSheet(BuildContext context, {required String projectId}) {
   showModalBottomSheet<void>(
@@ -435,6 +436,24 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
                           ),
               ),
               if (d != null) ...[
+                if (jList(d['slides'], (m) => m).isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      try {
+                        final slides = jList(d['slides'], (m) => m);
+                        final count = await saveCarouselSlidesToGallery(slides);
+                        if (context.mounted) {
+                          showSuccess(context, 'Saved $count carousel slide${count == 1 ? '' : 's'} to Pictures/Trimqa.');
+                        }
+                      } catch (e) {
+                        if (context.mounted) showError(context, 'Could not save slides: $e');
+                      }
+                    },
+                    icon: const Icon(Icons.download_rounded, size: 17),
+                    label: Text('Save Carousel PNGs to Phone (${jList(d['slides'], (m) => m).length})'),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Row(
                   children: [

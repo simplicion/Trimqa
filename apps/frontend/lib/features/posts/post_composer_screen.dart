@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/media/social_media_image_prep.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -264,9 +265,14 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
         : (singleLocal != null && singleLocal.isNotEmpty ? [singleLocal] : const <String>[]);
     if (_p == null && pendingPaths.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
+        double? lockedAspect;
         for (final path in pendingPaths) {
           if (!mounted) break;
-          await _uploadLocal(XFile(path, mimeType: mimeTypeForPath(path)));
+          final uploaded = await _uploadLocal(
+            XFile(path, mimeType: mimeTypeForPath(path)),
+            forceAspect: pendingPaths.length > 1 ? (lockedAspect ?? SocialMediaImagePrep.defaultCarouselAspect) : null,
+          );
+          lockedAspect ??= uploaded?.aspectRatio;
         }
       });
     }
@@ -434,9 +440,15 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                   Navigator.pop(sheetCtx);
                   final List<XFile> files = await picker.pickMultiImage();
                   if (files.isEmpty || !mounted) return;
+                  double? lockedAspect;
+                  final isMulti = files.length > 1 || _mediaUrls.isNotEmpty;
                   for (final f in files) {
                     if (!mounted) return;
-                    await _uploadLocal(f);
+                    final prep = await _uploadLocal(
+                      f,
+                      forceAspect: isMulti ? (lockedAspect ?? SocialMediaImagePrep.defaultCarouselAspect) : null,
+                    );
+                    lockedAspect ??= prep?.aspectRatio;
                   }
                 },
               ),
@@ -470,30 +482,44 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
     );
   }
 
-  /// Uploads one local file (picked, or the video just exported from Studio) and attaches it to the post.
-  Future<void> _uploadLocal(XFile file) async {
+  /// Uploads one local file (picked, or the video/carousel just exported) and attaches it to the post.
+  /// Images are automatically converted to compliant JPEG within `[4:5, 1.91:1]` (and harmonized to slide 1
+  /// for carousels) so Instagram, Facebook, and LinkedIn accept them cleanly.
+  Future<PreparedSocialImage?> _uploadLocal(XFile file, {double? forceAspect}) async {
     setState(() => _uploadProgress = 0);
+    PreparedSocialImage? prepared;
+    String targetPath = file.path;
+    String targetName = file.name;
     List<int>? bytes;
     if (kIsWeb) {
       bytes = await file.readAsBytes();
-      if (!mounted) return;
+      if (!mounted) return null;
+    } else if (SocialMediaImagePrep.isImagePath(file.path)) {
+      prepared = await SocialMediaImagePrep.prepareForUpload(
+        file.path,
+        forceAspect: forceAspect,
+      );
+      targetPath = prepared.path;
+      targetName = targetPath.split(RegExp(r'[/\\]')).lastOrNull ?? file.name;
     }
+    if (!mounted) return null;
     final url = await guarded(
       context,
       () => ref.read(socialApiProvider).uploadFile(
-        file.path,
+        targetPath,
         fileBytes: bytes,
-        filename: file.name,
+        filename: targetName,
         onProgress: (s, t) {
           if (mounted && t > 0) setState(() => _uploadProgress = s / t);
         },
       ),
     );
-    if (!mounted) return;
+    if (!mounted) return null;
     setState(() {
       _uploadProgress = null;
       if (url != null) _mediaUrls.add(url);
     });
+    return prepared;
   }
 
   List<String> _restrictedHits(List<String> forbidden) {
@@ -816,10 +842,10 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
             ? Icons.view_carousel_rounded
             : Icons.image_rounded;
     final String label = isVideo
-        ? 'Video detected (1 video) • Ready for Reels, Shorts, and Feed'
+        ? 'Video detected (1 video) • Reels & Shorts: 9:16 · YT Video: 16:9'
         : isCarousel
-            ? 'Carousel detected (${_mediaUrls.length} files) • Multiple photos & videos'
-            : 'Single Photo detected • Ready for Feed & Community posts';
+            ? 'Carousel detected (${_mediaUrls.length} files) • Auto-fit 4:5 (1080×1350) JPEG for IG, FB & LI'
+            : 'Single Photo detected • Auto-fit 4:5–1.91:1 JPEG for IG, FB & LI';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1630,11 +1656,11 @@ class _PlatformSpec {
         }
         return const _PlatformSpec(
           name: 'Instagram Post / Carousel',
-          mediaTypes: 'Single photo or up to 10 photos & videos',
-          aspectRatios: '1:1 (Square) or 4:5 (Portrait)',
+          mediaTypes: 'Single photo or 2–10 JPEG slides / videos (≤ 8 MB each)',
+          aspectRatios: '4:5 (1080×1350) default · 1:1 · up to 1.91:1 (auto-fit)',
           maxChars: 2200,
-          features: ['Multi-item carousel (photos & videos)', 'Up to 30 hashtags', 'First comment auto-delivery'],
-          guidelines: 'Carousels support photos and videos mixed together. Great for educational carousels and swipeable content.',
+          features: ['Auto JPEG & 4:5 ratio conversion', 'Up to 30 hashtags', 'First comment auto-delivery'],
+          guidelines: 'Carousels require JPEG images sharing the same aspect ratio between 4:5 and 1.91:1. Trimqa converts and aligns slides automatically.',
         );
 
       case SocialPlatform.youtube:
@@ -1673,7 +1699,7 @@ class _PlatformSpec {
           return const _PlatformSpec(
             name: 'Facebook Reel',
             mediaTypes: 'Vertical Video (MP4 / MOV, 3s–90s)',
-            aspectRatios: '9:16 (Reels)',
+            aspectRatios: '9:16 (1080×1920 Reels)',
             maxChars: 63206,
             features: ['Facebook Reels feed', 'Algorithm distribution'],
             guidelines: 'Reels are recommended to non-followers across Facebook for maximum organic audience growth.',
@@ -1681,19 +1707,19 @@ class _PlatformSpec {
         }
         return const _PlatformSpec(
           name: 'Facebook Page Post',
-          mediaTypes: 'Photos, Videos, or Status Update',
-          aspectRatios: '16:9, 1:1, or photo albums',
+          mediaTypes: 'Photos (2–30 JPEG/PNG, ≤ 10 MB), Videos, or Status',
+          aspectRatios: '4:5 (1080×1350), 1:1, 1.91:1, or 16:9 video',
           maxChars: 63206,
           maxTitleChars: 255,
           features: ['Page timeline', 'Photo albums', 'Link previews'],
-          guidelines: 'Great for community discussions. Videos between 1-3 minutes and photo albums perform exceptionally well.',
+          guidelines: 'Great for community discussions. Videos between 1-3 minutes and 4:5/1:1 photo albums perform exceptionally well.',
         );
 
       case SocialPlatform.linkedin:
         return const _PlatformSpec(
           name: 'LinkedIn',
-          mediaTypes: 'Post text, Image, Video, or PDF Document',
-          aspectRatios: '1:1, 16:9, or 4:5',
+          mediaTypes: 'Text, Image/Multi-image (2–20), Video (3s–30m), or PDF',
+          aspectRatios: '4:5 (1080×1350), 1:1, 1.91:1, or 16:9',
           maxChars: 3000,
           maxTitleChars: 200,
           features: ['Professional headlines', 'Rich text formatting', '3-5 relevant hashtags'],

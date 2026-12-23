@@ -15,7 +15,10 @@ async function startServer(storeFile?: string) {
       const addr = server.address() as { port: number };
       resolve({
         base: `http://127.0.0.1:${addr.port}`,
-        close: () => new Promise((r) => server.close(() => r())),
+        close: () => {
+          server.closeAllConnections?.();
+          return new Promise<void>((r) => server.close(() => r()));
+        },
       });
     });
   });

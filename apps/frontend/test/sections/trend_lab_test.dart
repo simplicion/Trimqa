@@ -228,10 +228,10 @@ void main() {
       expect(find.text('Create a script'), findsOneWidget);
 
       // Text posts are not possible on Instagram/YouTube: the sheet says which platforms are skipped.
-      await tester.tap(find.text('Text'));
+      await tester.tap(find.text('Text Post'));
       await settle(tester);
       expect(find.textContaining('Skipped for this format'), findsOneWidget);
-      await tester.tap(find.text('Video'));
+      await tester.tap(find.text('Short Video'));
       await settle(tester);
       final sheet = find.byType(Scrollable).last;
       await tester.scrollUntilVisible(find.text('60s'), 150, scrollable: sheet);

@@ -276,7 +276,7 @@ void main() {
         wordsPerCaption: 4,
       );
       final out = TimelineOps.enhanceCaptions(ir);
-      expect(out.captions[0].words.map((w) => w.highlight).toList(), [false, false, true, false]);
+      expect(out.captions[0].words.map((w) => w.highlight).toList(), [false, false, false, true]); // 'money' (semantic money highlight)
       expect(out.captions[0].text, 'we made serious money');
       expect(out.captions[0].words.last.endMs, ir.captions[0].words.last.endMs);
       expect(out.captions[1].text, 'so here we go');

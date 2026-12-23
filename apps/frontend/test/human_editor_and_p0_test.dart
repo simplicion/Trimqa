@@ -198,9 +198,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('customize-live-preview')), findsOneWidget);
     expect(find.byKey(const ValueKey('customize-font-weight')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('customize-sec-format')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('customize-letter-spacing')), findsOneWidget);
     expect(find.byKey(const ValueKey('customize-line-height')), findsOneWidget);
     expect(find.byKey(const ValueKey('customize-stroke-width')), findsOneWidget);
+    final applyFmt = find.text('Apply Format');
+    await tester.ensureVisible(applyFmt);
+    await tester.tap(applyFmt);
+    await tester.pumpAndSettle();
     final applyBtn = find.byKey(const ValueKey('customize-apply'));
     await tester.ensureVisible(applyBtn);
     await tester.tap(applyBtn);

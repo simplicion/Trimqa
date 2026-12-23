@@ -451,12 +451,13 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
 
         // Per-Format Content Languages (app UI stays English; scripts/copy follow these defaults)
         const SectionHeader('Content Languages'),
-        Container(
-          decoration: BoxDecoration(
-            color: AppTheme.surfaceElevated,
+        Material(
+          color: AppTheme.surfaceElevated,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppTheme.border),
+            side: BorderSide(color: AppTheme.border),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
               for (final entry in [

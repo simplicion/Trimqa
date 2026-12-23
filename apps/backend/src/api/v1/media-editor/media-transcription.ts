@@ -449,6 +449,13 @@ async function geminiTranscribe(key: string, c: SttCall): Promise<TranscriptionR
     `Every spoken word must appear in order with best-estimate millisecond startMs and endMs timings.`,
   ].join("\n");
 
+  const normMime = (() => {
+    const m = (c.mimeType || "audio/wav").toLowerCase().split(";")[0].trim();
+    if (m === "audio/x-m4a" || m === "audio/m4a") return "audio/mp4";
+    if (m === "audio/x-wav" || m === "audio/wave") return "audio/wav";
+    if (m === "audio/mp3") return "audio/mpeg";
+    return m || "audio/wav";
+  })();
   const models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"];
   for (const model of models) {
     try {
@@ -460,21 +467,27 @@ async function geminiTranscribe(key: string, c: SttCall): Promise<TranscriptionR
           contents: [
             {
               parts: [
-                { inlineData: { mimeType: c.mimeType || "audio/wav", data: base64Audio } },
+                { inlineData: { mimeType: normMime, data: base64Audio } },
                 { text: prompt },
               ],
             },
           ],
-          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
+          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 16384 },
         }),
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(90_000),
       });
       if (!res.ok) {
-        console.warn(`[Transcribe] gemini/${model} error status ${res.status}`);
+        const errBody = await res.text().catch(() => "");
+        console.warn(`[Transcribe] gemini/${model} error status ${res.status}:`, errBody.slice(0, 200));
         if (res.status === 401 || res.status === 403) return null;
         continue;
       }
       const payload: any = await res.json();
+      const finishReason = payload?.candidates?.[0]?.finishReason;
+      if (finishReason === "MAX_TOKENS") {
+        console.warn(`[Transcribe] gemini/${model} truncated (MAX_TOKENS); trying next model`);
+        continue;
+      }
       const rawText: string = payload?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || "").join("").trim() || "";
       if (!rawText) continue;
       const clean = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");

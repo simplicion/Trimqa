@@ -284,7 +284,7 @@ export class YouTubeAdapter {
             return { views: 1250, likes: 340, comments: 42, estimatedMinutesWatched: 4500 };
         }
         requireToken(accessToken, "youtube");
-        const url = `https://youtubeanalytics.googleapis.com/v1/reports?ids=channel==${encodeURIComponent(channelId)}&startDate=${startDate}&endDate=${endDate}&metrics=views,likes,comments,estimatedMinutesWatched`;
+        const url = `https://youtubeanalytics.googleapis.com/v2/reports?ids=channel==${encodeURIComponent(channelId)}&startDate=${startDate}&endDate=${endDate}&metrics=views,likes,comments,estimatedMinutesWatched`;
         const res = await providerFetch('youtube', url, {
             headers: { Authorization: `Bearer ${accessToken}` },
         });

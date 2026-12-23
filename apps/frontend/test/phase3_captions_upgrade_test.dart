@@ -94,7 +94,7 @@ void main() {
     expect(tight.captions[0].startMs, 71);
   });
 
-  testWidgets('CaptionCustomizeSheet custom HEX picker & numeric size input work', (tester) async {
+  testWidgets('CaptionCustomizeSheet custom HEX picker works without duplicate size input', (tester) async {
     CaptionOverrides? applied;
     final t = CaptionCatalog.byId('SPOTLIGHT_WORD')!;
     tester.view.physicalSize = const Size(420, 1600);
@@ -116,6 +116,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Duplicate size input lives on the main Captions sheet only.
+    expect(find.byKey(const ValueKey('customize-size-input')), findsNothing);
+
     // Open custom HSV/HEX color dialog for text color.
     await tester.tap(find.byKey(const ValueKey('custom-color-btn-text')));
     await tester.pumpAndSettle();
@@ -123,17 +126,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('custom-color-save')));
     await tester.pumpAndSettle();
 
-    // Enter explicit numeric font size.
-    final sizeField = find.byKey(const ValueKey('customize-size-input'));
-    await tester.enterText(sizeField, '72');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-
     final applyBtn = find.byKey(const ValueKey('customize-apply'));
     await tester.ensureVisible(applyBtn);
     await tester.tap(applyBtn);
     expect(applied?.colors['text'], '#FF5500');
-    expect(applied?.sizePx, 72);
   });
 
   group('StudioController captions UX invariants', () {

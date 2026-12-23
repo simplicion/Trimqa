@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/widgets/common.dart';
 import '../../data/models/project.dart';
@@ -56,8 +55,6 @@ class _ContentTabState extends ConsumerState<ContentTab> {
               return EmptyView(
                 icon: Icons.article_rounded,
                 title: all.isEmpty ? 'No content yet' : 'No matches',
-                actionLabel: 'Create content',
-                onAction: () => context.push('/posts/new?projectId=${widget.project.id}'),
               );
             }
             return RefreshIndicator(

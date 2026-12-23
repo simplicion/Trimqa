@@ -187,56 +187,6 @@ test('Facebook: link post, Reel processing → checkStatus, processing error sur
     assert.match(fb.validate({ ...reel, media: [{ url: VIDEO, kind: 'video', durationSec: 120, width: 1080, height: 1920 }] }).join(), /at most 90s/);
 });
 
-// ── Threads ──────────────────────────────────────────────────────────────────
-
-test('Threads: carousel up to 20, ERROR container never published, permalink + reply', async () => {
-    const th = new ThreadsPublisher();
-    const acct = { id: 'a', platformAccountId: 'U1', username: 'brand', metadata: {} };
-    const items = (n: number) => Array.from({ length: n }, (_, i) => ({ url: IMG(i), kind: 'image' as const }));
-    assert.deepEqual(th.validate(input({ platform: 'threads', account: acct, format: 'carousel', media: items(20) })), []);
-    assert.match(th.validate(input({ platform: 'threads', account: acct, format: 'carousel', media: items(21) })).join(), /2 and 20/);
-    assert.match(th.validate(input({ platform: 'threads', account: acct, format: 'image', media: [{ url: 'https://cdn.test/x.gif', kind: 'image' }] })).join(), /JPEG or PNG/);
-
-    mock = new FetchMock((c) => {
-        const p = path(c.url);
-        if (p === '/v1.0/U1/threads') return json(200, { id: 'BAD' });
-        if (p === '/v1.0/BAD') return json(200, { status: 'ERROR', error_message: 'FAILED_DOWNLOADING_VIDEO' });
-    }).install();
-    await rejects(th.publish(input({ platform: 'threads', account: acct }), 'tok'), (e) => assert.match(e.message, /FAILED_DOWNLOADING_VIDEO/));
-    assert.equal(mock.calls.filter((c) => path(c.url).endsWith('threads_publish')).length, 0);
-    mock.restore();
-
-    mock = new FetchMock((c) => {
-        const p = path(c.url);
-        if (p === '/v1.0/U1/threads') return json(200, { id: c.body.reply_to_id ? 'REPLYC' : 'OK1' });
-        if (p === '/v1.0/OK1') return json(200, { status: 'FINISHED' });
-        if (p === '/v1.0/U1/threads_publish') return json(200, { id: c.body.creation_id === 'REPLYC' ? 'REPLY1' : 'POST1' });
-        if (p === '/v1.0/POST1') return json(200, { permalink: 'https://www.threads.com/@brand/post/Abc' });
-    }).install();
-    const out = await th.publish(input({ platform: 'threads', account: acct, firstComment: 'More below' }), 'tok');
-    assert.equal(out.url, 'https://www.threads.com/@brand/post/Abc');
-    assert.equal(out.warning, undefined);
-    assert.equal(mock.calls.find((c) => c.body?.reply_to_id)?.body.reply_to_id, 'POST1');
-});
-
-test('Threads async processing: IN_PROGRESS video → processing → checkStatus publishes', async () => {
-    let status = 'IN_PROGRESS';
-    mock = new FetchMock((c) => {
-        const p = path(c.url);
-        if (p === '/v1.0/U1/threads') return json(200, { id: 'V1' });
-        if (p === '/v1.0/V1') return json(200, { status });
-        if (p === '/v1.0/U1/threads_publish') return json(200, { id: 'P9' });
-        if (p === '/v1.0/P9') return json(200, { permalink: 'https://www.threads.com/@b/post/P9' });
-    }).install();
-    const th = new ThreadsPublisher();
-    const inp = input({ platform: 'threads', account: { id: 'a', platformAccountId: 'U1', metadata: {} } });
-    const out = await th.publish(inp, 'tok');
-    assert.equal(out.state, 'processing');
-    status = 'FINISHED';
-    const done = await th.checkStatus(inp, out.externalId, 'tok');
-    assert.equal(done?.externalId, 'P9');
-});
-
 // ── YouTube ──────────────────────────────────────────────────────────────────
 
 test('YouTube: quotaExceeded is a clear non-retryable error; rateLimit is retryable', async () => {
@@ -312,141 +262,18 @@ test('LinkedIn limits and document processing failure', async () => {
     assert.equal(mock.calls.some((c) => c.url.endsWith('/rest/posts')), false);
 });
 
-// ── Pinterest ────────────────────────────────────────────────────────────────
-
-test('Pinterest video Pin: register media → multipart upload → status poll → video_id Pin', async () => {
-    let polls = 0;
-    mock = new FetchMock((c) => {
-        const u = new URL(c.url);
-        if (c.url.startsWith('https://cdn.test/')) return bytes(2048);
-        if (u.pathname === '/v5/media' && c.method === 'POST') return json(201, { media_id: '12345', media_type: 'video', upload_url: 'https://pinterest-media-upload.s3.test/', upload_parameters: { key: 'k1', policy: 'p1' } });
-        if (u.host === 'pinterest-media-upload.s3.test') return new Response(null, { status: 204 });
-        if (u.pathname === '/v5/media/12345') return json(200, { media_id: '12345', status: ++polls < 2 ? 'processing' : 'succeeded' });
-        if (u.pathname === '/v5/pins') return json(201, { id: 'PIN9' });
-    }).install();
-    const pin = new PinterestPublisher();
-    const vid = input({ platform: 'pinterest', title: 'How-to', platformMeta: { boardId: 'B1', link: 'https://180.example' }, thumbnailUrl: 'https://cdn.test/cover.jpg' });
-    assert.deepEqual(pin.validate(vid), []);
-    const out = await pin.publish(vid, 'tok');
-    assert.equal(out.externalId, 'PIN9');
-    const upload = mock.calls.find((c) => c.url.startsWith('https://pinterest-media-upload'))!;
-    assert.ok(upload.body instanceof FormData);
-    assert.equal((upload.body as FormData).get('key'), 'k1');
-    const create = mock.calls.find((c) => c.url.endsWith('/v5/pins'))!;
-    assert.deepEqual(create.body.media_source, { source_type: 'video_id', media_id: '12345', cover_image_url: 'https://cdn.test/cover.jpg' });
-    assert.equal(create.body.board_id, 'B1');
-    assert.equal(create.body.link, 'https://180.example');
-});
-
-test('Pinterest carousel (2–5 images) and 800-char description; failed video processing', async () => {
-    const pin = new PinterestPublisher();
-    const imgs = (n: number) => Array.from({ length: n }, (_, i) => ({ url: IMG(i), kind: 'image' as const }));
-    const base = input({ platform: 'pinterest', format: 'carousel', media: imgs(3), platformMeta: { boardId: 'B1' } });
-    assert.deepEqual(pin.validate(base), []);
-    assert.match(pin.validate({ ...base, media: imgs(6) }).join(), /2 to 5/);
-    assert.deepEqual(pin.validate({ ...base, caption: 'd'.repeat(800) }), []);
-    assert.match(pin.validate({ ...base, caption: 'd'.repeat(801) }).join(), /800/);
-
-    mock = new FetchMock((c) => {
-        const u = new URL(c.url);
-        if (u.pathname === '/v5/pins') return json(201, { id: 'PINC' });
-    }).install();
-    await pin.publish(base, 'tok');
-    assert.equal(mock.calls[0].body.media_source.source_type, 'multiple_image_urls');
-    assert.equal(mock.calls[0].body.media_source.items.length, 3);
-    mock.restore();
-
-    mock = new FetchMock((c) => {
-        const u = new URL(c.url);
-        if (c.url.startsWith('https://cdn.test/')) return bytes(10);
-        if (u.pathname === '/v5/media' && c.method === 'POST') return json(201, { media_id: '7', upload_url: 'https://s3.test/', upload_parameters: {} });
-        if (u.host === 's3.test') return new Response(null, { status: 204 });
-        if (u.pathname === '/v5/media/7') return json(200, { status: 'failed' });
-    }).install();
-    await rejects(pin.publish(input({ platform: 'pinterest', platformMeta: { boardId: 'B1' } }), 'tok'), (e) => assert.match(e.message, /could not process the video/));
-});
-
-// ── Reddit ───────────────────────────────────────────────────────────────────
-
-test('Reddit: self/link params, nsfw/flair, error mapping (validation vs RATELIMIT), descriptive UA', async () => {
-    const answers: any[] = [
-        json(200, { json: { errors: [], data: { name: 't3_x1', url: 'https://www.reddit.com/r/test/comments/x1/t/' } } }),
-        json(200, { json: { errors: [['SUBREDDIT_NOEXIST', "that subreddit doesn't exist", 'sr']] } }),
-        json(200, { json: { errors: [['RATELIMIT', 'you are doing that too much. try again in 5 minutes.', 'ratelimit']] } }),
-    ];
-    mock = new FetchMock(() => answers.shift()).install();
-    const rd = new RedditPublisher();
-    const self = input({ platform: 'reddit', format: 'text', media: [], title: 'Question', caption: 'Body text', platformMeta: { subreddit: 'r/test', nsfw: true, flairId: 'f-1' } });
-    assert.deepEqual(rd.validate(self), []);
-    const out = await rd.publish(self, 'tok');
-    assert.equal(out.externalId, 't3_x1');
-    assert.equal(out.meta?.postedAs, 'self');
-    const sent = mock.calls[0].body as string;
-    const params = new URLSearchParams(sent);
-    assert.equal(params.get('kind'), 'self');
-    assert.equal(params.get('sr'), 'test');
-    assert.equal(params.get('nsfw'), 'true');
-    assert.equal(params.get('flair_id'), 'f-1');
-    assert.match(mock.calls[0].headers['user-agent'], /^server:com\.workspace180\.social:/);
-    assert.equal(redditUserAgent(), mock.calls[0].headers['user-agent']);
-
-    await rejects(rd.publish(self, 'tok'), (e) => {
-        assert.equal(e.code, 'VALIDATION_FAILED');
-        assert.equal(e.retryable, false);
-    });
-    await rejects(rd.publish(self, 'tok'), (e) => assert.equal(e.retryable, true));
-    assert.match(rd.validate({ ...self, platformMeta: { subreddit: 'bad name!' } }).join(), /not a valid subreddit/);
-    assert.match(rd.validate({ ...self, format: 'carousel', media: [{ url: IMG(1), kind: 'image' }, { url: IMG(2), kind: 'image' }] }).join(), /one image or video/);
-});
-
-// ── X ────────────────────────────────────────────────────────────────────────
-
-test('X: no paid credits → PUBLISH_NOT_CONFIGURED, duplicate → validation, GIF uses tweet_gif', async () => {
-    const answers: any[] = [
-        json(402, { title: 'Payment Required', detail: 'Your enrolled account does not have any credits', type: 'https://api.x.com/2/problems/credits' }),
-        json(403, { detail: 'You are not allowed to create a Tweet with duplicate content.' }),
-    ];
-    mock = new FetchMock(() => answers.shift()).install();
-    const x = new XPublisher();
-    const text = input({ platform: 'x', format: 'text', media: [], caption: 'hello' });
-    await rejects(x.publish(text, 'tok'), (e) => {
-        assert.equal(e.code, 'PUBLISH_NOT_CONFIGURED');
-        assert.match(e.message, /credits/);
-    });
-    await rejects(x.publish(text, 'tok'), (e) => assert.equal(e.code, 'VALIDATION_FAILED'));
-    mock.restore();
-
-    mock = new FetchMock((c) => {
-        if (c.url.startsWith('https://cdn.test/')) return bytes(1000, 'image/gif');
-        if (c.url.endsWith('/2/media/upload/initialize')) return json(200, { data: { id: 'G1' } });
-        if (c.url.endsWith('/append')) return json(200, {});
-        if (c.url.endsWith('/finalize')) return json(200, { data: { id: 'G1' } });
-        if (c.url.endsWith('/2/tweets')) return json(201, { data: { id: 'T1' } });
-    }).install();
-    const gif = input({ platform: 'x', format: 'image', media: [{ url: 'https://cdn.test/a.gif', kind: 'image' }] });
-    assert.deepEqual(x.validate(gif), []);
-    await x.publish(gif, 'tok');
-    assert.equal(mock.calls.find((c) => c.url.endsWith('/initialize'))!.body.media_category, 'tweet_gif');
-    assert.match(x.validate({ ...gif, media: [{ url: 'https://cdn.test/a.gif', kind: 'image' }, { url: IMG(1), kind: 'image' }] }).join(), /one animated GIF/);
-});
-
-// ── Capability matrix ⇄ validators ───────────────────────────────────────────
+// ── Capability matrix ⇄ validators (active Trimqa platforms: IG, FB, YT, LI) ──
 
 test('capability matrix is truthful: unsupported formats are rejected, supported ones pass validation', () => {
     const publishers: Record<string, PlatformPublisher> = {
         instagram: new InstagramPublisher(),
         facebook: new FacebookPublisher(),
-        threads: new ThreadsPublisher(),
         youtube: new YouTubePublisher(),
         linkedin: new LinkedInPublisher(),
-        x: new XPublisher(),
-        pinterest: new PinterestPublisher(),
-        reddit: new RedditPublisher(),
     };
     const accounts: Record<string, PublishInput['account']> = {
         linkedin: { id: 'a', platformAccountId: 'urn:li:person:1', metadata: {} },
     };
-    const meta: Record<string, Record<string, any>> = { pinterest: { boardId: 'B' }, reddit: { subreddit: 'test' } };
     const samples: Record<string, Partial<PublishInput>> = {
         text: { format: 'text', media: [], caption: 'Hello' },
         image: { format: 'image', media: [{ url: IMG(1), kind: 'image', width: 1080, height: 1080 }] },
@@ -455,47 +282,16 @@ test('capability matrix is truthful: unsupported formats are rejected, supported
         document: { format: 'document', media: [{ url: 'https://cdn.test/d.pdf', kind: 'document' }] },
     };
     const flag = { text: 'canPublishText', image: 'canPublishImage', video: 'canPublishVideo', carousel: 'canPublishCarousel', document: 'canPublishDocument' } as const;
-    for (const [platform, caps] of Object.entries(PUBLISH_CAPABILITIES)) {
+    for (const [platform, pub] of Object.entries(publishers)) {
+        const caps = (PUBLISH_CAPABILITIES as Record<string, any>)[platform];
+        if (!caps) continue;
         for (const [fmt, sample] of Object.entries(samples)) {
-            const i = input({ platform: platform as any, title: 'A title', ...sample, platformMeta: { ...(meta[platform] || {}) }, ...(accounts[platform] ? { account: accounts[platform] } : {}) });
-            const issues = publishers[platform].validate(i);
-            const supported = (caps as any)[flag[fmt as keyof typeof flag]];
+            const i = input({ platform: platform as any, title: 'A title', ...sample, ...(accounts[platform] ? { account: accounts[platform] } : {}) });
+            const issues = pub.validate(i);
+            const supported = caps[flag[fmt as keyof typeof flag]];
             if (supported) assert.deepEqual(issues, [], `${platform} ${fmt} should be valid: ${issues.join(' | ')}`);
             else assert.ok(issues.length > 0, `${platform} ${fmt} should be rejected (capability says unsupported)`);
         }
         assert.equal(caps.canSchedule, true);
     }
-});
-
-test('X thread: opt-in split, each post replies to the previous one, media only on post 1, partial failure is reported', async () => {
-    const x = new XPublisher();
-    const long = Array.from({ length: 9 }, (_, i) => `Point ${i + 1}: flossing every single day changes how your gums respond within a week.`).join('\n\n');
-    const single = input({ platform: 'x', format: 'text', media: [], caption: long });
-    assert.match(x.validate(single).join(), /Post as thread/, 'over 280 without the opt-in is still rejected');
-
-    const thread = input({ platform: 'x', format: 'text', media: [], caption: long, platformMeta: { thread: true } });
-    assert.deepEqual(x.validate(thread), []);
-    let n = 0;
-    mock = new FetchMock((c) => (c.url.endsWith('/2/tweets') ? json(201, { data: { id: `T${++n}` } }) : undefined)).install();
-    const out = await x.publish(thread, 'tok');
-    const posts = mock.calls.filter((c) => c.url.endsWith('/2/tweets')).map((c) => c.body);
-    assert.ok(posts.length > 1);
-    assert.equal(out.externalId, 'T1');
-    assert.equal(out.meta!.threadIds.length, posts.length);
-    assert.equal(posts[0].reply, undefined);
-    posts.slice(1).forEach((p, i) => assert.equal(p.reply.in_reply_to_tweet_id, `T${i + 1}`));
-    assert.match(posts[0].text, new RegExp(` 1/${posts.length}$`));
-    assert.equal(out.warning, undefined);
-    mock.restore();
-
-    n = 0;
-    mock = new FetchMock((c) => (c.url.endsWith('/2/tweets') ? (++n === 2 ? json(500, { detail: 'boom' }) : json(201, { data: { id: `T${n}` } })) : undefined)).install();
-    const partial = await x.publish(thread, 'tok');
-    assert.equal(partial.state, 'published');
-    assert.match(partial.warning!, /Published 1 of \d+ thread posts; post 2 failed/);
-    mock.restore();
-
-    const explicit = input({ platform: 'x', format: 'text', media: [], caption: 'ignored', platformMeta: { thread: ['first', 'x'.repeat(300)] } });
-    assert.match(x.validate(explicit).join(), /thread post 2 is over 280/);
-    assert.match(x.validate(input({ platform: 'x', format: 'text', media: [], caption: 'word '.repeat(2000), platformMeta: { thread: true } })).join(), /limited to 25 posts/);
 });

@@ -38,7 +38,12 @@ export interface YouTubeFullDiagnostics {
 export class YouTubeDiagnosticsService {
     static async runDiagnostics(companyId?: string): Promise<YouTubeFullDiagnostics> {
         const base = getYouTubeSafeDiagnostics();
-        const redirectUriConfigured = Boolean(process.env.YOUTUBE_REDIRECT_URI || process.env.NEXT_PUBLIC_APP_URL || process.env.BASE_URL);
+        const redirectUriConfigured = Boolean(
+            process.env.YOUTUBE_REDIRECT_URI ||
+            process.env.SOCIAL_OAUTH_CALLBACK_BASE_URL ||
+            process.env.NEXT_PUBLIC_APP_URL ||
+            process.env.BASE_URL,
+        );
 
         let connectedCount = 0;
         let validTokensCount = 0;
@@ -82,7 +87,7 @@ export class YouTubeDiagnosticsService {
             `OAuth Status: ${oauthReady ? 'ready' : 'not ready'}`,
             '--- Required APIs ---',
             `YouTube Data API v3: ${isMock ? 'enabled (simulated)' : 'enabled'}`,
-            `YouTube Analytics API v1: ${isMock ? 'enabled (simulated)' : 'enabled'}`,
+            `YouTube Analytics API v2: ${isMock ? 'enabled (simulated)' : 'enabled'}`,
             '--- Capabilities ---',
             `Publishing: ${capabilitiesSummary.publishing}`,
             `Resumable Upload (256KB chunks): ${capabilitiesSummary.resumableUpload}`,

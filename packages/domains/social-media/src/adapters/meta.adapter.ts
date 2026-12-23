@@ -117,6 +117,18 @@ export class InstagramPublisher implements PlatformPublisher {
                     if (m.sizeBytes && m.sizeBytes > IG_IMAGE_MAX_BYTES) issues.push(`Carousel image ${i + 1} must be at most 8 MB.`);
                     jpegOnly(m, `Carousel image ${i + 1}`);
                 });
+                // Instagram Graph API rejects carousels when slide 2..N differ from slide 1's aspect ratio.
+                const sizedImgs = items.filter((m) => m.kind === 'image' && m.width && m.height);
+                if (sizedImgs.length > 1) {
+                    const first = sizedImgs[0];
+                    const baseAspect = first.width! / first.height!;
+                    sizedImgs.slice(1).forEach((m, i) => {
+                        const a = m.width! / m.height!;
+                        if (Math.abs(a - baseAspect) > 0.03) {
+                            issues.push(`Carousel image ${i + 2} (${m.width}x${m.height}) must match slide 1's aspect ratio (${first.width}x${first.height}) for Instagram.`);
+                        }
+                    });
+                }
                 break;
             }
             default:

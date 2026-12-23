@@ -1340,6 +1340,12 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
                             done: 'Clip mirrored',
                           );
                         },
+                        onRotate: () {
+                          _edit(
+                            (ir) => TimelineOps.rotate(ir, index: sel, rotate90: true),
+                            done: 'Rotated 90°',
+                          );
+                        },
                         onMove: (to) {
                           if (_edit((ir) => TimelineOps.moveClip(ir, sel, to)))
                             c.select(to);
@@ -1560,7 +1566,11 @@ class _Preview extends StatelessWidget {
                       children: [
                         if (native case final n?) ...[
                           Positioned.fill(
-                            child: NativeCompositionPreview(controller: n),
+                            child: InteractiveViewer(
+                              minScale: 1.0,
+                              maxScale: 4.0,
+                              child: NativeCompositionPreview(controller: n),
+                            ),
                           ),
                           if (n.error case final err?)
                             Positioned(
@@ -2860,16 +2870,8 @@ class _TranscriptChip extends StatelessWidget {
         AppTheme.accentBlue,
         Icons.graphic_eq_rounded,
       ),
-      TranscriptState.ready => (
-        'Transcript ready · ${c.words.length} words',
-        AppTheme.success,
-        Icons.check_circle_rounded,
-      ),
-      TranscriptState.failed => (
-        'No transcript: ${errorText(c.transcriptError ?? '')}',
-        AppTheme.warning,
-        Icons.info_rounded,
-      ),
+      TranscriptState.ready => ('', AppTheme.success, Icons.check_circle_rounded),
+      TranscriptState.failed => ('', AppTheme.warning, Icons.info_rounded),
       TranscriptState.idle => ('', AppTheme.textMuted, Icons.info_rounded),
     };
     if (label.isEmpty) return SizedBox.shrink();
@@ -2889,9 +2891,6 @@ class _TranscriptChip extends StatelessWidget {
               style: TextStyle(fontSize: 12, color: color),
             ),
           ),
-          if (c.transcriptState == TranscriptState.failed &&
-              (c.meta?.hasAudio ?? false))
-            TextButton(onPressed: c.transcribe, child: Text('Retry')),
         ],
       ),
     );
@@ -2910,6 +2909,7 @@ class _ClipActions extends StatelessWidget {
     required this.onCopy,
     required this.onPaste,
     required this.onMirror,
+    required this.onRotate,
     required this.onMove,
     required this.onClose,
   });
@@ -2921,6 +2921,7 @@ class _ClipActions extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onPaste;
   final VoidCallback onMirror;
+  final VoidCallback onRotate;
   final ValueChanged<int> onMove;
   final VoidCallback onClose;
 
@@ -2988,15 +2989,16 @@ class _ClipActions extends StatelessWidget {
                 action('Split', Icons.content_cut_rounded, onSplit),
                 action('Volume', Icons.volume_up_rounded, () => onTool(StudioTool.volume)),
                 action('Speed', Icons.speed_rounded, () => onTool(StudioTool.speed)),
-                action('Trim', Icons.straighten_rounded, () => onTool(StudioTool.trim)),
-                action('Transform', Icons.transform_rounded, () => onTool(StudioTool.transform)),
+                if (StudioFeatureFlags.trim)
+                  action('Trim', Icons.straighten_rounded, () => onTool(StudioTool.trim)),
                 action('Mirror', Icons.flip_rounded, onMirror),
-                action('Rotate', Icons.rotate_90_degrees_cw_rounded, () => onTool(StudioTool.rotate)),
+                action('Rotate', Icons.rotate_90_degrees_cw_rounded, onRotate),
                 action('Crop', Icons.crop_rounded, () => onTool(StudioTool.canvas)),
                 action('Copy', Icons.copy_rounded, onCopy),
                 action('Paste', Icons.paste_rounded, hasCopied ? onPaste : null),
                 action('Duplicate', Icons.copy_all_rounded, () => onTool(StudioTool.duplicate)),
                 if (StudioFeatureFlags.advancedEditor) ...[
+                  action('Transform', Icons.transform_rounded, () => onTool(StudioTool.transform)),
                   action('Audio FX', Icons.graphic_eq_rounded, () => onTool(StudioTool.audioFx)),
                   action('Extract', Icons.audiotrack_rounded, () => onTool(StudioTool.extractAudio)),
                   action('Effects', Icons.auto_fix_high_rounded, () => onTool(StudioTool.effects)),
@@ -3045,14 +3047,14 @@ class _ToolBar extends StatelessWidget {
   const _ToolBar({required this.onTool});
   final ValueChanged<StudioTool> onTool;
 
-  static const _v1CoreTools = [
+  static List<StudioTool> get _v1CoreTools => [
     StudioTool.captions,
     StudioTool.text,
     StudioTool.music,
     StudioTool.voiceover,
-    StudioTool.broll,
-    StudioTool.zoom,
-    StudioTool.trim,
+    StudioTool.broll, // relabeled 'Overlay'
+    if (StudioFeatureFlags.zoom) StudioTool.zoom,
+    if (StudioFeatureFlags.trim) StudioTool.trim,
   ];
 
   @override

@@ -17,7 +17,6 @@ void main() {
     '/projects',
     '/posts/post1',
     '/posts/new?projectId=p1',
-    '/projects/p1/calendar',
     '/projects/p1/content',
     '/projects/p1/publishing',
     '/projects/p1/engagement',

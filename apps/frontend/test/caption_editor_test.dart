@@ -178,38 +178,40 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('shows only the editable fields', (tester) async {
+    testWidgets('shows simplified Customize controls with Format bottom sheet (no Position/SafeZone/Size duplication)', (tester) async {
       await pumpSheet(tester, _template(editable: ['colors', 'case']));
       expect(find.byKey(const ValueKey('customize-colors')), findsOneWidget);
-      expect(find.byKey(const ValueKey('customize-case')), findsOneWidget);
-      for (final k in ['customize-size', 'customize-position', 'caption-drag-pad', 'customize-words', 'customize-motion']) {
+      expect(find.byKey(const ValueKey('customize-sec-format')), findsOneWidget);
+      expect(find.byKey(const ValueKey('customize-sec-font-family')), findsNothing);
+      for (final k in ['customize-size', 'customize-position', 'caption-drag-pad', 'customize-sec-align', 'customize-sec-position', 'customize-motion']) {
         expect(find.byKey(ValueKey(k)), findsNothing, reason: k);
       }
       await pumpSheet(tester, _template());
-      final posSection = find.byKey(const ValueKey('customize-sec-position'));
-      await tester.ensureVisible(posSection);
-      await tester.tap(posSection);
+      expect(find.byKey(const ValueKey('customize-colors')), findsOneWidget);
+      expect(find.byKey(const ValueKey('customize-motion')), findsOneWidget);
+      expect(find.byKey(const ValueKey('customize-font-family')), findsOneWidget);
+      expect(find.byKey(const ValueKey('customize-sec-format')), findsOneWidget);
+      // Format controls open inside a bottom sheet.
+      await tester.tap(find.byKey(const ValueKey('customize-sec-format')));
       await tester.pumpAndSettle();
-      for (final k in ['customize-colors', 'customize-size', 'customize-position', 'caption-drag-pad', 'customize-case', 'customize-words', 'customize-motion']) {
-        expect(find.byKey(ValueKey(k)), findsOneWidget, reason: k);
-      }
+      expect(find.byKey(const ValueKey('customize-case')), findsOneWidget);
+      await tester.tap(find.text('Apply Format'));
+      await tester.pumpAndSettle();
       // Brand colours come first.
       expect(find.bySemanticsLabel('Brand colour #123ABC'), findsWidgets);
     });
 
-    testWidgets('size slider is bounded by the template range', (tester) async {
+    testWidgets('format sheet updates case and applies cleanly', (tester) async {
       CaptionOverrides? got;
       await pumpSheet(tester, _template(), onApply: (o, _) => got = o);
-      final slider = tester.widget<Slider>(find.byKey(const ValueKey('customize-size')));
-      expect((slider.min, slider.max), (40.0, 90.0));
-      await tester.drag(find.byKey(const ValueKey('customize-size')), const Offset(2000, 0));
+      await tester.tap(find.byKey(const ValueKey('customize-sec-format')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('T'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply Format'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('customize-apply')));
-      expect(got!.sizePx, 90);
-      await tester.drag(find.byKey(const ValueKey('customize-size')), const Offset(-2000, 0));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('customize-apply')));
-      expect(got!.sizePx, 40);
+      expect(got!.textCase, 'upper');
     });
 
     testWidgets('a brand colour tap sets that colour; Reset calls back', (tester) async {

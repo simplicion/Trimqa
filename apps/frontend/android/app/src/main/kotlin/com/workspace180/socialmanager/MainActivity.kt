@@ -8,12 +8,31 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.media.ExifInterface
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 @UnstableApi
 class MainActivity : FlutterActivity() {
@@ -81,6 +100,128 @@ class MainActivity : FlutterActivity() {
                             }
                             result.success(true)
                         }
+                    }
+                    "saveToGallery" -> {
+                        val path = call.argument<String>("path")
+                        val displayName = call.argument<String>("name")
+                        val isVideo = call.argument<Boolean>("isVideo") ?: false
+                        if (path.isNullOrEmpty()) {
+                            result.error("INVALID_PATH", "File path is required", null)
+                            return@setMethodCallHandler
+                        }
+                        val src = File(path)
+                        if (!src.exists()) {
+                            result.error("FILE_NOT_FOUND", "File does not exist", null)
+                            return@setMethodCallHandler
+                        }
+                        val safeName = SocialMediaImageMath.sanitizeGalleryName(displayName, src.name)
+                        val mime = if (isVideo) {
+                            when {
+                                safeName.endsWith(".mov", true) -> "video/quicktime"
+                                safeName.endsWith(".webm", true) -> "video/webm"
+                                else -> "video/mp4"
+                            }
+                        } else {
+                            when {
+                                safeName.endsWith(".jpg", true) || safeName.endsWith(".jpeg", true) -> "image/jpeg"
+                                safeName.endsWith(".webp", true) -> "image/webp"
+                                else -> "image/png"
+                            }
+                        }
+                        Thread {
+                            try {
+                                val cr = applicationContext.contentResolver
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val collection = if (isVideo) {
+                                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                                    } else {
+                                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                                    }
+                                    val relDir = if (isVideo) {
+                                        "${Environment.DIRECTORY_MOVIES}/Trimqa"
+                                    } else {
+                                        "${Environment.DIRECTORY_PICTURES}/Trimqa"
+                                    }
+                                    val values = ContentValues().apply {
+                                        put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                                        put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                                    }
+                                    val uri = cr.insert(collection, values)
+                                        ?: throw IllegalStateException("Could not create gallery entry")
+                                    try {
+                                        cr.openOutputStream(uri)?.use { out ->
+                                            FileInputStream(src).use { input -> input.copyTo(out) }
+                                        } ?: throw IllegalStateException("Could not open gallery output stream")
+                                        values.clear()
+                                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                                        cr.update(uri, values, null, null)
+                                    } catch (copyErr: Exception) {
+                                        cr.delete(uri, null, null)
+                                        throw copyErr
+                                    }
+                                    runOnUiThread { result.success(uri.toString()) }
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    val dir = File(
+                                        Environment.getExternalStoragePublicDirectory(
+                                            if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                                        ),
+                                        "Trimqa"
+                                    )
+                                    if (!dir.exists()) dir.mkdirs()
+                                    val dest = File(dir, safeName)
+                                    src.copyTo(dest, overwrite = true)
+                                    MediaScannerConnection.scanFile(
+                                        applicationContext,
+                                        arrayOf(dest.absolutePath),
+                                        arrayOf(mime),
+                                        null
+                                    )
+                                    runOnUiThread { result.success(dest.absolutePath) }
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("SAVE_FAILED", e.message, null) }
+                            }
+                        }.start()
+                    }
+                    "encodeImageForSocial" -> {
+                        val srcPath = call.argument<String>("path")
+                        val outPath = call.argument<String>("outPath")
+                        val minAspect = call.argument<Double>("minAspect") ?: 0.8
+                        val maxAspect = call.argument<Double>("maxAspect") ?: 1.91
+                        val forceAspect = call.argument<Double>("forceAspect")
+                        val maxWidth = call.argument<Int>("maxWidth") ?: 1080
+                        val quality = call.argument<Int>("quality") ?: 92
+                        if (srcPath.isNullOrEmpty()) {
+                            result.error("INVALID_PATH", "Image path is required", null)
+                            return@setMethodCallHandler
+                        }
+                        val srcFile = File(srcPath)
+                        if (!srcFile.exists()) {
+                            result.error("FILE_NOT_FOUND", "Image file does not exist", null)
+                            return@setMethodCallHandler
+                        }
+                        Thread {
+                            try {
+                                val resMap = encodeImageForSocialPlatform(
+                                    srcFile = srcFile,
+                                    outFile = if (!outPath.isNullOrBlank()) File(outPath) else File(
+                                        cacheDir,
+                                        "social_norm_${System.currentTimeMillis()}_${srcFile.nameWithoutExtension.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.jpg"
+                                    ),
+                                    minAspect = minAspect,
+                                    maxAspect = maxAspect,
+                                    forceAspect = forceAspect,
+                                    maxWidth = maxWidth,
+                                    quality = quality,
+                                )
+                                runOnUiThread { result.success(resMap) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("ENCODE_FAILED", e.message, null) }
+                            }
+                        }.start()
                     }
                     else -> result.notImplemented()
                 }
@@ -200,5 +341,123 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * Converts any local image (PNG/WebP/HEIC/JPEG) into an opaque JPEG guaranteed to satisfy
+     * Instagram/Facebook/LinkedIn rules: [minAspect, maxAspect] (or exact [forceAspect] for carousel slides),
+     * capped width, even pixel dimensions, and <= 8 MB.
+     */
+    private fun encodeImageForSocialPlatform(
+        srcFile: File,
+        outFile: File,
+        minAspect: Double,
+        maxAspect: Double,
+        forceAspect: Double?,
+        maxWidth: Int,
+        quality: Int,
+    ): Map<String, Any> {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) throw IllegalStateException("Could not decode image bounds")
+
+        var sample = 1
+        val maxSide = max(rawW, rawH)
+        while (maxSide / (sample * 2) >= max(maxWidth * 2, 2160)) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        var bmp = BitmapFactory.decodeFile(srcFile.absolutePath, opts)
+            ?: throw IllegalStateException("Could not decode image")
+
+        // Apply EXIF rotation so portrait phone shots aren't uploaded sideways.
+        try {
+            val exif = ExifInterface(srcFile.absolutePath)
+            val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            }
+            if (!matrix.isIdentity) {
+                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                if (rotated !== bmp) bmp.recycle()
+                bmp = rotated
+            }
+        } catch (_: Exception) {
+        }
+
+        val srcW = bmp.width
+        val srcH = bmp.height
+        val plan = SocialMediaImageMath.computeFitPlan(
+            srcWidth = srcW,
+            srcHeight = srcH,
+            minAspect = minAspect,
+            maxAspect = maxAspect,
+            forceAspect = forceAspect,
+            maxWidth = maxWidth,
+        )
+        val outW = plan.outWidth
+        val outH = plan.outHeight
+
+        val outBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(outBmp)
+        canvas.drawColor(Color.parseColor("#09090B"))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        if (plan.useCoverCrop) {
+            canvas.drawBitmap(
+                bmp,
+                null,
+                RectF(plan.drawLeft, plan.drawTop, plan.drawLeft + plan.drawWidth, plan.drawTop + plan.drawHeight),
+                paint,
+            )
+        } else {
+            // Soft downscale->upscale backdrop (zero RenderScript dependency) + uncropped contain foreground.
+            val bgTinyW = max(12, outW / 28)
+            val bgTinyH = max(12, outH / 28)
+            val tiny = Bitmap.createScaledBitmap(bmp, bgTinyW, bgTinyH, true)
+            val bgScale = max(outW.toDouble() / srcW, outH.toDouble() / srcH).toFloat()
+            val bgW = (srcW * bgScale)
+            val bgH = (srcH * bgScale)
+            val bgLeft = (outW - bgW) / 2f
+            val bgTop = (outH - bgH) / 2f
+            canvas.drawBitmap(tiny, null, RectF(bgLeft, bgTop, bgLeft + bgW, bgTop + bgH), paint)
+            tiny.recycle()
+            canvas.drawColor(Color.argb(122, 9, 9, 11))
+
+            canvas.drawBitmap(
+                bmp,
+                null,
+                RectF(plan.drawLeft, plan.drawTop, plan.drawLeft + plan.drawWidth, plan.drawTop + plan.drawHeight),
+                paint,
+            )
+        }
+        bmp.recycle()
+
+        outFile.parentFile?.mkdirs()
+        val maxBytes = 8 * 1024 * 1024
+        var chosenQuality = quality.coerceIn(60, 96)
+        for (q in listOf(chosenQuality, 82, 72, 60).distinct()) {
+            FileOutputStream(outFile).use { fos ->
+                outBmp.compress(Bitmap.CompressFormat.JPEG, q, fos)
+            }
+            chosenQuality = q
+            if (outFile.length() <= maxBytes) break
+        }
+        outBmp.recycle()
+
+        return mapOf(
+            "path" to outFile.absolutePath,
+            "width" to outW,
+            "height" to outH,
+            "sizeBytes" to outFile.length(),
+            "quality" to chosenQuality,
+        )
     }
 }

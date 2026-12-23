@@ -288,9 +288,11 @@ void main() {
     final b = seededBackend();
     await pumpApp(tester, b, location: '/posts/new?projectId=p1');
 
-    expect(find.byType(PlatformBrandIcon), findsNWidgets(4));
     expect(find.text('1. Content'), findsNothing);
     await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Test post launch');
+    await tester.scrollUntilVisible(find.text('Instagram'), 250, scrollable: find.byType(Scrollable).first);
+    await settle(tester);
+    expect(find.byType(PlatformBrandIcon), findsNWidgets(4));
     await tapVisible(tester, find.text('Instagram'));
     if (find.text('Save Instagram Settings').evaluate().isNotEmpty) {
       await tapVisible(tester, find.text('Save Instagram Settings'));

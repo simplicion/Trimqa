@@ -10,6 +10,7 @@ import '../../data/models/platform.dart';
 import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
 import '../library/save_to_folder_sheet.dart';
+import '../shared_content/carousel_slide_renderer.dart' show saveCarouselSlidesToGallery;
 import 'repurpose_ideas_sheet.dart';
 
 /// Choice bottom sheet shown when tapping "Draft from Idea" in Trend Lab.
@@ -860,6 +861,23 @@ class _GeneratedDraftView extends StatelessWidget {
             ],
           ],
           const SizedBox(height: 12),
+          if (slides.isNotEmpty) ...[
+            FilledButton.tonalIcon(
+              onPressed: () async {
+                try {
+                  final count = await saveCarouselSlidesToGallery(slides);
+                  if (context.mounted) {
+                    showSuccess(context, 'Saved $count carousel slide${count == 1 ? '' : 's'} to Pictures/Trimqa.');
+                  }
+                } catch (e) {
+                  if (context.mounted) showError(context, 'Could not save slides: $e');
+                }
+              },
+              icon: const Icon(Icons.download_rounded, size: 16),
+              label: Text('Save Carousel PNGs to Phone (${slides.length})'),
+            ),
+            const SizedBox(height: 8),
+          ],
           OutlinedButton.icon(
             onPressed: () {
               final copyBody = teleprompter.isNotEmpty ? '$teleprompter\n\n$caption' : caption;

@@ -84,7 +84,7 @@ class _StudioTimelineState extends State<StudioTimeline> {
   };
 
   static bool _movable(TrackKind k) => k != TrackKind.video && k != TrackKind.music && k != TrackKind.voice;
-  static bool _trimmable(TrackKind k) => k != TrackKind.video && k != TrackKind.voice;
+  static bool _trimmable(TrackKind k) => k != TrackKind.voice;
 
   @override
   Widget build(BuildContext context) {
@@ -510,6 +510,23 @@ class _StudioTimelineState extends State<StudioTimeline> {
     if (p.startMs == it.startMs && p.endMs == it.endMs) return;
     if (d.mode == _DragMode.move) {
       widget.onEdit((ir) => TimelineOps.moveItem(ir, it.kind, it.id, p.startMs), done: 'Moved to ${timecode(p.startMs)}');
+    } else if (it.kind == TrackKind.video) {
+      final irNow = widget.controller.ir;
+      if (irNow == null) return;
+      final idx = irNow.clips.indexWhere((c) => c.id == it.id);
+      if (idx < 0) return;
+      final clip = irNow.clips[idx];
+      final dStart = ((p.startMs - it.startMs) * clip.speed).round();
+      final dEnd = ((p.endMs - it.endMs) * clip.speed).round();
+      widget.onEdit(
+        (ir) => TimelineOps.trim(
+          ir,
+          idx,
+          sourceStartMs: clip.sourceStartMs + dStart,
+          sourceEndMs: clip.sourceEndMs + dEnd,
+        ),
+        done: 'Clip trimmed',
+      );
     } else {
       widget.onEdit((ir) => TimelineOps.setItemRange(ir, it.kind, it.id, p.startMs, p.endMs), done: 'Trimmed ${it.kind.label.toLowerCase()}');
     }

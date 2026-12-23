@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/library.dart';
 import '../library/save_to_folder_sheet.dart';
+import 'draft_post_sheet.dart';
 
 /// Opens a sheet inside Trend Lab that generates content ideas grounded in the saved Brand Identity.
 Future<void> showBrandIdeasSheet(BuildContext context, {required String projectId}) {
@@ -212,6 +213,31 @@ class _BrandIdeasSheetState extends ConsumerState<BrandIdeasSheet> {
                                     );
                                   },
                                 ),
+                                for (final (fmt, vForm, label, icon) in const [
+                                  ('video', 'short', 'Short Video', Icons.videocam_rounded),
+                                  ('video', 'long', 'Long Video', Icons.ondemand_video_rounded),
+                                  ('carousel', 'short', 'Carousel', Icons.view_carousel_rounded),
+                                  ('text', 'short', 'Text Post', Icons.notes_rounded),
+                                ])
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.45)),
+                                    ),
+                                    icon: Icon(icon, size: 15),
+                                    label: Text(label, style: const TextStyle(fontSize: 12)),
+                                    onPressed: () {
+                                      final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                                      Navigator.of(context).pop();
+                                      showDraftPostSheet(
+                                        hostCtx,
+                                        projectId: widget.projectId,
+                                        initialIdea: bodyText.isEmpty ? idea.title : '${idea.title}\n$bodyText',
+                                        initialFormat: fmt,
+                                        initialVideoForm: vForm,
+                                      );
+                                    },
+                                  ),
                                 FilledButton.icon(
                                   style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
                                   icon: const Icon(Icons.post_add_rounded, size: 16),

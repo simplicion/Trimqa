@@ -334,7 +334,10 @@ void main() {
     expect(find.text('Add text'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'My hook');
     final add = find.text('Add text to video');
-    await tester.scrollUntilVisible(add, 200, scrollable: find.byType(Scrollable).first);
+    await tester.drag(find.text('Font Style'), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('Font Style'), const Offset(0, -300));
+    await tester.pumpAndSettle();
     await tester.tap(add);
     await tester.pumpAndSettle();
     final title = c.ir!.captions.single;
@@ -347,9 +350,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Edit text'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'Better hook');
-    await tester.tap(find.text('Black').first); // highlight box
+    await tester.tap(find.byKey(const ValueKey('text.picker.bg'))); // highlight box picker
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Black'));
+    await tester.pumpAndSettle();
     final update = find.text('Update text');
-    await tester.scrollUntilVisible(update, 200, scrollable: find.byType(Scrollable).first);
+    await tester.drag(find.text('Font Style'), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('Font Style'), const Offset(0, -300));
+    await tester.pumpAndSettle();
     await tester.tap(update);
     await tester.pumpAndSettle();
     final edited = c.ir!.captions.single;
@@ -362,17 +371,15 @@ void main() {
     expect(c.ir!.captions.single.text, 'My hook');
   });
 
-  testWidgets('Captions tool adds a typed caption at the playhead without a transcript', (tester) async {
-    expect(c.transcriptState, TranscriptState.failed);
-    c.seek(2000);
+  testWidgets('Captions sheet is streamlined without manual type box, Behind Subject, or size chips', (tester) async {
     await openTool(tester, StudioTool.captions);
-    await tester.enterText(find.byType(TextField).first, 'typed by hand');
-    await tester.tap(find.text('Add'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    final cap = c.ir!.captions.single;
-    expect((cap.kind, cap.text, cap.startMs), ('caption', 'typed by hand', 2000));
-    expect(cap.words, hasLength(3));
+    expect(find.text('Type a caption'), findsNothing);
+    expect(find.byKey(const ValueKey('manual-caption-input')), findsNothing);
+    expect(find.byKey(const Key('captions.behindSubject')), findsNothing);
+    expect(find.text('Compact (42px)'), findsNothing);
+    expect(find.byKey(const ValueKey('captions-font-size-slider')), findsOneWidget);
+    expect(find.byKey(const ValueKey('captions-words-slider')), findsOneWidget);
+    expect(find.byKey(const Key('captions.recipes')), findsNothing);
   });
 
   testWidgets('preview draws a title centred on its position at canvas scale; dragging moves it, one undo step', (tester) async {

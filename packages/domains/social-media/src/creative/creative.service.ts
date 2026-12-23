@@ -612,7 +612,8 @@ export class CreativeService {
             for (const r of compiled.slides) {
                 const img = images[r.index];
                 const imageUrl = img ? await this.put(`${base}/photo-${String(r.index + 1).padStart(2, '0')}.${img.mimeType.includes('png') ? 'png' : 'jpg'}`, img.buffer, img.mimeType) : null;
-                const url = await this.put(`${base}/slide-${String(r.index + 1).padStart(2, '0')}-v1.png`, r.png, 'image/png');
+                // Upload JPEG so Instagram/Facebook/LinkedIn accept every rendered slide directly (IG strictly rejects PNG).
+                const url = await this.put(`${base}/slide-${String(r.index + 1).padStart(2, '0')}-v1.jpg`, r.jpeg, 'image/jpeg');
                 results.push(this.slideResult(r, url, imageUrl, img, 1));
             }
             const result = {
@@ -829,7 +830,7 @@ export class CreativeService {
             const version = (prev.version || 1) + 1;
             const base = this.keyBase(job);
             if (photo && !imageUrl) imageUrl = await this.put(`${base}/photo-${String(index + 1).padStart(2, '0')}-v${version}.jpg`, photo, img?.mimeType || 'image/jpeg');
-            const url = await this.put(`${base}/slide-${String(index + 1).padStart(2, '0')}-v${version}.png`, rendered.png, 'image/png');
+            const url = await this.put(`${base}/slide-${String(index + 1).padStart(2, '0')}-v${version}.jpg`, rendered.jpeg, 'image/jpeg');
             const cache = this.photoCache.get(job.id) || slides.map(() => null);
             cache[index] = photo;
             this.photoCache.set(job.id, cache);

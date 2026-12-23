@@ -180,6 +180,7 @@ test("cloud-ai routes enforce 401 auth, 413 oversized body on /transform, and 42
     });
     assert.equal(rlDesign.status, 429);
   } finally {
+    server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

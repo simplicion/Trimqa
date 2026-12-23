@@ -72,11 +72,13 @@ class CreateScriptSheet extends ConsumerStatefulWidget {
 class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
   late String? _angleId = widget.cluster.angles.firstOrNull?.id;
   late final Set<String> _platforms = _defaultPlatforms();
-  late String _format = _formatFromAngle();
+  late String _format = _formatFromAngle(); // short_video | long_video | carousel | text
   int _duration = 45;
   String? _mood;
   final _notes = TextEditingController();
   bool _busy = false;
+
+  String get _apiFormat => (_format == 'short_video' || _format == 'long_video') ? 'video' : _format;
 
   Set<String> _defaultPlatforms() {
     final project = ref.read(activeProjectProvider).valueOrNull;
@@ -86,11 +88,11 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
 
   String _formatFromAngle() {
     final f = widget.cluster.angles.firstOrNull?.format;
-    return f == 'carousel' ? 'carousel' : f == 'text' ? 'text' : 'video';
+    return f == 'carousel' ? 'carousel' : f == 'text' ? 'text' : 'short_video';
   }
 
   /// Platforms that can take the chosen format.
-  Iterable<String> get _usable => _platforms.where((p) => trendFormatSupport[p]!.contains(_format));
+  Iterable<String> get _usable => _platforms.where((p) => trendFormatSupport[p]!.contains(_apiFormat));
 
   @override
   void dispose() {
@@ -99,16 +101,16 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
   }
 
   Future<void> _customDuration() async {
-    final v = await promptText(context, title: 'Video length (seconds)', label: '15 to 180', initial: '$_duration', action: 'Use');
+    final v = await promptText(context, title: 'Video length (seconds)', label: '15 to 600', initial: '$_duration', action: 'Use');
     final n = int.tryParse((v ?? '').trim());
-    if (n != null && n >= 15 && n <= 180) setState(() => _duration = n);
+    if (n != null && n >= 15 && n <= 600) setState(() => _duration = n);
   }
 
   Future<void> _create() async {
     if (_angleId == null) return;
     final platforms = _usable.toList();
     if (platforms.isEmpty) {
-      showError(context, 'None of the selected platforms takes ${_format == 'text' ? 'text posts' : '${_format}s'}. Add Facebook or LinkedIn, or pick another format.');
+      showError(context, 'None of the selected platforms takes ${_apiFormat == 'text' ? 'text posts' : '${_apiFormat}s'}. Add Facebook or LinkedIn, or pick another format.');
       return;
     }
     setState(() => _busy = true);
@@ -119,8 +121,8 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
             clusterId: widget.cluster.id,
             angleId: _angleId!,
             platforms: platforms,
-            format: _format,
-            durationSec: _format == 'video' ? _duration : null,
+            format: _apiFormat,
+            durationSec: _apiFormat == 'video' ? _duration : null,
             mood: _mood,
             notes: _notes.text,
           );
@@ -196,33 +198,46 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
           const SizedBox(height: 14),
           Text('Format', style: label),
           const SizedBox(height: 6),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'video', label: Text('Video'), icon: Icon(Icons.videocam_rounded)),
-              ButtonSegment(value: 'carousel', label: Text('Carousel'), icon: Icon(Icons.view_carousel_rounded)),
-              ButtonSegment(value: 'text', label: Text('Text'), icon: Icon(Icons.notes_rounded)),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final (key, labelText, icon) in const [
+                ('short_video', 'Short Video', Icons.videocam_rounded),
+                ('long_video', 'Long Video', Icons.ondemand_video_rounded),
+                ('carousel', 'Carousel', Icons.view_carousel_rounded),
+                ('text', 'Text Post', Icons.notes_rounded),
+              ])
+                ChoiceChip(
+                  avatar: Icon(icon, size: 16),
+                  label: Text(labelText),
+                  selected: _format == key,
+                  onSelected: (_) => setState(() {
+                    _format = key;
+                    if (key == 'long_video' && _duration < 120) _duration = 180;
+                    if (key == 'short_video' && _duration > 90) _duration = 45;
+                  }),
+                ),
             ],
-            selected: {_format},
-            onSelectionChanged: (s) => setState(() => _format = s.first),
           ),
           if (_usable.length < _platforms.length)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                'Skipped for this format: ${_platforms.where((p) => !trendFormatSupport[p]!.contains(_format)).map((p) => SocialPlatform.parse(p).label).join(', ')}',
+                'Skipped for this format: ${_platforms.where((p) => !trendFormatSupport[p]!.contains(_apiFormat)).map((p) => SocialPlatform.parse(p).label).join(', ')}',
                 style: TextStyle(fontSize: 12, color: AppTheme.warning),
               ),
             ),
-          if (_format == 'video') ...[
+          if (_apiFormat == 'video') ...[
             const SizedBox(height: 14),
             Text('Video length', style: label),
             const SizedBox(height: 6),
             Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final s in const [15, 30, 45, 60, 90])
-                ChoiceChip(label: Text('${s}s'), selected: _duration == s, onSelected: (_) => setState(() => _duration = s)),
+              for (final s in (_format == 'long_video' ? const [120, 180, 300, 600] : const [15, 30, 45, 60, 90]))
+                ChoiceChip(label: Text(s >= 120 ? '${s ~/ 60}m' : '${s}s'), selected: _duration == s, onSelected: (_) => setState(() => _duration = s)),
               ChoiceChip(
-                label: Text(const [15, 30, 45, 60, 90].contains(_duration) ? 'Custom' : 'Custom · ${_duration}s'),
-                selected: !const [15, 30, 45, 60, 90].contains(_duration),
+                label: Text('Custom · ${_duration >= 120 ? '${(_duration / 60).round()}m' : '${_duration}s'}'),
+                selected: !const [15, 30, 45, 60, 90, 120, 180, 300, 600].contains(_duration),
                 onSelected: (_) => _customDuration(),
               ),
             ]),

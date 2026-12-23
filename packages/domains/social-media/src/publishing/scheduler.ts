@@ -48,6 +48,22 @@ export function isAgentAuthoredPost(post: any): boolean {
     return AGENT_SOURCES.includes(String(m?.source || '').toLowerCase());
 }
 
+/**
+ * True when the creator explicitly enabled Auto-Post (`mode: 'auto_publish'`) for this
+ * carousel / text automation post, pre-authorizing the scheduler to publish without manual approval.
+ */
+export function isPreAuthorizedAutomationPost(post: any): boolean {
+    let m = post?.metadata;
+    if (typeof m === 'string') {
+        try {
+            m = JSON.parse(m);
+        } catch {
+            m = {};
+        }
+    }
+    return m?.source === 'content_automation' && m?.automationMode === 'auto_publish';
+}
+
 /** The project's `autonomy.publishing` (brand consciousness), or the MANUAL policy default. */
 export async function projectPublishingAutonomy(db: any, projectId: string | null, companyId: string): Promise<(typeof PUBLISHING_AUTONOMY)[number]> {
     if (!projectId || !db.brandVoiceProfile) return 'MANUAL';
@@ -71,6 +87,9 @@ export class SocialPublishScheduler {
         await require('../engagement/linkedin-comment-poller').LinkedInCommentPoller.pollActivePosts().catch((e: any) => {
             console.warn('[SocialScheduler] LinkedIn comment poller error:', e?.message || e);
         });
+        // Automated Carousel & Text Post generation + slot scheduling.
+        const { ContentAutomationRunner } = require('../automation/content-automation.runner');
+        await new ContentAutomationRunner().tick().catch((e: any) => result.errors.push({ postId: 'content-automation', error: String(e?.message || e) }));
 
         const now = new Date(timing.now());
         const due = await db.socialPost.findMany({
@@ -98,7 +117,8 @@ export class SocialPublishScheduler {
                         continue;
                     }
                     // Autonomy: an agent-authored post needs a person's approval when the brand says MANUAL.
-                    if (isAgentAuthoredPost(post) && !isPostApproved(post) && (await projectPublishingAutonomy(db, post.projectId, post.companyId)) === 'MANUAL') {
+                    // Explicitly user-enabled content_automation posts with mode='auto_publish' are pre-authorized.
+                    if (!isPreAuthorizedAutomationPost(post) && isAgentAuthoredPost(post) && !isPostApproved(post) && (await projectPublishingAutonomy(db, post.projectId, post.companyId)) === 'MANUAL') {
                         await db.socialPost.updateMany({
                             where: { id: post.id, status: post.status },
                             data: {

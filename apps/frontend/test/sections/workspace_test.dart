@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/widgets/universal_skeleton.dart';
+import 'package:social_studio_mobile/features/dashboard/home_upcoming_calendar.dart';
+import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/library/library_screen.dart';
 import 'package:social_studio_mobile/features/posts/post_composer_screen.dart';
 import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
@@ -34,7 +36,7 @@ void main() {
     final b = seededBackend()..json('GET', '$sm/posts', {'success': true, 'posts': []});
     await pumpApp(tester, b, location: '/projects/p1/content');
     expect(find.text('No content yet'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Create content'));
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Create content'));
     await settle(tester);
     expect(find.byType(PostComposerScreen), findsOneWidget);
     expect(b.last('GET', '$sm/posts')!.query['projectId'], 'p1');
@@ -50,17 +52,45 @@ void main() {
     expect(find.text('Launch teaser'), findsOneWidget);
   });
 
-  appTest('Calendar: month list shows this month\'s posts and asks the server for the range', (tester) async {
+  appTest('Calendar: embedded on Home (no list view), shows range and caps upcoming to 3 posts', (tester) async {
     final now = DateTime.now();
-    final at = DateTime(now.year, now.month, 15, 10).toUtc().toIso8601String();
-    final b = seededBackend()..json('GET', '$sm/posts', {'success': true, 'posts': [postJson(status: 'scheduled', scheduledFor: at)]});
+    final futurePosts = [
+      for (var i = 1; i <= 5; i++)
+        postJson(
+          id: 'up$i',
+          title: 'Upcoming Drop $i',
+          status: 'scheduled',
+          scheduledFor: now.add(Duration(days: i)).toUtc().toIso8601String(),
+        ),
+    ];
+    final b = seededBackend()
+      ..json('GET', '$sm/posts', {'success': true, 'posts': futurePosts})
+      ..json('GET', '$sm/projects/:id/dashboard', {
+        'success': true,
+        'dashboard': {
+          'metrics': {'postsScheduledThisWeek': 5, 'postsAwaitingApproval': 0, 'editingTasksInProgress': 0, 'postsPublishedThisMonth': 4, 'overdueTasks': 0, 'publishingFailures': 0},
+          'attentionItems': [],
+          'upcomingContent': futurePosts,
+        },
+      });
     await pumpApp(tester, b, location: '/projects/p1/calendar');
-    await tester.tap(find.byTooltip('List view'));
     await settle(tester);
-    expect(find.text('Launch teaser'), findsOneWidget);
+    expect(find.byType(StudioDashboardScreen), findsOneWidget, reason: 'legacy /calendar redirects to /home');
+    await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+    await settle(tester);
+    expect(find.byTooltip('List view'), findsNothing, reason: 'list view removed');
+    expect(find.byTooltip('Month view'), findsNothing, reason: 'list view toggle removed');
+    expect(find.byKey(const Key('calendarDay.15')), findsOneWidget);
     final q = b.last('GET', '$sm/posts')!.query;
     expect(q['from'], isNotNull);
     expect(q['to'], isNotNull);
+
+    await tester.scrollUntilVisible(find.text('Upcoming Drop 3'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Upcoming Drop 1'), findsOneWidget);
+    expect(find.text('Upcoming Drop 2'), findsOneWidget);
+    expect(find.text('Upcoming Drop 3'), findsOneWidget);
+    expect(find.text('Upcoming Drop 4'), findsNothing, reason: 'capped at 3 upcoming posts');
+    expect(find.text('Upcoming Drop 5'), findsNothing, reason: 'capped at 3 upcoming posts');
   });
 
   appTest('Media: legacy /projects/:id/media redirects to dedicated Library screen', (tester) async {

@@ -11,6 +11,7 @@ import '../command_center/cc_widgets.dart';
 import '../command_center/check_tab.dart';
 import '../library/save_to_folder_sheet.dart';
 import 'content_check_screens.dart';
+import 'draft_post_sheet.dart';
 
 /// Opens "Check My Content" inside a bottom sheet (never navigating away to a full page).
 void showCheckContentSheet(BuildContext context, {required String projectId}) {
@@ -363,6 +364,35 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
                             label: const Text('Save'),
                           ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final (fmt, vForm, lbl, icon) in const [
+                          ('video', 'short', 'Short Video', Icons.videocam_rounded),
+                          ('video', 'long', 'Long Video', Icons.ondemand_video_rounded),
+                          ('carousel', 'short', 'Carousel', Icons.view_carousel_rounded),
+                          ('text', 'short', 'Text Post', Icons.notes_rounded),
+                        ])
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                            icon: Icon(icon, size: 14),
+                            label: Text(lbl, style: const TextStyle(fontSize: 11.5)),
+                            onPressed: () {
+                              final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                              Navigator.of(context).pop();
+                              showDraftPostSheet(
+                                hostCtx,
+                                projectId: widget.projectId,
+                                initialIdea: jStrOr(after['hook'], ''),
+                                initialFormat: fmt,
+                                initialVideoForm: vForm,
+                              );
+                            },
+                          ),
                       ],
                     ),
                   ],

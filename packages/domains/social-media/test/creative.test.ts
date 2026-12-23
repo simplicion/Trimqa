@@ -409,8 +409,12 @@ test('job flow: piece -> design -> photos -> render -> upload -> attached to pos
     assert.match(llmCalls[0], /Coffee myths/);
     assert.match(llmCalls[0], /Hook/, 'existing carouselSlides from the calendar are passed to the agent');
     for (const s of done.result!.slides) {
-        const png = stored.get(s.url.replace('https://cdn.test/', ''))!;
-        assert.deepEqual(pngSize(png), { width: 1080, height: 1350 });
+        const jpeg = stored.get(s.url.replace('https://cdn.test/', ''))!;
+        assert.match(s.url, /\.jpg$/);
+        assert.equal(jpeg[0], 0xff);
+        assert.equal(jpeg[1], 0xd8);
+        const img = await loadImage(jpeg);
+        assert.deepEqual({ width: img.width, height: img.height }, { width: 1080, height: 1350 });
     }
     assert.ok(done.result!.slides[0].imageSource?.provider === 'fake-gen');
     assert.ok([...stored.keys()].every((k) => k.startsWith(`social-media/creative/co-1/p1/${job.id}/`)));
@@ -506,7 +510,7 @@ test('regenerate one slide: rewrites copy via the agent, re-renders only that sl
     const after = await svc.getJob(CTX, job.id);
     assert.equal(after.status, 'completed', JSON.stringify(after.error));
     assert.equal(after.slides![1].title, 'Freshness wins every time');
-    assert.match(after.result!.mediaUrls[1], /slide-02-v2\.png$/);
+    assert.match(after.result!.mediaUrls[1], /slide-02-v2\.jpg$/);
     assert.equal(after.result!.mediaUrls[0], before[0]);
     assert.deepEqual(posts.find((p) => p.id === 'post-1').mediaUrls, after.result!.mediaUrls);
     assert.ok(n >= 2);
