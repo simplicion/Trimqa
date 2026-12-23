@@ -466,7 +466,33 @@ object CaptionIcu {
             return out.toIntArray()
         }
         override fun wordEnds(text: String) = ends(java.text.BreakIterator.getWordInstance(java.util.Locale.ROOT), text)
-        override fun graphemeEnds(text: String) = ends(java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT), text)
+        override fun graphemeEnds(text: String): IntArray {
+            val raw = ends(java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT), text)
+            if (raw.size <= 1) return raw
+            // JDK 17's java.text.BreakIterator splits ZWJ emoji sequences and some combining marks (fixed in JDK 20+
+            // and android.icu). Merge boundaries adjacent to ZWJ, variation selectors, emoji modifiers, or marks.
+            val merged = ArrayList<Int>(raw.size)
+            for (e in raw) {
+                if (e < text.length) {
+                    val prev = text.codePointBefore(e)
+                    val next = text.codePointAt(e)
+                    if (prev == 0x200D || isGraphemeExtend(next)) continue
+                }
+                merged.add(e)
+            }
+            return merged.toIntArray()
+        }
+
+        private fun isGraphemeExtend(cp: Int): Boolean =
+            cp == 0x200D ||
+                cp in 0xFE00..0xFE0F ||
+                cp in 0xE0100..0xE01EF ||
+                cp in 0x1F3FB..0x1F3FF ||
+                Character.getType(cp).let {
+                    it == Character.NON_SPACING_MARK.toInt() ||
+                        it == Character.ENCLOSING_MARK.toInt() ||
+                        it == Character.COMBINING_SPACING_MARK.toInt()
+                }
         override fun bidiLevels(text: String, rtl: Boolean): ByteArray {
             val b = java.text.Bidi(text, if (rtl) java.text.Bidi.DIRECTION_RIGHT_TO_LEFT else java.text.Bidi.DIRECTION_LEFT_TO_RIGHT)
             return ByteArray(text.length) { b.getLevelAt(it).toByte() }

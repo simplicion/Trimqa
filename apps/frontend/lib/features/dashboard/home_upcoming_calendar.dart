@@ -61,7 +61,8 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     final now = DateTime.now();
     final byId = <String, SocialPost>{};
     for (final p in widget.dashboardUpcoming) {
-      if (p.scheduledFor != null) byId[p.id] = p;
+      final at = p.scheduledFor;
+      if (at != null && !at.isBefore(now)) byId[p.id] = p;
     }
     for (final p in monthPosts) {
       final at = p.scheduledFor;

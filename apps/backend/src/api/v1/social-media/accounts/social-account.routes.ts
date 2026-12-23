@@ -140,7 +140,7 @@ router.post('/:id/set-default', async (req: Request, res: Response) => {
 });
 
 // LinkedIn diagnostic report (Safe for admins: zero secret leakage)
-router.get('/linkedin/diagnose', async (req: Request, res: Response) => {
+router.get('/linkedin/diagnose', requireRole('admin'), async (req: Request, res: Response) => {
     try {
         const companyId = (req as any).user?.companyId;
         const diagnostics = await LinkedInDiagnosticsService.runDiagnostics(companyId);
@@ -334,7 +334,7 @@ router.get('/linkedin/analytics', async (req: Request, res: Response) => {
 });
 
 // YouTube diagnostic report (Safe for admins: zero secret leakage)
-router.get('/youtube/diagnose', async (req: Request, res: Response) => {
+router.get('/youtube/diagnose', requireRole('admin'), async (req: Request, res: Response) => {
     try {
         const companyId = (req as any).user?.companyId;
         const diagnostics = await YouTubeDiagnosticsService.runDiagnostics(companyId);
@@ -539,18 +539,12 @@ oauthCallbackRouter.all('/:platform/delete-data', async (req: Request, res: Resp
     try {
         const signedRequest = req.body?.signed_request || req.query?.signed_request;
         if (!signedRequest) {
-            return res.status(200).json({
-                url: 'https://api.180workspace.com/api/v1/social-media/webhooks/meta/data-deletion-status?id=del_threads_user',
-                confirmation_code: 'del_threads_user',
-            });
+            return res.status(400).json({ error: 'Missing signed_request parameter' });
         }
         const result = await MetaWebhooksService.handleDataDeletion(String(signedRequest));
         return res.status(200).json(result);
     } catch (err: any) {
-        return res.status(200).json({
-            url: 'https://api.180workspace.com/api/v1/social-media/webhooks/meta/data-deletion-status?id=del_threads_user',
-            confirmation_code: 'del_threads_user',
-        });
+        return res.status(403).json({ error: err?.message || 'Invalid signed_request signature' });
     }
 });
 

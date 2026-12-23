@@ -105,11 +105,8 @@ export async function sendDirectMessage(
             await InstagramPublisher.sendDirectMessage(account.platformAccountId, recipientId, text, token, quickReplies);
             return;
         case 'facebook':
-            try {
-                await post('facebook', graph(`${account.platformAccountId}/messages`), token, { recipient: { id: recipientId }, messaging_type: 'RESPONSE', message: { text } }, 'Facebook message');
-            } catch {
-                await post('facebook', graph(`${account.platformAccountId}/messages`), token, { recipient: { id: recipientId }, messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT', message: { text } }, 'Facebook human agent message');
-            }
+            // Never fall back to MESSAGE_TAG=HUMAN_AGENT for automated bot DMs (Meta Platform Policy).
+            await post('facebook', graph(`${account.platformAccountId}/messages`), token, { recipient: { id: recipientId }, messaging_type: 'RESPONSE', message: { text } }, 'Facebook message');
             return;
         default:
             throw unsupported(platform, 'Direct messages');

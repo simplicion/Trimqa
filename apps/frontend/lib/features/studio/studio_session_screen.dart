@@ -1085,7 +1085,7 @@ class _StudioSessionScreenState extends ConsumerState<StudioSessionScreen> {
   }
 
   int? get _unappliedProposalIndex {
-    if (_dismissedProposal) return null;
+    if (!StudioFeatureFlags.aiSuggestions || _dismissedProposal) return null;
     for (var i = c.messages.length - 1; i >= 0; i--) {
       final m = c.messages[i];
       if (!m.fromUser && m.response != null && !m.applied) {
@@ -2311,6 +2311,7 @@ class _DraggableCaptionState extends State<_DraggableCaption> {
               rect: rect.inflate(6),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
+                dragStartBehavior: DragStartBehavior.down,
                 onTap: () {
                   widget.controller.selectTrackItem(
                     widget.caption.id,
@@ -2318,6 +2319,28 @@ class _DraggableCaptionState extends State<_DraggableCaption> {
                   );
                   widget.onTap();
                 },
+                onPanStart: (d) {
+                  final startX = (rect.center.dx / size.width).clamp(0.05, 0.95);
+                  final startY = (rect.center.dy / size.height).clamp(0.05, 0.95);
+                  widget.controller.beginLiveEdit();
+                  _dragFrom = (finger: d.globalPosition, x: startX, y: startY);
+                  setState(() => _active = true);
+                },
+                onPanUpdate: (d) {
+                  final from = _dragFrom;
+                  if (from == null) return;
+                  final moved = d.globalPosition - from.finger;
+                  widget.controller.applyWithoutHistory(
+                    (ir) => TimelineOps.updateCaptionPosition(
+                      ir,
+                      widget.caption.id,
+                      positionX: (from.x + moved.dx / size.width).clamp(0.05, 0.95),
+                      positionY: (from.y + moved.dy / size.height).clamp(0.05, 0.95),
+                    ),
+                  );
+                },
+                onPanEnd: (_) => _endDrag(),
+                onPanCancel: _endDrag,
               ),
             ),
           ],

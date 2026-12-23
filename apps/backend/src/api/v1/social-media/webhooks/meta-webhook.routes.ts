@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { MetaWebhooksService } from '@workspace/social-media';
+import { prisma } from '@workspace/db';
 
 export const metaWebhookRouter = Router();
 
@@ -88,17 +89,35 @@ metaWebhookRouter.post('/data-deletion', async (req: Request, res: Response) => 
  * Public status lookup for a data deletion confirmation code.
  */
 metaWebhookRouter.get('/data-deletion-status', async (req: Request, res: Response) => {
-    const code = String(req.query.id || '');
-    if (!code || !code.startsWith('del_')) {
+    const code = String(req.query.id || '').trim();
+    if (!code || !/^del_[A-Za-z0-9_-]{4,80}$/.test(code)) {
         return res.status(400).json({ error: 'Valid confirmation code required (format: del_...)' });
     }
 
-    return res.status(200).json({
-        confirmation_code: code,
-        status: 'completed',
-        message: 'All personal data and platform credentials associated with this deletion request have been permanently purged.',
-        purgedAt: new Date().toISOString(),
-    });
+    try {
+        const rows = await (prisma as any).socialAccount.findMany({
+            where: { reauthReason: { contains: code } },
+            select: { updatedAt: true, metadata: true },
+            take: 10,
+        });
+        const matched = rows.find((r: any) => r?.metadata?.dataDeletion?.confirmationCode === code) || rows[0];
+        if (!matched) {
+            return res.status(404).json({
+                confirmation_code: code,
+                status: 'not_found',
+                message: 'No deletion request matches this confirmation code.',
+            });
+        }
+        return res.status(200).json({
+            confirmation_code: code,
+            status: 'completed',
+            message: 'Credentials and active access tokens associated with this deletion request have been purged.',
+            purgedAt: matched?.metadata?.dataDeletion?.requestedAt || matched.updatedAt?.toISOString?.() || null,
+        });
+    } catch (err: any) {
+        console.error('[MetaWebhook:DataDeletionStatus] lookup failed:', err?.message || err);
+        return res.status(503).json({ error: 'Unable to verify deletion status right now.' });
+    }
 });
 
 export default metaWebhookRouter;

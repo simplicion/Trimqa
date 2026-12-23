@@ -31,6 +31,6 @@ if [ "${WITH_BROWSER:-1}" = "1" ]; then
 fi
 
 .venv/bin/python -m pytest
-echo "trend-worker ready. In apps/180-social-studio-backend/.env set TREND_WORKER_SECRET and TREND_WORKER_BROWSER=1"
+echo "trend-worker ready. In apps/backend/.env set TREND_WORKER_SECRET and TREND_WORKER_BROWSER=1"
 echo "(if Chromium fails to start, run once: sudo .venv/bin/python -m playwright install-deps chromium), then:"
 echo "  pm2 start ecosystem.config.cjs --only 180socialstudio-trend-worker"

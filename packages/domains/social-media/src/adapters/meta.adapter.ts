@@ -371,34 +371,21 @@ export class InstagramPublisher implements PlatformPublisher {
                 'Instagram direct message'
             );
         } catch (err: any) {
-            try {
-                return await graphPost(
+            // Never fall back to MESSAGE_TAG=HUMAN_AGENT for automated bot DMs (Meta Platform Policy).
+            // Only retry without quick_replies if Meta rejected quick reply buttons.
+            if (quickReplies && quickReplies.length > 0) {
+                return graphPost(
                     'instagram',
                     `${pageOrAccountId}/messages`,
                     token,
                     {
                         recipient: { id: recipientId },
                         message: { text: messageText },
-                        messaging_type: 'MESSAGE_TAG',
-                        tag: 'HUMAN_AGENT',
                     },
-                    'Instagram direct message (Human Agent)'
+                    'Instagram direct message'
                 );
-            } catch (_) {
-                if (quickReplies && quickReplies.length > 0) {
-                    return graphPost(
-                        'instagram',
-                        `${pageOrAccountId}/messages`,
-                        token,
-                        {
-                            recipient: { id: recipientId },
-                            message: { text: messageText },
-                        },
-                        'Instagram direct message'
-                    );
-                }
-                throw err;
             }
+            throw err;
         }
     }
 }

@@ -23,7 +23,7 @@ fi
 .venv/bin/python -m pytest
 
 # Download the model now (cached in ~/.cache/huggingface), so the first request is not slow.
-BACKEND_ENV="../../apps/180-social-studio-backend/.env"
+BACKEND_ENV="../../apps/backend/.env"
 if [ -z "${HF_TOKEN:-}" ] && [ -f "$BACKEND_ENV" ]; then
   HF_TOKEN="$(grep -E '^HF_TOKEN=' "$BACKEND_ENV" | head -1 | cut -d= -f2- | tr -d '"' || true)"
 fi
@@ -33,5 +33,5 @@ if [ -n "${HF_TOKEN:-}" ]; then
 else
   echo "HF_TOKEN is not set: the model downloads on first start instead (set HF_TOKEN in the backend .env)."
 fi
-echo "diarize-worker ready. In apps/180-social-studio-backend/.env set HF_TOKEN and DIARIZE_WORKER_URL=http://127.0.0.1:4020, then:"
+echo "diarize-worker ready. In apps/backend/.env set HF_TOKEN and DIARIZE_WORKER_URL=http://127.0.0.1:4020, then:"
 echo "  pm2 start ecosystem.config.cjs --only 180socialstudio-diarize-worker"

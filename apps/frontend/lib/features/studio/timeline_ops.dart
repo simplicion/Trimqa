@@ -1932,6 +1932,7 @@ class TimelineOps {
                       ),
                   ],
                   style: style,
+                  language: c.language,
                 )
               : c,
       ],
@@ -2471,17 +2472,27 @@ class TimelineOps {
   }
 
   /// Updates caption position (positionX, positionY in normalized 0.05..0.95 coordinates).
+  /// Updates both legacy flat keys and nested `styleV2` (`position: 'custom'`, `x`, `y`) so V2 captions drag & export in sync.
   static MobileEditIr updateCaptionPosition(
     MobileEditIr ir,
     String captionId, {
     required double positionX,
     required double positionY,
   }) {
+    final px = positionX.clamp(0.05, 0.95);
+    final py = positionY.clamp(0.05, 0.95);
     final captions = ir.captions.map((c) {
       if (c.id != captionId) return c;
       final st = Map<String, dynamic>.from(c.style);
-      st['positionX'] = positionX.clamp(0.05, 0.95);
-      st['positionY'] = positionY.clamp(0.05, 0.95);
+      st['positionX'] = px;
+      st['positionY'] = py;
+      if (st['styleV2'] is Map) {
+        final v2 = Map<String, dynamic>.from(st['styleV2'] as Map);
+        v2['position'] = 'custom';
+        v2['x'] = px;
+        v2['y'] = py;
+        st['styleV2'] = v2;
+      }
       return EditIrCaption(
         id: c.id,
         kind: c.kind,
@@ -2490,6 +2501,7 @@ class TimelineOps {
         text: c.text,
         words: c.words,
         style: st,
+        language: c.language,
       );
     }).toList();
     return _copy(ir, captions: captions);

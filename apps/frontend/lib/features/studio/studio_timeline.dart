@@ -10,6 +10,7 @@ import '../../core/native_engine/edit_ir.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import 'studio_controller.dart';
+import 'studio_feature_flags.dart';
 import 'studio_session_screen.dart' show timecode;
 import 'studio_tools.dart';
 import 'text_templates.dart';
@@ -353,19 +354,20 @@ class _StudioTimelineState extends State<StudioTimeline> {
                       }
                     },
                   ),
-                  ListTile(
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(color: AppTheme.accentBlue.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
-                      child: Icon(Icons.movie_filter_rounded, color: AppTheme.accentBlue),
+                  if (StudioFeatureFlags.broll)
+                    ListTile(
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(color: AppTheme.accentBlue.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                        child: Icon(Icons.movie_filter_rounded, color: AppTheme.accentBlue),
+                      ),
+                      title: const Text('Search Stock Video'),
+                      subtitle: const Text('Search Pexels & Pixabay library'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onOpenTool(StudioTool.broll);
+                      },
                     ),
-                    title: const Text('Search Stock Video'),
-                    subtitle: const Text('Search Pexels & Pixabay library'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      widget.onOpenTool(StudioTool.broll);
-                    },
-                  ),
                   ListTile(
                     leading: Container(
                       padding: const EdgeInsets.all(8),
@@ -1135,62 +1137,66 @@ class _TimelineItemInspectorState extends State<TimelineItemInspector> {
               ]),
             ],
 
-            SizedBox(height: 12),
-            SizedBox(
-              height: 44,
-              child: OutlinedButton.icon(
-                onPressed: widget.c.processing != null
-                    ? null
-                    : () async {
-                        try {
-                          await widget.c.removeOverlayBackground(it.id);
-                          if (context.mounted) showSuccess(context, 'Background removed');
-                        } catch (e) {
-                          if (context.mounted) showError(context, e);
-                        }
-                        if (mounted) setState(() {});
-                      },
-                icon: Icon(Icons.person_outline_rounded),
-                label: Text(widget.c.processing ?? 'Remove background (keep the person)'),
-              ),
-            ),
-            SizedBox(height: 12),
-            Text('Green screen', style: Theme.of(context).textTheme.labelMedium),
-            SizedBox(height: 6),
-            Wrap(spacing: 8, runSpacing: 6, children: [
-              ChoiceChip(
-                label: Text('Off'),
-                selected: o.chromaKey == null,
-                onSelected: (_) => _apply((ir) => TimelineOps.updateOverlay(ir, it.id, clearChromaKey: true), 'Green screen off'),
-              ),
-              for (final (label, key) in const [('Remove green', EditIrChromaKey.green), ('Remove blue', EditIrChromaKey.blue)])
-                ChoiceChip(
-                  label: Text(label),
-                  selected: o.chromaKey?.color == key.color,
-                  // Keying turns a cutaway into a full-frame layer so the main video shows through.
-                  onSelected: (_) => _apply(
-                    (ir) => TimelineOps.updateOverlay(ir, it.id, chromaKey: key, fit: 'contain', layer: layer ?? const EditIrLayer(x: 0.5, y: 0.5, scale: 1)),
-                    '${label.replaceFirst('Remove', 'Removing')} background',
-                  ),
+            if (StudioFeatureFlags.subjectMasking) ...[
+              SizedBox(height: 12),
+              SizedBox(
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: widget.c.processing != null
+                      ? null
+                      : () async {
+                          try {
+                            await widget.c.removeOverlayBackground(it.id);
+                            if (context.mounted) showSuccess(context, 'Background removed');
+                          } catch (e) {
+                            if (context.mounted) showError(context, e);
+                          }
+                          if (mounted) setState(() {});
+                        },
+                  icon: Icon(Icons.person_outline_rounded),
+                  label: Text(widget.c.processing ?? 'Remove background (keep the person)'),
                 ),
-            ]),
-            if (o.chromaKey != null) ...[
-              Text('Key strength ${(o.chromaKey!.similarity * 100).round()}%', style: Theme.of(context).textTheme.labelMedium),
-              Slider(
-                value: o.chromaKey!.similarity,
-                min: 0.05,
-                max: 0.8,
-                divisions: 15,
-                onChanged: (v) => _apply((ir) => TimelineOps.updateOverlay(ir, it.id, chromaKey: o.chromaKey!.copyWith(similarity: v)), 'Key strength ${(v * 100).round()}%'),
               ),
-              Text('Edge softness ${(o.chromaKey!.smoothness * 100).round()}%', style: Theme.of(context).textTheme.labelMedium),
-              Slider(
-                value: o.chromaKey!.smoothness,
-                min: 0,
-                max: 0.5,
-                divisions: 10,
-                onChanged: (v) => _apply((ir) => TimelineOps.updateOverlay(ir, it.id, chromaKey: o.chromaKey!.copyWith(smoothness: v)), 'Edge softness ${(v * 100).round()}%'),
-              ),
+            ],
+            if (StudioFeatureFlags.advancedEditor) ...[
+              SizedBox(height: 12),
+              Text('Green screen', style: Theme.of(context).textTheme.labelMedium),
+              SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 6, children: [
+                ChoiceChip(
+                  label: Text('Off'),
+                  selected: o.chromaKey == null,
+                  onSelected: (_) => _apply((ir) => TimelineOps.updateOverlay(ir, it.id, clearChromaKey: true), 'Green screen off'),
+                ),
+                for (final (label, key) in const [('Remove green', EditIrChromaKey.green), ('Remove blue', EditIrChromaKey.blue)])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: o.chromaKey?.color == key.color,
+                    // Keying turns a cutaway into a full-frame layer so the main video shows through.
+                    onSelected: (_) => _apply(
+                      (ir) => TimelineOps.updateOverlay(ir, it.id, chromaKey: key, fit: 'contain', layer: layer ?? const EditIrLayer(x: 0.5, y: 0.5, scale: 1)),
+                      '${label.replaceFirst('Remove', 'Removing')} background',
+                    ),
+                  ),
+              ]),
+              if (o.chromaKey != null) ...[
+                Text('Key strength ${(o.chromaKey!.similarity * 100).round()}%', style: Theme.of(context).textTheme.labelMedium),
+                Slider(
+                  value: o.chromaKey!.similarity,
+                  min: 0.05,
+                  max: 0.8,
+                  divisions: 15,
+                  onChanged: (v) => _apply((ir) => TimelineOps.updateOverlay(ir, it.id, chromaKey: o.chromaKey!.copyWith(similarity: v)), 'Key strength ${(v * 100).round()}%'),
+                ),
+                Text('Edge softness ${(o.chromaKey!.smoothness * 100).round()}%', style: Theme.of(context).textTheme.labelMedium),
+                Slider(
+                  value: o.chromaKey!.smoothness,
+                  min: 0,
+                  max: 0.5,
+                  divisions: 10,
+                  onChanged: (v) => _apply((ir) => TimelineOps.updateOverlay(ir, it.id, chromaKey: o.chromaKey!.copyWith(smoothness: v)), 'Edge softness ${(v * 100).round()}%'),
+                ),
+              ],
             ],
 
             SizedBox(height: 12),

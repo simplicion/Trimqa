@@ -177,6 +177,7 @@ class ActiveTasksPoller extends ConsumerStatefulWidget {
 
 class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with WidgetsBindingObserver {
   Timer? _timer;
+  int _idleTicks = 0;
   bool _inFlight = false;
   bool _foreground = true;
 
@@ -188,7 +189,17 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!_foreground) return;
       final hasRunning = ref.read(activeTasksProvider).any((t) => t.status == ActiveTaskStatus.running);
-      if (hasRunning) _pollOnce();
+      if (hasRunning) {
+        _idleTicks = 0;
+        _pollOnce();
+      } else {
+        // Also refresh server notifications every 60s while idle in the foreground so auto-posts surface live.
+        _idleTicks += 1;
+        if (_idleTicks >= 12) {
+          _idleTicks = 0;
+          _pollOnce();
+        }
+      }
     });
   }
 

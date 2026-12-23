@@ -1,3 +1,5 @@
+import * as dns from 'node:dns/promises';
+import * as net from 'node:net';
 import { prisma } from '@workspace/db';
 import { PublishError } from './errors';
 import { intEnv } from './config';
@@ -90,12 +92,74 @@ export interface DownloadedMedia {
     size: number;
 }
 
-/** Downloads media for platforms that need the bytes (YouTube, X, LinkedIn, TikTok FILE_UPLOAD). */
+function isPrivateMediaIp(ip: string): boolean {
+    const family = net.isIP(ip);
+    if (family === 4) {
+        const parts = ip.split('.').map(Number);
+        if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+        const [a, b] = parts;
+        return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+            (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+    }
+    if (family === 6) {
+        const lower = ip.toLowerCase();
+        if (lower === '::1' || lower === '::' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) return true;
+        const mapped = lower.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+        if (mapped) return isPrivateMediaIp(mapped[1]);
+        return false;
+    }
+    return true;
+}
+
+/** SSRF guard for outbound media fetches (blocks loopback, RFC1918, CGNAT, cloud metadata & non-HTTP schemes). */
+export async function assertSafeMediaUrl(platform: string, rawUrl: string): Promise<URL> {
+    let parsed: URL;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        throw new PublishError('VALIDATION_FAILED', 'Invalid media URL.', { platform });
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new PublishError('VALIDATION_FAILED', 'Only http/https media URLs are allowed.', { platform });
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host === 'metadata.google.internal') {
+        throw new PublishError('VALIDATION_FAILED', 'Private or internal media hostnames are blocked.', { platform });
+    }
+    if (net.isIP(host)) {
+        if (isPrivateMediaIp(host)) {
+            throw new PublishError('VALIDATION_FAILED', 'Private or loopback media IP addresses are blocked.', { platform });
+        }
+        return parsed;
+    }
+    const records = await dns.lookup(host, { all: true, verbatim: true }).catch(() => [] as Array<{ address: string }>);
+    for (const r of records) {
+        if (isPrivateMediaIp(r.address)) {
+            throw new PublishError('VALIDATION_FAILED', 'Media host resolved to a private IP and was blocked.', { platform });
+        }
+    }
+    return parsed;
+}
+
+/** Downloads media for platforms that need the bytes (YouTube, LinkedIn). Enforces SSRF check on every redirect hop. */
 export async function downloadMedia(platform: string, url: string, maxBytes?: number): Promise<DownloadedMedia> {
     const cap = maxBytes ?? intEnv('SOCIAL_PUBLISH_MAX_MEDIA_BYTES', 1024 * 1024 * 1024);
-    const res = await providerFetch(platform, url, { method: 'GET', timeoutMs: intEnv('SOCIAL_MEDIA_DOWNLOAD_TIMEOUT_MS', 600_000) });
-    if (!res.ok) {
-        throw new PublishError('PROVIDER_ERROR', `Could not download media from storage (HTTP ${res.status}).`, { retryable: res.status >= 500, platform });
+    const timeoutMs = intEnv('SOCIAL_MEDIA_DOWNLOAD_TIMEOUT_MS', 600_000);
+    let currentUrl = url;
+    let res: Response | null = null;
+    for (let hop = 0; hop <= 3; hop++) {
+        await assertSafeMediaUrl(platform, currentUrl);
+        res = await providerFetch(platform, currentUrl, { method: 'GET', timeoutMs, redirect: 'manual' });
+        if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers.get('location');
+            if (!loc) break;
+            currentUrl = new URL(loc, currentUrl).toString();
+            continue;
+        }
+        break;
+    }
+    if (!res || !res.ok) {
+        throw new PublishError('PROVIDER_ERROR', `Could not download media from storage (HTTP ${res?.status ?? 0}).`, { retryable: (res?.status ?? 0) >= 500, platform });
     }
     const declared = Number(res.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > cap) {
@@ -104,7 +168,7 @@ export async function downloadMedia(platform: string, url: string, maxBytes?: nu
     const bytes = Buffer.from(await res.arrayBuffer());
     if (bytes.length > cap) throw new PublishError('VALIDATION_FAILED', `Media is ${bytes.length} bytes, above the ${cap} byte limit.`, { platform });
     if (bytes.length === 0) throw new PublishError('VALIDATION_FAILED', 'Media file is empty.', { platform });
-    return { bytes, contentType: res.headers.get('content-type')?.split(';')[0].trim() || guessMime(url), size: bytes.length };
+    return { bytes, contentType: res.headers.get('content-type')?.split(';')[0].trim() || guessMime(currentUrl), size: bytes.length };
 }
 
 export function guessMime(url: string): string {

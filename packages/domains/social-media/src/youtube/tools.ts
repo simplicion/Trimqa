@@ -83,8 +83,11 @@ export class YouTubePublishingTools {
             );
         }
 
-        // Obtain token from encrypted vault (WS4 token vault)
-        let token = 'mock_youtube_token';
+        // Obtain token from encrypted vault (WS4 token vault).
+        // Only fall back to a mock token in explicit mock mode; never mask auth errors in live mode.
+        const provider = YouTubeProviderFactory.getProvider();
+        const isMockMode = process.env.YOUTUBE_PROVIDER_MODE?.toLowerCase().trim() === 'mock';
+        let token: string;
         try {
             token = await SocialTokenVault.getAccessToken({
                 id: account.id,
@@ -92,12 +95,12 @@ export class YouTubePublishingTools {
                 platform: 'youtube',
                 reauthRequired: account.reauthRequired,
             });
-        } catch {
-            // In mock/sandbox mode without vault records, use mock token
+        } catch (err: any) {
+            if (!isMockMode) {
+                throw err;
+            }
             token = 'mock_youtube_token';
         }
-
-        const provider = YouTubeProviderFactory.getProvider();
         return { account, token, provider };
     }
 

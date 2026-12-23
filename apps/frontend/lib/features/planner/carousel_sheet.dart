@@ -194,7 +194,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('No image model is set up for this workspace', style: TextStyle(fontWeight: FontWeight.w700)),
           SizedBox(height: 6),
-          Text('Add an image API key in Settings → AI on the web app, or design the slides with free stock photos (or text-only slides if none are available).'),
+          Text('No image model is configured on the server right now. Design slides with free stock photos or clean typographic brand slides.'),
           SizedBox(height: 12),
           ElevatedButton(onPressed: () => _start(stockPhotos: true), child: Text('Use stock photos')),
           TextButton(onPressed: _start, child: Text('Try again')),

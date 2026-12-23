@@ -226,8 +226,8 @@ class _ContentLanguagePickerSheetState extends State<_ContentLanguagePickerSheet
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  for (final r in const [
-                    ('all', 'All (70)'),
+                  for (final r in [
+                    ('all', 'All (${contentLanguageCatalog.length})'),
                     ('popular', 'Popular'),
                     ('indian', 'Indian'),
                     ('global', 'Global'),

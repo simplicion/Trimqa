@@ -53,9 +53,7 @@ class DeepLinkService {
       return null;
     }
 
-    final isOAuth = uri.scheme == '180social' ||
-        uri.scheme == 'workspace180' ||
-        uri.host == 'oauth-callback' ||
+    final isOAuth = uri.host == 'oauth-callback' ||
         uri.path.contains('oauth-callback') ||
         uri.fragment.contains('oauth-callback') ||
         uri.queryParameters.containsKey('code') ||

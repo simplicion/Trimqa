@@ -160,7 +160,13 @@ class _Ready extends StatelessWidget {
       TextButton.icon(
         icon: const Icon(Icons.menu_book_rounded),
         label: Text(isVideo ? 'Full script & shooting plan' : 'Open in planner'),
-        onPressed: () => context.push('/planner/script?calendarId=${piece.calendarId}&pieceId=${piece.id}', extra: {'piece': piece}),
+        onPressed: () {
+          if (isVideo) {
+            context.push('/planner/script?calendarId=${piece.calendarId}&pieceId=${piece.id}', extra: {'piece': piece});
+          } else {
+            context.push('/planner/${piece.calendarId}');
+          }
+        },
       ),
     ]);
   }

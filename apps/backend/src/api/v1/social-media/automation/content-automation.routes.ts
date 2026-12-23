@@ -11,6 +11,9 @@
 import { Router, Request, Response } from 'express';
 import { ContentAutomationService } from '@workspace/social-media';
 
+const runNowBuckets = new Map<string, number[]>();
+const RUN_NOW_MAX_PER_MIN = 6;
+
 function sendError(res: Response, err: any) {
     if (err?.name === 'ContentAutomationError' && err.status) {
         return res.status(err.status).json({ success: false, code: err.code, error: err.message });
@@ -54,6 +57,17 @@ export function createContentAutomationRouter(getService: () => ContentAutomatio
     }));
 
     router.post('/run-now', guard(async (req, res, ctx) => {
+        const now = Date.now();
+        const recent = (runNowBuckets.get(ctx.companyId) || []).filter((t) => now - t < 60_000);
+        if (recent.length >= RUN_NOW_MAX_PER_MIN) {
+            return res.status(429).json({
+                success: false,
+                code: 'RATE_LIMITED',
+                error: 'Too many manual automation runs. Please wait a minute and try again.',
+            });
+        }
+        recent.push(now);
+        runNowBuckets.set(ctx.companyId, recent);
         const kind = req.body?.kind === 'text' ? 'text' : 'carousel';
         const forceDraft = req.body?.forceDraft !== false;
         const result = await getService().runNow(ctx, { kind, forceDraft });

@@ -3805,7 +3805,7 @@ class _CaptionsSheetState extends State<_CaptionsSheet> {
                     '${c.spokenLanguage == CaptionLanguages.auto && CaptionLanguages.isKnown(detected) ? ', detected ${CaptionLanguages.nameOf(detected!)}' : ''}).'
               : running
               ? 'Transcribing speech… Tip: Keep captions 3–4 words per line for maximum Reels retention.'
-              : 'Auto captions need a transcript. ${errorText(c.transcriptError ?? '')}',
+              : 'Tap Auto-Generate Captions to transcribe speech and sync word timings.',
         ),
         // Kalakar-class quick actions strip: Setup/.srt, Find & Replace, In/Hold/Out, Masking Add-on
         Padding(
@@ -5745,6 +5745,7 @@ class _BrollSheetState extends ConsumerState<_BrollSheet> {
         widget.c.localOverlaySource(file!.path, label: file.name),
         startMs: widget.c.playheadMs,
         durationMs: (seconds * 1000).round(),
+        image: true,
       ),
       done: 'Image overlay added',
     );

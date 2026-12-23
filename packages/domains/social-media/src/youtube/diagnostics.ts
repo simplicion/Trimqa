@@ -17,7 +17,7 @@ export interface YouTubeFullDiagnostics {
     credentialSource: string;
     requiredApis: {
         youtubeDataApiV3: 'enabled' | 'unknown';
-        youtubeAnalyticsApiV1: 'enabled' | 'unknown';
+        youtubeAnalyticsApiV2: 'enabled' | 'unknown';
     };
     oauth: 'ready' | 'not ready';
     connectedAccountsCount: number;
@@ -114,7 +114,7 @@ export class YouTubeDiagnosticsService {
             credentialSource: base.credentialSource,
             requiredApis: {
                 youtubeDataApiV3: 'enabled',
-                youtubeAnalyticsApiV1: 'enabled',
+                youtubeAnalyticsApiV2: 'enabled',
             },
             oauth: oauthReady ? 'ready' : 'not ready',
             connectedAccountsCount: connectedCount,

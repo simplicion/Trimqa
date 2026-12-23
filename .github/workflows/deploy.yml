@@ -110,32 +110,38 @@ jobs:
             # (git-ignored): build it on every deploy, or the server runs new code against old contracts.
             pnpm --filter @workspace/video-contracts build
 
+            # Smoke-test @napi-rs/canvas native Linux binary so carousel rendering & IG JPEG normalization can never silently fail.
+            node -e "const c = require('@napi-rs/canvas').createCanvas(4, 4); const b = c.toBuffer('image/jpeg', 85); if (!b || b.length < 10) process.exit(1); console.log('Canvas native smoke check OK:', b.length, 'bytes');"
+
             # Ensure trend-worker virtual environment exists and has latest deps (incl. youtube-transcript-api)
             if [ -d "services/trend-worker" ] && [ ! -f "services/trend-worker/.venv/bin/uvicorn" ]; then
               echo "Setting up trend-worker Python environment..."
-              bash services/trend-worker/setup.sh || true
+              bash services/trend-worker/setup.sh || echo "::warning::trend-worker setup failed"
             elif [ -f "services/trend-worker/.venv/bin/pip" ]; then
               echo "Updating trend-worker Python dependencies..."
-              services/trend-worker/.venv/bin/pip install --quiet "youtube-transcript-api>=0.6.3,<2" || true
+              services/trend-worker/.venv/bin/pip install --quiet "youtube-transcript-api>=0.6.3,<2" || echo "::warning::trend-worker pip update failed"
             fi
 
             # Speaker diarization worker (needs ffmpeg and HF_TOKEN in apps/backend/.env for gated pyannote weights).
             if [ -d "services/diarize-worker" ] && [ ! -f "services/diarize-worker/.venv/bin/uvicorn" ] && command -v ffmpeg >/dev/null \
                && grep -q '^HF_TOKEN=' apps/backend/.env 2>/dev/null; then
               echo "Setting up diarize-worker Python environment..."
-              bash services/diarize-worker/setup.sh || true
+              bash services/diarize-worker/setup.sh || echo "::warning::diarize-worker setup failed"
             fi
 
             # Forced-alignment worker for caption timing (needs ffmpeg; public Apache-2.0 models, no token).
             if [ -d "services/align-worker" ] && [ ! -f "services/align-worker/.venv/bin/uvicorn" ] && command -v ffmpeg >/dev/null \
                && grep -q '^ALIGN_WORKER_URL=' apps/backend/.env 2>/dev/null; then
               echo "Setting up align-worker Python environment..."
-              bash services/align-worker/setup.sh || true
+              bash services/align-worker/setup.sh || echo "::warning::align-worker setup failed"
             fi
 
             echo "=== [5/6] Starting / Reloading PM2 Service ==="
-            if [ -f "services/trend-worker/.venv/bin/uvicorn" ]; then
-              pm2 startOrReload ecosystem.config.cjs || pm2 start ecosystem.config.cjs
+            if [ -f "services/trend-worker/.venv/bin/uvicorn" ] || [ -f "services/diarize-worker/.venv/bin/uvicorn" ] || [ -f "services/align-worker/.venv/bin/uvicorn" ]; then
+              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend || pm2 start ecosystem.config.cjs --only 180socialstudio-backend
+              [ -f "services/trend-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-trend-worker || echo "::warning::trend-worker reload failed")
+              [ -f "services/diarize-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-diarize-worker || echo "::warning::diarize-worker reload failed")
+              [ -f "services/align-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-align-worker || echo "::warning::align-worker reload failed")
             else
               pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend || pm2 start ecosystem.config.cjs --only 180socialstudio-backend
             fi
@@ -225,6 +231,12 @@ jobs:
         working-directory: apps/frontend
         run: flutter pub get
 
+      - name: Run Android Kotlin JVM Unit Tests (All 15 Suites)
+        working-directory: apps/frontend/android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon
+
       - name: Build Android Release APK
         working-directory: apps/frontend
         env:
@@ -232,12 +244,6 @@ jobs:
         run: |
           flutter build apk --release --split-per-abi --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=180_CLIENT_ID="180_client_e87f2d5fcf3a20b6613ca1f0b10bb3de"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../../trimqa-release.apk
-
-      - name: Run Android Kotlin JVM Unit Tests (All 15 Suites)
-        working-directory: apps/frontend/android
-        run: |
-          chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Build Android Release App Bundle (AAB)
         working-directory: apps/frontend

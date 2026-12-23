@@ -234,9 +234,9 @@ export class ContentAutomationService {
         const startOfDayUtc = zonedTimeToUtc(localToday.dateStr, '00:00', config.timezone);
 
         const recentPosts = await this.db().socialPost.findMany({
-            where: { projectId: ctx.projectId, companyId: ctx.companyId },
+            where: { projectId: ctx.projectId, companyId: ctx.companyId, createdAt: { gte: startOfDayUtc } },
             orderBy: [{ createdAt: 'desc' }],
-            take: 100,
+            take: 500,
             select: { id: true, status: true, createdAt: true, metadata: true },
         }).catch(() => []);
         const runsToday = recentPosts.filter((p: any) => {
@@ -267,10 +267,18 @@ export class ContentAutomationService {
         // Clear pausedReason when user explicitly re-saves/re-enables settings.
         if (config.enabled) config.pausedReason = null;
 
-        // Validate every explicit accountId belongs to this exact (companyId, projectId) & platform.
-        const checkAccountMap = async (label: string, ids: Record<string, string>) => {
+        // Validate every explicit accountId belongs to this exact (companyId, projectId), platform, and is enabled.
+        const checkAccountMap = async (label: string, ids: Record<string, string>, selectedPlatforms: string[]) => {
+            const allowedSet = new Set(selectedPlatforms.map((p) => p.toLowerCase()));
             for (const [plat, accId] of Object.entries(ids || {})) {
                 if (!accId) continue;
+                if (!allowedSet.has(plat.toLowerCase())) {
+                    throw new ContentAutomationError(
+                        400,
+                        'INVALID_ACCOUNT',
+                        `Selected ${label} account for ${plat} is not included in selected platforms.`,
+                    );
+                }
                 const acc = await this.db().socialAccount.findFirst({
                     where: { id: accId, companyId: ctx.companyId, projectId: ctx.projectId, isActive: true },
                 });
@@ -283,8 +291,8 @@ export class ContentAutomationService {
                 }
             }
         };
-        await checkAccountMap('carousel', config.carousel.accountIds);
-        await checkAccountMap('text post', config.textPost.accountIds);
+        await checkAccountMap('carousel', config.carousel.accountIds, config.carousel.platforms);
+        await checkAccountMap('text post', config.textPost.accountIds, config.textPost.platforms);
 
         const existing = await this.db().brandVoiceProfile.findFirst({
             where: { projectId: ctx.projectId, companyId: ctx.companyId },
@@ -302,6 +310,8 @@ export class ContentAutomationService {
                 data: {
                     companyId: ctx.companyId,
                     projectId: ctx.projectId,
+                    tone: '',
+                    targetAudience: '',
                     metadata: nextMeta,
                 },
             });
@@ -434,8 +444,18 @@ export class ContentAutomationRunner {
             try {
                 await this.processProject(profile, config, now, summary);
             } catch (err: any) {
-                summary.errors.push({ projectId: profile.projectId, error: err?.message || String(err) });
-                this.deps.log(`[ContentAutomation] project ${profile.projectId} error: ${err?.message || err}`);
+                const msg = err?.message || String(err);
+                summary.errors.push({ projectId: profile.projectId, error: msg });
+                this.deps.log(`[ContentAutomation] project ${profile.projectId} error: ${msg}`);
+                const ownerUserId = profile.project?.createdById || profile.project?.ownerId || null;
+                if (ownerUserId) {
+                    await this.notify(ownerUserId, {
+                        type: 'auto_post_failed',
+                        title: 'Auto-Post run failed',
+                        message: `Automation hit an error: ${msg.slice(0, 300)}`,
+                        link: `/projects/${profile.projectId}/auto-publish`,
+                    });
+                }
             }
         }
         return summary;
@@ -461,7 +481,7 @@ export class ContentAutomationRunner {
         const existingPosts = await db.socialPost.findMany({
             where: { projectId, companyId },
             orderBy: [{ createdAt: 'desc' }],
-            take: 100,
+            take: 500,
             select: { id: true, metadata: true, createdAt: true },
         });
         const usedSlotKeys = new Set<string>();
@@ -548,9 +568,12 @@ export class ContentAutomationRunner {
         });
         if (!allowedPlatforms.length) return null;
 
-        // 2. Find matching scheduled CalendarContentPiece in the active calendar
+        // 2. Find matching scheduled CalendarContentPiece in the active calendar (DST-safe wall-clock day range)
+        const [yy, mm, dd] = params.slotDateStr.split('-').map(Number);
+        const nextDayObj = new Date(Date.UTC(yy, (mm || 1) - 1, (dd || 1) + 1));
+        const nextDateStr = `${nextDayObj.getUTCFullYear()}-${String(nextDayObj.getUTCMonth() + 1).padStart(2, '0')}-${String(nextDayObj.getUTCDate()).padStart(2, '0')}`;
         const dayStart = zonedTimeToUtc(params.slotDateStr, '00:00', config.timezone);
-        const dayEnd = new Date(dayStart.getTime() + 86_400_000);
+        const dayEnd = zonedTimeToUtc(nextDateStr, '00:00', config.timezone);
         const candidates = db.calendarContentPiece?.findMany
             ? await db.calendarContentPiece.findMany({
                 where: { companyId, calendar: { companyId, projectId }, dateScheduled: { gte: dayStart, lt: dayEnd } },
@@ -648,7 +671,9 @@ export class ContentAutomationRunner {
                         : null;
                     const textLang = getProjectContentLanguages(bv ?? {}).textPost;
                     textLangDirective = buildLanguageDirective(textLang, 'textPost');
-                } catch {}
+                } catch (langErr: any) {
+                    console.warn('[ContentAutomation] Failed to load textPost content language directive:', langErr?.message || langErr);
+                }
                 const baseBrandPrompt = brand.promptContext.split(/\n\n(?=(?:OUTPUT LANGUAGE|Write natively))/i)[0] || brand.promptContext;
                 const prompt = [
                     baseBrandPrompt,
@@ -675,23 +700,41 @@ export class ContentAutomationRunner {
             designPresetId: kind === 'carousel' ? config.carousel.designPresetId : undefined,
         };
 
-        const post = await db.socialPost.create({
-            data: {
-                companyId,
-                projectId,
-                calendarId: piece?.calendarId || null,
-                calendarPieceId: piece && !piece.socialPost ? piece.id : null,
-                createdById: params.userId || null,
-                title: title.slice(0, 200),
-                content: caption,
-                mediaUrls,
-                thumbnailUrl: mediaUrls[0] || null,
-                mediaType: kind === 'carousel' ? 'carousel' : 'text',
-                status: targetStatus,
-                scheduledFor: params.scheduledFor,
-                metadata,
-            },
-        });
+        const existingDraft = piece?.socialPost && piece.socialPost.status === 'draft' ? piece.socialPost : null;
+        const post = existingDraft && typeof db.socialPost.update === 'function'
+            ? await db.socialPost.update({
+                where: { id: existingDraft.id },
+                data: {
+                    title: title.slice(0, 200),
+                    content: caption,
+                    mediaUrls,
+                    thumbnailUrl: mediaUrls[0] || null,
+                    mediaType: kind === 'carousel' ? 'carousel' : 'text',
+                    status: targetStatus,
+                    scheduledFor: params.scheduledFor,
+                    metadata,
+                },
+            })
+            : await db.socialPost.create({
+                data: {
+                    companyId,
+                    projectId,
+                    calendarId: piece?.calendarId || null,
+                    calendarPieceId: piece && !piece.socialPost ? piece.id : null,
+                    createdById: params.userId || null,
+                    title: title.slice(0, 200),
+                    content: caption,
+                    mediaUrls,
+                    thumbnailUrl: mediaUrls[0] || null,
+                    mediaType: kind === 'carousel' ? 'carousel' : 'text',
+                    status: targetStatus,
+                    scheduledFor: params.scheduledFor,
+                    metadata,
+                },
+            });
+        if (existingDraft && typeof db.socialPostVariant?.deleteMany === 'function') {
+            await db.socialPostVariant.deleteMany({ where: { postId: post.id } }).catch(() => null);
+        }
 
         for (const platform of allowedPlatforms) {
             await db.socialPostVariant.create({

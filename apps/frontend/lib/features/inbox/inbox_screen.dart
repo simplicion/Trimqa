@@ -569,7 +569,7 @@ class _AiReplyAllModalState extends ConsumerState<_AiReplyAllModal> {
           Text(
             _inReviewStep
                 ? 'AI drafted responses in your Brand Voice. Review or send immediately.'
-                : 'Choose specific conversations or select all to reply automatically with 180 AI.',
+                : 'Choose specific conversations or select all to reply automatically with Trimqa AI.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppTheme.textSecondary),
           ),
           Divider(height: 20, color: AppTheme.borderSubtle),

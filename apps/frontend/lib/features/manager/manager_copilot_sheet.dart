@@ -243,7 +243,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
       Navigator.of(context).pop();
       final calId = act.payload['calendarId'] as String?;
       if (calId != null && calId.isNotEmpty) {
-        context.push('/planner?calendarId=$calId');
+        context.push('/planner/$calId');
       } else {
         context.push('/planner');
       }

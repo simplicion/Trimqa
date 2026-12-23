@@ -11,15 +11,30 @@
  * Tenant = the authenticated user's company; every lookup is scoped to (companyId, projectId).
  * See docs/social-studio-mobile/CREATIVE_ENGINE.md.
  */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router, Request, Response } from 'express';
 import type { AssetStore, CreativeService } from '@workspace/social-media';
-import { assertR2Configured, uploadBufferToR2 } from '../../../../services/storage/r2-storage';
+import { isR2Configured, uploadBufferToR2 } from '../../../../services/storage/r2-storage';
+
+const creativeUploadsDir = path.resolve(process.cwd(), 'uploads');
 
 export const r2AssetStore: AssetStore = {
-    assertConfigured: assertR2Configured,
+    assertConfigured: () => {},
     put: async (key, body, contentType) => {
-        const out = await uploadBufferToR2(body, key, contentType);
-        return out.url;
+        if (isR2Configured()) {
+            const out = await uploadBufferToR2(body, key, contentType);
+            return out.url;
+        }
+        if (!fs.existsSync(creativeUploadsDir)) fs.mkdirSync(creativeUploadsDir, { recursive: true });
+        const keyHash = crypto.createHash('sha1').update(String(key || '')).digest('hex').slice(0, 12);
+        const safeBase = path.basename(key).replace(/[^a-zA-Z0-9._-]/g, '_');
+        const safeName = `${keyHash}_${safeBase}`;
+        await fs.promises.writeFile(path.join(creativeUploadsDir, safeName), body);
+        const port = process.env.SOCIAL_STUDIO_PORT || process.env.PORT || 4007;
+        const baseUrl = (process.env.SOCIAL_MEDIA_PUBLIC_BASE_URL || process.env.API_BASE_URL || `http://localhost:${port}`).replace(/\/+$/, '');
+        return `${baseUrl}/uploads/${safeName}`;
     },
 };
 

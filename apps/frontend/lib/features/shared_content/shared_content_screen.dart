@@ -778,7 +778,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
             tasks.upsert(ActiveTaskItem(
               id: taskId,
               kind: 'carousel_render',
-              title: 'Rendering Carousel PNGs',
+              title: 'Rendering Carousel Slides (4:5 JPEG)',
               stage: 'Slide $cur of $total',
               progress: ((cur / total.clamp(1, 20)) * 100).round(),
               status: ActiveTaskStatus.running,
@@ -1056,12 +1056,10 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                           context.push(
                             '/posts/new?projectId=${_item.projectId}',
                             extra: {
-                              'prefill': {
-                                'title': titleText,
-                                'content': caption, // Matches PostComposerScreen.prefill['content']!
-                                'mediaType': 'carousel',
-                                if (slidePaths.isNotEmpty) 'localMediaPaths': slidePaths,
-                              },
+                              'title': titleText,
+                              'content': caption,
+                              'mediaType': 'carousel',
+                              if (slidePaths.isNotEmpty) 'localMediaPaths': slidePaths,
                             },
                           );
                         }

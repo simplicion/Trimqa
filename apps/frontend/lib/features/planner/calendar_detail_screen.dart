@@ -1227,7 +1227,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               }
             },
             icon: Icon(Icons.movie_creation_rounded, size: 18),
-            label: Text('Edit in 180 Media Studio'),
+            label: Text('Edit in Trimqa Studio'),
           ),
         ],
         if (_isCarousel && projectId != null) ...[

@@ -8,7 +8,9 @@ function redactSensitiveMessage(raw: any): string {
     }
     return msg
         .replace(/sk-[a-zA-Z0-9_*-]{8,}/g, 'sk-***')
+        .replace(/gsk_[a-zA-Z0-9_*-]{8,}/g, 'gsk_***')
         .replace(/AIza[0-9A-Za-z_-]{16,}/g, 'AIza***')
+        .replace(/([?&]api_key=)[^&\s]+/gi, '$1***')
         .replace(/Bearer\s+[A-Za-z0-9._-]{12,}/gi, 'Bearer ***');
 }
 

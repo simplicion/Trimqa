@@ -274,9 +274,17 @@ export interface UpcomingAutomationSlot {
 export function computeNextAutomationSlot(config: ContentAutomationConfig, now: Date = new Date()): UpcomingAutomationSlot | null {
     if (!config.enabled || config.pausedReason) return null;
     const candidates: UpcomingAutomationSlot[] = [];
+    const baseLocal = getLocalDateParts(now, config.timezone);
     for (let offset = 0; offset <= 7; offset++) {
-        const dayProbe = new Date(now.getTime() + offset * 86_400_000);
-        const local = getLocalDateParts(dayProbe, config.timezone);
+        // Step by calendar date (UTC noon anchor avoids skipping a date on 23h spring-forward DST days).
+        const probeDate = new Date(Date.UTC(baseLocal.year, baseLocal.month - 1, baseLocal.day + offset, 12, 0, 0));
+        const local = {
+            year: probeDate.getUTCFullYear(),
+            month: probeDate.getUTCMonth() + 1,
+            day: probeDate.getUTCDate(),
+            dayOfWeek: probeDate.getUTCDay(),
+            dateStr: `${probeDate.getUTCFullYear()}-${String(probeDate.getUTCMonth() + 1).padStart(2, '0')}-${String(probeDate.getUTCDate()).padStart(2, '0')}`,
+        };
         if (!config.daysOfWeek.includes(local.dayOfWeek)) continue;
 
         const pushSlots = (kind: 'carousel' | 'text', enabled: boolean, times: string[], platforms: string[]) => {

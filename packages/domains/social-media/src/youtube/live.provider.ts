@@ -25,6 +25,7 @@ import {
     getYouTubeClientSecret,
 } from './config';
 import { YouTubeHttpClient } from './client';
+import { assertSafeMediaUrl } from '../publishing/http';
 
 export class YouTubeLiveProvider implements IYouTubeProvider {
     readonly mode = 'live' as const;
@@ -201,7 +202,8 @@ export class YouTubeLiveProvider implements IYouTubeProvider {
     }
 
     async publishVideo(draft: YouTubeVideoDraft, accessToken: string): Promise<YouTubePublishResult> {
-        // 1. Fetch binary video stream / buffer from mediaUrl
+        // 1. Fetch binary video stream / buffer from mediaUrl (SSRF-guarded)
+        await assertSafeMediaUrl('youtube', draft.mediaUrl);
         const mediaRes = await fetch(draft.mediaUrl);
         if (!mediaRes.ok) {
             throw new YouTubeError({
@@ -346,6 +348,7 @@ export class YouTubeLiveProvider implements IYouTubeProvider {
     }
 
     async uploadThumbnail(videoId: string, imageUrl: string, accessToken: string): Promise<boolean> {
+        await assertSafeMediaUrl('youtube', imageUrl);
         const imgRes = await fetch(imageUrl);
         if (!imgRes.ok) return false;
         const imgBytes = await imgRes.arrayBuffer();
@@ -364,15 +367,30 @@ export class YouTubeLiveProvider implements IYouTubeProvider {
     }
 
     async uploadCaption(videoId: string, language: string, name: string, content: Uint8Array, accessToken: string): Promise<string> {
-        const metadata = { snippet: { videoId, language, name } };
-        const url = `https://www.googleapis.com/upload/youtube/v3/captions?part=snippet`;
+        if (!content || content.byteLength === 0) {
+            throw new YouTubeError({
+                code: 'YOUTUBE_INVALID_METADATA',
+                message: 'Caption file bytes are empty.',
+                httpStatus: 400,
+            });
+        }
+        const boundary = `trimqa_cap_${Date.now().toString(16)}`;
+        const metadata = JSON.stringify({ snippet: { videoId, language, name } });
+        const head = Buffer.from(
+            `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n` +
+            `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+            'utf8',
+        );
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+        const body = Buffer.concat([head, Buffer.from(content), tail]);
+        const url = `https://www.googleapis.com/upload/youtube/v3/captions?uploadType=multipart&part=snippet`;
         const res = await this.client.request(url, {
             method: 'POST',
             headers: {
                 Authorization: `Bearer ${accessToken}`,
-                'Content-Type': 'application/json',
+                'Content-Type': `multipart/related; boundary=${boundary}`,
             },
-            body: JSON.stringify(metadata),
+            body,
         });
         const data = await res.json();
         return data.id || 'caption_uploaded';
@@ -438,7 +456,13 @@ export class YouTubeLiveProvider implements IYouTubeProvider {
         });
 
         const data = await res.json();
-        const row = data.rows?.[0] || [0, 0, 0, 0, 0, 0, 0, 0];
+        const row = Array.isArray(data?.rows?.[0]) ? data.rows[0] : [];
+        const headers: Array<{ name?: string }> = Array.isArray(data?.columnHeaders) ? data.columnHeaders : [];
+        const metricVal = (name: string, fallbackIdx: number): number => {
+            const idx = headers.findIndex((h) => h?.name === name);
+            const raw = idx >= 0 ? row[idx] : row[fallbackIdx];
+            return Number(raw) || 0;
+        };
 
         return {
             platform: 'youtube',
@@ -446,14 +470,14 @@ export class YouTubeLiveProvider implements IYouTubeProvider {
             startDate,
             endDate,
             metrics: {
-                views: Number(row[0]) || 0,
-                likes: Number(row[1]) || 0,
-                comments: Number(row[2]) || 0,
-                shares: Number(row[3]) || 0,
-                estimatedMinutesWatched: Number(row[4]) || 0,
-                averageViewDurationSeconds: Number(row[5]) || 0,
-                subscribersGained: Number(row[6]) || 0,
-                subscribersLost: Number(row[7]) || 0,
+                views: metricVal('views', 0),
+                likes: metricVal('likes', 1),
+                comments: metricVal('comments', 2),
+                shares: metricVal('shares', 3),
+                estimatedMinutesWatched: metricVal('estimatedMinutesWatched', 4),
+                averageViewDurationSeconds: metricVal('averageViewDuration', 5),
+                subscribersGained: metricVal('subscribersGained', 6),
+                subscribersLost: metricVal('subscribersLost', 7),
             },
         };
     }

@@ -296,14 +296,25 @@ export class YouTubeAdapter {
         if (isSandboxToken(accessToken)) {
             return { id: 'mock_caption_id' };
         }
-        const meta = { snippet: { videoId, language, name } };
-        const res = await providerFetch('youtube', `https://www.googleapis.com/upload/youtube/v3/captions?part=snippet`, {
+        if (!captionBytes || captionBytes.byteLength === 0) {
+            throw new PublishError('VALIDATION_FAILED', 'YouTube caption bytes are empty.', { platform: 'youtube' });
+        }
+        const boundary = `trimqa_cap_${Date.now().toString(16)}`;
+        const meta = JSON.stringify({ snippet: { videoId, language, name } });
+        const head = Buffer.from(
+            `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n` +
+            `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+            'utf8',
+        );
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+        const body = Buffer.concat([head, Buffer.from(captionBytes), tail]);
+        const res = await providerFetch('youtube', `https://www.googleapis.com/upload/youtube/v3/captions?uploadType=multipart&part=snippet`, {
             method: 'POST',
             headers: {
                 Authorization: `Bearer ${accessToken}`,
-                'Content-Type': 'application/json',
+                'Content-Type': `multipart/related; boundary=${boundary}`,
             },
-            body: JSON.stringify(meta),
+            body,
         });
         return await expectOk('youtube', res, 'YouTube caption upload');
     }

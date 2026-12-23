@@ -60,8 +60,6 @@ export class LinkedInPublisher implements PlatformPublisher {
             case 'image':
                 if (!input.media.some((m) => m.kind === 'image')) issues.push('LinkedIn image posts need an image.');
                 break;
-            default:
-                issues.push(`LinkedIn cannot publish ${input.format} posts.`);
             case 'carousel': {
                 const imgs = input.media.filter((m) => m.kind === 'image');
                 const doc = input.media.find((m) => m.kind === 'document');
@@ -76,6 +74,9 @@ export class LinkedInPublisher implements PlatformPublisher {
                 if (doc?.mimeType && !/pdf|powerpoint|presentation|msword|wordprocessing/.test(doc.mimeType)) issues.push('LinkedIn documents must be PDF, PPT(X) or DOC(X).');
                 break;
             }
+            default:
+                issues.push(`LinkedIn cannot publish ${input.format} posts.`);
+                break;
         }
         return issues;
     }

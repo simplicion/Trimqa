@@ -76,7 +76,10 @@ MESSAGES:
 ${list}
 Return ONLY JSON: [{"index": 0, "intent": "question", "reply": "...", "confidence": 0.0-1.0}]`;
             const parsed = parseLlmJson(await generateWithTimeout(llm, prompt, 300 + group.length * 150));
-            const rows = Array.isArray(parsed) ? parsed : [];
+            if (!Array.isArray(parsed)) {
+                throw new SocialDomainError('AI_BAD_RESPONSE', 502, 'AI returned invalid JSON for batch reply suggestions.');
+            }
+            const rows = parsed;
             group.forEach((p, i) => {
                 const row = rows.find((r: any) => Number(r?.index) === i) || {};
                 const reply = typeof row.reply === 'string' ? row.reply.trim() : '';

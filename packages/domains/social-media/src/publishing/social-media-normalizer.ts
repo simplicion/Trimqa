@@ -382,6 +382,9 @@ export async function normalizePublishInputMedia(input: PublishInput): Promise<{
             });
         } catch (err: any) {
             console.warn(`[social-media-normalizer] Decode/normalize failed for ${item.url} (${err?.message || err})`);
+            if (strictIg && !/\.(jpe?g)(\?|$)/i.test(item.url)) {
+                throw new Error(`Instagram requires JPEG images; automatic image normalization failed for slide ${pos + 1}: ${err?.message || err}`);
+            }
             continue;
         }
 

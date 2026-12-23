@@ -7,6 +7,12 @@
  */
 import { Router, Request, Response } from 'express';
 import { prisma } from '@workspace/db';
+import { z } from 'zod';
+
+const MarkReadSchema = z.object({
+    all: z.boolean().optional(),
+    ids: z.array(z.string().min(1).max(128)).max(100).optional(),
+});
 
 export function createNotificationsRouter(dbOverride?: any) {
     const router = Router();
@@ -17,13 +23,20 @@ export function createNotificationsRouter(dbOverride?: any) {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
             const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 25));
-            const items = await db().notification.findMany({
-                where: { userId },
-                orderBy: [{ createdAt: 'desc' }],
-                take: limit,
-            });
-            const unreadCount = items.filter((n: any) => !n.isRead).length;
-            return res.json({ success: true, items, unreadCount });
+            const [items, unreadCount] = await Promise.all([
+                db().notification.findMany({
+                    where: { userId },
+                    orderBy: [{ createdAt: 'desc' }],
+                    take: limit,
+                }),
+                typeof db().notification.count === 'function'
+                    ? db().notification.count({ where: { userId, isRead: false } })
+                    : Promise.resolve(0),
+            ]);
+            const resolvedUnread = typeof db().notification.count === 'function'
+                ? unreadCount
+                : items.filter((n: any) => !n.isRead).length;
+            return res.json({ success: true, items, unreadCount: resolvedUnread });
         } catch (err: any) {
             console.error('[notifications.routes] list failed:', err?.message || err);
             return res.status(500).json({ success: false, error: 'Could not load notifications.' });
@@ -34,8 +47,12 @@ export function createNotificationsRouter(dbOverride?: any) {
         try {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
-            const all = req.body?.all === true;
-            const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(Boolean) : [];
+            const parsed = MarkReadSchema.safeParse(req.body ?? {});
+            if (!parsed.success) {
+                return res.status(400).json({ success: false, code: 'INVALID_BODY', error: 'Invalid mark-read request.' });
+            }
+            const all = parsed.data.all === true;
+            const ids = parsed.data.ids ?? [];
             if (all) {
                 await db().notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
             } else if (ids.length > 0) {

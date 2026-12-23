@@ -215,13 +215,21 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
                     }
                 }
             } catch (dbErr) {
-                console.warn('[auth.protect] Company resolution DB fallback warning:', dbErr);
-                resolvedCompanyId = 'default_creator_company';
+                console.error('[auth.protect] Company resolution DB lookup failed:', dbErr);
+                return res.status(503).json({
+                    success: false,
+                    code: 'AUTH_STORAGE_UNAVAILABLE',
+                    error: 'Authentication storage is temporarily unavailable. Please retry.',
+                });
             }
         }
 
         if (!resolvedCompanyId) {
-            resolvedCompanyId = 'default_creator_company';
+            return res.status(401).json({
+                success: false,
+                code: 'COMPANY_CONTEXT_REQUIRED',
+                error: 'No workspace is associated with this account.',
+            });
         }
 
         const resolvedName = decoded.name || decoded.displayName || (userEmail ? userEmail.split('@')[0] : 'User');

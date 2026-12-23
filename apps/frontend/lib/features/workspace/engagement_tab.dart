@@ -1162,14 +1162,14 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                           ),
                         ],
                       ],
-                      // Logical DM visibility: show Direct Message section ONLY when Inbound DMs Mode is ON.
-                      if (!isLinkedIn && _inboundDmMode) ...[
+                      // Show DM template field for Inbound DMs OR comment rules with Follow-Gate enabled.
+                      if (!isLinkedIn && (_inboundDmMode || _requireFollow)) ...[
                         const SizedBox(height: 12),
                         TextField(
                           controller: _dmTemplateCtl,
                           maxLines: 3,
                           decoration: fieldDecoration(
-                            'Direct Message (Optional)',
+                            _requireFollow && !_inboundDmMode ? 'After-Follow Reward DM (Optional)' : 'Direct Message (Optional)',
                             hint: 'Leave blank for AI reply using your offer and deliverable link',
                             prefix: Icon(Icons.mark_chat_unread_outlined, size: 18, color: AppTheme.textSecondary),
                           ),

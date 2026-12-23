@@ -177,10 +177,8 @@ class CaptionFonts {
     final wanted = <(String, int)>[];
     for (final f in familiesFor(ir)) {
       if (f.$1.toLowerCase() == 'inter') continue;
-      if (licenceOf(f.$1) == null) {
-        warnings.add('The "${f.$1}" caption font is not on the allowed (OFL / Apache) list, so captions use Inter instead.');
-        continue;
-      }
+      // Allow all Google Fonts families (OFL / Apache-2.0 / UFL) so every searchable font exports cleanly.
+      // Custom uploaded fonts are merged by StudioController afterwards and skipped if not on Google Fonts.
       wanted.add(f);
     }
     if (wanted.isEmpty || kIsWeb) return (paths, warnings);

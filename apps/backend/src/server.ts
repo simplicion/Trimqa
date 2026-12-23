@@ -130,7 +130,8 @@ try {
         const safeBase = path.basename(key).replace(/[^a-zA-Z0-9._-]/g, '_');
         const safeName = `${keyHash}_${safeBase}`;
         await fs.promises.writeFile(path.join(uploadsDir, safeName), body);
-        const baseUrl = (process.env.API_BASE_URL || `http://localhost:${process.env.PORT || 4007}`).replace(/\/+$/, '');
+        const resolvedPort = process.env.SOCIAL_STUDIO_PORT || process.env.PORT || 4007;
+        const baseUrl = (process.env.SOCIAL_MEDIA_PUBLIC_BASE_URL || process.env.API_BASE_URL || `http://localhost:${resolvedPort}`).replace(/\/+$/, '');
         return `${baseUrl}/uploads/${safeName}`;
     };
     setPublishMediaUploader(storeBytes);
@@ -178,15 +179,33 @@ app.use(globalLimiter);
 
 // ─── Health Checks ─────────────────────────────────────────────────────────────
 app.get('/health', (req: Request, res: Response) => {
+    let schedulerRunning = false;
+    try {
+        const { SocialPublishScheduler } = require('@workspace/social-media');
+        schedulerRunning = Boolean(SocialPublishScheduler.isRunning?.());
+    } catch {}
     res.json({
         status: 'healthy',
-        service: '180-social-studio-backend',
+        service: 'trimqa-backend',
         timestamp: new Date().toISOString(),
+        scheduler: {
+            enabled: process.env.DISABLE_SCHEDULER !== 'true',
+            running: schedulerRunning,
+        },
+        storage: {
+            r2Configured: isR2Configured(),
+        },
+        ai: {
+            geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+            openAiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
+        },
         oauth: {
             googleConfigured: Boolean(
                 (process.env.GOOGLE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID)?.trim() &&
                 (process.env.GOOGLE_CLIENT_SECRET || process.env.YOUTUBE_CLIENT_SECRET)?.trim()
             ),
+            metaConfigured: Boolean(process.env.META_APP_ID?.trim() && process.env.META_APP_SECRET?.trim()),
+            linkedinConfigured: Boolean(process.env.LINKEDIN_CLIENT_ID?.trim() && process.env.LINKEDIN_CLIENT_SECRET?.trim()),
         },
     });
 });
@@ -304,5 +323,17 @@ server.listen(PORT, () => {
         }
     }
 });
+
+const shutdown = (signal: string) => {
+    console.log(`[Trimqa] Received ${signal}; shutting down gracefully...`);
+    try {
+        const { SocialPublishScheduler } = require('@workspace/social-media');
+        SocialPublishScheduler.stop?.();
+    } catch {}
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10_000).unref();
+};
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 export default app;

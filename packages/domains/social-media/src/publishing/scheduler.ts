@@ -179,6 +179,10 @@ export class SocialPublishScheduler {
         log(`[SocialPublishScheduler] polling every ${Math.round(interval / 1000)}s`);
     }
 
+    static isRunning(): boolean {
+        return this.timer !== null;
+    }
+
     static stop() {
         if (this.timer) clearInterval(this.timer);
         this.timer = null;

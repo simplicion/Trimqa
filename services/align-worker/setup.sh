@@ -24,5 +24,5 @@ fi
 
 # Download the English model now so the first request is not slow.
 .venv/bin/python -c "from app.align import Aligner; Aligner().model('en')" && echo "English model downloaded."
-echo "align-worker ready. In apps/180-social-studio-backend/.env set ALIGN_WORKER_URL=http://127.0.0.1:4030, then:"
+echo "align-worker ready. In apps/backend/.env set ALIGN_WORKER_URL=http://127.0.0.1:4030, then:"
 echo "  pm2 start ecosystem.config.cjs --only 180socialstudio-align-worker"

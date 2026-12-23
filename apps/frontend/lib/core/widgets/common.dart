@@ -39,7 +39,7 @@ String errorText(Object error) {
       .replaceAll(RegExp(r'Bearer\s+[^\s,;]+', caseSensitive: false), 'Bearer [redacted]')
       .replaceAll(RegExp(r'https?://platform\.openai\.com/\S*'), 'AI provider settings');
   if (RegExp(r'auth\s*401|incorrect api key|invalid[_ ]api[_ ]key|ai_not_configured', caseSensitive: false).hasMatch(scrubbed)) {
-    return 'Cloud AI key is missing or expired. Connect your own API key or download Local Gemma 4 in Settings to continue.';
+    return 'Cloud AI is temporarily unavailable. Please try again shortly.';
   }
   return scrubbed;
 }

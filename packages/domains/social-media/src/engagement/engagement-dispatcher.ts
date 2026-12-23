@@ -477,7 +477,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             textLower.includes('followed') ||
             textLower.includes('done');
 
-        if (isFollowing === true || (isFollowing === null && isConfirmationText) || isFollowing === null) {
+        if (isFollowing === true || (isFollowing === null && isConfirmationText)) {
             const rewardTemplate = rule.actionDmAfterFollowTemplate || rule.actionDmTemplate;
             const rewardText =
                 rewardTemplate && String(rewardTemplate).trim().length > 0

@@ -415,6 +415,7 @@ class CaptionTemplateApply {
         ),
     ],
     style: style,
+    language: c.language,
   );
 
   static bool _inScope(EditIrCaption c, Set<String>? ids) => c.kind == 'caption' && (ids == null || ids.contains(c.id));

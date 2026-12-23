@@ -799,9 +799,15 @@ const LEGACY_GETTERS: Record<keyof LegacyBrandAliases, keyof BrandConsciousness>
     defaultHashtags: 'hashtags',
 };
 
-function withPrompt(b: BrandConsciousness): BrandConsciousnessWithPrompt {
+function withPrompt(b: BrandConsciousness, metadata: Record<string, any> = {}): BrandConsciousnessWithPrompt {
     Object.defineProperty(b, 'toPromptContext', {
         value: (opts?: PromptContextOptions) => toBrandPromptContext(b, opts),
+        enumerable: false,
+    });
+    // Preserve raw BrandVoiceProfile.metadata non-enumerably so downstream consumers (e.g. CreativeBrand,
+    // ContentAutomationRunner) can read contentLanguages without breaking deepEqual checks on public fields.
+    Object.defineProperty(b, 'metadata', {
+        value: metadata,
         enumerable: false,
     });
     for (const [legacy, canonical] of Object.entries(LEGACY_GETTERS)) {
@@ -842,7 +848,7 @@ async function findOwnedProject(db: BrandDb, projectId: string, companyId: strin
 export async function getProjectBrandConsciousness(projectId: string, companyId: string, db: BrandDb = defaultDb()): Promise<BrandConsciousnessWithPrompt> {
     const project = await findOwnedProject(db, projectId, companyId);
     const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, companyId } });
-    return withPrompt(readBrandConsciousness(project, row));
+    return withPrompt(readBrandConsciousness(project, row), row ? metaObject(row) : {});
 }
 
 /** Validates `input` (PUT body) and applies it as a partial update. */
@@ -870,5 +876,5 @@ export async function applyProjectBrandPatch(
     const saved = row
         ? await db.brandVoiceProfile.update({ where: { id: row.id }, data: { ...columns, metadata } })
         : await db.brandVoiceProfile.create({ data: { companyId, projectId: project.id, ...columns, metadata } });
-    return withPrompt(readBrandConsciousness(project, saved));
+    return withPrompt(readBrandConsciousness(project, saved), saved ? metaObject(saved) : {});
 }
