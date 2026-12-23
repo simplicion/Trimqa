@@ -27,7 +27,7 @@ module.exports = {
       instances: 1,
       autorestart: true,
       watch: false,
-      max_memory_restart: '1500M',
+      max_memory_restart: '1200M',
       env: {
         NODE_ENV: 'production',
         PORT: 4005,
@@ -46,7 +46,7 @@ module.exports = {
       instances: 1,
       autorestart: true,
       watch: false,
-      max_memory_restart: '600M',
+      max_memory_restart: '500M',
       env: {
         LAST30DAYS_SCRIPT: `${__dirname}/services/trend-worker/vendor/last30days/skills/last30days/scripts/last30days.py`,
         LAST30DAYS_PYTHON: `${__dirname}/services/trend-worker/.venv/bin/python`,
@@ -69,7 +69,7 @@ module.exports = {
           instances: 1,
           autorestart: true,
           watch: false,
-          max_memory_restart: '3000M',
+          max_memory_restart: '1100M',
           env: {
             ...pick('DIARIZE_WORKER_SECRET', 'TREND_WORKER_SECRET', 'HF_TOKEN', 'DIARIZE_MODEL', 'DIARIZE_THREADS', 'DIARIZE_MAX_AUDIO_SEC'),
           },
@@ -89,7 +89,7 @@ module.exports = {
           instances: 1,
           autorestart: true,
           watch: false,
-          max_memory_restart: '3000M',
+          max_memory_restart: '1100M',
           env: {
             ...pick('ALIGN_WORKER_SECRET', 'TREND_WORKER_SECRET', 'ALIGN_PRELOAD', 'ALIGN_THREADS', 'ALIGN_MAX_MODELS', 'ALIGN_MAX_AUDIO_SEC'),
           },

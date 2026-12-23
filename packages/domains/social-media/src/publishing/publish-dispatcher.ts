@@ -83,7 +83,12 @@ export function isAssistedPlatform(platform: string, variant?: any): boolean {
 }
 
 export const projectRequiresApproval = (_project: any) => false;
-export const isPostApproved = (_post: any) => true;
+export const isPostApproved = (post: any): boolean => {
+    if (!post) return false;
+    if (String(post.status || '').toLowerCase() === 'approved') return true;
+    const ver = Number(post.versionNumber ?? 1);
+    return typeof post.approvedVersion === 'number' && post.approvedVersion >= ver;
+};
 
 function safeJson(s: string) {
     try {

@@ -15,11 +15,6 @@ import '../studio/teleprompter_setup_sheet.dart';
 import 'cc_widgets.dart';
 import 'video_detail_sheet.dart';
 
-final channelOverviewSheetProvider = FutureProvider.autoDispose
-    .family<Json, ({String platform, String projectId})>(
-  (ref, k) => ref.watch(socialApiProvider).platformOverview(k.platform, k.projectId),
-);
-
 final channelVideosSheetProvider = FutureProvider.autoDispose
     .family<Json, ({String platform, String projectId})>(
   (ref, k) => ref.watch(socialApiProvider).platformVideos(k.platform, k.projectId),

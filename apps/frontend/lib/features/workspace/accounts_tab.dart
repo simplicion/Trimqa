@@ -197,7 +197,7 @@ class _AccountTile extends StatelessWidget {
             ]),
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded, size: 20, color: Colors.white70),
+            icon: Icon(Icons.more_vert_rounded, size: 20, color: AppTheme.textSecondary),
             onSelected: (val) {
               if (val == 'default') onSetDefault();
               if (val == 'unlink') onUnlink();

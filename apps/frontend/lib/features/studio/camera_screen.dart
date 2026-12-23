@@ -560,7 +560,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
                               }
                             } catch (e) {
                               setModalState(() => savingToGallery = false);
-                              if (mounted) showError(context, 'Could not save to gallery: $e');
+                              if (mounted) showError(context, 'Could not save video to your gallery. Please check storage permissions and try again.');
                             }
                           },
                   ),

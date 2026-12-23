@@ -830,14 +830,6 @@ class SocialApi {
     );
   }
 
-  Future<Json> seedTestConversation({String? projectId, String? socialAccountId}) async {
-    final r = await _api.post('$base/inbox/test-conversation', body: compact({
-      'projectId': projectId,
-      'socialAccountId': socialAccountId,
-    }));
-    return jMap(r);
-  }
-
   // ── AI Reply All & Autonomous Agent ──────────────────────────────────────────
 
   Future<List<BatchAiReplySuggestion>> getAiReplyAllSuggestions({
@@ -942,26 +934,6 @@ class SocialApi {
   Future<EngagementStats> getEngagementStats({String? projectId}) async {
     final r = await _api.get('$base/engagement/stats', query: compact({'projectId': projectId}));
     return EngagementStats.fromJson(jMap(r['stats']));
-  }
-
-  Future<Map<String, dynamic>> testEngagementMatch({
-    required String platform,
-    required String text,
-    String? mediaId,
-    String? commentId,
-    String senderHandle = 'test_user',
-  }) async {
-    final body = <String, dynamic>{
-      'platform': platform,
-      'eventType': 'comment',
-      'text': text,
-      'senderId': 'sim_user_1',
-      'senderHandle': senderHandle,
-    };
-    if (mediaId != null) body['mediaId'] = mediaId;
-    if (commentId != null) body['commentId'] = commentId;
-    final r = await _api.post('$base/engagement/test-match', body: body);
-    return jMap(r);
   }
 
   Future<List<Map<String, dynamic>>> getLivePlatformMetrics(String projectId) async {

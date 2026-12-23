@@ -75,6 +75,7 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
     final api = ref.read(socialApiProvider);
     final ok = await guarded(context, () async {
       for (final p in _autoDmPlatforms) {
+        if (!accounts.any((a) => a.platform == p)) continue;
         final shouldEnable = _masterEnabled && _selectedPlatforms.contains(p.id);
         await api.setAiInboxModeBulk(
           shouldEnable ? 'qualify' : 'off',

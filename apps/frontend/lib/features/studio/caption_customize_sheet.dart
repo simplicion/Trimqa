@@ -461,8 +461,9 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
           _livePreview(),
           const SizedBox(height: 8),
           if (nothing)
-            const Padding(padding: EdgeInsets.only(top: 12), child: Text('This template has no adjustable settings.')),
-          _fontsSection(),
+            const Padding(padding: EdgeInsets.only(top: 12), child: Text('This template has no adjustable settings.'))
+          else
+            _fontsSection(),
           const SizedBox(height: 10),
           StylePickerRow(
             key: const ValueKey('customize-sec-format'),

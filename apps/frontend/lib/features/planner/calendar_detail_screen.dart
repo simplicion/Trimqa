@@ -349,7 +349,7 @@ class _CalendarDateGrid extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: hasPieces ? FontWeight.bold : FontWeight.normal,
-                        color: hasPieces ? Colors.white : AppTheme.textSecondary.withValues(alpha: 0.7),
+                        color: hasPieces ? AppTheme.textPrimary : AppTheme.textSecondary.withValues(alpha: 0.7),
                       ),
                     ),
                     if (hasPieces)
@@ -558,7 +558,7 @@ class _DayPieceCard extends StatelessWidget {
                     hook!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.white70),
+                    style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: AppTheme.textSecondary),
                   ),
                 ),
               ],

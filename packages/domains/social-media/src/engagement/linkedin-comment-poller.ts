@@ -52,6 +52,9 @@ export interface LinkedInPollResult {
 }
 
 export class LinkedInCommentPoller {
+    private static lastAccountPollMs = new Map<string, number>();
+    private static readonly MIN_POLL_INTERVAL_MS = 180_000; // 3 min per account to avoid burning LinkedIn rate limits
+
     /**
      * Polls comments across all active LinkedIn engagement rules.
      * Safe to run repeatedly; uses database deduplication to prevent double execution.
@@ -113,8 +116,12 @@ export class LinkedInCommentPoller {
         result.accountsChecked = targetAccounts.size;
         if (targetAccounts.size === 0) return result;
 
-        // 2. Iterate each LinkedIn account and poll its recent posts
+        // 2. Iterate each LinkedIn account and poll its recent posts (throttled per account)
+        const nowMs = Date.now();
         for (const account of targetAccounts.values()) {
+            const lastMs = this.lastAccountPollMs.get(account.id) || 0;
+            if (nowMs - lastMs < this.MIN_POLL_INTERVAL_MS) continue;
+            this.lastAccountPollMs.set(account.id, nowMs);
             try {
                 let token: string;
                 try {

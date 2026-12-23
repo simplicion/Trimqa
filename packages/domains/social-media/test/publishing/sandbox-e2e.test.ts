@@ -1,9 +1,9 @@
 /**
- * Run: npx tsx --test --test-force-exit packages/domains/social-media/test/publishing/sandbox-e2e.test.ts
- * Keyless end-to-end flow in sandbox mode (SIMULATE_SOCIAL_PUBLISHING=true) for all 8 API platforms:
+ * Run: npx tsx --test packages/domains/social-media/test/publishing/sandbox-e2e.test.ts
+ * Keyless end-to-end flow in sandbox mode (SIMULATE_SOCIAL_PUBLISHING=true) for all 4 active API platforms
+ * (instagram, facebook, youtube, linkedin):
  * connect → compose → validate → schedule → publish (scheduler tick) → status. In-memory DB only; DATABASE_URL is
- * pointed at an unroutable address so nothing can reach a real database. Also proves the sandbox is impossible in
- * production and that real platform limits are still enforced while simulating.
+ * pointed at an unroutable address so nothing can reach a real database.
  */
 process.env.DATABASE_URL = 'postgresql://sandbox-test:none@127.0.0.1:1/none';
 import test, { afterEach, beforeEach } from 'node:test';
@@ -11,13 +11,12 @@ import assert from 'node:assert/strict';
 import { createFakeDb, setTestEnv } from './fakes';
 
 setTestEnv();
-// Keyless: remove every platform credential the shared test env sets.
-for (const k of ['META_APP_ID', 'META_APP_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET', 'X_CLIENT_ID', 'X_CLIENT_SECRET', 'TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET', 'INSTAGRAM_APP_ID', 'INSTAGRAM_APP_SECRET', 'THREADS_APP_ID', 'THREADS_APP_SECRET', 'PINTEREST_APP_ID', 'PINTEREST_APP_SECRET', 'REDDIT_CLIENT_ID', 'REDDIT_CLIENT_SECRET', 'LINKEDIN_PROVIDER_MODE', 'YOUTUBE_PROVIDER_MODE']) {
+for (const k of ['META_APP_ID', 'META_APP_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_SECRET', 'LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET', 'INSTAGRAM_APP_ID', 'INSTAGRAM_APP_SECRET', 'LINKEDIN_PROVIDER_MODE', 'YOUTUBE_PROVIDER_MODE']) {
     delete process.env[k];
 }
 
 import { PublishDispatcher, SocialOAuthService, SocialPublishScheduler, isPlatformConfigured, isSimulationMode, publishingTiming, setPublishingDb, type PublishPlatform } from '../../src/publishing';
-import { SimulatedPlatformPublisher, ThreadsPublisher, getPublisher } from '../../src/adapters';
+import { FacebookPublisher, SimulatedPlatformPublisher, getPublisher } from '../../src/adapters';
 
 const COMPANY = 'comp_sandbox_e2e';
 const USER = 'user_sandbox_e2e';
@@ -44,18 +43,12 @@ afterEach(() => {
 });
 
 const MP4 = 'https://cdn.test/media/clip.mp4';
-const JPG = 'https://cdn.test/media/photo.jpg';
 
-/** A realistic, valid draft per platform (format, media and required platform fields). */
-const drafts: Record<Exclude<PublishPlatform, 'tiktok'>, { mediaType: string; mediaUrls: string[]; content: string; title?: string; meta: Record<string, any>; info?: Record<string, any> }> = {
+const drafts: Record<PublishPlatform, { mediaType: string; mediaUrls: string[]; content: string; title?: string; meta: Record<string, any>; info?: Record<string, any> }> = {
     instagram: { mediaType: 'video', mediaUrls: [MP4], content: 'New drop #reels', meta: {}, info: { [MP4]: { width: 1080, height: 1920, durationSec: 20, mimeType: 'video/mp4' } } },
     facebook: { mediaType: 'text', mediaUrls: [], content: 'Big news for our community', meta: { link: 'https://180.example/news' } },
-    threads: { mediaType: 'text', mediaUrls: [], content: 'Short thread update', meta: {} },
     youtube: { mediaType: 'video', mediaUrls: [MP4], content: 'Full walkthrough of the release', title: 'Release walkthrough', meta: { privacyStatus: 'unlisted' }, info: { [MP4]: { width: 1920, height: 1080, durationSec: 240, mimeType: 'video/mp4' } } },
     linkedin: { mediaType: 'text', mediaUrls: [], content: 'We are hiring #engineering', meta: {} },
-    x: { mediaType: 'text', mediaUrls: [], content: 'Shipping today', meta: {} },
-    pinterest: { mediaType: 'image', mediaUrls: [JPG], content: 'Moodboard idea', title: 'Moodboard', meta: { boardId: 'sandbox_board' } },
-    reddit: { mediaType: 'text', mediaUrls: [], content: 'What do you think about our new feature?', title: 'Feedback wanted', meta: { subreddit: 'test' } },
 };
 
 async function connect(platform: PublishPlatform): Promise<string> {
@@ -69,17 +62,16 @@ async function connect(platform: PublishPlatform): Promise<string> {
     return accountId;
 }
 
-async function compose(platform: PublishPlatform, accountId: string, over: Partial<(typeof drafts)['x']> = {}) {
-    const d = { ...drafts[platform as keyof typeof drafts], ...over };
+async function compose(platform: PublishPlatform, accountId: string, over: Partial<(typeof drafts)['linkedin']> = {}) {
+    const d = { ...drafts[platform], ...over };
     const post = await db.socialPost.create({
         data: { companyId: COMPANY, projectId: PROJECT, content: d.content, title: d.title, mediaType: d.mediaType, mediaUrls: d.mediaUrls, metadata: { mediaInfo: d.info || {} }, status: 'draft' },
     });
-    // No publishingMode: in the sandbox, keyless platforms take the simulated API path by default (not the assisted handoff).
     await db.socialPostVariant.create({ data: { postId: post.id, platform, socialAccountId: accountId, platformMeta: { ...d.meta, ...(d.title ? { title: d.title } : {}) } } });
     return post;
 }
 
-for (const platform of Object.keys(drafts) as Array<keyof typeof drafts>) {
+for (const platform of Object.keys(drafts) as PublishPlatform[]) {
     test(`sandbox e2e ${platform}: connect → compose → validate → schedule → publish → status`, async () => {
         assert.equal(isPlatformConfigured(platform), false, 'test must run keyless');
         assert.equal(isSimulationMode(), true);
@@ -106,18 +98,14 @@ for (const platform of Object.keys(drafts) as Array<keyof typeof drafts>) {
     });
 }
 
-test('sandbox still enforces real platform limits (each platform rejects an over-limit draft)', async () => {
-    const bad: Record<keyof typeof drafts, Partial<(typeof drafts)['x']>> = {
+test('sandbox still enforces real platform limits (each active platform rejects an over-limit draft)', async () => {
+    const bad: Record<PublishPlatform, Partial<(typeof drafts)['linkedin']>> = {
         instagram: { info: { [MP4]: { width: 1080, height: 1920, durationSec: 1200 } } },
         facebook: { content: 'x'.repeat(63207), meta: {} },
-        threads: { content: 'x'.repeat(501) },
         youtube: { title: 't'.repeat(101) },
         linkedin: { content: 'x'.repeat(3001) },
-        x: { content: 'x'.repeat(281) },
-        pinterest: { meta: {} },
-        reddit: { title: 'r'.repeat(301) },
     };
-    for (const platform of Object.keys(bad) as Array<keyof typeof drafts>) {
+    for (const platform of Object.keys(bad) as PublishPlatform[]) {
         const accountId = await connect(platform);
         const post = await compose(platform, accountId, bad[platform]);
         const issues = (await PublishDispatcher.preview(post.id, COMPANY)).map((p) => p.issues).flat();
@@ -133,28 +121,28 @@ test('sandbox still enforces real platform limits (each platform rejects an over
 test('sandbox is impossible in production', async () => {
     process.env.NODE_ENV = 'production';
     assert.equal(isSimulationMode(), false);
-    assert.equal(getPublisher('threads') instanceof SimulatedPlatformPublisher, false);
-    const stale = new SimulatedPlatformPublisher('threads', new ThreadsPublisher());
+    assert.equal(getPublisher('facebook') instanceof SimulatedPlatformPublisher, false);
+    const stale = new SimulatedPlatformPublisher('facebook', new FacebookPublisher());
     await assert.rejects(
-        stale.publish({ platform: 'threads', postId: 'p', variantId: 'v', format: 'text', caption: 'hi', media: [], platformMeta: {}, account: { id: 'a', platformAccountId: 'u', metadata: {} } }, 't'),
+        stale.publish({ platform: 'facebook', postId: 'p', variantId: 'v', format: 'text', caption: 'hi', media: [], platformMeta: {}, account: { id: 'a', platformAccountId: 'u', metadata: {} } }, 't'),
         (e: any) => e.code === 'PUBLISH_NOT_CONFIGURED',
     );
     await assert.rejects(
-        SocialOAuthService.start({ platform: 'threads', companyId: COMPANY, userId: USER, projectId: PROJECT, redirectUri: REDIRECT, client: 'web' }),
+        SocialOAuthService.start({ platform: 'facebook', companyId: COMPANY, userId: USER, projectId: PROJECT, redirectUri: REDIRECT, client: 'web' }),
         (e: any) => e.code === 'PUBLISH_NOT_CONFIGURED',
     );
 });
 
 test('publishing autonomy MANUAL holds unapproved AI-authored posts; ASSISTED and human posts publish on schedule', async () => {
-    const accountId = await connect('threads');
+    const accountId = await connect('linkedin');
     const make = async (source: string | null, autonomy: 'MANUAL' | 'ASSISTED' | null) => {
         db.brandVoiceProfile = db.brandVoiceProfile || new (db.socialPost.constructor as any)('brandVoiceProfile');
         db.brandVoiceProfile.rows = autonomy ? [{ id: 'bv', projectId: PROJECT, companyId: COMPANY, metadata: { brand: { autonomy: { publishing: autonomy } } } }] : [];
-        const post = await compose('threads', accountId);
+        const post = await compose('linkedin', accountId);
         await db.socialPost.update({ where: { id: post.id }, data: { status: 'scheduled', scheduledFor: new Date(Date.now() - 1000), metadata: source ? { source } : {} } });
         return post.id;
     };
-    const aiManual = await make('autopilot', null); // default policy = MANUAL
+    const aiManual = await make('autopilot', null);
     let tick = await SocialPublishScheduler.tick();
     assert.ok(tick.skippedAutonomy.includes(aiManual));
     assert.equal(db.socialPost.rows.find((p) => p.id === aiManual)!.status, 'scheduled');

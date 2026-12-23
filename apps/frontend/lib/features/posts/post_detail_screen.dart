@@ -300,7 +300,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 child: Container(
                   width: 36,
                   height: 4,
-                  decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                  decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
                 ),
               ),
               const SizedBox(height: 14),
@@ -339,7 +339,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                     return ListTile(
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
-                        side: BorderSide(color: isCurrent ? platform.color : Colors.white12),
+                        side: BorderSide(color: isCurrent ? platform.color : AppTheme.border),
                       ),
                       tileColor: isCurrent ? platform.color.withValues(alpha: 0.1) : AppTheme.surface,
                       leading: CircleAvatar(
@@ -357,7 +357,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                         ],
                       ),
                       subtitle: acc.username != null ? Text('@${acc.username}', style: const TextStyle(fontSize: 12)) : null,
-                      trailing: isCurrent ? Icon(Icons.check_circle_rounded, color: platform.color) : const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                      trailing: isCurrent ? Icon(Icons.check_circle_rounded, color: platform.color) : Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
                       onTap: () => Navigator.pop(ctx, acc),
                     );
                   },
@@ -816,12 +816,12 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
                         color: (v.accountName != null || v.username != null)
-                            ? Colors.white.withValues(alpha: 0.05)
+                            ? AppTheme.surfaceElevated
                             : AppTheme.warning.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
                           color: (v.accountName != null || v.username != null)
-                              ? Colors.white12
+                              ? AppTheme.border
                               : AppTheme.warning.withValues(alpha: 0.4),
                         ),
                       ),
@@ -853,7 +853,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: (v.accountName != null || v.username != null) ? Colors.white : AppTheme.warning,
+                                color: (v.accountName != null || v.username != null) ? AppTheme.textPrimary : AppTheme.warning,
                               ),
                             ),
                           ),

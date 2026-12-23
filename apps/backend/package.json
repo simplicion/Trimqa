@@ -6,8 +6,7 @@
     "scripts":  {
                     "start":  "tsx src/server.ts",
                     "dev":  "tsx watch src/server.ts",
-                    "build":  "echo \u0027Social Studio Backend ready for tsx runtime\u0027",
-                    "social:scheduler":  "tsx scripts/social-publish-scheduler.ts"
+                    "build":  "echo \u0027Social Studio Backend ready for tsx runtime\u0027"
                 },
     "dependencies":  {
                          "@workspace/db":  "workspace:*",

@@ -68,7 +68,7 @@ Ask at most ONE qualifying question per reply, the most important missing one.`;
 
 export class AiEngagementAgent {
     static readonly EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
-    static readonly PHONE_REGEX = /(\+?[0-9]{1,3}[-.\s]?)?(\(?[0-9]{3,4}\)?[-.\s]?)[0-9]{3,4}[-.\s]?[0-9]{3,4}/;
+    static readonly PHONE_REGEX = /(?<!\d)(?:\+[1-9]\d{0,2}[-.\s]?)?(?:\(\d{3,4}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}(?!\d)|(?<!\d)\+[1-9]\d{9,14}(?!\d)/;
     /** Explicit requests for a person. Deterministic, checked before any AI call. */
     public static readonly HUMAN_ESCALATION_KEYWORDS = [
         'talk to a human', 'speak to a human', 'real human', 'a human please', 'talk to a person', 'talk to someone', 'speak to someone',

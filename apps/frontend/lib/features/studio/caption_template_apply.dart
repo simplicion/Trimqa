@@ -559,6 +559,7 @@ class CaptionTemplateApply {
             text: EditIrCaption.joinWordsForScript([for (final w in ws) w.text]),
             words: ws,
             style: group.first.$2,
+            language: run.first.language,
           ),
         );
         group = [];
