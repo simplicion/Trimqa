@@ -17,6 +17,7 @@ export interface WorkerHealthSnapshot {
         chromium: boolean;
         claude: boolean;
         agy: boolean;
+        piperTts: boolean;
         remotionTemplate: boolean;
     };
     resources: {
@@ -53,6 +54,7 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         chromium: false,
         claude: false,
         agy: false,
+        piperTts: false,
         remotionTemplate: false,
     };
 
@@ -68,6 +70,7 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 'command -v chromium >/dev/null && echo chromium',
                 'command -v claude >/dev/null && echo claude',
                 'command -v agy >/dev/null && echo agy',
+                'command -v tts-generate >/dev/null && echo piperTts',
                 '[ -d /opt/template-remotion/node_modules ] && echo remotion',
             ].join('; ');
             const binProbe = await runQuick(
@@ -81,6 +84,7 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.chromium = lines.has('chromium');
             binaries.claude = lines.has('claude');
             binaries.agy = lines.has('agy');
+            binaries.piperTts = lines.has('piperTts');
             binaries.remotionTemplate = lines.has('remotion');
 
             if (!binaries.ffmpeg || !binaries.ffprobe) issues.push('ffmpeg/ffprobe missing inside sandbox');

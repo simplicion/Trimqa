@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../../core/network/api_client.dart';
 import '../models/video_agent_models.dart';
 
@@ -66,6 +68,7 @@ class VideoAgentApi {
     String? projectId,
     String? calendarPieceId,
     List<String>? skillIds,
+    List<UploadedVideoAsset>? sourceAssets,
   }) async {
     final json = await _client.post(
       '$_base/jobs',
@@ -76,9 +79,52 @@ class VideoAgentApi {
         'projectId': ?projectId,
         'calendarPieceId': ?calendarPieceId,
         if (skillIds != null && skillIds.isNotEmpty) 'skillIds': skillIds,
+        if (sourceAssets != null && sourceAssets.isNotEmpty)
+          'sourceAssets': sourceAssets.map((a) => a.toJson()).toList(),
       },
     );
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
+  }
+
+  static DioMediaType? _mediaTypeFor(String filename) {
+    final ext = filename.toLowerCase().split('.').lastOrNull ?? '';
+    return switch (ext) {
+      'mp4' || 'm4v' => DioMediaType('video', 'mp4'),
+      'mov' => DioMediaType('video', 'quicktime'),
+      'webm' => DioMediaType('video', 'webm'),
+      'mkv' => DioMediaType('video', 'x-matroska'),
+      'png' => DioMediaType('image', 'png'),
+      'jpg' || 'jpeg' => DioMediaType('image', 'jpeg'),
+      'webp' => DioMediaType('image', 'webp'),
+      'gif' => DioMediaType('image', 'gif'),
+      'svg' => DioMediaType('image', 'svg+xml'),
+      'mp3' => DioMediaType('audio', 'mpeg'),
+      'wav' => DioMediaType('audio', 'wav'),
+      'm4a' => DioMediaType('audio', 'mp4'),
+      'aac' => DioMediaType('audio', 'aac'),
+      'ogg' => DioMediaType('audio', 'ogg'),
+      'flac' => DioMediaType('audio', 'flac'),
+      'opus' => DioMediaType('audio', 'opus'),
+      _ => null,
+    };
+  }
+
+  Future<UploadedVideoAsset> uploadAttachment({
+    required String filePath,
+    List<int>? fileBytes,
+    required String filename,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    final json = await _client.upload(
+      '$_base/uploads',
+      filePath: filePath,
+      fileBytes: fileBytes,
+      filename: filename,
+      contentType: _mediaTypeFor(filename),
+      onProgress: onProgress,
+      timeout: const Duration(minutes: 10),
+    );
+    return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(json['asset'] as Map));
   }
 
   Future<VideoSkillsCatalog> listSkills({String? search, String? category}) async {

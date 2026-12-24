@@ -25,17 +25,23 @@ cd /workspace/project
 PROMPT_FILE="/workspace/agent_prompt.txt"
 cat <<'EOF' > "$PROMPT_FILE"
 You are building a high-craft 2D motion-graphics video inside /workspace/project.
-Read /workspace/REQUEST.json for the user's prompt, aspect ratio, duration target, brand colors, and instructions.
+Read /workspace/REQUEST.json for the user's prompt, aspect ratio, duration target (up to 300s / 5 min), voice settings, brand colors, and instructions.
+If /workspace/assets/MANIFEST.json exists, inspect the user-attached videos, images, and audio files in /workspace/assets/ and weave them cleanly into the edit/composition.
 
 Requirements:
 1. FIRST read /workspace/skills/INDEX.md and every skill file listed there (base building blocks + user-selected skills), and apply them throughout your video.
-2. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing).
-2. Render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, AAC audio if present, -movflags +faststart).
-3. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p` (or render via Chromium + ffmpeg).
-   Otherwise, render HTML/CSS/SVG frames using Chromium and encode with ffmpeg.
-4. Verify /workspace/out/final.mp4 with ffprobe so duration and streams are valid.
-5. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.
-6. If any build/render step fails, read the error, fix the code, and retry (up to 2 attempts).
+2. VOICE & AUDIO (CRITICAL):
+   - Check `instructions.voiceMode` in /workspace/REQUEST.json (`ai_voice`, `custom_audio`, or `silent`).
+   - If `ai_voice` (default) and no user narration audio was attached, write a crisp spoken narration script matching the target duration and synthesize real speech using the preinstalled neural TTS tool:
+     `tts-generate --voice <ryan|amy|lessac|rohan> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav`
+     (or per-scene WAV clips concatenated/aligned cleanly to exact beat timestamps, plus subtle ducked BGM and whoosh/pop/ding SFX normalized to -14 LUFS via ffmpeg).
+   - If the user attached voiceover/audio or video clips in /workspace/assets/, mix/trim/sync them cleanly with ffmpeg.
+3. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) synced to the voiceover timestamps and target duration.
+4. Render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
+5. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx (and copy any needed assets into public/ so staticFile() works) and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p --concurrency=3` (for long 3-5 min renders, you may also render scene chunks and concat/mux with ffmpeg for speed).
+6. Verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
+7. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.
+8. If any build/render step fails, read the error, fix the code, and retry (up to 2 attempts).
 EOF
 
 case "${AGENT_PROVIDER:-}" in

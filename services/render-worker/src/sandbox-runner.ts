@@ -180,7 +180,55 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }
         await fs.promises.writeFile(path.join(skillsDir, 'INDEX.md'), indexLines.join('\n') + '\n', 'utf8');
 
+        // Download any user-attached videos, images, or audio files into /workspace/assets/
+        const assetsDir = path.join(workspaceDir, 'assets');
+        await fs.promises.mkdir(assetsDir, { recursive: true, mode: 0o700 });
+        const rawSourceAssets = Array.isArray(instructionsObj.sourceAssets)
+            ? (instructionsObj.sourceAssets as Array<{
+                  key?: string;
+                  category?: string;
+                  filename?: string;
+                  mimeType?: string;
+                  sizeBytes?: number;
+              }>)
+            : [];
+        const expectedAssetPrefix = `video-agent-uploads/${job.companyId}/${job.userId}/`;
+        const downloadedAssets: Array<{
+            path: string;
+            category: string;
+            filename: string;
+            mimeType: string;
+            sizeBytes: number;
+        }> = [];
+        for (let idx = 0; idx < rawSourceAssets.length; idx++) {
+            const asset = rawSourceAssets[idx];
+            const key = String(asset.key || '').trim();
+            if (!key.startsWith(expectedAssetPrefix) || key.includes('..')) {
+                throw new Error('ATTACHMENT_OWNERSHIP_MISMATCH: Refusing to download asset outside user workspace.');
+            }
+            const safeName = String(asset.filename || `asset_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+            const localName = `${String(idx + 1).padStart(2, '0')}_${safeName}`;
+            const destPath = path.join(assetsDir, localName);
+            await downloadArtifactFromR2(key, destPath);
+            downloadedAssets.push({
+                path: `/workspace/assets/${localName}`,
+                category: String(asset.category || 'unknown'),
+                filename: safeName,
+                mimeType: String(asset.mimeType || ''),
+                sizeBytes: Number(asset.sizeBytes || 0),
+            });
+        }
+        if (downloadedAssets.length > 0) {
+            await fs.promises.writeFile(
+                path.join(assetsDir, 'MANIFEST.json'),
+                JSON.stringify(downloadedAssets, null, 2),
+                'utf8'
+            );
+        }
+
         // Write job instructions
+        const targetDurationSec = Number(instructionsObj.durationSec || 30);
+        const adaptiveTimeoutMs = targetDurationSec > 90 ? 40 * 60 * 1000 : SANDBOX_TIMEOUT_MS;
         await fs.promises.writeFile(
             path.join(workspaceDir, 'REQUEST.json'),
             JSON.stringify(
@@ -189,6 +237,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     prompt: job.prompt,
                     instructions: job.instructions || {},
                     sourceAssetUrls: job.sourceAssetUrls || [],
+                    assetsManifest: downloadedAssets.length > 0 ? '/workspace/assets/MANIFEST.json' : null,
                     skillsIndex: '/workspace/skills/INDEX.md',
                     isRevision: Boolean(input.parentJobId),
                 },
@@ -228,7 +277,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }
         dockerArgs.push(SANDBOX_IMAGE);
 
-        const result = await runDockerContainer(dockerArgs, SANDBOX_TIMEOUT_MS, containerName, input.isCancelled);
+        const result = await runDockerContainer(dockerArgs, adaptiveTimeoutMs, containerName, input.isCancelled);
 
         // Persist refreshed OAuth session back to the owning user's vault if changed
         const refreshedBundle = await credMaterial.captureUpdatedBundle(homeDir, bundle).catch(() => null);

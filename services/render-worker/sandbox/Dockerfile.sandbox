@@ -20,6 +20,20 @@ ENV CHROME_PATH=/usr/bin/chromium
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 
+# Install local CPU neural TTS (Piper + 4 studio voices: Ryan, Amy, Lessac, Rohan Hindi)
+RUN mkdir -p /opt/piper /opt/piper-voices \
+    && curl -fsSL https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz \
+       | tar -xz -C /opt/piper --strip-components=1 \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx -o /opt/piper-voices/en_US-ryan-medium.onnx \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json -o /opt/piper-voices/en_US-ryan-medium.onnx.json \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx -o /opt/piper-voices/en_US-amy-medium.onnx \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json -o /opt/piper-voices/en_US-amy-medium.onnx.json \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx -o /opt/piper-voices/en_US-lessac-medium.onnx \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json -o /opt/piper-voices/en_US-lessac-medium.onnx.json \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx -o /opt/piper-voices/hi_IN-rohan-medium.onnx \
+    && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx.json -o /opt/piper-voices/hi_IN-rohan-medium.onnx.json \
+    && chmod -R a+rX /opt/piper /opt/piper-voices
+
 # Install agent CLIs globally (each job mounts ONLY its owning user's isolated HOME)
 RUN npm install -g @anthropic-ai/claude-code \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin \
@@ -38,8 +52,10 @@ RUN userdel -r node 2>/dev/null || true \
 COPY template-remotion /opt/template-remotion
 RUN cd /opt/template-remotion && npm install --no-audit --no-fund && chown -R renderuser:renderuser /opt/template-remotion
 
+COPY tts-generate.sh /usr/local/bin/tts-generate
 COPY run-job.sh /usr/local/bin/run-job.sh
-RUN sed -i 's/\r$//' /usr/local/bin/run-job.sh && chmod +x /usr/local/bin/run-job.sh
+RUN sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/run-job.sh \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/run-job.sh
 
 USER renderuser
 WORKDIR /workspace/project

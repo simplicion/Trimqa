@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -55,11 +56,26 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _aspectRatio = '9:16';
   int _durationSec = 30;
   String _stylePreset = 'kinetic_explainer';
+  String _voiceMode = 'ai_voice';
+  String _voiceId = 'ryan';
   Set<String> _selectedSkillIds = {};
+  final List<UploadedVideoAsset> _attachments = [];
+  bool _uploading = false;
   bool _submitting = false;
   String? _error;
   VideoRenderJob? _activeJob;
   Timer? _pollTimer;
+
+  static const _maxVideos = 3;
+  static const _maxImages = 10;
+  static const _maxAudios = 5;
+  static const _maxVideoBytes = 300 * 1024 * 1024;
+  static const _maxImageBytes = 2 * 1024 * 1024;
+  static const _maxAudioBytes = 10 * 1024 * 1024;
+
+  static const _videoExts = {'mp4', 'mov', 'webm', 'mkv', 'm4v'};
+  static const _imageExts = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'};
+  static const _audioExts = {'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'};
 
   @override
   void initState() {
@@ -105,6 +121,70 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     setState(() => _selectedProvider = provider);
   }
 
+  Future<void> _pickAttachments() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: [..._videoExts, ..._imageExts, ..._audioExts],
+    );
+    if (files.isEmpty) return;
+
+    int vCount = _attachments.where((a) => a.category == 'video').length;
+    int iCount = _attachments.where((a) => a.category == 'image').length;
+    int aCount = _attachments.where((a) => a.category == 'audio').length;
+
+    setState(() {
+      _uploading = true;
+      _error = null;
+    });
+
+    try {
+      for (final f in files) {
+        final ext = (f.extension ?? f.name.split('.').last).toLowerCase();
+        String? cat;
+        int maxBytes = 0;
+        if (_videoExts.contains(ext)) {
+          if (vCount >= _maxVideos) throw Exception('Max $_maxVideos videos allowed.');
+          cat = 'video';
+          maxBytes = _maxVideoBytes;
+          vCount++;
+        } else if (_imageExts.contains(ext)) {
+          if (iCount >= _maxImages) throw Exception('Max $_maxImages images allowed.');
+          cat = 'image';
+          maxBytes = _maxImageBytes;
+          iCount++;
+        } else if (_audioExts.contains(ext)) {
+          if (aCount >= _maxAudios) throw Exception('Max $_maxAudios audio files allowed.');
+          cat = 'audio';
+          maxBytes = _maxAudioBytes;
+          aCount++;
+        } else {
+          throw Exception('Unsupported format ".$ext" for "${f.name}".');
+        }
+
+        final fileSize = await f.length() ?? 0;
+        if (fileSize <= 0 || fileSize > maxBytes) {
+          final maxMb = maxBytes ~/ (1024 * 1024);
+          throw Exception('"${f.name}" exceeds $maxMb MB limit for $cat files.');
+        }
+
+        final localPath = f.path;
+        final fileBytes = localPath == null ? await f.readAsBytes() : null;
+        final uploaded = await ref.read(videoAgentApiProvider).uploadAttachment(
+              filePath: localPath ?? '',
+              fileBytes: fileBytes,
+              filename: f.name,
+            );
+        if (mounted) {
+          setState(() => _attachments.add(uploaded));
+        }
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
   Future<void> _submit() async {
     final prompt = _promptController.text.trim();
     if (prompt.length < 5) {
@@ -122,10 +202,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             projectId: widget.projectId,
             calendarPieceId: widget.calendarPieceId,
             skillIds: _selectedSkillIds.toList(),
+            sourceAssets: _attachments.toList(),
             instructions: {
               'aspectRatio': _aspectRatio,
               'durationSec': _durationSec,
               'style': _stylePreset,
+              'voiceMode': _voiceMode,
+              'voiceId': _voiceId,
             },
           );
       ref.invalidate(videoRenderJobsProvider);
@@ -259,8 +342,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                     items: const [
                       DropdownMenuItem(value: 15, child: Text('15 seconds')),
                       DropdownMenuItem(value: 30, child: Text('30 seconds')),
-                      DropdownMenuItem(value: 45, child: Text('45 seconds')),
-                      DropdownMenuItem(value: 60, child: Text('60 seconds')),
+                      DropdownMenuItem(value: 60, child: Text('60 seconds (1 min)')),
+                      DropdownMenuItem(value: 90, child: Text('90 seconds')),
+                      DropdownMenuItem(value: 120, child: Text('2 minutes')),
+                      DropdownMenuItem(value: 180, child: Text('3 minutes')),
+                      DropdownMenuItem(value: 300, child: Text('5 minutes (max)')),
                     ],
                     onChanged: (v) {
                       if (v != null) setState(() => _durationSec = v);
@@ -317,6 +403,103 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _voiceMode,
+                    dropdownColor: const Color(0xFF1E293B),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    decoration: InputDecoration(
+                      labelText: 'Voiceover',
+                      labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                      filled: true,
+                      fillColor: const Color(0xFF1E293B),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'ai_voice', child: Text('AI Voice (Free)')),
+                      DropdownMenuItem(value: 'custom_audio', child: Text('My Audio File')),
+                      DropdownMenuItem(value: 'silent', child: Text('Music / Silent')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _voiceMode = v);
+                    },
+                  ),
+                ),
+                if (_voiceMode == 'ai_voice') ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _voiceId,
+                      dropdownColor: const Color(0xFF1E293B),
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      decoration: InputDecoration(
+                        labelText: 'Voice Actor',
+                        labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                        filled: true,
+                        fillColor: const Color(0xFF1E293B),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'ryan', child: Text('Ryan (Male)')),
+                        DropdownMenuItem(value: 'amy', child: Text('Amy (Female)')),
+                        DropdownMenuItem(value: 'lessac', child: Text('Lessac (Studio)')),
+                        DropdownMenuItem(value: 'rohan', child: Text('Rohan (Hindi)')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _voiceId = v);
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _uploading || _submitting ? null : _pickAttachments,
+                icon: _uploading
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.attach_file_rounded, size: 18, color: Color(0xFF10B981)),
+                label: Text(
+                  _uploading
+                      ? 'Uploading attachment...'
+                      : 'Attach Videos / Images / Voice (${_attachments.length})',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: Color(0xFF10B981)),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Limits: 3 videos (300 MB ea) · 10 images (2 MB ea) · 5 audio (10 MB ea)',
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+              ),
+            ),
+            if (_attachments.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _attachments.asMap().entries.map((e) {
+                  final a = e.value;
+                  return InputChip(
+                    label: Text('${a.category.toUpperCase()}: ${a.filename}', style: const TextStyle(fontSize: 11, color: Colors.white)),
+                    backgroundColor: const Color(0xFF1E293B),
+                    deleteIconColor: Colors.white70,
+                    onDeleted: () => setState(() => _attachments.removeAt(e.key)),
+                  );
+                }).toList(),
+              ),
+            ],
             if (_selectedSkillIds.isNotEmpty) ...[
               const SizedBox(height: 8),
               Consumer(

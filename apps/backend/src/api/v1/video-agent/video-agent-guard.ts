@@ -9,6 +9,190 @@ export class VideoAgentGuardError extends Error {
     }
 }
 
+export const VIDEO_DURATION_MIN_SEC = 5;
+export const VIDEO_DURATION_MAX_SEC = 300; // Up to 5 minutes
+
+export type AttachmentCategory = 'video' | 'image' | 'audio';
+
+export const ATTACHMENT_LIMITS = {
+    video: {
+        maxFiles: 3,
+        maxBytes: 300 * 1024 * 1024, // 300 MB per video
+        extensions: new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v']),
+        mimePrefixes: ['video/'],
+        label: 'Videos (MP4, MOV, WebM, MKV, M4V — max 3 files, 300 MB each)',
+    },
+    image: {
+        maxFiles: 10,
+        maxBytes: 2 * 1024 * 1024, // 2 MB per image
+        extensions: new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']),
+        mimePrefixes: ['image/'],
+        label: 'Images (PNG, JPG, WebP, GIF, SVG — max 10 files, 2 MB each)',
+    },
+    audio: {
+        maxFiles: 5,
+        maxBytes: 10 * 1024 * 1024, // 10 MB per audio (supports full 5-min MP3/M4A/AAC voiceovers)
+        extensions: new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus']),
+        mimePrefixes: ['audio/'],
+        label: 'Audio/Voice (MP3, WAV, M4A, AAC, OGG, FLAC, OPUS — max 5 files, 10 MB each)',
+    },
+} as const;
+
+export const MAX_TOTAL_ATTACHMENTS = 18;
+export const MAX_TOTAL_ATTACHMENT_BYTES = 950 * 1024 * 1024;
+
+export interface ValidatedAttachment {
+    key: string;
+    url: string;
+    category: AttachmentCategory;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+}
+
+export function classifyAndValidateUpload(params: {
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+}): { category: AttachmentCategory; ext: string; safeFilename: string } {
+    const rawName = String(params.filename || '').trim();
+    const dot = rawName.lastIndexOf('.');
+    const ext = dot >= 0 ? rawName.slice(dot).toLowerCase() : '';
+    const mime = String(params.mimeType || '').toLowerCase().split(';')[0].trim();
+
+    if (!ext) {
+        throw new VideoAgentGuardError(400, 'UNSUPPORTED_FILE_TYPE', 'Uploaded file must have a valid extension.');
+    }
+
+    let matched: AttachmentCategory | null = null;
+    for (const cat of ['video', 'image', 'audio'] as AttachmentCategory[]) {
+        const rule = ATTACHMENT_LIMITS[cat];
+        if (rule.extensions.has(ext)) {
+            if (mime && mime !== 'application/octet-stream' && !rule.mimePrefixes.some((p) => mime.startsWith(p))) {
+                throw new VideoAgentGuardError(
+                    400,
+                    'MIME_EXTENSION_MISMATCH',
+                    `File "${rawName}" MIME type (${mime}) does not match extension ${ext}.`
+                );
+            }
+            matched = cat;
+            break;
+        }
+    }
+
+    if (!matched) {
+        throw new VideoAgentGuardError(
+            400,
+            'UNSUPPORTED_FILE_TYPE',
+            `Unsupported file type "${ext}". Allowed: MP4/MOV/WebM/MKV/M4V, PNG/JPG/WebP/GIF/SVG, MP3/WAV/M4A/AAC/OGG/FLAC/OPUS.`
+        );
+    }
+
+    const rule = ATTACHMENT_LIMITS[matched];
+    if (!Number.isFinite(params.sizeBytes) || params.sizeBytes <= 0) {
+        throw new VideoAgentGuardError(400, 'EMPTY_FILE', `File "${rawName}" is empty.`);
+    }
+    if (params.sizeBytes > rule.maxBytes) {
+        const maxMb = Math.round(rule.maxBytes / (1024 * 1024));
+        throw new VideoAgentGuardError(
+            413,
+            'FILE_TOO_LARGE',
+            `"${rawName}" exceeds the ${maxMb} MB limit for ${matched} files.`
+        );
+    }
+
+    const safeFilename = rawName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `asset${ext}`;
+    return { category: matched, ext, safeFilename };
+}
+
+export function validateJobInstructionsAndAssets(params: {
+    userId: string;
+    companyId: string;
+    instructions?: Record<string, unknown>;
+    sourceAssets?: unknown[];
+}): { instructions: Record<string, unknown>; assets: ValidatedAttachment[] } {
+    const raw = params.instructions && typeof params.instructions === 'object' ? { ...params.instructions } : {};
+
+    const rawDur = raw.durationSec !== undefined ? Number(raw.durationSec) : 30;
+    if (!Number.isFinite(rawDur) || rawDur < VIDEO_DURATION_MIN_SEC || rawDur > VIDEO_DURATION_MAX_SEC) {
+        throw new VideoAgentGuardError(
+            400,
+            'INVALID_DURATION',
+            `Video duration must be between ${VIDEO_DURATION_MIN_SEC} and ${VIDEO_DURATION_MAX_SEC} seconds (5 minutes max).`
+        );
+    }
+    raw.durationSec = Math.round(rawDur);
+
+    const voiceMode = String(raw.voiceMode || 'ai_voice').toLowerCase();
+    if (!['ai_voice', 'custom_audio', 'silent'].includes(voiceMode)) {
+        throw new VideoAgentGuardError(400, 'INVALID_VOICE_MODE', 'voiceMode must be ai_voice, custom_audio, or silent.');
+    }
+    raw.voiceMode = voiceMode;
+
+    const voiceId = String(raw.voiceId || 'ryan').toLowerCase();
+    if (!['ryan', 'amy', 'lessac', 'rohan'].includes(voiceId)) {
+        throw new VideoAgentGuardError(400, 'INVALID_VOICE_ID', 'voiceId must be ryan, amy, lessac, or rohan.');
+    }
+    raw.voiceId = voiceId;
+
+    const rawAssets = Array.isArray(params.sourceAssets) ? params.sourceAssets : [];
+    if (rawAssets.length > MAX_TOTAL_ATTACHMENTS) {
+        throw new VideoAgentGuardError(400, 'TOO_MANY_ATTACHMENTS', `Maximum ${MAX_TOTAL_ATTACHMENTS} attachments per video.`);
+    }
+
+    const expectedPrefix = `video-agent-uploads/${params.companyId}/${params.userId}/`;
+    const counts: Record<AttachmentCategory, number> = { video: 0, image: 0, audio: 0 };
+    let totalBytes = 0;
+    const validated: ValidatedAttachment[] = [];
+
+    for (const item of rawAssets) {
+        if (!item || typeof item !== 'object') {
+            throw new VideoAgentGuardError(400, 'INVALID_ATTACHMENT', 'Invalid attachment entry.');
+        }
+        const obj = item as Record<string, unknown>;
+        const key = String(obj.key || '').trim();
+        const url = String(obj.url || '').trim();
+        const filename = String(obj.filename || '').trim();
+        const mimeType = String(obj.mimeType || '').trim();
+        const sizeBytes = Number(obj.sizeBytes || 0);
+
+        if (!key.startsWith(expectedPrefix) || key.includes('..')) {
+            throw new VideoAgentGuardError(
+                403,
+                'ATTACHMENT_OWNERSHIP_DENIED',
+                'Attachment key does not belong to your private upload workspace.'
+            );
+        }
+
+        const { category, safeFilename } = classifyAndValidateUpload({ filename, mimeType, sizeBytes });
+        counts[category] += 1;
+        if (counts[category] > ATTACHMENT_LIMITS[category].maxFiles) {
+            throw new VideoAgentGuardError(
+                400,
+                'ATTACHMENT_LIMIT_EXCEEDED',
+                `Too many ${category} files (max ${ATTACHMENT_LIMITS[category].maxFiles}).`
+            );
+        }
+
+        totalBytes += sizeBytes;
+        if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+            throw new VideoAgentGuardError(
+                413,
+                'TOTAL_ATTACHMENTS_TOO_LARGE',
+                'Total attached media exceeds 950 MB limit.'
+            );
+        }
+
+        validated.push({ key, url, category, filename: safeFilename, mimeType, sizeBytes });
+    }
+
+    if (validated.length > 0) {
+        raw.sourceAssets = validated;
+    }
+
+    return { instructions: raw, assets: validated };
+}
+
 const FORBIDDEN_SYSTEM_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
     {
         pattern: /\b(apt-get|apt\s+install|apk\s+add|yum\s+install|dnf\s+install|brew\s+install|pip3?\s+install|npm\s+install\s+-g|pnpm\s+add\s+-g|yarn\s+global\s+add)\b/i,

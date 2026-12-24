@@ -285,3 +285,41 @@ class VideoSkillsCatalog {
     );
   }
 }
+
+class UploadedVideoAsset {
+  const UploadedVideoAsset({
+    required this.key,
+    required this.url,
+    required this.category,
+    required this.filename,
+    required this.mimeType,
+    required this.sizeBytes,
+  });
+
+  final String key;
+  final String url;
+  final String category; // "video" | "image" | "audio"
+  final String filename;
+  final String mimeType;
+  final int sizeBytes;
+
+  Map<String, dynamic> toJson() => {
+        'key': key,
+        'url': url,
+        'category': category,
+        'filename': filename,
+        'mimeType': mimeType,
+        'sizeBytes': sizeBytes,
+      };
+
+  factory UploadedVideoAsset.fromJson(Map<String, dynamic> json) {
+    return UploadedVideoAsset(
+      key: json['key']?.toString() ?? '',
+      url: json['url']?.toString() ?? '',
+      category: json['category']?.toString() ?? 'video',
+      filename: json['filename']?.toString() ?? '',
+      mimeType: json['mimeType']?.toString() ?? '',
+      sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

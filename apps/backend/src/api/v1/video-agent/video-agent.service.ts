@@ -8,7 +8,7 @@ import {
     isVaultConfigured,
     maskAccountLabel,
 } from './video-agent-vault';
-import { assertVideoOnlyPrompt } from './video-agent-guard';
+import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 
 export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY';
 
@@ -488,6 +488,13 @@ export async function createRenderJob(params: {
         isRevision: Boolean(params.parentJobId),
     });
 
+    const { instructions: validatedInstructions, assets: validatedAssets } = validateJobInstructionsAndAssets({
+        userId: params.userId,
+        companyId: params.companyId,
+        instructions: params.instructions,
+        sourceAssets: (params.instructions as any)?.sourceAssets,
+    });
+
     const db = prisma as any;
 
     // Enforce bounded active jobs per user.
@@ -555,8 +562,10 @@ export async function createRenderJob(params: {
             projectId: params.projectId || null,
             calendarPieceId: params.calendarPieceId || null,
             prompt,
-            instructions: params.instructions || {},
-            sourceAssetUrls: Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 12) : [],
+            instructions: validatedInstructions,
+            sourceAssetUrls: validatedAssets.length > 0
+                ? validatedAssets.map((a) => a.url)
+                : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 18) : []),
             status: 'QUEUED',
             progressPercent: 0,
             progressMessage: 'Queued for your private render workspace...',

@@ -1,10 +1,15 @@
 import { Router, Response } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import multer from 'multer';
 import { prisma } from '@workspace/db';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { redis } from '../../../config/redis';
-import { isR2Configured } from '../../../services/storage/r2-storage';
+import { getR2PublicUrl, isR2Configured, streamFileToR2 } from '../../../services/storage/r2-storage';
 import { isVaultConfigured } from './video-agent-vault';
+import { ATTACHMENT_LIMITS, classifyAndValidateUpload } from './video-agent-guard';
 import {
     VideoAgentError,
     cancelUserRenderJob,
@@ -241,12 +246,78 @@ router.delete('/skills/:id', async (req: AuthenticatedRequest, res: Response) =>
     }
 });
 
+const upload = multer({
+    dest: path.join(os.tmpdir(), 'trimqa-video-agent-uploads'),
+    limits: { fileSize: ATTACHMENT_LIMITS.video.maxBytes }, // Enforces 300 MB hard cap at transport layer
+});
+
+// ─── Private Per-User Media Attachment Upload (Video / Image / Audio) ─────────
+
+router.get('/upload-limits', (_req: AuthenticatedRequest, res: Response) => {
+    return res.json({
+        success: true,
+        maxDurationSec: 300,
+        limits: {
+            video: { maxFiles: ATTACHMENT_LIMITS.video.maxFiles, maxMb: 300 },
+            image: { maxFiles: ATTACHMENT_LIMITS.image.maxFiles, maxMb: 2 },
+            audio: { maxFiles: ATTACHMENT_LIMITS.audio.maxFiles, maxMb: 10 },
+        },
+        voices: [
+            { id: 'ryan', label: 'Ryan (Natural Male)' },
+            { id: 'amy', label: 'Amy (Crisp Female)' },
+            { id: 'lessac', label: 'Lessac (Studio Narrator)' },
+            { id: 'rohan', label: 'Rohan (Hindi / Hinglish)' },
+        ],
+    });
+});
+
+router.post('/uploads', upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
+    const tempPath = req.file?.path;
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        if (!req.file) {
+            throw new VideoAgentError(400, 'FILE_REQUIRED', 'Please attach a file.');
+        }
+        if (!isR2Configured()) {
+            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'Cloudflare R2 storage is not configured.');
+        }
+
+        const { category, safeFilename } = classifyAndValidateUpload({
+            filename: req.file.originalname,
+            mimeType: req.file.mimetype,
+            sizeBytes: req.file.size,
+        });
+
+        const uploadId = crypto.randomUUID();
+        const r2Key = `video-agent-uploads/${companyId}/${userId}/${uploadId}/${safeFilename}`;
+        const url = await streamFileToR2(req.file.path, r2Key, req.file.mimetype || 'application/octet-stream');
+
+        return res.status(201).json({
+            success: true,
+            asset: {
+                key: r2Key,
+                url: url || getR2PublicUrl(r2Key),
+                category,
+                filename: safeFilename,
+                mimeType: req.file.mimetype,
+                sizeBytes: req.file.size,
+            },
+        });
+    } catch (err) {
+        return handleError(res, err);
+    } finally {
+        if (tempPath) {
+            await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+        }
+    }
+});
+
 // ─── Render Jobs (Strictly scoped to req.user.id) ─────────────────────────────
 
 router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const { userId, companyId } = requireIdentity(req);
-        const { provider, prompt, instructions, sourceAssetUrls, projectId, calendarPieceId, skillIds } = req.body || {};
+        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds } = req.body || {};
         const resolvedSkills = await resolveSkillsForJob({
             userId,
             companyId,
@@ -255,6 +326,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
         const mergedInstructions = {
             ...(instructions && typeof instructions === 'object' ? instructions : {}),
             selectedSkills: resolvedSkills,
+            ...(Array.isArray(sourceAssets) ? { sourceAssets } : {}),
         };
         const job = await createRenderJob({
             userId,
