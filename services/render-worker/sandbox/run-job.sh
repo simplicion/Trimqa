@@ -14,7 +14,7 @@ set -euo pipefail
 mkdir -p "${OUT_DIR:-/workspace/out}"
 # Seed starter Remotion template if this is a fresh job (do not overwrite revision source)
 if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
-  cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/src /workspace/project/
+  cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/remotion.config.ts /opt/template-remotion/src /workspace/project/
 fi
 # Link pre-warmed node_modules so Remotion runs without network install
 if [ -d /opt/template-remotion/node_modules ] && [ ! -e /workspace/project/node_modules ]; then
@@ -31,7 +31,7 @@ Requirements:
 1. FIRST read /workspace/skills/INDEX.md and every skill file listed there (base building blocks + user-selected skills), and apply them throughout your video.
 2. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing).
 2. Render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, AAC audio if present, -movflags +faststart).
-3. If the project is a Remotion template, update src/Composition.tsx and run `npx remotion render`.
+3. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p` (or render via Chromium + ffmpeg).
    Otherwise, render HTML/CSS/SVG frames using Chromium and encode with ffmpeg.
 4. Verify /workspace/out/final.mp4 with ffprobe so duration and streams are valid.
 5. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.

@@ -9,9 +9,9 @@ import { downloadArtifactFromR2, uploadArtifactToR2 } from './r2-uploader';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
-const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '2';
-const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || '4g';
-const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 8 * 60 * 1000);
+const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '3';
+const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || '5g';
+const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 20 * 60 * 1000);
 
 function getAdapter(provider: AgentProviderId) {
     return provider === 'CLAUDE_CODE' ? claudeCodeAdapter : antigravityAdapter;
