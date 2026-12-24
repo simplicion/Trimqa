@@ -14,7 +14,7 @@ set -euo pipefail
 mkdir -p "${OUT_DIR:-/workspace/out}"
 # Seed starter Remotion template if this is a fresh job (do not overwrite revision source)
 if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
-  cp -rn /opt/template-remotion/* /workspace/project/
+  cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/src /workspace/project/
 fi
 # Link pre-warmed node_modules so Remotion runs without network install
 if [ -d /opt/template-remotion/node_modules ] && [ ! -e /workspace/project/node_modules ]; then

@@ -39,7 +39,7 @@ COPY template-remotion /opt/template-remotion
 RUN cd /opt/template-remotion && npm install --no-audit --no-fund && chown -R renderuser:renderuser /opt/template-remotion
 
 COPY run-job.sh /usr/local/bin/run-job.sh
-RUN chmod +x /usr/local/bin/run-job.sh
+RUN sed -i 's/\r$//' /usr/local/bin/run-job.sh && chmod +x /usr/local/bin/run-job.sh
 
 USER renderuser
 WORKDIR /workspace/project
