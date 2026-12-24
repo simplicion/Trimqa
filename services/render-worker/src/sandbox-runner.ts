@@ -207,6 +207,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '--name', containerName,
             '--cpus', SANDBOX_CPUS,
             '--memory', SANDBOX_MEMORY,
+            '--shm-size=1g',
             '--pids-limit', '256',
             '--read-only',
             '--cap-drop=ALL',

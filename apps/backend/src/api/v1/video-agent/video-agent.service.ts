@@ -137,8 +137,49 @@ export async function startAgentAuthSession(params: {
     const db = prisma as any;
     const stateNonce = crypto.randomBytes(24).toString('base64url');
     const expiresAt = new Date(Date.now() + AUTH_SESSION_TTL_MS);
-    const { authUrl, instructions } = buildAuthInstructions(params.provider, stateNonce);
 
+    if (params.provider === 'ANTIGRAVITY') {
+        const session = await db.userVideoAgentAuthSession.create({
+            data: {
+                companyId: params.companyId,
+                userId: params.userId,
+                provider: params.provider,
+                status: 'pending',
+                stateNonce,
+                expiresAt,
+            },
+        });
+
+        // Wait up to 12s for the live render-worker to spawn `agy login --no-browser` and store the real PKCE URL
+        const deadline = Date.now() + 12_000;
+        let current = session;
+        while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 400));
+            const latest = await db.userVideoAgentAuthSession.findUnique({ where: { id: session.id } });
+            if (!latest) break;
+            current = latest;
+            if (latest.status === 'awaiting_code' && latest.authUrl) {
+                return {
+                    sessionId: latest.id,
+                    provider: params.provider,
+                    authUrl: latest.authUrl,
+                    instructions:
+                        'Open the Google sign-in link, authorize Antigravity CLI, then copy the authorization code (or full callback URL) and paste it below.',
+                    expiresAt: expiresAt.toISOString(),
+                };
+            }
+            if (latest.status === 'failed') {
+                throw new VideoAgentError(502, 'AUTH_START_FAILED', latest.error || 'Failed to start Antigravity login.');
+            }
+        }
+        throw new VideoAgentError(
+            503,
+            'RENDER_WORKER_OFFLINE',
+            'Render worker did not respond in time to start Google Antigravity sign-in. Please ensure render-worker is online.'
+        );
+    }
+
+    const { authUrl, instructions } = buildAuthInstructions(params.provider, stateNonce);
     const session = await db.userVideoAgentAuthSession.create({
         data: {
             companyId: params.companyId,
@@ -196,6 +237,35 @@ export async function completeAgentAuthSession(params: {
     const code = (params.authCode || '').trim();
     if (!code && !params.sessionBundle) {
         throw new VideoAgentError(400, 'AUTH_CODE_REQUIRED', 'Please provide the authorization code or session bundle.');
+    }
+
+    // For Antigravity OAuth code exchange, hand the encrypted code to the live worker holding the `agy login` container
+    if (params.provider === 'ANTIGRAVITY' && code && !params.sessionBundle) {
+        const { encrypted: codeEnc } = encryptCredentialBundle(
+            { authCode: code, accountLabel: params.accountLabel || null },
+            { companyId: params.companyId, userId: params.userId, provider: params.provider }
+        );
+        await db.userVideoAgentAuthSession.update({
+            where: { id: session.id },
+            data: { authCodeEnc: codeEnc, status: 'submitting_code', error: null },
+        });
+
+        const deadline = Date.now() + 20_000;
+        while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 500));
+            const latest = await db.userVideoAgentAuthSession.findUnique({ where: { id: session.id } });
+            if (!latest) break;
+            if (latest.status === 'completed') {
+                const account = await db.userVideoAgentAccount.findUnique({
+                    where: { userId_provider: { userId: params.userId, provider: params.provider } },
+                });
+                return toPublicAccount(params.provider, account);
+            }
+            if (latest.status === 'failed') {
+                throw new VideoAgentError(400, 'AUTH_EXCHANGE_FAILED', latest.error || 'Google Antigravity sign-in code failed.');
+            }
+        }
+        throw new VideoAgentError(504, 'AUTH_EXCHANGE_TIMEOUT', 'Timed out waiting for render worker to exchange Google Antigravity code.');
     }
 
     const bundlePayload: Record<string, unknown> = params.sessionBundle

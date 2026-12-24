@@ -1126,8 +1126,9 @@ model UserVideoAgentAuthSession {
   companyId   String
   userId      String
   provider    VideoAgentProvider
-  status      String             @default("pending") // "pending" | "awaiting_code" | "completed" | "failed" | "expired"
+  status      String             @default("pending") // "pending" | "awaiting_code" | "submitting_code" | "completed" | "failed" | "expired"
   authUrl     String?            @db.Text
+  authCodeEnc String?            @db.Text
   stateNonce  String             @unique
   error       String?            @db.Text
   expiresAt   DateTime

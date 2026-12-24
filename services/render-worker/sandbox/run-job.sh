@@ -49,7 +49,7 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   ANTIGRAVITY)
     if command -v agy >/dev/null 2>&1; then
-      agy -p --dangerously-skip-permissions "$(cat "$PROMPT_FILE")"
+      agy -p --no-server --dangerously-skip-permissions "$(cat "$PROMPT_FILE")"
     else
       echo "ERROR: agy (Google Antigravity CLI) is not installed in sandbox image." >&2
       exit 127

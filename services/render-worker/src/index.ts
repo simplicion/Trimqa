@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 import { runIsolatedRenderJob } from './sandbox-runner';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
+import { startAuthSessionWorker } from './auth-sessions';
 
 const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
@@ -140,15 +141,23 @@ async function main() {
     console.log(`[render-worker] Starting (maxConcurrency=${MAX_CONCURRENCY})...`);
     const redisUrl = process.env.REDIS_URL;
     let redisSub: Redis | null = null;
-    if (redisUrl) {
+    if (redisUrl && !redisUrl.includes('127.0.0.1') && !redisUrl.includes('localhost')) {
         try {
-            redisSub = new Redis(redisUrl, { maxRetriesPerRequest: null, lazyConnect: true });
+            redisSub = new Redis(redisUrl, {
+                maxRetriesPerRequest: null,
+                lazyConnect: true,
+                retryStrategy: (times) => (times > 2 ? null : 1000),
+            });
+            redisSub.on('error', () => {});
             await redisSub.connect();
             console.log('[render-worker] Connected to Redis queue.');
         } catch {
+            redisSub?.disconnect();
             redisSub = null;
             console.warn('[render-worker] Redis unavailable; falling back to Postgres polling.');
         }
+    } else {
+        console.log('[render-worker] Using Postgres polling queue.');
     }
 
     const tick = async () => {
@@ -162,6 +171,7 @@ async function main() {
 
     const interval = setInterval(() => void tick(), POLL_INTERVAL_MS);
     void tick();
+    const authInterval = startAuthSessionWorker(prisma);
 
     const runHealthCheck = async () => {
         const snap = await checkWorkerResources(activeJobs, MAX_CONCURRENCY).catch(() => null);
@@ -180,6 +190,7 @@ async function main() {
     const shutdown = async () => {
         shuttingDown = true;
         clearInterval(interval);
+        clearInterval(authInterval);
         clearInterval(healthInterval);
         if (redisSub) {
             await redisSub.quit().catch(() => {});
