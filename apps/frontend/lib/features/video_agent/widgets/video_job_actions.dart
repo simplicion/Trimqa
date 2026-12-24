@@ -1,10 +1,13 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/media/gallery_saver.dart';
 import '../models/video_agent_models.dart';
+import '../providers/video_agent_providers.dart';
+import 'agent_connect_flow_sheet.dart';
 
 /// Downloads a rendered R2 MP4 and saves it into the device gallery via [GallerySaver].
 Future<void> downloadVideoToGallery(BuildContext context, VideoRenderJob job) async {
@@ -52,4 +55,161 @@ void openSocialPostWithVideo(BuildContext context, VideoRenderJob job, {String? 
       if (job.outputThumbnailUrl != null) 'thumbnailUrl': job.outputThumbnailUrl,
     },
   );
+}
+
+/// Resumes a paused/failed job using its saved R2 checkpoint workspace.
+/// If the active AI account's credits are exhausted, prompts the user to switch
+/// engines or connect a fresh account first so the checkpoint continues smoothly.
+Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
+  BuildContext context,
+  WidgetRef ref,
+  VideoRenderJob job,
+) async {
+  VideoAgentAccountsSnapshot snapshot;
+  try {
+    snapshot = await ref.refresh(videoAgentAccountsProvider.future);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not check account quota: $e')),
+      );
+    }
+    return null;
+  }
+  if (!context.mounted) return null;
+
+  final defaultProv = snapshot.defaultProvider;
+  final activeAccount = defaultProv != null ? snapshot.accountFor(defaultProv) : null;
+  final needsSwitch = activeAccount == null || !activeAccount.connected || activeAccount.isQuotaActivelyExhausted;
+
+  VideoAgentProvider? targetProvider = defaultProv;
+  if (needsSwitch || job.isQuotaExhausted) {
+    final otherAvailable = snapshot.accounts
+        .where((a) => a.connected && !a.isQuotaActivelyExhausted)
+        .firstOrNull;
+    final waitLabel = activeAccount?.quotaResetLabel;
+
+    final chosen = await showModalBottomSheet<VideoAgentProvider?>(
+      context: context,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.bolt_rounded, color: Color(0xFFF59E0B)),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Continue From Checkpoint',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              needsSwitch
+                  ? 'Your ${activeAccount?.provider.displayName ?? "AI"} credits are exhausted${waitLabel != null ? " (resets in $waitLabel)" : ""}. '
+                      '${job.hasSourceBundle ? "Your workspace checkpoint is safely saved — connect another ID or switch engines to resume without starting over." : "Connect another account to continue this video."}'
+                  : 'Resume this video from its saved R2 checkpoint using ${activeAccount.provider.displayName}.',
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade300, height: 1.4),
+            ),
+            const SizedBox(height: 16),
+            if (!needsSwitch)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => Navigator.of(ctx).pop(activeAccount.provider),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: Text('Continue with ${activeAccount.provider.displayName}'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                ),
+              ),
+            if (otherAvailable != null && otherAvailable.provider != activeAccount?.provider) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => Navigator.of(ctx).pop(otherAvailable.provider),
+                  icon: const Icon(Icons.swap_horiz_rounded),
+                  label: Text('Switch to ${otherAvailable.provider.displayName} & Continue'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            for (final prov in VideoAgentProvider.values) ...[
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    Navigator.of(ctx).pop(null);
+                    final linked = await AgentConnectFlowSheet.show(context, provider: prov);
+                    if (linked == true && context.mounted) {
+                      ref.invalidate(videoAgentAccountsProvider);
+                      await _executeResume(context, ref, job.id, prov);
+                    }
+                  },
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                  label: Text('Sign in new ${prov.displayName} ID & Continue'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white24),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !context.mounted) return null;
+    targetProvider = chosen;
+  }
+
+  return _executeResume(context, ref, job.id, targetProvider);
+}
+
+Future<VideoRenderJob?> _executeResume(
+  BuildContext context,
+  WidgetRef ref,
+  String jobId,
+  VideoAgentProvider? provider,
+) async {
+  try {
+    final resumed = await ref.read(videoAgentApiProvider).resumeJob(
+          jobId: jobId,
+          provider: provider,
+        );
+    ref.invalidate(videoRenderJobsProvider);
+    ref.invalidate(videoAgentAccountsProvider);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Resumed video from saved checkpoint!')),
+      );
+    }
+    return resumed;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not resume: $e')),
+      );
+    }
+    return null;
+  }
 }

@@ -13,6 +13,7 @@ import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
 import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/edit_destination_sheet.dart';
 import '../video_agent/widgets/render_jobs_section.dart';
 import 'studio_drafts_service.dart';
 import 'teleprompter_setup_sheet.dart';
@@ -57,10 +58,15 @@ class StudioScreen extends ConsumerWidget {
                   child: _Action(
                     icon: Icons.movie_edit,
                     label: 'Edit a video',
-                    hint: 'From your gallery',
-                    onTap: () => context.push(
-                      '/studio/session${projectId == null ? '' : '?projectId=$projectId'}',
-                      extra: const {'autoPickGallery': true},
+                    hint: 'Timeline or AI 2D',
+                    onTap: () => showEditDestinationSheet(
+                      context,
+                      ref,
+                      projectId: projectId,
+                      onOpenTimelineEditor: () => context.push(
+                        '/studio/session${projectId == null ? '' : '?projectId=$projectId'}',
+                        extra: const {'autoPickGallery': true},
+                      ),
                     ),
                   ),
                 ),

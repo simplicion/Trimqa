@@ -15,6 +15,7 @@ import '../dashboard/studio_dashboard_screen.dart';
 import '../projects/project_provider.dart';
 import '../studio/teleprompter_setup_sheet.dart';
 import '../studio/video_thumbnails.dart';
+import '../video_agent/widgets/edit_destination_sheet.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
 
@@ -56,6 +57,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (item.type == VaultItemType.video ||
         item.type == VaultItemType.audio ||
         item.type == VaultItemType.image) {
+      if (item.type == VaultItemType.video) {
+        showEditDestinationSheet(
+          context,
+          ref,
+          localVideoPath: item.localPath,
+          projectId: activeProjectId,
+          pieceId: item.pieceId,
+          initialDurationSec: item.durationMs > 0 ? (item.durationMs / 1000).ceil() : null,
+          onOpenTimelineEditor: () => context.push(
+            '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
+            extra: {
+              'sourcePath': item.localPath,
+              'hook': item.name,
+            },
+          ),
+        );
+        return;
+      }
       context.push(
         '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
         extra: {

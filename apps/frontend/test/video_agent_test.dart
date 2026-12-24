@@ -7,6 +7,7 @@ import 'package:social_studio_mobile/features/video_agent/models/video_agent_mod
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
 
 void main() {
   group('VideoAgentModels', () {
@@ -183,5 +184,105 @@ void main() {
 
       expect(result, equals({'builtin:reel-kinetic-captions'}));
     });
+
+    test('parses quota exhaustion countdown, usage metrics, and resumable job state', () {
+      final futureReset = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 20));
+      final snap = VideoAgentAccountsSnapshot.fromJson({
+        'hasConnectedAgent': true,
+        'defaultProvider': 'ANTIGRAVITY',
+        'usageSummary': {
+          'jobsTotal': 4,
+          'jobsCompleted': 3,
+          'jobsFailed': 1,
+          'jobsQuotaPaused': 1,
+          'renderDurationSec': 84,
+          'computeDurationSec': 310,
+        },
+        'accounts': [
+          {
+            'provider': 'ANTIGRAVITY',
+            'connected': true,
+            'status': 'CONNECTED',
+            'isDefault': true,
+            'quotaExhausted': true,
+            'quotaResetAt': futureReset.toIso8601String(),
+            'usage': {
+              'jobsTotal': 4,
+              'jobsCompleted': 3,
+              'jobsQuotaPaused': 1,
+              'renderDurationSec': 84,
+              'computeDurationSec': 310,
+            },
+          },
+        ],
+      });
+
+      final agy = snap.accountFor(VideoAgentProvider.antigravity);
+      expect(agy.isQuotaActivelyExhausted, isTrue);
+      expect(agy.quotaResetLabel, isNotNull);
+      expect(snap.usageSummary.jobsCompleted, 3);
+
+      final pausedJob = VideoRenderJob.fromJson({
+        'id': 'job-paused-1',
+        'provider': 'ANTIGRAVITY',
+        'prompt': 'Edit clip',
+        'status': 'FAILED',
+        'progressPercent': 60,
+        'errorCode': 'AGENT_QUOTA_REACHED',
+        'hasSourceBundle': true,
+      });
+      expect(pausedJob.isQuotaExhausted, isTrue);
+      expect(pausedJob.canContinue, isTrue);
+      expect(pausedJob.hasSourceBundle, isTrue);
+    });
+
+    testWidgets('VideoAgentSettingsScreen displays AI credits usage summary and Switch / New ID button', (tester) async {
+      final futureReset = DateTime.now().toUtc().add(const Duration(hours: 4));
+      final mockSnapshot = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        usageSummary: const VideoAgentUsageStats(
+          jobsTotal: 5,
+          jobsCompleted: 4,
+          jobsQuotaPaused: 1,
+          renderDurationSec: 120,
+          computeDurationSec: 420,
+        ),
+        accounts: [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            accountLabel: 'Google Antigravity',
+            quotaExhausted: true,
+            quotaResetAt: futureReset,
+            usage: const VideoAgentUsageStats(
+              jobsTotal: 5,
+              jobsCompleted: 4,
+              jobsQuotaPaused: 1,
+              renderDurationSec: 120,
+              computeDurationSec: 420,
+            ),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => mockSnapshot),
+          ],
+          child: const MaterialApp(home: VideoAgentSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your AI Credits & Render Usage'), findsOneWidget);
+      expect(find.text('Videos Ready'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('Switch / New ID'), findsOneWidget);
+    });
   });
 }
+

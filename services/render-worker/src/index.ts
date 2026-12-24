@@ -1,8 +1,9 @@
 import Redis from 'ioredis';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
-import { runIsolatedRenderJob } from './sandbox-runner';
+import { SandboxRenderError, runIsolatedRenderJob } from './sandbox-runner';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
+import { parseWorkerQuotaError } from './quota-parser';
 
 const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
@@ -51,6 +52,7 @@ async function claimNextJob(): Promise<any | null> {
 
 async function processJob(job: any): Promise<void> {
     activeJobs++;
+    const jobStartMs = Date.now();
     try {
         const account = await prisma.userVideoAgentAccount.findUnique({ where: { id: job.agentAccountId } });
         if (!account || account.status !== 'CONNECTED') {
@@ -103,6 +105,7 @@ async function processJob(job: any): Promise<void> {
                 outputThumbnailUrl: out.outputThumbnailUrl,
                 sourceBundleKey: out.sourceBundleKey,
                 durationMs: out.durationMs,
+                computeDurationMs: Date.now() - jobStartMs,
                 fileSizeBytes: out.fileSizeBytes,
                 logsSnippet: out.logsSnippet,
                 completedAt: new Date(),
@@ -110,7 +113,13 @@ async function processJob(job: any): Promise<void> {
         });
         await prisma.userVideoAgentAccount.update({
             where: { id: account.id },
-            data: { lastUsedAt: new Date(), lastError: null },
+            data: {
+                lastUsedAt: new Date(),
+                lastError: null,
+                quotaExhaustedAt: null,
+                quotaResetAt: null,
+                lastQuotaMessage: null,
+            },
         });
         await notifyBackend(job.id);
         console.log(`[render-worker] Completed job ${job.id}`);
@@ -120,15 +129,38 @@ async function processJob(job: any): Promise<void> {
             console.log(`[render-worker] Job ${job.id} cancelled cleanly.`);
             return;
         }
+        const computeDurationMs = Date.now() - jobStartMs;
+        const partialBundleKey = err instanceof SandboxRenderError ? err.sourceBundleKey : null;
         const lower = message.toLowerCase();
+        const quotaInfo = parseWorkerQuotaError(message);
+
         let errorCode = message.split(':')[0] || 'RENDER_FAILED';
-        let progressMessage = 'Render failed. Tap to retry.';
-        if (lower.includes('quota reached') || lower.includes('rate limit') || lower.includes('insufficient_quota')) {
+        let progressMessage = 'Render paused. Tap Continue to resume.';
+
+        if (quotaInfo.isQuotaError) {
             errorCode = 'AGENT_QUOTA_REACHED';
-            progressMessage = 'Your linked AI account quota is reached. Switch engine or retry after reset.';
+            const waitLabel = quotaInfo.humanWaitLabel ? ` Resets in ${quotaInfo.humanWaitLabel}.` : '';
+            progressMessage = `AI credits exhausted.${waitLabel} Connect another account to continue from checkpoint.`;
+            await prisma.userVideoAgentAccount
+                .update({
+                    where: { id: job.agentAccountId },
+                    data: {
+                        quotaExhaustedAt: new Date(),
+                        quotaResetAt: quotaInfo.resetAt,
+                        lastQuotaMessage: message.slice(0, 500),
+                        lastError: progressMessage,
+                    },
+                })
+                .catch(() => {});
         } else if (lower.includes('unauthorized') || lower.includes('login') || lower.includes('authentication')) {
             errorCode = 'AGENT_AUTH_EXPIRED';
             progressMessage = 'Your linked AI account session expired. Reconnect in Settings.';
+            await prisma.userVideoAgentAccount
+                .update({
+                    where: { id: job.agentAccountId },
+                    data: { lastError: progressMessage },
+                })
+                .catch(() => {});
         }
         console.error(`[render-worker] Job ${job.id} failed (${errorCode}):`, message);
         await prisma.videoRenderJob.update({
@@ -138,6 +170,8 @@ async function processJob(job: any): Promise<void> {
                 errorCode,
                 errorMessage: message.slice(0, 1000),
                 progressMessage,
+                computeDurationMs,
+                ...(partialBundleKey ? { sourceBundleKey: partialBundleKey } : {}),
                 completedAt: new Date(),
             },
         });

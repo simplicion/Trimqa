@@ -23,6 +23,7 @@ import {
     listUserRenderJobs,
     normalizeProvider,
     notifyJobOutcome,
+    resumeRenderJob,
     setDefaultAgentProvider,
     startAgentAuthSession,
 } from './video-agent.service';
@@ -355,6 +356,23 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
             parentJobId: String(req.params.id),
             prompt: String(prompt || ''),
             instructions: instructions && typeof instructions === 'object' ? instructions : {},
+        });
+        return res.status(201).json({ success: true, job });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/jobs/:id/resume', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        const { provider, prompt } = req.body || {};
+        const job = await resumeRenderJob({
+            userId,
+            companyId,
+            jobId: String(req.params.id),
+            provider: provider ? normalizeProvider(String(provider)) : undefined,
+            prompt: prompt ? String(prompt) : undefined,
         });
         return res.status(201).json({ success: true, job });
     } catch (err) {

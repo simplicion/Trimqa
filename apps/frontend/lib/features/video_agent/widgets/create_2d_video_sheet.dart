@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
 import 'skills_picker_sheet.dart';
+import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
 
@@ -19,12 +21,18 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
     this.projectId,
     this.calendarPieceId,
     this.initialPrompt,
+    this.initialAttachmentPaths,
+    this.initialVoiceMode,
+    this.initialDurationSec,
   });
 
   final VideoAgentAccountsSnapshot snapshot;
   final String? projectId;
   final String? calendarPieceId;
   final String? initialPrompt;
+  final List<String>? initialAttachmentPaths;
+  final String? initialVoiceMode;
+  final int? initialDurationSec;
 
   static Future<VideoRenderJob?> show(
     BuildContext context, {
@@ -32,6 +40,9 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
     String? projectId,
     String? calendarPieceId,
     String? initialPrompt,
+    List<String>? initialAttachmentPaths,
+    String? initialVoiceMode,
+    int? initialDurationSec,
   }) {
     return showModalBottomSheet<VideoRenderJob>(
       context: context,
@@ -42,6 +53,9 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
         projectId: projectId,
         calendarPieceId: calendarPieceId,
         initialPrompt: initialPrompt,
+        initialAttachmentPaths: initialAttachmentPaths,
+        initialVoiceMode: initialVoiceMode,
+        initialDurationSec: initialDurationSec,
       ),
     );
   }
@@ -82,6 +96,56 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     super.initState();
     _selectedProvider = widget.snapshot.defaultProvider ?? VideoAgentProvider.claudeCode;
     _promptController = TextEditingController(text: widget.initialPrompt ?? '');
+    if (widget.initialVoiceMode != null) {
+      _voiceMode = widget.initialVoiceMode!;
+    }
+    if (widget.initialDurationSec != null) {
+      const allowed = [15, 30, 60, 90, 120, 180, 300];
+      _durationSec = allowed.firstWhere(
+        (d) => d >= widget.initialDurationSec!,
+        orElse: () => 300,
+      );
+    }
+    final preAttachments = widget.initialAttachmentPaths;
+    if (preAttachments != null && preAttachments.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _uploadLocalPaths(preAttachments);
+      });
+    }
+  }
+
+  Future<void> _uploadLocalPaths(List<String> paths) async {
+    if (!mounted) return;
+    setState(() {
+      _uploading = true;
+      _error = null;
+    });
+    try {
+      for (final p in paths) {
+        final file = File(p);
+        if (!await file.exists()) continue;
+        final filename = p.split(Platform.pathSeparator).last.split('/').last;
+        final size = await file.length();
+        final ext = filename.split('.').last.toLowerCase();
+        final maxBytes = _videoExts.contains(ext)
+            ? _maxVideoBytes
+            : (_audioExts.contains(ext) ? _maxAudioBytes : _maxImageBytes);
+        if (size <= 0 || size > maxBytes) {
+          throw Exception('"$filename" exceeds the attachment size limit.');
+        }
+        final uploaded = await ref.read(videoAgentApiProvider).uploadAttachment(
+              filePath: p,
+              filename: filename,
+            );
+        if (mounted) {
+          setState(() => _attachments.add(uploaded));
+        }
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
   }
 
   @override
@@ -262,6 +326,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               _SameScreenJobTracker(
                 job: _activeJob!,
                 projectId: widget.projectId,
+                onJobUpdated: (updated) {
+                  setState(() => _activeJob = updated);
+                  if (updated.isActive) _startPolling(updated.id);
+                },
                 onNewPrompt: () {
                   _pollTimer?.cancel();
                   setState(() => _activeJob = null);
@@ -273,12 +341,17 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               spacing: 8,
               children: VideoAgentProvider.values.map((p) {
                 final selected = p == _selectedProvider;
-                final connected = widget.snapshot.accountFor(p).connected;
+                final acc = widget.snapshot.accountFor(p);
+                final label = !acc.connected
+                    ? '${p.displayName} (Link)'
+                    : (acc.isQuotaActivelyExhausted ? '${p.displayName} (Quota Out)' : p.displayName);
                 return ChoiceChip(
-                  label: Text(connected ? p.displayName : '${p.displayName} (Link)'),
+                  label: Text(label),
                   selected: selected,
                   onSelected: (_) => _switchOrConnect(p),
-                  selectedColor: const Color(0xFF2563EB),
+                  selectedColor: acc.isQuotaActivelyExhausted
+                      ? const Color(0xFFD97706)
+                      : const Color(0xFF2563EB),
                   labelStyle: TextStyle(
                     color: selected ? Colors.white : Colors.grey.shade300,
                     fontSize: 12,
@@ -288,6 +361,25 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 );
               }).toList(),
             ),
+            if (widget.snapshot.accountFor(_selectedProvider).isQuotaActivelyExhausted) ...[
+              const SizedBox(height: 10),
+              _QuotaWarningBanner(
+                account: widget.snapshot.accountFor(_selectedProvider),
+                onReconnect: () async {
+                  final nav = Navigator.of(context);
+                  final linked = await AgentConnectFlowSheet.show(context, provider: _selectedProvider);
+                  if (linked == true && mounted) {
+                    ref.invalidate(videoAgentAccountsProvider);
+                    nav.pop();
+                  }
+                },
+                onOpenSettings: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 14),
             TextField(
               controller: _promptController,
@@ -420,6 +512,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                     ),
                     items: const [
                       DropdownMenuItem(value: 'ai_voice', child: Text('AI Voice (Free)')),
+                      DropdownMenuItem(value: 'original_audio', child: Text('Keep Video Speech')),
                       DropdownMenuItem(value: 'custom_audio', child: Text('My Audio File')),
                       DropdownMenuItem(value: 'silent', child: Text('Music / Silent')),
                     ],
@@ -554,19 +647,21 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   }
 }
 
-class _SameScreenJobTracker extends StatelessWidget {
+class _SameScreenJobTracker extends ConsumerWidget {
   const _SameScreenJobTracker({
     required this.job,
     required this.onNewPrompt,
+    required this.onJobUpdated,
     this.projectId,
   });
 
   final VideoRenderJob job;
   final VoidCallback onNewPrompt;
+  final ValueChanged<VideoRenderJob> onJobUpdated;
   final String? projectId;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final color = job.isCompleted
         ? const Color(0xFF10B981)
         : job.isFailed
@@ -629,6 +724,30 @@ class _SameScreenJobTracker extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(job.errorMessage!, style: const TextStyle(color: Color(0xFFF87171), fontSize: 12.5)),
               ],
+              if (job.canContinue) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      final resumed = await resumeOrSwitchAccountForJob(context, ref, job);
+                      if (resumed != null) onJobUpdated(resumed);
+                    },
+                    icon: Icon(job.isQuotaExhausted ? Icons.swap_horiz_rounded : Icons.play_circle_filled_rounded),
+                    label: Text(
+                      job.isQuotaExhausted
+                          ? (job.hasSourceBundle ? 'Switch Account & Continue' : 'Switch Account & Retry')
+                          : (job.hasSourceBundle ? 'Continue From Checkpoint' : 'Retry Video'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFF59E0B),
+                      foregroundColor: Colors.black,
+                    ),
+                  ),
+                ),
+              ],
               if (job.isCompleted && job.outputVideoUrl != null) ...[
                 const SizedBox(height: 14),
                 SizedBox(
@@ -679,6 +798,77 @@ class _SameScreenJobTracker extends StatelessWidget {
           label: const Text('Create Another 2D Video'),
         ),
       ],
+    );
+  }
+}
+
+class _QuotaWarningBanner extends StatelessWidget {
+  const _QuotaWarningBanner({
+    required this.account,
+    required this.onReconnect,
+    required this.onOpenSettings,
+  });
+
+  final VideoAgentAccount account;
+  final VoidCallback onReconnect;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final resetLabel = account.quotaResetLabel;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF451A03),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, color: Color(0xFFFBBF24), size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${account.provider.displayName} credits exhausted'
+                  '${resetLabel != null ? ' · Resets in $resetLabel' : ''}',
+                  style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 12.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Switch to another engine or link a fresh ID so your next render starts immediately.',
+            style: TextStyle(color: Colors.amber.shade100.withValues(alpha: 0.9), fontSize: 11.5),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              OutlinedButton(
+                onPressed: onReconnect,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFFDE68A),
+                  side: const BorderSide(color: Color(0xFFF59E0B)),
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('Link New ID', style: TextStyle(fontSize: 11.5)),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: onOpenSettings,
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF38BDF8),
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('View Credits', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

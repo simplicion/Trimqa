@@ -14,6 +14,36 @@ enum VideoAgentProvider {
   }
 }
 
+class VideoAgentUsageStats {
+  const VideoAgentUsageStats({
+    this.jobsTotal = 0,
+    this.jobsCompleted = 0,
+    this.jobsFailed = 0,
+    this.jobsQuotaPaused = 0,
+    this.renderDurationSec = 0,
+    this.computeDurationSec = 0,
+  });
+
+  final int jobsTotal;
+  final int jobsCompleted;
+  final int jobsFailed;
+  final int jobsQuotaPaused;
+  final int renderDurationSec;
+  final int computeDurationSec;
+
+  factory VideoAgentUsageStats.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const VideoAgentUsageStats();
+    return VideoAgentUsageStats(
+      jobsTotal: (json['jobsTotal'] as num?)?.toInt() ?? 0,
+      jobsCompleted: (json['jobsCompleted'] as num?)?.toInt() ?? 0,
+      jobsFailed: (json['jobsFailed'] as num?)?.toInt() ?? 0,
+      jobsQuotaPaused: (json['jobsQuotaPaused'] as num?)?.toInt() ?? 0,
+      renderDurationSec: (json['renderDurationSec'] as num?)?.toInt() ?? 0,
+      computeDurationSec: (json['computeDurationSec'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class VideoAgentAccount {
   const VideoAgentAccount({
     required this.provider,
@@ -25,6 +55,11 @@ class VideoAgentAccount {
     this.tokenExpiresAt,
     this.lastUsedAt,
     this.lastError,
+    this.quotaExhausted = false,
+    this.quotaResetAt,
+    this.quotaRemainingSeconds,
+    this.lastQuotaMessage,
+    this.usage = const VideoAgentUsageStats(),
   });
 
   final VideoAgentProvider provider;
@@ -36,6 +71,44 @@ class VideoAgentAccount {
   final DateTime? tokenExpiresAt;
   final DateTime? lastUsedAt;
   final String? lastError;
+  final bool quotaExhausted;
+  final DateTime? quotaResetAt;
+  final int? quotaRemainingSeconds;
+  final String? lastQuotaMessage;
+  final VideoAgentUsageStats usage;
+
+  bool get isQuotaActivelyExhausted {
+    if (!quotaExhausted) return false;
+    if (quotaResetAt != null) return quotaResetAt!.isAfter(DateTime.now());
+    return true;
+  }
+
+  String? get quotaResetLabel {
+    if (!isQuotaActivelyExhausted) return null;
+    if (quotaResetAt != null) {
+      final secs = quotaResetAt!.difference(DateTime.now()).inSeconds;
+      if (secs <= 0) return null;
+      return formatWaitDuration(secs);
+    }
+    if (quotaRemainingSeconds != null && quotaRemainingSeconds! > 0) {
+      return formatWaitDuration(quotaRemainingSeconds!);
+    }
+    return null;
+  }
+
+  static String formatWaitDuration(int seconds) {
+    if (seconds <= 0) return 'Ready now';
+    final totalMinutes = (seconds / 60).ceil();
+    final hours = totalMinutes ~/ 60;
+    final mins = totalMinutes % 60;
+    if (hours >= 24) {
+      final days = hours ~/ 24;
+      final remHours = hours % 24;
+      return remHours > 0 ? '${days}d ${remHours}h' : '${days}d';
+    }
+    if (hours > 0) return mins > 0 ? '${hours}h ${mins}m' : '${hours}h';
+    return '${mins}m';
+  }
 
   factory VideoAgentAccount.fromJson(Map<String, dynamic> json) {
     return VideoAgentAccount(
@@ -48,6 +121,13 @@ class VideoAgentAccount {
       tokenExpiresAt: DateTime.tryParse(json['tokenExpiresAt']?.toString() ?? ''),
       lastUsedAt: DateTime.tryParse(json['lastUsedAt']?.toString() ?? ''),
       lastError: json['lastError']?.toString(),
+      quotaExhausted: json['quotaExhausted'] == true,
+      quotaResetAt: DateTime.tryParse(json['quotaResetAt']?.toString() ?? ''),
+      quotaRemainingSeconds: (json['quotaRemainingSeconds'] as num?)?.toInt(),
+      lastQuotaMessage: json['lastQuotaMessage']?.toString(),
+      usage: VideoAgentUsageStats.fromJson(
+        json['usage'] is Map ? Map<String, dynamic>.from(json['usage'] as Map) : null,
+      ),
     );
   }
 }
@@ -58,12 +138,14 @@ class VideoAgentAccountsSnapshot {
     required this.hasConnectedAgent,
     this.defaultProvider,
     this.vaultConfigured = true,
+    this.usageSummary = const VideoAgentUsageStats(),
   });
 
   final List<VideoAgentAccount> accounts;
   final bool hasConnectedAgent;
   final VideoAgentProvider? defaultProvider;
   final bool vaultConfigured;
+  final VideoAgentUsageStats usageSummary;
 
   VideoAgentAccount accountFor(VideoAgentProvider provider) {
     return accounts.firstWhere(
@@ -90,6 +172,9 @@ class VideoAgentAccountsSnapshot {
           ? VideoAgentProvider.fromApi(defaultRaw)
           : null,
       vaultConfigured: json['vaultConfigured'] != false,
+      usageSummary: VideoAgentUsageStats.fromJson(
+        json['usageSummary'] is Map ? Map<String, dynamic>.from(json['usageSummary'] as Map) : null,
+      ),
     );
   }
 }
@@ -136,6 +221,7 @@ class VideoRenderJob {
     this.outputThumbnailUrl,
     this.hasSourceBundle = false,
     this.durationMs,
+    this.computeDurationMs,
     this.fileSizeBytes,
     this.queuedAt,
     this.completedAt,
@@ -154,6 +240,7 @@ class VideoRenderJob {
   final String? outputThumbnailUrl;
   final bool hasSourceBundle;
   final int? durationMs;
+  final int? computeDurationMs;
   final int? fileSizeBytes;
   final DateTime? queuedAt;
   final DateTime? completedAt;
@@ -162,6 +249,8 @@ class VideoRenderJob {
   bool get isFailed => status == 'FAILED';
   bool get isCancelled => status == 'CANCELLED';
   bool get isActive => !isCompleted && !isFailed && !isCancelled;
+  bool get isQuotaExhausted => errorCode == 'AGENT_QUOTA_REACHED';
+  bool get canContinue => isFailed || isCancelled;
 
   String get stageLabel {
     switch (status) {
@@ -203,6 +292,7 @@ class VideoRenderJob {
       outputThumbnailUrl: json['outputThumbnailUrl']?.toString(),
       hasSourceBundle: json['hasSourceBundle'] == true,
       durationMs: (json['durationMs'] as num?)?.toInt(),
+      computeDurationMs: (json['computeDurationMs'] as num?)?.toInt(),
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
       queuedAt: DateTime.tryParse(json['queuedAt']?.toString() ?? ''),
       completedAt: DateTime.tryParse(json['completedAt']?.toString() ?? ''),

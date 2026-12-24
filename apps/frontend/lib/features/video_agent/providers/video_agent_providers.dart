@@ -33,6 +33,9 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   String? projectId,
   String? calendarPieceId,
   String? initialPrompt,
+  List<String>? initialAttachmentPaths,
+  String? initialVoiceMode,
+  int? initialDurationSec,
 }) async {
   VideoAgentAccountsSnapshot snapshot;
   try {
@@ -61,5 +64,8 @@ Future<VideoRenderJob?> open2dAnimationFlow(
     projectId: projectId,
     calendarPieceId: calendarPieceId,
     initialPrompt: initialPrompt,
+    initialAttachmentPaths: initialAttachmentPaths,
+    initialVoiceMode: initialVoiceMode,
+    initialDurationSec: initialDurationSec,
   );
 }

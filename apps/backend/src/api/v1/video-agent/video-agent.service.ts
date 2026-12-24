@@ -9,6 +9,7 @@ import {
     maskAccountLabel,
 } from './video-agent-vault';
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
+import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 
 export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY';
 
@@ -35,6 +36,15 @@ export function normalizeProvider(input: string): VideoAgentProvider {
     throw new VideoAgentError(400, 'INVALID_PROVIDER', `Unsupported provider "${input}". Use CLAUDE_CODE or ANTIGRAVITY.`);
 }
 
+export interface AccountUsageStats {
+    jobsTotal: number;
+    jobsCompleted: number;
+    jobsFailed: number;
+    jobsQuotaPaused: number;
+    renderDurationSec: number;
+    computeDurationSec: number;
+}
+
 export interface PublicAgentAccount {
     provider: VideoAgentProvider;
     connected: boolean;
@@ -45,9 +55,27 @@ export interface PublicAgentAccount {
     tokenExpiresAt: string | null;
     lastUsedAt: string | null;
     lastError: string | null;
+    quotaExhausted: boolean;
+    quotaResetAt: string | null;
+    quotaRemainingSeconds: number | null;
+    lastQuotaMessage: string | null;
+    usage: AccountUsageStats;
 }
 
-export function toPublicAccount(provider: VideoAgentProvider, row?: any): PublicAgentAccount {
+const EMPTY_USAGE: AccountUsageStats = {
+    jobsTotal: 0,
+    jobsCompleted: 0,
+    jobsFailed: 0,
+    jobsQuotaPaused: 0,
+    renderDurationSec: 0,
+    computeDurationSec: 0,
+};
+
+export function toPublicAccount(
+    provider: VideoAgentProvider,
+    row?: any,
+    usage: AccountUsageStats = EMPTY_USAGE
+): PublicAgentAccount {
     if (!row) {
         return {
             provider,
@@ -59,8 +87,14 @@ export function toPublicAccount(provider: VideoAgentProvider, row?: any): Public
             tokenExpiresAt: null,
             lastUsedAt: null,
             lastError: null,
+            quotaExhausted: false,
+            quotaResetAt: null,
+            quotaRemainingSeconds: null,
+            lastQuotaMessage: null,
+            usage,
         };
     }
+    const quota = getAccountQuotaStatus(row);
     return {
         provider,
         connected: row.status === 'CONNECTED',
@@ -71,6 +105,11 @@ export function toPublicAccount(provider: VideoAgentProvider, row?: any): Public
         tokenExpiresAt: row.tokenExpiresAt ? new Date(row.tokenExpiresAt).toISOString() : null,
         lastUsedAt: row.lastUsedAt ? new Date(row.lastUsedAt).toISOString() : null,
         lastError: row.lastError || null,
+        quotaExhausted: quota.quotaExhausted,
+        quotaResetAt: quota.quotaResetAt,
+        quotaRemainingSeconds: quota.quotaRemainingSeconds,
+        lastQuotaMessage: quota.lastQuotaMessage,
+        usage,
     };
 }
 
@@ -79,23 +118,68 @@ export async function listUserAgentAccounts(userId: string, companyId: string): 
     hasConnectedAgent: boolean;
     defaultProvider: VideoAgentProvider | null;
     vaultConfigured: boolean;
+    usageSummary: AccountUsageStats;
 }> {
     const db = prisma as any;
-    const rows: any[] = await db.userVideoAgentAccount.findMany({
-        where: { userId, companyId },
-        select: {
-            provider: true,
-            status: true,
-            authMode: true,
-            accountLabel: true,
-            isDefault: true,
-            tokenExpiresAt: true,
-            lastUsedAt: true,
-            lastError: true,
-        },
-    });
+    const [rows, jobRows]: [any[], any[]] = await Promise.all([
+        db.userVideoAgentAccount.findMany({
+            where: { userId, companyId },
+            select: {
+                provider: true,
+                status: true,
+                authMode: true,
+                accountLabel: true,
+                isDefault: true,
+                tokenExpiresAt: true,
+                lastUsedAt: true,
+                lastError: true,
+                quotaExhaustedAt: true,
+                quotaResetAt: true,
+                lastQuotaMessage: true,
+            },
+        }),
+        db.videoRenderJob.findMany({
+            where: { userId, companyId },
+            select: {
+                provider: true,
+                status: true,
+                errorCode: true,
+                durationMs: true,
+                computeDurationMs: true,
+            },
+        }),
+    ]);
+
+    const usageByProvider = new Map<VideoAgentProvider, AccountUsageStats>();
+    for (const p of SUPPORTED_PROVIDERS) {
+        usageByProvider.set(p, { ...EMPTY_USAGE });
+    }
+    const usageSummary: AccountUsageStats = { ...EMPTY_USAGE };
+
+    for (const j of jobRows) {
+        const prov = String(j.provider) as VideoAgentProvider;
+        const target = usageByProvider.get(prov);
+        const durSec = Math.round(Number(j.durationMs || 0) / 1000);
+        const compSec = Math.round(Number(j.computeDurationMs || 0) / 1000);
+        const isDone = j.status === 'COMPLETED';
+        const isFail = j.status === 'FAILED';
+        const isQuota = isFail && j.errorCode === 'AGENT_QUOTA_REACHED';
+
+        for (const bucket of [target, usageSummary]) {
+            if (!bucket) continue;
+            bucket.jobsTotal += 1;
+            if (isDone) bucket.jobsCompleted += 1;
+            if (isFail) bucket.jobsFailed += 1;
+            if (isQuota) bucket.jobsQuotaPaused += 1;
+            bucket.renderDurationSec += durSec;
+            bucket.computeDurationSec += compSec;
+        }
+    }
+
     const byProvider = new Map(rows.map((r) => [String(r.provider), r]));
-    const accounts = SUPPORTED_PROVIDERS.map((p) => toPublicAccount(p, byProvider.get(p)));
+    const accounts = SUPPORTED_PROVIDERS.map((p) =>
+        toPublicAccount(p, byProvider.get(p), usageByProvider.get(p) || EMPTY_USAGE)
+    );
     const connected = accounts.filter((a) => a.connected);
     const defaultAcc = connected.find((a) => a.isDefault) || connected[0] || null;
     return {
@@ -103,6 +187,7 @@ export async function listUserAgentAccounts(userId: string, companyId: string): 
         hasConnectedAgent: connected.length > 0,
         defaultProvider: defaultAcc ? defaultAcc.provider : null,
         vaultConfigured: isVaultConfigured(),
+        usageSummary,
     };
 }
 
@@ -303,6 +388,9 @@ export async function completeAgentAuthSession(params: {
             credentialKeyId: keyId,
             tokenExpiresAt: params.tokenExpiresAt ? new Date(params.tokenExpiresAt) : null,
             lastError: null,
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+            lastQuotaMessage: null,
             ...(existingCount === 0 ? { isDefault: true } : {}),
         },
         create: {
@@ -368,6 +456,9 @@ export async function connectAgentApiKey(params: {
             credentialKeyId: keyId,
             tokenExpiresAt: null,
             lastError: null,
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+            lastQuotaMessage: null,
             ...(existingCount === 0 ? { isDefault: true } : {}),
         },
         create: {
@@ -444,6 +535,9 @@ export async function disconnectAgentProvider(params: {
             accountLabel: null,
             isDefault: false,
             lastError: null,
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+            lastQuotaMessage: null,
         },
     });
 
@@ -542,6 +636,19 @@ export async function createRenderJob(params: {
         );
     }
 
+    const quotaState = getAccountQuotaStatus(account);
+    if (quotaState.quotaExhausted) {
+        const providerName = account.provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+        const waitText = quotaState.quotaRemainingSeconds
+            ? ` Resets in ${formatDurationWait(quotaState.quotaRemainingSeconds * 1000)}.`
+            : '';
+        throw new VideoAgentError(
+            429,
+            'AGENT_QUOTA_REACHED',
+            `${providerName} credits are exhausted for this linked account.${waitText} Connect a new account in 2D Video Engine Settings or try again once quota resets.`
+        );
+    }
+
     if (params.parentJobId) {
         const parent = await db.videoRenderJob.findFirst({
             where: { id: params.parentJobId, userId: params.userId, companyId: params.companyId },
@@ -595,6 +702,7 @@ export function toPublicJob(row: any) {
         outputThumbnailUrl: row.outputThumbnailUrl || null,
         hasSourceBundle: Boolean(row.sourceBundleKey),
         durationMs: row.durationMs ?? null,
+        computeDurationMs: row.computeDurationMs ?? null,
         fileSizeBytes: row.fileSizeBytes ?? null,
         queuedAt: row.queuedAt ? new Date(row.queuedAt).toISOString() : null,
         startedAt: row.startedAt ? new Date(row.startedAt).toISOString() : null,
@@ -663,11 +771,54 @@ export async function deleteUserRenderJob(params: { userId: string; companyId: s
     return { deleted: true, id: row.id };
 }
 
+export async function resumeRenderJob(params: {
+    userId: string;
+    companyId: string;
+    jobId: string;
+    provider?: VideoAgentProvider;
+    prompt?: string;
+}) {
+    const db = prisma as any;
+    const prev = await db.videoRenderJob.findFirst({
+        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+    });
+    if (!prev) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');
+    }
+    if (['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'].includes(String(prev.status))) {
+        throw new VideoAgentError(409, 'JOB_ALREADY_ACTIVE', 'This render job is still active.');
+    }
+
+    const prevInstructions =
+        prev.instructions && typeof prev.instructions === 'object'
+            ? { ...(prev.instructions as Record<string, unknown>) }
+            : {};
+
+    return createRenderJob({
+        userId: params.userId,
+        companyId: params.companyId,
+        provider: params.provider, // Defaults to user's currently active/default connected account
+        parentJobId: prev.id,
+        projectId: prev.projectId || null,
+        calendarPieceId: prev.calendarPieceId || null,
+        prompt: params.prompt && params.prompt.trim().length >= 8 ? params.prompt : String(prev.prompt || ''),
+        instructions: {
+            ...prevInstructions,
+            resumeCheckpoint: Boolean(prev.sourceBundleKey),
+            resumedFromJobId: prev.id,
+        },
+        sourceAssetUrls: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls : [],
+    });
+}
+
 export async function notifyJobOutcome(job: {
     id: string;
     companyId: string;
     userId: string;
+    agentAccountId?: string | null;
+    provider?: string | null;
     status: string;
+    errorCode?: string | null;
     errorMessage?: string | null;
 }): Promise<void> {
     if (job.status === 'COMPLETED') {
@@ -675,16 +826,46 @@ export async function notifyJobOutcome(job: {
             companyId: job.companyId,
             userId: job.userId,
             title: 'Your 2D video is ready!',
-            body: 'Tap to watch, save, or revise your rendered animation.',
+            body: 'Tap to watch, save, or post your rendered animation.',
             data: { type: 'video_render_completed', jobId: job.id },
         }).catch(() => {});
     } else if (job.status === 'FAILED') {
+        if (job.errorCode === 'AGENT_QUOTA_REACHED') {
+            const db = prisma as any;
+            const account = job.agentAccountId
+                ? await db.userVideoAgentAccount
+                      .findUnique({
+                          where: { id: job.agentAccountId },
+                          select: { provider: true, quotaResetAt: true },
+                      })
+                      .catch(() => null)
+                : null;
+            const quota = account ? getAccountQuotaStatus({ quotaExhaustedAt: new Date(), quotaResetAt: account.quotaResetAt }) : null;
+            const provName = (account?.provider || job.provider) === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+            const waitStr =
+                quota?.quotaRemainingSeconds && quota.quotaRemainingSeconds > 0
+                    ? ` Resets in ${formatDurationWait(quota.quotaRemainingSeconds * 1000)}.`
+                    : '';
+            await sendPushToUser({
+                companyId: job.companyId,
+                userId: job.userId,
+                title: `${provName} credits exhausted`,
+                body: `Your video progress was saved!${waitStr} Connect a new account now to continue immediately, or wait until quota refreshes.`,
+                data: {
+                    type: 'video_render_failed',
+                    errorCode: 'AGENT_QUOTA_REACHED',
+                    jobId: job.id,
+                    quotaResetAt: account?.quotaResetAt ? new Date(account.quotaResetAt).toISOString() : '',
+                },
+            }).catch(() => {});
+            return;
+        }
         await sendPushToUser({
             companyId: job.companyId,
             userId: job.userId,
-            title: '2D video render failed',
-            body: job.errorMessage || 'Tap to view details and retry.',
-            data: { type: 'video_render_failed', jobId: job.id },
+            title: '2D video render paused',
+            body: job.errorMessage || 'Tap to view details and continue your video.',
+            data: { type: 'video_render_failed', errorCode: job.errorCode || 'RENDER_FAILED', jobId: job.id },
         }).catch(() => {});
     }
 }

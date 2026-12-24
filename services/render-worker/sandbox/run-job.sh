@@ -30,42 +30,62 @@ If /workspace/assets/MANIFEST.json exists, inspect the user-attached videos, ima
 
 Requirements:
 1. FIRST read /workspace/skills/INDEX.md and every skill file listed there (base building blocks + user-selected skills), and apply them throughout your video.
-2. VOICE & AUDIO (CRITICAL):
-   - Check `instructions.voiceMode` in /workspace/REQUEST.json (`ai_voice`, `custom_audio`, or `silent`).
-   - If `ai_voice` (default) and no user narration audio was attached, write a crisp spoken narration script matching the target duration and synthesize real speech using the preinstalled neural TTS tool:
+2. CHECKPOINT / RESUME RULE:
+   - If `isResume` is true in /workspace/REQUEST.json, /workspace/project ALREADY holds files from an earlier interrupted run (scripts, audio/vo.wav, scenes, or renders). Inspect what already exists first, REUSE all valid completed scenes and audio, and only finish what remains so you save tokens and render time.
+3. VOICE & AUDIO (CRITICAL):
+   - Check `instructions.voiceMode` in /workspace/REQUEST.json (`ai_voice`, `original_audio`, `custom_audio`, or `silent`).
+   - If `original_audio` or `custom_audio` (e.g. a user talking-head video or uploaded voice track in /workspace/assets/): DO NOT overwrite the creator's spoken audio with synthetic TTS. Preserve their original speech cleanly, extract a clean audio stem / word timestamps if helpful (e.g. speech segments with ffmpeg silencedetect / whisper-like energy alignment), layer subtle ducked background pulse (-22 LUFS) + transition SFX (-16 LUFS), and normalize the final mix to -14 LUFS.
+   - If `ai_voice` (default) and no spoken user narration was attached, write a crisp spoken narration script matching the target duration and synthesize real speech using the preinstalled neural TTS tool:
      `tts-generate --voice <ryan|amy|lessac|rohan> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav`
      (or per-scene WAV clips concatenated/aligned cleanly to exact beat timestamps, plus subtle ducked BGM and whoosh/pop/ding SFX normalized to -14 LUFS via ffmpeg).
-   - If the user attached voiceover/audio or video clips in /workspace/assets/, mix/trim/sync them cleanly with ffmpeg.
-3. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) synced to the voiceover timestamps and target duration.
-4. Render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
-5. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx (and copy any needed assets into public/ so staticFile() works) and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p --concurrency=3` (for long 3-5 min renders, you may also render scene chunks and concat/mux with ffmpeg for speed).
-6. Run `npx remotion render` synchronously (do NOT spawn background render polling loops so you preserve user quota) and verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
+4. ATTACHED FOOTAGE & MEMORY SAFETY:
+   - For user-attached videos in /workspace/assets/, first pre-normalize to clean 30fps CFR MP4 in /workspace/project/public/ via `ffmpeg -y -i <src> -r 30 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k <dest>.mp4` and reference with Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
+   - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
+5. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
+6. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx (and copy any needed assets into public/ so staticFile() works) and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p --concurrency=2` synchronously (do NOT spawn background render polling loops so you preserve user quota) and verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
 7. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.
 8. Keep preview QA compact (check 2-3 key frames or 1 contact sheet before final render, max 1 polish pass).
 EOF
 
+AGENT_EXIT=0
+set +e
 case "${AGENT_PROVIDER:-}" in
   CLAUDE_CODE)
     if command -v claude >/dev/null 2>&1; then
       claude --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")"
+      AGENT_EXIT=$?
     else
       echo "ERROR: claude CLI is not installed in sandbox image." >&2
-      exit 127
+      AGENT_EXIT=127
     fi
     ;;
   ANTIGRAVITY)
     if command -v agy >/dev/null 2>&1; then
       agy --no-server --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")"
+      AGENT_EXIT=$?
     else
       echo "ERROR: agy (Google Antigravity CLI) is not installed in sandbox image." >&2
-      exit 127
+      AGENT_EXIT=127
     fi
     ;;
   *)
     echo "ERROR: Unsupported AGENT_PROVIDER=${AGENT_PROVIDER:-unset}" >&2
-    exit 2
+    AGENT_EXIT=2
     ;;
 esac
+set -e
+
+# Always save project checkpoint (excluding node_modules and auth files) even on quota/partial failure
+# so switching to a new account continues right from this progress.
+tar -czf "${OUT_DIR:-/workspace/out}/source.tar.gz" \
+  --exclude='node_modules' \
+  --exclude='.env*' \
+  --exclude='.git' \
+  -C /workspace/project . || true
+
+if [ "$AGENT_EXIT" -ne 0 ]; then
+  exit "$AGENT_EXIT"
+fi
 
 # Validate final MP4 exists and is non-empty
 if [ ! -s "${OUT_DIR:-/workspace/out}/final.mp4" ]; then
@@ -80,10 +100,3 @@ fi
 
 # Emit ffprobe metadata JSON for host orchestrator
 ffprobe -v quiet -print_format json -show_format -show_streams "${OUT_DIR:-/workspace/out}/final.mp4" > "${OUT_DIR:-/workspace/out}/probe.json" || true
-
-# Pack generated source (excluding node_modules and auth files) for fast future revisions
-tar -czf "${OUT_DIR:-/workspace/out}/source.tar.gz" \
-  --exclude='node_modules' \
-  --exclude='.env*' \
-  --exclude='.git' \
-  -C /workspace/project . || true

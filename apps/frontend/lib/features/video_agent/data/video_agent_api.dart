@@ -175,6 +175,21 @@ class VideoAgentApi {
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
 
+  Future<VideoRenderJob> resumeJob({
+    required String jobId,
+    VideoAgentProvider? provider,
+    String? prompt,
+  }) async {
+    final json = await _client.post(
+      '$_base/jobs/$jobId/resume',
+      body: {
+        if (provider != null) 'provider': provider.apiValue,
+        if (prompt != null && prompt.trim().isNotEmpty) 'prompt': prompt.trim(),
+      },
+    );
+    return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
+  }
+
   Future<List<VideoRenderJob>> listJobs({int limit = 25}) async {
     final json = await _client.get('$_base/jobs', query: {'limit': limit});
     final list = (json['jobs'] as List?) ?? const [];

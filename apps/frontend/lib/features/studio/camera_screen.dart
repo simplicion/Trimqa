@@ -13,6 +13,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
+import '../video_agent/widgets/edit_destination_sheet.dart';
 import 'studio_drafts_service.dart';
 
 /// Teleprompter camera with live script scrolling, customizable speed/font size,
@@ -596,27 +597,36 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
                             shape: RoundedRectangleBorder(borderRadius: AppRadius.smAll),
                           ),
                           icon: const Icon(Icons.movie_edit, size: 18),
-                          label: const Text('Edit in Studio', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          label: const Text('Edit Video', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                           onPressed: () async {
                             if (await saveTake() == null) return;
                             if (modalCtx.mounted) Navigator.of(modalCtx).pop();
-                            final q = [
-                              if (widget.postId?.isNotEmpty ?? false) 'postId=${widget.postId}',
-                              if (widget.projectId?.isNotEmpty ?? false) 'projectId=${widget.projectId}',
-                            ].join('&');
-                            if (mounted) {
-                              context.pushReplacement(
-                                '/studio/session${q.isEmpty ? '' : '?$q'}',
-                                extra: {
-                                  'sourcePath': file.path,
-                                  'pieceId': widget.pieceId,
-                                  'hook': _hook,
-                                  'script': _script,
-                                  'folderId': _folderId,
-                                  'folderName': _folderName,
-                                },
-                              );
-                            }
+                            if (!mounted) return;
+                            await showEditDestinationSheet(
+                              context,
+                              ref,
+                              localVideoPath: file.path,
+                              projectId: widget.projectId,
+                              pieceId: widget.pieceId,
+                              initialDurationSec: durationSeconds > 5 ? durationSeconds : 30,
+                              onOpenTimelineEditor: () {
+                                final q = [
+                                  if (widget.postId?.isNotEmpty ?? false) 'postId=${widget.postId}',
+                                  if (widget.projectId?.isNotEmpty ?? false) 'projectId=${widget.projectId}',
+                                ].join('&');
+                                context.pushReplacement(
+                                  '/studio/session${q.isEmpty ? '' : '?$q'}',
+                                  extra: {
+                                    'sourcePath': file.path,
+                                    'pieceId': widget.pieceId,
+                                    'hook': _hook,
+                                    'script': _script,
+                                    'folderId': _folderId,
+                                    'folderName': _folderName,
+                                  },
+                                );
+                              },
+                            );
                           },
                         ),
                       ),

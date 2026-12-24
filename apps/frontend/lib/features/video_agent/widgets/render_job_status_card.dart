@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/video_agent_models.dart';
+import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
 
-/// Displays live progress or completed R2 playback actions for a 2D render job.
-class RenderJobStatusCard extends StatelessWidget {
+/// Displays live progress, checkpoint resume, or completed R2 playback actions for a 2D render job.
+class RenderJobStatusCard extends ConsumerWidget {
   const RenderJobStatusCard({
     super.key,
     required this.job,
@@ -17,7 +19,7 @@ class RenderJobStatusCard extends StatelessWidget {
   final VoidCallback? onCancel;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final statusColor = job.isCompleted
         ? const Color(0xFF10B981)
         : job.isFailed
@@ -94,7 +96,52 @@ class RenderJobStatusCard extends StatelessWidget {
           ],
           if (job.isFailed && job.errorMessage != null) ...[
             const SizedBox(height: 8),
-            Text(job.errorMessage!, style: const TextStyle(color: Color(0xFFF87171), fontSize: 12)),
+            Text(
+              job.isQuotaExhausted
+                  ? (job.progressMessage ?? 'AI credits exhausted. Switch account or wait until quota refreshes.')
+                  : job.errorMessage!,
+              style: TextStyle(
+                color: job.isQuotaExhausted ? const Color(0xFFFBBF24) : const Color(0xFFF87171),
+                fontSize: 12,
+              ),
+            ),
+          ],
+          if (job.canContinue) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (job.hasSourceBundle)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      'Checkpoint Saved',
+                      style: TextStyle(color: Color(0xFF34D399), fontSize: 10.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                const Spacer(),
+                ElevatedButton.icon(
+                  onPressed: () => resumeOrSwitchAccountForJob(context, ref, job),
+                  icon: Icon(
+                    job.isQuotaExhausted ? Icons.swap_horiz_rounded : Icons.play_arrow_rounded,
+                    size: 16,
+                  ),
+                  label: Text(
+                    job.isQuotaExhausted ? 'Switch ID & Continue' : 'Continue Video',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: job.isQuotaExhausted ? const Color(0xFFF59E0B) : const Color(0xFF2563EB),
+                    foregroundColor: job.isQuotaExhausted ? Colors.black : Colors.white,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ],
+            ),
           ],
           if (job.isCompleted && job.outputVideoUrl != null) ...[
             const SizedBox(height: 12),

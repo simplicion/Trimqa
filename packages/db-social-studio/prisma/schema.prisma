@@ -1108,6 +1108,9 @@ model UserVideoAgentAccount {
   tokenExpiresAt      DateTime?
   lastUsedAt          DateTime?
   lastError           String?              @db.Text
+  quotaExhaustedAt    DateTime?
+  quotaResetAt        DateTime?
+  lastQuotaMessage    String?              @db.Text
   isDefault           Boolean              @default(false)
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -1171,6 +1174,7 @@ model VideoRenderJob {
   outputThumbnailUrl String?              @db.Text
   sourceBundleKey    String?
   durationMs         Int?
+  computeDurationMs  Int?
   fileSizeBytes      Int?
 
   queuedAt           DateTime             @default(now())

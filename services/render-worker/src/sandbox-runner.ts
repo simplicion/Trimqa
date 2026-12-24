@@ -54,6 +54,15 @@ export interface RunRenderJobOutput {
     logsSnippet: string;
 }
 
+export class SandboxRenderError extends Error {
+    sourceBundleKey: string | null;
+    constructor(message: string, sourceBundleKey: string | null = null) {
+        super(message);
+        this.name = 'SandboxRenderError';
+        this.sourceBundleKey = sourceBundleKey;
+    }
+}
+
 function runDockerContainer(
     args: string[],
     timeoutMs: number,
@@ -240,6 +249,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     assetsManifest: downloadedAssets.length > 0 ? '/workspace/assets/MANIFEST.json' : null,
                     skillsIndex: '/workspace/skills/INDEX.md',
                     isRevision: Boolean(input.parentJobId),
+                    isResume: Boolean(instructionsObj.resumeCheckpoint),
                 },
                 null,
                 2
@@ -290,17 +300,29 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             throw new Error('JOB_CANCELLED: Render job was cancelled by user.');
         }
 
-        if (result.code !== 0) {
-            throw new Error(`Sandbox render failed (exit ${result.code}): ${result.logs.slice(-1500)}`);
-        }
-
-        await input.onProgress('UPLOADING', 85, 'Uploading your finished video...');
-
         const r2Prefix = `video-agent/${job.companyId}/${job.userId}/${job.id}`;
         const videoPath = path.join(outDir, 'final.mp4');
         const thumbPath = path.join(outDir, 'thumb.jpg');
         const sourcePath = path.join(outDir, 'source.tar.gz');
         const probePath = path.join(outDir, 'probe.json');
+
+        let sourceBundleKey: string | null = null;
+        if (fs.existsSync(sourcePath)) {
+            const st = await fs.promises.stat(sourcePath).catch(() => null);
+            if (st && st.size > 100) {
+                const uploadedSrc = await uploadArtifactToR2(sourcePath, `${r2Prefix}/source.tar.gz`, 'application/gzip').catch(() => null);
+                if (uploadedSrc) sourceBundleKey = uploadedSrc.key;
+            }
+        }
+
+        if (result.code !== 0) {
+            throw new SandboxRenderError(
+                `Sandbox render failed (exit ${result.code}): ${result.logs.slice(-1500)}`,
+                sourceBundleKey
+            );
+        }
+
+        await input.onProgress('UPLOADING', 85, 'Uploading your finished video...');
 
         const uploadedVideo = await uploadArtifactToR2(videoPath, `${r2Prefix}/final.mp4`, 'video/mp4');
 
@@ -310,12 +332,6 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             const uploadedThumb = await uploadArtifactToR2(thumbPath, `${r2Prefix}/thumb.jpg`, 'image/jpeg');
             outputThumbnailKey = uploadedThumb.key;
             outputThumbnailUrl = uploadedThumb.url;
-        }
-
-        let sourceBundleKey: string | null = null;
-        if (fs.existsSync(sourcePath)) {
-            const uploadedSrc = await uploadArtifactToR2(sourcePath, `${r2Prefix}/source.tar.gz`, 'application/gzip');
-            sourceBundleKey = uploadedSrc.key;
         }
 
         let durationMs: number | null = null;

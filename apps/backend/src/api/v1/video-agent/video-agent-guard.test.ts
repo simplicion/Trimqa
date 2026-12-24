@@ -7,6 +7,7 @@ import {
     classifyAndValidateUpload,
     validateJobInstructionsAndAssets,
 } from './video-agent-guard';
+import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
 
 test('allows legitimate 2D video creation and revision prompts', () => {
     assert.equal(
@@ -37,6 +38,14 @@ test('validates duration up to 5 minutes (300s) and voice configuration', () => 
     assert.equal(ok5m.instructions.durationSec, 300);
     assert.equal(ok5m.instructions.voiceMode, 'ai_voice');
     assert.equal(ok5m.instructions.voiceId, 'ryan');
+
+    const originalVoice = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        companyId: 'c1',
+        instructions: { durationSec: 65, voiceMode: 'original_audio', voiceId: 'rohan' },
+    });
+    assert.equal(originalVoice.instructions.voiceMode, 'original_audio');
+    assert.equal(originalVoice.instructions.durationSec, 65);
 
     assert.throws(
         () => validateJobInstructionsAndAssets({ userId: 'u1', companyId: 'c1', instructions: { durationSec: 301 } }),
@@ -95,4 +104,33 @@ test('validates video/image/audio upload limits, counts, and per-user ownership'
             }),
         { code: 'ATTACHMENT_OWNERSHIP_DENIED' }
     );
+});
+
+test('parses quota exhaustion reset ETA and computes account quota status accurately', () => {
+    const base = new Date('2026-12-25T00:00:00.000Z');
+    const parsed = parseQuotaResetInfo(
+        'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 101h36m32s.',
+        base
+    );
+    assert.equal(parsed.isQuotaError, true);
+    assert.equal(parsed.humanWaitLabel, '4d 5h');
+    assert.ok(parsed.resetAt);
+    assert.equal(parsed.resetInMs, (101 * 3600 + 36 * 60 + 32) * 1000);
+
+    const activeStatus = getAccountQuotaStatus(
+        {
+            quotaExhaustedAt: base,
+            quotaResetAt: parsed.resetAt,
+            lastQuotaMessage: 'Quota reached',
+        },
+        new Date(base.getTime() + 60_000)
+    );
+    assert.equal(activeStatus.quotaExhausted, true);
+    assert.ok((activeStatus.quotaRemainingSeconds || 0) > 365_000);
+
+    const clearedAfterReset = getAccountQuotaStatus(
+        { quotaExhaustedAt: base, quotaResetAt: new Date(base.getTime() + 60_000) },
+        new Date(base.getTime() + 120_000)
+    );
+    assert.equal(clearedAfterReset.quotaExhausted, false);
 });

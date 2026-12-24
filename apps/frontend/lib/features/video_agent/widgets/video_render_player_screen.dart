@@ -5,9 +5,11 @@ import 'package:video_player/video_player.dart';
 
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
 
-/// In-app R2 MP4 player with Share, Revise with AI, and Delete actions.
+/// In-app R2 MP4 player with Share, Download, Post to Socials, Revise with AI,
+/// Delete, and Checkpoint Recovery / Resume when paused by quota or error.
 class VideoRenderPlayerScreen extends ConsumerStatefulWidget {
   const VideoRenderPlayerScreen({super.key, required this.job});
 
@@ -25,7 +27,9 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
   @override
   void initState() {
     super.initState();
-    _initPlayer();
+    if (widget.job.isCompleted) {
+      _initPlayer();
+    }
   }
 
   Future<void> _initPlayer() async {
@@ -200,7 +204,25 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
           ),
         ],
       ),
-      body: Column(
+      body: !widget.job.isCompleted
+          ? _PausedOrFailedRecoveryBody(
+              job: widget.job,
+              busy: _busy,
+              onResume: () async {
+                final nav = Navigator.of(context);
+                setState(() => _busy = true);
+                try {
+                  final resumed = await resumeOrSwitchAccountForJob(context, ref, widget.job);
+                  if (resumed != null && nav.mounted) nav.pop();
+                } finally {
+                  if (mounted) setState(() => _busy = false);
+                }
+              },
+              onOpenSettings: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
+              ),
+            )
+          : Column(
         children: [
           Expanded(
             child: Center(
@@ -312,6 +334,121 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PausedOrFailedRecoveryBody extends StatelessWidget {
+  const _PausedOrFailedRecoveryBody({
+    required this.job,
+    required this.busy,
+    required this.onResume,
+    required this.onOpenSettings,
+  });
+
+  final VideoRenderJob job;
+  final bool busy;
+  final VoidCallback onResume;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final isQuota = job.isQuotaExhausted;
+    final accent = isQuota ? const Color(0xFFF59E0B) : const Color(0xFFEF4444);
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: accent.withValues(alpha: 0.5)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    isQuota ? Icons.hourglass_bottom_rounded : Icons.pause_circle_outline_rounded,
+                    color: accent,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      isQuota ? 'AI Credits Exhausted' : job.stageLabel,
+                      style: TextStyle(color: accent, fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                job.progressMessage ?? job.errorMessage ?? 'Render did not finish.',
+                style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.4),
+              ),
+              if (job.hasSourceBundle) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.save_rounded, color: Color(0xFF34D399), size: 16),
+                      SizedBox(width: 6),
+                      Text(
+                        'Workspace checkpoint preserved on R2',
+                        style: TextStyle(color: Color(0xFF34D399), fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 18),
+              if (job.canContinue)
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: busy ? null : onResume,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(
+                      busy
+                          ? 'Resuming...'
+                          : (isQuota ? 'Switch Account & Continue' : 'Continue Video'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.black,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: onOpenSettings,
+                  icon: const Icon(Icons.bar_chart_rounded, size: 18),
+                  label: const Text('View AI Credits & Usage'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white24),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

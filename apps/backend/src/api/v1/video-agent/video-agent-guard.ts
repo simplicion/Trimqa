@@ -124,8 +124,12 @@ export function validateJobInstructionsAndAssets(params: {
     raw.durationSec = Math.round(rawDur);
 
     const voiceMode = String(raw.voiceMode || 'ai_voice').toLowerCase();
-    if (!['ai_voice', 'custom_audio', 'silent'].includes(voiceMode)) {
-        throw new VideoAgentGuardError(400, 'INVALID_VOICE_MODE', 'voiceMode must be ai_voice, custom_audio, or silent.');
+    if (!['ai_voice', 'custom_audio', 'original_audio', 'silent'].includes(voiceMode)) {
+        throw new VideoAgentGuardError(
+            400,
+            'INVALID_VOICE_MODE',
+            'voiceMode must be ai_voice, custom_audio, original_audio, or silent.'
+        );
     }
     raw.voiceMode = voiceMode;
 
