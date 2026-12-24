@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Turnkey Ubuntu 24.04 bootstrap for Trimqa's isolated 2D Render Worker node
+# Recommended minimum spec: AWS EC2 c6i.xlarge / c7i-flex.xlarge (4 vCPU, 8 GB RAM, 40 GB gp3)
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-/home/ubuntu/180socialstudio}"
+BRANCH="${BRANCH:-production}"
+
+echo "=== [1/5] Installing Docker, Node 20, pnpm, pm2, and tsx ==="
+sudo apt-get update -y
+sudo apt-get install -y ca-certificates curl git tar gzip
+
+if ! command -v docker >/dev/null 2>&1; then
+  curl -fsSL https://get.docker.com | sudo sh
+  sudo usermod -aG docker "${USER}" || true
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+  sudo apt-get install -y nodejs
+fi
+
+sudo npm install -g pnpm@9 pm2 tsx
+
+echo "=== [2/5] Ensuring Trimqa repository is present ==="
+if [ ! -d "${APP_DIR}/.git" ]; then
+  git clone --branch "${BRANCH}" https://github.com/simplicion/Trimqa.git "${APP_DIR}"
+fi
+
+cd "${APP_DIR}"
+git fetch origin "${BRANCH}"
+git checkout "${BRANCH}"
+git reset --hard "origin/${BRANCH}"
+
+echo "=== [3/5] Installing workspace dependencies & generating Prisma client ==="
+pnpm install --frozen-lockfile || pnpm install
+pnpm db:generate
+
+echo "=== [4/5] Building pre-warmed sandbox image (trimqa/render-sandbox:latest) ==="
+sudo docker build -t trimqa/render-sandbox:latest \
+  -f services/render-worker/sandbox/Dockerfile.sandbox \
+  services/render-worker/sandbox
+
+echo "=== [5/5] Starting render-worker via PM2 ==="
+if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
+  echo "WARNING: ${APP_DIR}/apps/backend/.env not found. Populate DATABASE_URL, VIDEO_AGENT_VAULT_KEY, RENDER_WORKER_SECRET, and R2_* before starting PM2."
+  exit 0
+fi
+
+pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker || \
+  pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker
+pm2 save
+
+echo "Render worker bootstrap complete!"
