@@ -24,6 +24,7 @@ import {
     normalizeProvider,
     notifyJobOutcome,
     resumeRenderJob,
+    reviseRenderJob,
     setDefaultAgentProvider,
     startAgentAuthSession,
 } from './video-agent.service';
@@ -452,13 +453,13 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
     try {
         const { userId, companyId } = requireIdentity(req);
         const { prompt, instructions, provider } = req.body || {};
-        const job = await createRenderJob({
+        const job = await reviseRenderJob({
             userId,
             companyId,
+            jobId: String(req.params.id),
             provider: provider ? normalizeProvider(String(provider)) : undefined,
-            parentJobId: String(req.params.id),
             prompt: String(prompt || ''),
-            instructions: instructions && typeof instructions === 'object' ? instructions : {},
+            instructions: instructions && typeof instructions === 'object' ? instructions : undefined,
         });
         return res.status(201).json({ success: true, job });
     } catch (err) {

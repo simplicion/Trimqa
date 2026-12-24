@@ -236,12 +236,16 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             );
         }
 
-        // Materialize user's Personal Editing Style + Reference MP4 videos into /workspace/style/
+        // Materialize user's Personal Editing Style + Reference MP4 videos (or auto-learned memory) into /workspace/style/
         let styleGuidePath: string | null = null;
         const editingStyle =
             instructionsObj.editingStyle && typeof instructionsObj.editingStyle === 'object'
                 ? (instructionsObj.editingStyle as Record<string, unknown>)
                 : null;
+        const personalStyleMemory =
+            typeof instructionsObj.personalStyleMemory === 'string'
+                ? instructionsObj.personalStyleMemory.trim()
+                : '';
         if (editingStyle) {
             const styleDir = path.join(workspaceDir, 'style');
             const styleRefDir = path.join(styleDir, 'references');
@@ -284,6 +288,15 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
 
             await fs.promises.writeFile(path.join(styleDir, 'STYLE.md'), styleMdParts + '\n', 'utf8');
             styleGuidePath = '/workspace/style/STYLE.md';
+        } else if (personalStyleMemory) {
+            const styleDir = path.join(workspaceDir, 'style');
+            await fs.promises.mkdir(styleDir, { recursive: true, mode: 0o700 });
+            await fs.promises.writeFile(
+                path.join(styleDir, 'STYLE.md'),
+                `# Personal Workspace Memory (Auto-Learned)\n${personalStyleMemory}\n`,
+                'utf8'
+            );
+            styleGuidePath = '/workspace/style/STYLE.md';
         }
 
         // Write job instructions
@@ -300,7 +313,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     assetsManifest: downloadedAssets.length > 0 ? '/workspace/assets/MANIFEST.json' : null,
                     skillsIndex: '/workspace/skills/INDEX.md',
                     styleGuide: styleGuidePath,
-                    isRevision: Boolean(input.parentJobId),
+                    isRevision: Boolean(job.parentJobId),
                     isResume: Boolean(instructionsObj.resumeCheckpoint),
                 },
                 null,

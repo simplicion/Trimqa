@@ -45,7 +45,7 @@ Requirements:
 2. PERSONAL EDITING STYLE & REFERENCE MATCHING:
    - If /workspace/style/STYLE.md exists, read it FIRST alongside any reference MP4 contact sheets (`/workspace/style/references/ref_*_sheet.jpg`), ffprobe metadata (`ref_*_probe.json`), and reference images/audio.
    - Replicate the exact signature style described and shown (color palette hexes, font pairings, caption cadence & highlight pill style, cut pacing, transition speed, and visual motion tokens).
-   - Also write a concise <= 25-line reusable design summary into /workspace/out/style_notes.md before finishing so future renders in this style automatically remember and preserve the look like a persistent PC studio workspace.
+   - ALWAYS write a concise <= 25-line reusable design summary of your color palette, typography, caption geometry, motion curves, and audio mix into /workspace/out/style_notes.md before finishing so future renders automatically remember your user's editing signature like a persistent PC workspace.
 3. CHECKPOINT / RESUME RULE:
    - If `isResume` is true in /workspace/REQUEST.json, /workspace/project ALREADY holds files from an earlier interrupted run (scripts, audio/vo.wav, scenes, or renders). Inspect what already exists first, REUSE all valid completed scenes and audio, and only finish what remains so you save tokens and render time.
 3. VOICE & AUDIO (CRITICAL):

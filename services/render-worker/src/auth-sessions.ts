@@ -10,6 +10,7 @@ interface LiveAuthHandle {
     sessionId: string;
     companyId: string;
     userId: string;
+    provider: 'ANTIGRAVITY' | 'CLAUDE_CODE';
     homeDir: string;
     containerName: string;
     proc: ChildProcessWithoutNullStreams;
@@ -39,19 +40,54 @@ async function cleanupHandle(sessionId: string): Promise<void> {
     await fs.promises.rm(h.homeDir, { recursive: true, force: true }).catch(() => {});
 }
 
-async function startAntigravityLoginSession(prisma: any, session: any): Promise<void> {
+// PTY bridge script for `claude setup-token` so stdin/stdout work headlessly without a terminal
+const CLAUDE_PTY_BRIDGE_PY = `
+import pty, os, select, sys, fcntl, termios, struct
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("claude", ["claude", "setup-token"])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 1200, 0, 0))
+stdin_fd = sys.stdin.fileno()
+stdin_open = True
+while True:
+    watch = [fd] + ([stdin_fd] if stdin_open else [])
+    r, _, _ = select.select(watch, [], [], 0.25)
+    if stdin_fd in r:
+        data = os.read(stdin_fd, 4096)
+        if not data:
+            stdin_open = False
+        else:
+            os.write(fd, data.replace(b"\\n", b"\\r"))
+    if fd in r:
+        try:
+            out = os.read(fd, 8192)
+            if not out:
+                break
+            sys.stdout.buffer.write(out)
+            sys.stdout.buffer.flush()
+        except OSError:
+            break
+    finished, status = os.waitpid(pid, os.WNOHANG)
+    if finished:
+        sys.exit(os.waitstatus_to_exitcode(status))
+`;
+
+async function startInteractiveLoginSession(prisma: any, session: any): Promise<void> {
     const claimed = await prisma.userVideoAgentAuthSession.updateMany({
         where: { id: session.id, status: 'pending' },
         data: { status: 'starting' },
     });
     if (claimed.count === 0) return;
 
+    const provider: 'ANTIGRAVITY' | 'CLAUDE_CODE' =
+        session.provider === 'CLAUDE_CODE' ? 'CLAUDE_CODE' : 'ANTIGRAVITY';
     const homeDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `trimqa-auth-${session.id.slice(0, 8)}-`));
     const containerName = `trimqa-auth-${session.id.slice(0, 12)}`;
 
     const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
     const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
-    const proc = spawn('docker', [
+
+    const dockerBaseArgs = [
         'run',
         '--rm',
         '-i',
@@ -62,16 +98,32 @@ async function startAntigravityLoginSession(prisma: any, session: any): Promise<
         '--security-opt', 'no-new-privileges',
         '-v', `${homeDir}:/home/renderuser`,
         '-e', 'HOME=/home/renderuser',
-        '--entrypoint', 'agy',
-        SANDBOX_IMAGE,
-        'login',
-        '--no-browser',
-    ]);
+    ];
+
+    const proc =
+        provider === 'CLAUDE_CODE'
+            ? spawn('docker', [
+                  ...dockerBaseArgs,
+                  '-e', 'TERM=xterm',
+                  '--entrypoint', 'python3',
+                  SANDBOX_IMAGE,
+                  '-u',
+                  '-c',
+                  CLAUDE_PTY_BRIDGE_PY,
+              ])
+            : spawn('docker', [
+                  ...dockerBaseArgs,
+                  '--entrypoint', 'agy',
+                  SANDBOX_IMAGE,
+                  'login',
+                  '--no-browser',
+              ]);
 
     const handle: LiveAuthHandle = {
         sessionId: session.id,
         companyId: session.companyId,
         userId: session.userId,
+        provider,
         homeDir,
         containerName,
         proc,
@@ -83,11 +135,16 @@ async function startAntigravityLoginSession(prisma: any, session: any): Promise<
     };
     activeSessions.set(session.id, handle);
 
+    const urlPattern =
+        provider === 'CLAUDE_CODE'
+            ? /https:\/\/claude\.ai\/oauth\/authorize\?[^\s\x07\x1b]+/
+            : /https:\/\/accounts\.google\.com\/[^\s]+/;
+
     let urlPublished = false;
     const onChunk = async (chunk: Buffer) => {
         handle.logs += chunk.toString('utf8');
         if (urlPublished) return;
-        const m = handle.logs.match(/https:\/\/accounts\.google\.com\/[^\s]+/);
+        const m = handle.logs.match(urlPattern);
         if (m) {
             urlPublished = true;
             await prisma.userVideoAgentAuthSession
@@ -105,18 +162,21 @@ async function startAntigravityLoginSession(prisma: any, session: any): Promise<
         handle.exitCode = code ?? 1;
     });
 
-    // Fail fast if no URL appeared within 10s
+    // Fail fast if no URL appeared within 12s
     setTimeout(() => {
         if (!urlPublished) {
             void prisma.userVideoAgentAuthSession
                 .updateMany({
                     where: { id: session.id, status: 'starting' },
-                    data: { status: 'failed', error: `Could not capture Google sign-in URL: ${handle.logs.slice(-400)}` },
+                    data: {
+                        status: 'failed',
+                        error: `Could not capture ${provider === 'CLAUDE_CODE' ? 'Claude' : 'Google'} sign-in URL: ${handle.logs.slice(-400)}`,
+                    },
                 })
                 .catch(() => {});
             void cleanupHandle(session.id);
         }
-    }, 10_000);
+    }, 12_000);
 }
 
 async function packHomeTarB64(homeDir: string): Promise<string> {
@@ -151,12 +211,12 @@ async function packHomeTarB64(homeDir: string): Promise<string> {
     }
 }
 
-async function completeAntigravityLoginSession(prisma: any, session: any): Promise<void> {
+async function completeInteractiveLoginSession(prisma: any, session: any): Promise<void> {
     const handle = activeSessions.get(session.id);
     if (!handle || handle.exited) {
         await prisma.userVideoAgentAuthSession.update({
             where: { id: session.id },
-            data: { status: 'failed', error: 'Sign-in container is no longer active. Please restart Google sign-in.' },
+            data: { status: 'failed', error: 'Sign-in container is no longer active. Please restart sign-in.' },
         });
         await cleanupHandle(session.id);
         return;
@@ -171,7 +231,8 @@ async function completeAntigravityLoginSession(prisma: any, session: any): Promi
     if (claimed.count === 0) return;
 
     try {
-        const aad = { companyId: session.companyId, userId: session.userId, provider: 'ANTIGRAVITY' };
+        const provider = handle.provider;
+        const aad = { companyId: session.companyId, userId: session.userId, provider };
         const decoded = decryptCredentialBundle(session.authCodeEnc, aad);
         const authCode = String(decoded.authCode || '').trim();
         const accountLabelRaw = decoded.accountLabel ? String(decoded.accountLabel).trim() : null;
@@ -179,28 +240,35 @@ async function completeAntigravityLoginSession(prisma: any, session: any): Promi
         handle.proc.stdin.write(`${authCode}\n`);
         handle.proc.stdin.end();
 
-        // Wait up to 15s for `agy login --no-browser` to exchange the code and exit 0
-        const deadline = Date.now() + 15_000;
+        // Wait up to 20s for CLI code exchange and clean exit 0
+        const deadline = Date.now() + 20_000;
         while (!handle.exited && Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 300));
         }
 
         if (!handle.exited || handle.exitCode !== 0) {
-            throw new Error(`Antigravity login did not succeed: ${handle.logs.slice(-500)}`);
+            throw new Error(`Sign-in did not succeed: ${handle.logs.slice(-500)}`);
         }
 
+        const tokenMatch =
+            provider === 'CLAUDE_CODE'
+                ? handle.logs.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').match(/sk-ant-oat[a-zA-Z0-9_-]{20,}/)
+                : null;
         const homeTarB64 = await packHomeTarB64(handle.homeDir);
-        const { encrypted, keyId } = encryptCredentialBundle(
-            { homeTarB64, linkedAt: new Date().toISOString() },
-            aad
-        );
+        const bundlePayload: Record<string, unknown> = {
+            homeTarB64,
+            ...(tokenMatch ? { oauthToken: tokenMatch[0] } : {}),
+            linkedAt: new Date().toISOString(),
+        };
+        const { encrypted, keyId } = encryptCredentialBundle(bundlePayload, aad);
 
         const existingCount = await prisma.userVideoAgentAccount.count({
             where: { userId: session.userId, companyId: session.companyId, status: 'CONNECTED' },
         });
+        const defaultLabel = provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
 
         await prisma.userVideoAgentAccount.upsert({
-            where: { userId_provider: { userId: session.userId, provider: 'ANTIGRAVITY' } },
+            where: { userId_provider: { userId: session.userId, provider } },
             update: {
                 companyId: session.companyId,
                 authMode: 'oauth_session',
@@ -209,14 +277,17 @@ async function completeAntigravityLoginSession(prisma: any, session: any): Promi
                 credentialBundleEnc: encrypted,
                 credentialKeyId: keyId,
                 lastError: null,
+                quotaExhaustedAt: null,
+                quotaResetAt: null,
+                lastQuotaMessage: null,
                 ...(existingCount === 0 ? { isDefault: true } : {}),
             },
             create: {
                 companyId: session.companyId,
                 userId: session.userId,
-                provider: 'ANTIGRAVITY',
+                provider,
                 authMode: 'oauth_session',
-                accountLabel: accountLabelRaw || 'Google Antigravity',
+                accountLabel: accountLabelRaw || defaultLabel,
                 status: 'CONNECTED',
                 credentialBundleEnc: encrypted,
                 credentialKeyId: keyId,
@@ -250,21 +321,21 @@ export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {
             }
 
             const pending: any[] = await prisma.userVideoAgentAuthSession.findMany({
-                where: { provider: 'ANTIGRAVITY', status: 'pending', expiresAt: { gt: new Date() } },
+                where: { provider: { in: ['ANTIGRAVITY', 'CLAUDE_CODE'] }, status: 'pending', expiresAt: { gt: new Date() } },
                 take: 4,
             });
             for (const s of pending) {
-                void startAntigravityLoginSession(prisma, s);
+                void startInteractiveLoginSession(prisma, s);
             }
 
             const submitting: any[] = await prisma.userVideoAgentAuthSession.findMany({
-                where: { provider: 'ANTIGRAVITY', status: 'submitting_code', expiresAt: { gt: new Date() } },
+                where: { provider: { in: ['ANTIGRAVITY', 'CLAUDE_CODE'] }, status: 'submitting_code', expiresAt: { gt: new Date() } },
                 take: 4,
             });
             for (const s of submitting) {
                 const h = activeSessions.get(s.id);
                 if (h && !h.completing) {
-                    void completeAntigravityLoginSession(prisma, s);
+                    void completeInteractiveLoginSession(prisma, s);
                 }
             }
         } catch (err: any) {

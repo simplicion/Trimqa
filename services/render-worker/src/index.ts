@@ -121,10 +121,11 @@ async function processJob(job: any): Promise<void> {
                 lastQuotaMessage: null,
             },
         });
-        if (job.styleId) {
-            const inst = (job.instructions && typeof job.instructions === 'object'
+        const inst =
+            job.instructions && typeof job.instructions === 'object'
                 ? (job.instructions as Record<string, unknown>)
-                : {});
+                : {};
+        if (job.styleId) {
             await prisma.videoAgentStyle
                 .updateMany({
                     where: { id: job.styleId, userId: job.userId, companyId: job.companyId },
@@ -138,6 +139,49 @@ async function processJob(job: any): Promise<void> {
                     },
                 })
                 .catch(() => {});
+        } else if (out.learnedStyleNotes) {
+            // Auto-evolve the user's persistent personal memory style even when no named style was chosen
+            try {
+                const autoName = 'My Personal Style (Auto)';
+                const existingAuto = await prisma.videoAgentStyle.findFirst({
+                    where: { companyId: job.companyId, userId: job.userId, name: autoName },
+                });
+                if (existingAuto) {
+                    await prisma.videoAgentStyle.update({
+                        where: { id: existingAuto.id },
+                        data: {
+                            usageCount: { increment: 1 },
+                            lastUsedAt: new Date(),
+                            learnedNotesMd: out.learnedStyleNotes,
+                            ...(typeof inst.aspectRatio === 'string' ? { preferredAspectRatio: inst.aspectRatio } : {}),
+                            ...(typeof inst.voiceMode === 'string' ? { preferredVoiceMode: inst.voiceMode } : {}),
+                            ...(typeof inst.voiceId === 'string' ? { preferredVoiceId: inst.voiceId } : {}),
+                        },
+                    });
+                } else {
+                    const existingCount = await prisma.videoAgentStyle.count({
+                        where: { companyId: job.companyId, userId: job.userId },
+                    });
+                    await prisma.videoAgentStyle.create({
+                        data: {
+                            companyId: job.companyId,
+                            userId: job.userId,
+                            name: autoName,
+                            description: 'Automatically learned from your past 2D renders and preferences.',
+                            guidelinesPrompt: 'Maintain consistency with my past successful 2D motion renders and caption/audio pacing.',
+                            learnedNotesMd: out.learnedStyleNotes,
+                            usageCount: 1,
+                            isDefault: existingCount === 0,
+                            lastUsedAt: new Date(),
+                            preferredAspectRatio: typeof inst.aspectRatio === 'string' ? inst.aspectRatio : '9:16',
+                            preferredVoiceMode: typeof inst.voiceMode === 'string' ? inst.voiceMode : 'ai_voice',
+                            preferredVoiceId: typeof inst.voiceId === 'string' ? inst.voiceId : 'ryan',
+                        },
+                    });
+                }
+            } catch {
+                // Non-fatal
+            }
         }
         await notifyBackend(job.id);
         console.log(`[render-worker] Completed job ${job.id}`);

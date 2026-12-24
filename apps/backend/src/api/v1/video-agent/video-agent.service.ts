@@ -223,7 +223,7 @@ export async function startAgentAuthSession(params: {
     const stateNonce = crypto.randomBytes(24).toString('base64url');
     const expiresAt = new Date(Date.now() + AUTH_SESSION_TTL_MS);
 
-    if (params.provider === 'ANTIGRAVITY') {
+    if (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE') {
         const session = await db.userVideoAgentAuthSession.create({
             data: {
                 companyId: params.companyId,
@@ -235,32 +235,33 @@ export async function startAgentAuthSession(params: {
             },
         });
 
-        // Wait up to 12s for the live render-worker to spawn `agy login --no-browser` and store the real PKCE URL
-        const deadline = Date.now() + 12_000;
-        let current = session;
+        const providerName = params.provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+        // Wait up to 14s for the live render-worker to spawn the CLI OAuth flow and store the real URL
+        const deadline = Date.now() + 14_000;
         while (Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 400));
             const latest = await db.userVideoAgentAuthSession.findUnique({ where: { id: session.id } });
             if (!latest) break;
-            current = latest;
             if (latest.status === 'awaiting_code' && latest.authUrl) {
                 return {
                     sessionId: latest.id,
                     provider: params.provider,
                     authUrl: latest.authUrl,
                     instructions:
-                        'Open the Google sign-in link, authorize Antigravity CLI, then copy the authorization code (or full callback URL) and paste it below.',
+                        params.provider === 'CLAUDE_CODE'
+                            ? 'Open the Claude sign-in link, authorize your Claude subscription, then copy the authorization code shown (code#state) and paste it below.'
+                            : 'Open the Google sign-in link, authorize Antigravity CLI, then copy the authorization code (or full callback URL) and paste it below.',
                     expiresAt: expiresAt.toISOString(),
                 };
             }
             if (latest.status === 'failed') {
-                throw new VideoAgentError(502, 'AUTH_START_FAILED', latest.error || 'Failed to start Antigravity login.');
+                throw new VideoAgentError(502, 'AUTH_START_FAILED', latest.error || `Failed to start ${providerName} login.`);
             }
         }
         throw new VideoAgentError(
             503,
             'RENDER_WORKER_OFFLINE',
-            'Render worker did not respond in time to start Google Antigravity sign-in. Please ensure render-worker is online.'
+            `Render worker did not respond in time to start ${providerName} sign-in. Please ensure render-worker is online.`
         );
     }
 
@@ -324,8 +325,13 @@ export async function completeAgentAuthSession(params: {
         throw new VideoAgentError(400, 'AUTH_CODE_REQUIRED', 'Please provide the authorization code or session bundle.');
     }
 
-    // For Antigravity OAuth code exchange, hand the encrypted code to the live worker holding the `agy login` container
-    if (params.provider === 'ANTIGRAVITY' && code && !params.sessionBundle) {
+    // For live CLI OAuth code exchange (Google Antigravity & Claude Code), hand encrypted code to worker
+    if (
+        (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE') &&
+        code &&
+        !code.startsWith('sk-ant-oat') &&
+        !params.sessionBundle
+    ) {
         const { encrypted: codeEnc } = encryptCredentialBundle(
             { authCode: code, accountLabel: params.accountLabel || null },
             { companyId: params.companyId, userId: params.userId, provider: params.provider }
@@ -335,7 +341,8 @@ export async function completeAgentAuthSession(params: {
             data: { authCodeEnc: codeEnc, status: 'submitting_code', error: null },
         });
 
-        const deadline = Date.now() + 20_000;
+        const providerName = params.provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+        const deadline = Date.now() + 25_000;
         while (Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 500));
             const latest = await db.userVideoAgentAuthSession.findUnique({ where: { id: session.id } });
@@ -347,10 +354,10 @@ export async function completeAgentAuthSession(params: {
                 return toPublicAccount(params.provider, account);
             }
             if (latest.status === 'failed') {
-                throw new VideoAgentError(400, 'AUTH_EXCHANGE_FAILED', latest.error || 'Google Antigravity sign-in code failed.');
+                throw new VideoAgentError(400, 'AUTH_EXCHANGE_FAILED', latest.error || `${providerName} sign-in code failed.`);
             }
         }
-        throw new VideoAgentError(504, 'AUTH_EXCHANGE_TIMEOUT', 'Timed out waiting for render worker to exchange Google Antigravity code.');
+        throw new VideoAgentError(504, 'AUTH_EXCHANGE_TIMEOUT', `Timed out waiting for render worker to exchange ${providerName} code.`);
     }
 
     const bundlePayload: Record<string, unknown> = params.sessionBundle
@@ -660,6 +667,22 @@ export async function createRenderJob(params: {
         }
     }
 
+    if (!params.styleId && !(validatedInstructions as any).editingStyle && (validatedInstructions as any).usePersonalMemory !== false) {
+        const memStyle =
+            (await db.videoAgentStyle.findFirst({
+                where: { userId: params.userId, companyId: params.companyId, isDefault: true, learnedNotesMd: { not: null } },
+                select: { learnedNotesMd: true },
+            })) ||
+            (await db.videoAgentStyle.findFirst({
+                where: { userId: params.userId, companyId: params.companyId, learnedNotesMd: { not: null } },
+                orderBy: { lastUsedAt: 'desc' },
+                select: { learnedNotesMd: true },
+            }));
+        if (memStyle?.learnedNotesMd) {
+            (validatedInstructions as any).personalStyleMemory = memStyle.learnedNotesMd;
+        }
+    }
+
     const job = await db.videoRenderJob.create({
         data: {
             companyId: params.companyId,
@@ -811,6 +834,47 @@ export async function resumeRenderJob(params: {
             resumeCheckpoint: Boolean(prev.sourceBundleKey),
             resumedFromJobId: prev.id,
         },
+        sourceAssetUrls: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls : [],
+    });
+}
+
+export async function reviseRenderJob(params: {
+    userId: string;
+    companyId: string;
+    jobId: string;
+    provider?: VideoAgentProvider;
+    prompt: string;
+    instructions?: Record<string, unknown>;
+}) {
+    const db = prisma as any;
+    const prev = await db.videoRenderJob.findFirst({
+        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+    });
+    if (!prev) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');
+    }
+
+    const prevInstructions =
+        prev.instructions && typeof prev.instructions === 'object'
+            ? { ...(prev.instructions as Record<string, unknown>) }
+            : {};
+    const mergedInstructions: Record<string, unknown> = {
+        ...prevInstructions,
+        ...(params.instructions && typeof params.instructions === 'object' ? params.instructions : {}),
+    };
+    delete mergedInstructions.resumeCheckpoint;
+    delete mergedInstructions.resumedFromJobId;
+
+    return createRenderJob({
+        userId: params.userId,
+        companyId: params.companyId,
+        provider: params.provider,
+        parentJobId: prev.id,
+        styleId: prev.styleId || null,
+        projectId: prev.projectId || null,
+        calendarPieceId: prev.calendarPieceId || null,
+        prompt: params.prompt,
+        instructions: mergedInstructions,
         sourceAssetUrls: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls : [],
     });
 }

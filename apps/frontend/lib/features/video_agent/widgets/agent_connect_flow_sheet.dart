@@ -206,7 +206,9 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                   controller: _codeController,
                   style: const TextStyle(color: Colors.white),
                   decoration: InputDecoration(
-                    labelText: 'Authorization Code',
+                    labelText: isClaude ? 'Authorization Code (or setup-token)' : 'Authorization Code (or callback URL)',
+                    hintText: isClaude ? 'e.g. abc123#state or sk-ant-oat01-...' : 'e.g. 4/0A... or full redirect URL',
+                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
                     labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
                     filled: true,
                     fillColor: const Color(0xFF1E293B),
