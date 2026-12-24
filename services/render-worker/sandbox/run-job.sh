@@ -39,9 +39,9 @@ Requirements:
 3. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) synced to the voiceover timestamps and target duration.
 4. Render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
 5. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx (and copy any needed assets into public/ so staticFile() works) and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p --concurrency=3` (for long 3-5 min renders, you may also render scene chunks and concat/mux with ffmpeg for speed).
-6. Verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
+6. Run `npx remotion render` synchronously (do NOT spawn background render polling loops so you preserve user quota) and verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
 7. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.
-8. If any build/render step fails, read the error, fix the code, and retry (up to 2 attempts).
+8. Keep preview QA compact (check 2-3 key frames or 1 contact sheet before final render, max 1 polish pass).
 EOF
 
 case "${AGENT_PROVIDER:-}" in

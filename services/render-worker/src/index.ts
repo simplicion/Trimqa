@@ -120,14 +120,24 @@ async function processJob(job: any): Promise<void> {
             console.log(`[render-worker] Job ${job.id} cancelled cleanly.`);
             return;
         }
-        console.error(`[render-worker] Job ${job.id} failed:`, message);
+        const lower = message.toLowerCase();
+        let errorCode = message.split(':')[0] || 'RENDER_FAILED';
+        let progressMessage = 'Render failed. Tap to retry.';
+        if (lower.includes('quota reached') || lower.includes('rate limit') || lower.includes('insufficient_quota')) {
+            errorCode = 'AGENT_QUOTA_REACHED';
+            progressMessage = 'Your linked AI account quota is reached. Switch engine or retry after reset.';
+        } else if (lower.includes('unauthorized') || lower.includes('login') || lower.includes('authentication')) {
+            errorCode = 'AGENT_AUTH_EXPIRED';
+            progressMessage = 'Your linked AI account session expired. Reconnect in Settings.';
+        }
+        console.error(`[render-worker] Job ${job.id} failed (${errorCode}):`, message);
         await prisma.videoRenderJob.update({
             where: { id: job.id },
             data: {
                 status: 'FAILED',
-                errorCode: message.split(':')[0] || 'RENDER_FAILED',
+                errorCode,
                 errorMessage: message.slice(0, 1000),
-                progressMessage: 'Render failed. Tap to retry.',
+                progressMessage,
                 completedAt: new Date(),
             },
         });
