@@ -241,8 +241,8 @@ export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {
                     void completeAntigravityLoginSession(prisma, s);
                 }
             }
-        } catch {
-            // Non-fatal polling error
+        } catch (err: any) {
+            console.warn('[auth-sessions] poll error:', err?.message || err);
         }
     };
 
