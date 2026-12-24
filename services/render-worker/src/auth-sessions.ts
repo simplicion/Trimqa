@@ -48,10 +48,13 @@ async function startAntigravityLoginSession(prisma: any, session: any): Promise<
     const homeDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `trimqa-auth-${session.id.slice(0, 8)}-`));
     const containerName = `trimqa-auth-${session.id.slice(0, 12)}`;
 
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+    const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
     const proc = spawn('docker', [
         'run',
         '--rm',
         '-i',
+        '--user', `${uid}:${gid}`,
         '--name', containerName,
         '--cpus', '1',
         '--memory', '1g',

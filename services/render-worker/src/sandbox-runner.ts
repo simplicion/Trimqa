@@ -200,10 +200,13 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
 
         await input.onProgress('GENERATING_SCENES', 35, 'Building 2D animation scenes with your AI agent...');
 
+        const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+        const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
         const containerName = `trimqa-render-${job.id.slice(0, 12)}`;
         const dockerArgs: string[] = [
             'run',
             '--rm',
+            '--user', `${uid}:${gid}`,
             '--name', containerName,
             '--cpus', SANDBOX_CPUS,
             '--memory', SANDBOX_MEMORY,

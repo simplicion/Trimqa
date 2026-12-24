@@ -27,9 +27,11 @@ RUN npm install -g @anthropic-ai/claude-code \
     && claude --version \
     && agy --version
 
-# Create non-root unprivileged execution user
-RUN groupadd -r renderuser && useradd -r -g renderuser -m -d /home/renderuser renderuser
-RUN mkdir -p /workspace/project /workspace/out /opt/template-remotion \
+# Create non-root unprivileged execution user matching host UID 1000 so bind-mounted workspaces are writable
+RUN userdel -r node 2>/dev/null || true \
+    && groupadd -g 1000 -r renderuser \
+    && useradd -u 1000 -g renderuser -r -m -d /home/renderuser renderuser \
+    && mkdir -p /workspace/project /workspace/out /opt/template-remotion \
     && chown -R renderuser:renderuser /workspace /home/renderuser /opt/template-remotion
 
 # Pre-warmed starter Remotion template so jobs skip npm install at runtime
