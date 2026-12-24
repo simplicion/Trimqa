@@ -21,9 +21,11 @@ ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 
 # Install agent CLIs globally (each job mounts ONLY its owning user's isolated HOME)
-RUN npm install -g @anthropic-ai/claude-code || true
-# Google Antigravity CLI (agy) — install from official release channel during image build
-# RUN curl -fsSL https://antigravity.google/install.sh | sh
+RUN npm install -g @anthropic-ai/claude-code \
+    && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin \
+    && chmod 755 /usr/local/bin/agy \
+    && claude --version \
+    && agy --version
 
 # Create non-root unprivileged execution user
 RUN groupadd -r renderuser && useradd -r -g renderuser -m -d /home/renderuser renderuser

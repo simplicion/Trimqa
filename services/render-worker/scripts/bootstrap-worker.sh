@@ -35,6 +35,7 @@ git reset --hard "origin/${BRANCH}"
 echo "=== [3/5] Installing workspace dependencies & generating Prisma client ==="
 pnpm install --frozen-lockfile || pnpm install
 pnpm db:generate
+(cd services/render-worker && npm install --no-audit --no-fund)
 
 echo "=== [4/5] Building pre-warmed sandbox image (trimqa/render-sandbox:latest) ==="
 sudo docker build -t trimqa/render-sandbox:latest \

@@ -109,10 +109,11 @@ module.exports = {
           max_memory_restart: '900M',
           env: {
             NODE_ENV: 'production',
-            BACKEND_INTERNAL_URL: 'http://127.0.0.1:4005',
+            BACKEND_INTERNAL_URL: be.BACKEND_INTERNAL_URL || 'http://127.0.0.1:4005',
             ...pick(
               'DATABASE_URL',
               'REDIS_URL',
+              'BACKEND_INTERNAL_URL',
               'VIDEO_AGENT_VAULT_KEY',
               'VIDEO_AGENT_VAULT_KEY_ID',
               'RENDER_WORKER_SECRET',

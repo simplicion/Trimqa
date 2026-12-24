@@ -1,5 +1,5 @@
 import Redis from 'ioredis';
-import { PrismaClient } from '@workspace/db-social-studio';
+import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 import { runIsolatedRenderJob } from './sandbox-runner';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 
