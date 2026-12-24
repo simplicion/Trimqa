@@ -15,6 +15,7 @@ interface LiveAuthHandle {
     proc: ChildProcessWithoutNullStreams;
     expiresAtMs: number;
     exited: boolean;
+    completing: boolean;
     exitCode: number | null;
     logs: string;
 }
@@ -76,6 +77,7 @@ async function startAntigravityLoginSession(prisma: any, session: any): Promise<
         proc,
         expiresAtMs: new Date(session.expiresAt).getTime(),
         exited: false,
+        completing: false,
         exitCode: null,
         logs: '',
     };
@@ -159,6 +161,8 @@ async function completeAntigravityLoginSession(prisma: any, session: any): Promi
         await cleanupHandle(session.id);
         return;
     }
+    if (handle.completing) return;
+    handle.completing = true;
 
     const claimed = await prisma.userVideoAgentAuthSession.updateMany({
         where: { id: session.id, status: 'submitting_code' },
@@ -239,6 +243,7 @@ export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {
         try {
             const now = Date.now();
             for (const [id, h] of activeSessions.entries()) {
+                if (h.completing) continue;
                 if (h.exited || h.expiresAtMs <= now) {
                     void cleanupHandle(id);
                 }
@@ -257,7 +262,8 @@ export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {
                 take: 4,
             });
             for (const s of submitting) {
-                if (activeSessions.has(s.id)) {
+                const h = activeSessions.get(s.id);
+                if (h && !h.completing) {
                     void completeAntigravityLoginSession(prisma, s);
                 }
             }
