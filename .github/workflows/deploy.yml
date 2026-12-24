@@ -29,6 +29,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          VIDEO_AGENT_VAULT_KEY: ${{ secrets.VIDEO_AGENT_VAULT_KEY }}
+          RENDER_WORKER_SECRET: ${{ secrets.RENDER_WORKER_SECRET }}
+          GH_PULL_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$HOST" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
             echo "Missing EC2_HOST or EC2_SSH_KEY repository secret."
@@ -42,12 +45,18 @@ jobs:
           GEMINI_B64=$(printf "%s" "$GEMINI_API_KEY" | tr -d '\r\n' | base64 -w 0)
           YT_ID_B64=$(printf "%s" "$YOUTUBE_CLIENT_ID" | tr -d '\r\n' | base64 -w 0)
           YT_SEC_B64=$(printf "%s" "$YOUTUBE_CLIENT_SECRET" | tr -d '\r\n' | base64 -w 0)
+          VAULT_B64=$(printf "%s" "$VIDEO_AGENT_VAULT_KEY" | tr -d '\r\n' | base64 -w 0)
+          WORKER_SEC_B64=$(printf "%s" "$RENDER_WORKER_SECRET" | tr -d '\r\n' | base64 -w 0)
+          GH_AUTH_B64=$(printf "x-access-token:%s" "$GH_PULL_TOKEN" | base64 -w 0)
 
           {
             printf "export OPENAI_B64=%q\n" "$OPENAI_B64"
             printf "export GEMINI_B64=%q\n" "$GEMINI_B64"
             printf "export YT_ID_B64=%q\n" "$YT_ID_B64"
             printf "export YT_SEC_B64=%q\n" "$YT_SEC_B64"
+            printf "export VAULT_B64=%q\n" "$VAULT_B64"
+            printf "export WORKER_SEC_B64=%q\n" "$WORKER_SEC_B64"
+            printf "export GH_AUTH_B64=%q\n" "$GH_AUTH_B64"
             cat << 'EOF'
             set -e
             set +x
@@ -75,7 +84,8 @@ jobs:
             cd /home/ubuntu/180socialstudio
 
             echo "=== [2/6] Pulling latest updates from production ==="
-            git fetch origin production
+            git -c "http.extraheader=AUTHORIZATION: basic ${GH_AUTH_B64}" fetch origin production
+            unset GH_AUTH_B64
             git checkout production
             git reset --hard origin/production
 
@@ -96,7 +106,12 @@ jobs:
             upsert_env_from_b64 "GEMINI_API_KEY" "$GEMINI_B64"
             upsert_env_from_b64 "YOUTUBE_CLIENT_ID" "$YT_ID_B64"
             upsert_env_from_b64 "YOUTUBE_CLIENT_SECRET" "$YT_SEC_B64"
-            unset OPENAI_B64 GEMINI_B64 YT_ID_B64 YT_SEC_B64
+            upsert_env_from_b64 "VIDEO_AGENT_VAULT_KEY" "$VAULT_B64"
+            upsert_env_from_b64 "RENDER_WORKER_SECRET" "$WORKER_SEC_B64"
+            if ! grep -q '^VIDEO_AGENT_VAULT_KEY_ID=' apps/backend/.env 2>/dev/null; then
+              echo "VIDEO_AGENT_VAULT_KEY_ID=v1" >> apps/backend/.env
+            fi
+            unset OPENAI_B64 GEMINI_B64 YT_ID_B64 YT_SEC_B64 VAULT_B64 WORKER_SEC_B64
             chmod 600 apps/backend/.env
 
             echo "=== [4/6] Installing dependencies, generating Prisma client, & syncing schema ==="
