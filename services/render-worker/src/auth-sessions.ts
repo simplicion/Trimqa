@@ -121,8 +121,25 @@ async function packHomeTarB64(homeDir: string): Promise<string> {
     const outTar = path.join(os.tmpdir(), `trimqa-pack-${Date.now()}-${Math.random().toString(36).slice(2)}.tar.gz`);
     try {
         await new Promise<void>((resolve, reject) => {
-            const t = spawn('tar', ['-czf', outTar, '--exclude=.cache', '--exclude=.npm', '-C', homeDir, '.']);
-            t.on('close', (c) => (c === 0 ? resolve() : reject(new Error(`tar failed (${c})`))));
+            const t = spawn('tar', [
+                '--ignore-failed-read',
+                '--warning=no-file-changed',
+                '-czf',
+                outTar,
+                '--exclude=.cache',
+                '--exclude=.npm',
+                '-C',
+                homeDir,
+                '.',
+            ]);
+            let errText = '';
+            t.stderr.on('data', (d) => {
+                errText += d.toString('utf8');
+            });
+            t.on('close', (c) => {
+                if (c === 0 || c === 1) return resolve();
+                reject(new Error(`tar failed (${c}): ${errText.trim()}`));
+            });
             t.on('error', reject);
         });
         const buf = await fs.promises.readFile(outTar);
