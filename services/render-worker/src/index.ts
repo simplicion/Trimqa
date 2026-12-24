@@ -1,6 +1,7 @@
 import Redis from 'ioredis';
 import { PrismaClient } from '@workspace/db-social-studio';
 import { runIsolatedRenderJob } from './sandbox-runner';
+import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 
 const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
@@ -162,9 +163,24 @@ async function main() {
     const interval = setInterval(() => void tick(), POLL_INTERVAL_MS);
     void tick();
 
+    const runHealthCheck = async () => {
+        const snap = await checkWorkerResources(activeJobs, MAX_CONCURRENCY).catch(() => null);
+        if (snap) {
+            if (snap.issues.length > 0) {
+                console.warn(`[render-worker] Health ${snap.status}: ${snap.issues.join('; ')}`);
+            } else {
+                console.log(`[render-worker] Health ready (cpus=${snap.resources.cpuCount}, freeMem=${snap.resources.freeMemoryMb}MB)`);
+            }
+            await reportWorkerHeartbeat(snap);
+        }
+    };
+    void runHealthCheck();
+    const healthInterval = setInterval(() => void runHealthCheck(), 60_000);
+
     const shutdown = async () => {
         shuttingDown = true;
         clearInterval(interval);
+        clearInterval(healthInterval);
         if (redisSub) {
             await redisSub.quit().catch(() => {});
         }

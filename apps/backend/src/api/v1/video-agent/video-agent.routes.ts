@@ -2,6 +2,9 @@ import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { prisma } from '@workspace/db';
 import { AuthenticatedRequest } from '../../../middleware/auth';
+import { redis } from '../../../config/redis';
+import { isR2Configured } from '../../../services/storage/r2-storage';
+import { isVaultConfigured } from './video-agent-vault';
 import {
     VideoAgentError,
     cancelUserRenderJob,
@@ -27,6 +30,45 @@ import {
 } from './video-agent-skills.service';
 
 const router = Router();
+const WORKER_HEALTH_KEY = 'trimqa:video_agent:worker_health';
+let memoryWorkerHealth: Record<string, unknown> | null = null;
+
+async function readWorkerHealth(): Promise<Record<string, unknown> | null> {
+    try {
+        if (redis && redis.status === 'ready') {
+            const raw = await redis.get(WORKER_HEALTH_KEY);
+            if (raw) return JSON.parse(raw);
+        }
+    } catch {
+        // Fallback to memory
+    }
+    return memoryWorkerHealth;
+}
+
+// ─── Automated Server Resource & Worker Health Pipeline ───────────────────────
+
+router.get('/system-health', async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+        const worker = await readWorkerHealth();
+        const r2Configured = isR2Configured();
+        const vaultConfigured = isVaultConfigured();
+        const workerOnline = Boolean(
+            worker &&
+                typeof worker.checkedAt === 'string' &&
+                Date.now() - new Date(worker.checkedAt).getTime() < 180_000
+        );
+        return res.json({
+            success: true,
+            apiReady: r2Configured && vaultConfigured,
+            r2Configured,
+            vaultConfigured,
+            workerOnline,
+            worker: worker || { status: 'offline', issues: ['Render worker has not reported a heartbeat yet'] },
+        });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
 
 function requireIdentity(req: AuthenticatedRequest) {
     const userId = req.user?.id;
@@ -304,6 +346,27 @@ function verifyWorkerSecret(provided: string | undefined): boolean {
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
 }
+
+videoAgentInternalRouter.post('/worker-heartbeat', async (req, res) => {
+    try {
+        const secret = String(req.headers['x-render-worker-secret'] || '');
+        if (!verifyWorkerSecret(secret)) {
+            return res.status(401).json({ success: false, error: 'Unauthorized worker heartbeat.' });
+        }
+        const payload = req.body && typeof req.body === 'object' ? req.body : {};
+        memoryWorkerHealth = payload;
+        try {
+            if (redis && redis.status === 'ready') {
+                await redis.set(WORKER_HEALTH_KEY, JSON.stringify(payload), 'EX', 180);
+            }
+        } catch {
+            // Non-fatal
+        }
+        return res.json({ success: true });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
 
 videoAgentInternalRouter.post('/jobs/:id/notify', async (req, res) => {
     try {

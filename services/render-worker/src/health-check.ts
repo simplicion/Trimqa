@@ -1,0 +1,142 @@
+import { execFile } from 'child_process';
+import os from 'os';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
+const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
+
+export interface WorkerHealthSnapshot {
+    checkedAt: string;
+    hostname: string;
+    status: 'ready' | 'degraded';
+    dockerReady: boolean;
+    sandboxImageReady: boolean;
+    binaries: {
+        ffmpeg: boolean;
+        ffprobe: boolean;
+        chromium: boolean;
+        claude: boolean;
+        agy: boolean;
+        remotionTemplate: boolean;
+    };
+    resources: {
+        cpuCount: number;
+        freeMemoryMb: number;
+        totalMemoryMb: number;
+        activeJobs: number;
+        maxConcurrency: number;
+    };
+    r2Configured: boolean;
+    vaultConfigured: boolean;
+    issues: string[];
+}
+
+async function runQuick(cmd: string, args: string[], timeoutMs = 8000): Promise<{ ok: boolean; stdout: string }> {
+    try {
+        const res = await execFileAsync(cmd, args, { timeout: timeoutMs });
+        return { ok: true, stdout: String(res.stdout || '') };
+    } catch {
+        return { ok: false, stdout: '' };
+    }
+}
+
+export async function checkWorkerResources(activeJobs: number, maxConcurrency: number): Promise<WorkerHealthSnapshot> {
+    const issues: string[] = [];
+    const dockerPing = await runQuick('docker', ['info', '--format', '{{.ServerVersion}}']);
+    const dockerReady = dockerPing.ok;
+    if (!dockerReady) issues.push('Docker daemon is not reachable');
+
+    let sandboxImageReady = false;
+    const binaries = {
+        ffmpeg: false,
+        ffprobe: false,
+        chromium: false,
+        claude: false,
+        agy: false,
+        remotionTemplate: false,
+    };
+
+    if (dockerReady) {
+        const imgCheck = await runQuick('docker', ['image', 'inspect', SANDBOX_IMAGE, '--format', '{{.Id}}']);
+        sandboxImageReady = imgCheck.ok;
+        if (!sandboxImageReady) {
+            issues.push(`Sandbox image ${SANDBOX_IMAGE} is not built`);
+        } else {
+            const probeScript = [
+                'command -v ffmpeg >/dev/null && echo ffmpeg',
+                'command -v ffprobe >/dev/null && echo ffprobe',
+                'command -v chromium >/dev/null && echo chromium',
+                'command -v claude >/dev/null && echo claude',
+                'command -v agy >/dev/null && echo agy',
+                '[ -d /opt/template-remotion/node_modules ] && echo remotion',
+            ].join('; ');
+            const binProbe = await runQuick(
+                'docker',
+                ['run', '--rm', '--entrypoint', 'bash', SANDBOX_IMAGE, '-lc', probeScript],
+                15000
+            );
+            const lines = new Set(binProbe.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+            binaries.ffmpeg = lines.has('ffmpeg');
+            binaries.ffprobe = lines.has('ffprobe');
+            binaries.chromium = lines.has('chromium');
+            binaries.claude = lines.has('claude');
+            binaries.agy = lines.has('agy');
+            binaries.remotionTemplate = lines.has('remotion');
+
+            if (!binaries.ffmpeg || !binaries.ffprobe) issues.push('ffmpeg/ffprobe missing inside sandbox');
+            if (!binaries.chromium) issues.push('chromium missing inside sandbox');
+            if (!binaries.claude && !binaries.agy) issues.push('Neither claude nor agy CLI is installed inside sandbox');
+        }
+    }
+
+    const r2Configured = Boolean(
+        (process.env.CLOUDFLARE_R2_ENDPOINT || process.env.R2_ENDPOINT || '').trim() &&
+            (process.env.CLOUDFLARE_R2_BUCKET_NAME || process.env.R2_BUCKET_NAME || '').trim()
+    );
+    const vaultConfigured = Boolean((process.env.VIDEO_AGENT_VAULT_KEY || '').trim());
+    if (!r2Configured) issues.push('R2 storage credentials missing');
+    if (!vaultConfigured) issues.push('VIDEO_AGENT_VAULT_KEY missing');
+
+    const freeMemoryMb = Math.round(os.freemem() / (1024 * 1024));
+    const totalMemoryMb = Math.round(os.totalmem() / (1024 * 1024));
+    if (totalMemoryMb < 3500) {
+        issues.push(`Low host RAM (${totalMemoryMb} MB); 4-8 GB+ recommended for Chromium+FFmpeg renders`);
+    }
+
+    return {
+        checkedAt: new Date().toISOString(),
+        hostname: os.hostname(),
+        status: issues.length === 0 ? 'ready' : 'degraded',
+        dockerReady,
+        sandboxImageReady,
+        binaries,
+        resources: {
+            cpuCount: os.cpus().length,
+            freeMemoryMb,
+            totalMemoryMb,
+            activeJobs,
+            maxConcurrency,
+        },
+        r2Configured,
+        vaultConfigured,
+        issues,
+    };
+}
+
+export async function reportWorkerHeartbeat(snapshot: WorkerHealthSnapshot): Promise<void> {
+    const baseUrl = (process.env.BACKEND_INTERNAL_URL || '').trim().replace(/\/+$/, '');
+    const secret = (process.env.RENDER_WORKER_SECRET || '').trim();
+    if (!baseUrl || !secret) return;
+    try {
+        await fetch(`${baseUrl}/internal/video-agent/worker-heartbeat`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-render-worker-secret': secret,
+            },
+            body: JSON.stringify(snapshot),
+        });
+    } catch {
+        // Non-fatal
+    }
+}

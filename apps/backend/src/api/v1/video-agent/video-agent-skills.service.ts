@@ -1,5 +1,6 @@
 import { prisma } from '@workspace/db';
 import { VideoAgentError } from './video-agent.service';
+import { assertSafeSkillInstructions } from './video-agent-guard';
 import { BUILT_IN_VIDEO_SKILLS, BuiltInVideoSkill } from './video-agent-skills-catalog';
 
 export interface PublicVideoSkill {
@@ -121,6 +122,7 @@ export async function createCustomVideoSkill(params: {
     if (instructionsMd.length < 10) {
         throw new VideoAgentError(400, 'INVALID_SKILL_INSTRUCTIONS', 'Please write detailed skill instructions (at least 10 characters).');
     }
+    assertSafeSkillInstructions(instructionsMd);
 
     const baseSlug = slugify(name) || `custom-skill-${Date.now()}`;
     const db = prisma as any;
@@ -166,12 +168,16 @@ export async function updateCustomVideoSkill(params: {
         throw new VideoAgentError(404, 'SKILL_NOT_FOUND', 'Custom skill not found.');
     }
 
+    const safeInstructions = params.instructionsMd
+        ? assertSafeSkillInstructions(String(params.instructionsMd))
+        : undefined;
+
     const updated = await db.videoAgentSkill.update({
         where: { id: existing.id },
         data: {
             ...(params.name ? { name: String(params.name).trim() } : {}),
             ...(params.description !== undefined ? { description: String(params.description).trim() } : {}),
-            ...(params.instructionsMd ? { instructionsMd: String(params.instructionsMd).trim() } : {}),
+            ...(safeInstructions ? { instructionsMd: safeInstructions } : {}),
             ...(Array.isArray(params.tags)
                 ? { tags: params.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean).slice(0, 12) }
                 : {}),

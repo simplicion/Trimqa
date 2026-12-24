@@ -8,6 +8,7 @@ import {
     isVaultConfigured,
     maskAccountLabel,
 } from './video-agent-vault';
+import { assertVideoOnlyPrompt } from './video-agent-guard';
 
 export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY';
 
@@ -413,10 +414,9 @@ export async function createRenderJob(params: {
     calendarPieceId?: string | null;
     parentJobId?: string | null;
 }) {
-    const prompt = String(params.prompt || '').trim();
-    if (prompt.length < 5) {
-        throw new VideoAgentError(400, 'INVALID_PROMPT', 'Please describe the 2D animation video you want to create.');
-    }
+    const prompt = assertVideoOnlyPrompt(String(params.prompt || ''), {
+        isRevision: Boolean(params.parentJobId),
+    });
 
     const db = prisma as any;
 

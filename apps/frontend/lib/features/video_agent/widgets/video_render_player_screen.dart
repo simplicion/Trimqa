@@ -5,6 +5,7 @@ import 'package:video_player/video_player.dart';
 
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'video_job_actions.dart';
 
 /// In-app R2 MP4 player with Share, Revise with AI, and Delete actions.
 class VideoRenderPlayerScreen extends ConsumerStatefulWidget {
@@ -261,6 +262,38 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                 ),
                 const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : () => downloadVideoToGallery(context, widget.job),
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: const Text('Download'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white24),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: _busy ? null : () => openSocialPostWithVideo(context, widget.job),
+                        icon: const Icon(Icons.send_rounded, size: 18),
+                        label: const Text('Post to Socials'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF10B981),
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   height: 46,

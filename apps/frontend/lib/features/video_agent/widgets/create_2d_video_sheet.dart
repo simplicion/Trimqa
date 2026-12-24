@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,8 @@ import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
 import 'skills_picker_sheet.dart';
+import 'video_job_actions.dart';
+import 'video_render_player_screen.dart';
 
 /// Composer bottom sheet for queuing a server-side 2D animation video render.
 class Create2dVideoSheet extends ConsumerStatefulWidget {
@@ -54,6 +58,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   Set<String> _selectedSkillIds = {};
   bool _submitting = false;
   String? _error;
+  VideoRenderJob? _activeJob;
+  Timer? _pollTimer;
 
   @override
   void initState() {
@@ -64,8 +70,26 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _promptController.dispose();
     super.dispose();
+  }
+
+  void _startPolling(String jobId) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+      try {
+        final updated = await ref.read(videoAgentApiProvider).getJob(jobId);
+        if (!mounted) return;
+        setState(() => _activeJob = updated);
+        if (!updated.isActive) {
+          _pollTimer?.cancel();
+          ref.invalidate(videoRenderJobsProvider);
+        }
+      } catch (_) {
+        // Keep polling gracefully on transient error
+      }
+    });
   }
 
   Future<void> _switchOrConnect(VideoAgentProvider provider) async {
@@ -105,7 +129,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             },
           );
       ref.invalidate(videoRenderJobsProvider);
-      if (mounted) Navigator.of(context).pop(job);
+      if (mounted) {
+        setState(() => _activeJob = job);
+        _startPolling(job.id);
+      }
     } catch (e) {
       setState(() => _error = e.toString());
     } finally {
@@ -148,6 +175,16 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               ],
             ),
             const SizedBox(height: 10),
+            if (_activeJob != null) ...[
+              _SameScreenJobTracker(
+                job: _activeJob!,
+                projectId: widget.projectId,
+                onNewPrompt: () {
+                  _pollTimer?.cancel();
+                  setState(() => _activeJob = null);
+                },
+              ),
+            ] else ...[
             // Engine selector chips
             Wrap(
               spacing: 8,
@@ -326,9 +363,139 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 ),
               ),
             ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SameScreenJobTracker extends StatelessWidget {
+  const _SameScreenJobTracker({
+    required this.job,
+    required this.onNewPrompt,
+    this.projectId,
+  });
+
+  final VideoRenderJob job;
+  final VoidCallback onNewPrompt;
+  final String? projectId;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = job.isCompleted
+        ? const Color(0xFF10B981)
+        : job.isFailed
+            ? const Color(0xFFEF4444)
+            : const Color(0xFF38BDF8);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1E293B),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: color.withValues(alpha: 0.5)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    job.isCompleted
+                        ? Icons.check_circle_rounded
+                        : job.isFailed
+                            ? Icons.error_outline_rounded
+                            : Icons.auto_awesome_motion_rounded,
+                    color: color,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      job.isCompleted ? 'Your 2D video is ready!' : job.stageLabel,
+                      style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(job.prompt, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+              if (job.isActive) ...[
+                const SizedBox(height: 14),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: job.progressPercent > 0 ? job.progressPercent / 100.0 : null,
+                    backgroundColor: Colors.white12,
+                    color: color,
+                    minHeight: 6,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  job.progressMessage ?? 'Rendering on your private cloud workspace...',
+                  style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                ),
+              ],
+              if (job.isFailed && job.errorMessage != null) ...[
+                const SizedBox(height: 10),
+                Text(job.errorMessage!, style: const TextStyle(color: Color(0xFFF87171), fontSize: 12.5)),
+              ],
+              if (job.isCompleted && job.outputVideoUrl != null) ...[
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => VideoRenderPlayerScreen(job: job)),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: const Text('Watch Video Now', style: TextStyle(fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.black,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => downloadVideoToGallery(context, job),
+                        icon: const Icon(Icons.download_rounded, size: 17),
+                        label: const Text('Download'),
+                        style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => openSocialPostWithVideo(context, job, projectId: projectId),
+                        icon: const Icon(Icons.send_rounded, size: 17, color: Color(0xFF38BDF8)),
+                        label: const Text('Post Social'),
+                        style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF38BDF8)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextButton.icon(
+          onPressed: onNewPrompt,
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: const Text('Create Another 2D Video'),
+        ),
+      ],
     );
   }
 }
