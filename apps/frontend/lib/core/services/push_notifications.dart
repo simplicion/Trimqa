@@ -79,6 +79,13 @@ class PushNotificationService extends StateNotifier<PushStatus> {
   }
 
   static String? locationFor(Map<String, dynamic> data) {
+    final type = data['type']?.toString();
+    final jobId = data['jobId']?.toString();
+    if ((type == 'video_render_completed' || type == 'video_render_failed') &&
+        jobId != null &&
+        jobId.isNotEmpty) {
+      return '/video-agent/$jobId';
+    }
     final link = data['link']?.toString();
     if (link != null) {
       final uri = Uri.tryParse(link);

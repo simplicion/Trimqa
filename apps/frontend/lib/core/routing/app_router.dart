@@ -8,6 +8,8 @@ import '../../features/common/feature_lock_view.dart';
 import '../../features/dashboard/studio_dashboard_screen.dart';
 import '../../features/shell/app_shell.dart';
 import '../../features/shell/extra_routes.dart';
+import '../../features/video_agent/providers/video_agent_providers.dart';
+import '../../features/video_agent/widgets/video_render_player_screen.dart';
 import '../widgets/common.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
@@ -72,6 +74,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/splash', builder: (_, _) => SplashScreen()),
       GoRoute(path: '/login', builder: (_, _) => LoginScreen()),
       GoRoute(path: '/locked', builder: (_, _) => FeatureLockView()),
+      GoRoute(
+        path: '/video-agent/:jobId',
+        builder: (_, state) => _VideoAgentJobLoader(jobId: state.pathParameters['jobId'] ?? ''),
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => AppShell(shell: shell),
         branches: [
@@ -97,6 +103,32 @@ class SplashScreen extends ConsumerWidget {
               TextButton(onPressed: () => ref.read(sessionProvider.notifier).logout(), child: Text('Sign out')),
             ])
           : LoadingView(label: 'Initializing Trimqa...'),
+    );
+  }
+}
+
+class _VideoAgentJobLoader extends ConsumerWidget {
+  const _VideoAgentJobLoader({required this.jobId});
+  final String jobId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return FutureBuilder(
+      future: ref.read(videoAgentApiProvider).getJob(jobId),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(body: LoadingView(label: 'Opening your 2D video...'));
+        }
+        if (snapshot.hasError || !snapshot.hasData) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('2D Video')),
+            body: Center(
+              child: Text('Could not load render job: ${snapshot.error ?? "Not found"}'),
+            ),
+          );
+        }
+        return VideoRenderPlayerScreen(job: snapshot.data!);
+      },
     );
   }
 }

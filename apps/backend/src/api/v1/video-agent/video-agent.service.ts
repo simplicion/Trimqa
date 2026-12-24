@@ -1,0 +1,611 @@
+import crypto from 'crypto';
+import { prisma } from '@workspace/db';
+import { deleteObjectFromR2, isR2Configured } from '../../../services/storage/r2-storage';
+import { sendPushToUser } from '../../../services/push/fcm.service';
+import { redis } from '../../../config/redis';
+import {
+    encryptCredentialBundle,
+    isVaultConfigured,
+    maskAccountLabel,
+} from './video-agent-vault';
+
+export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY';
+
+export const SUPPORTED_PROVIDERS: VideoAgentProvider[] = ['CLAUDE_CODE', 'ANTIGRAVITY'];
+export const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
+const AUTH_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const MAX_ACTIVE_JOBS_PER_USER = 2;
+
+export class VideoAgentError extends Error {
+    statusCode: number;
+    code: string;
+    constructor(statusCode: number, code: string, message: string) {
+        super(message);
+        this.name = 'VideoAgentError';
+        this.statusCode = statusCode;
+        this.code = code;
+    }
+}
+
+export function normalizeProvider(input: string): VideoAgentProvider {
+    const upper = String(input || '').trim().toUpperCase().replace(/-/g, '_');
+    if (upper === 'CLAUDE_CODE' || upper === 'CLAUDE') return 'CLAUDE_CODE';
+    if (upper === 'ANTIGRAVITY' || upper === 'AGY') return 'ANTIGRAVITY';
+    throw new VideoAgentError(400, 'INVALID_PROVIDER', `Unsupported provider "${input}". Use CLAUDE_CODE or ANTIGRAVITY.`);
+}
+
+export interface PublicAgentAccount {
+    provider: VideoAgentProvider;
+    connected: boolean;
+    status: string;
+    authMode: string | null;
+    accountLabel: string | null;
+    isDefault: boolean;
+    tokenExpiresAt: string | null;
+    lastUsedAt: string | null;
+    lastError: string | null;
+}
+
+export function toPublicAccount(provider: VideoAgentProvider, row?: any): PublicAgentAccount {
+    if (!row) {
+        return {
+            provider,
+            connected: false,
+            status: 'DISCONNECTED',
+            authMode: null,
+            accountLabel: null,
+            isDefault: false,
+            tokenExpiresAt: null,
+            lastUsedAt: null,
+            lastError: null,
+        };
+    }
+    return {
+        provider,
+        connected: row.status === 'CONNECTED',
+        status: String(row.status),
+        authMode: row.authMode || null,
+        accountLabel: row.accountLabel || null,
+        isDefault: Boolean(row.isDefault),
+        tokenExpiresAt: row.tokenExpiresAt ? new Date(row.tokenExpiresAt).toISOString() : null,
+        lastUsedAt: row.lastUsedAt ? new Date(row.lastUsedAt).toISOString() : null,
+        lastError: row.lastError || null,
+    };
+}
+
+export async function listUserAgentAccounts(userId: string, companyId: string): Promise<{
+    accounts: PublicAgentAccount[];
+    hasConnectedAgent: boolean;
+    defaultProvider: VideoAgentProvider | null;
+    vaultConfigured: boolean;
+}> {
+    const db = prisma as any;
+    const rows: any[] = await db.userVideoAgentAccount.findMany({
+        where: { userId, companyId },
+        select: {
+            provider: true,
+            status: true,
+            authMode: true,
+            accountLabel: true,
+            isDefault: true,
+            tokenExpiresAt: true,
+            lastUsedAt: true,
+            lastError: true,
+        },
+    });
+    const byProvider = new Map(rows.map((r) => [String(r.provider), r]));
+    const accounts = SUPPORTED_PROVIDERS.map((p) => toPublicAccount(p, byProvider.get(p)));
+    const connected = accounts.filter((a) => a.connected);
+    const defaultAcc = connected.find((a) => a.isDefault) || connected[0] || null;
+    return {
+        accounts,
+        hasConnectedAgent: connected.length > 0,
+        defaultProvider: defaultAcc ? defaultAcc.provider : null,
+        vaultConfigured: isVaultConfigured(),
+    };
+}
+
+function buildAuthInstructions(provider: VideoAgentProvider, stateNonce: string): {
+    authUrl: string;
+    instructions: string;
+} {
+    const baseRelay = (process.env.VIDEO_AGENT_AUTH_RELAY_URL || '').trim().replace(/\/+$/, '');
+    if (provider === 'CLAUDE_CODE') {
+        const authUrl = baseRelay
+            ? `${baseRelay}/auth/claude-code?state=${encodeURIComponent(stateNonce)}`
+            : `https://claude.ai/login?state=${encodeURIComponent(stateNonce)}`;
+        return {
+            authUrl,
+            instructions: 'Sign in with your Claude account, then paste the authorization code shown after login to securely link it to your private render workspace.',
+        };
+    }
+    const authUrl = baseRelay
+        ? `${baseRelay}/auth/antigravity?state=${encodeURIComponent(stateNonce)}`
+        : `https://antigravity.google/cli/auth?state=${encodeURIComponent(stateNonce)}`;
+    return {
+        authUrl,
+        instructions: 'Sign in with your Google account for Antigravity CLI, then paste the authorization code shown after login to securely link it to your private render workspace.',
+    };
+}
+
+export async function startAgentAuthSession(params: {
+    userId: string;
+    companyId: string;
+    provider: VideoAgentProvider;
+}) {
+    const db = prisma as any;
+    const stateNonce = crypto.randomBytes(24).toString('base64url');
+    const expiresAt = new Date(Date.now() + AUTH_SESSION_TTL_MS);
+    const { authUrl, instructions } = buildAuthInstructions(params.provider, stateNonce);
+
+    const session = await db.userVideoAgentAuthSession.create({
+        data: {
+            companyId: params.companyId,
+            userId: params.userId,
+            provider: params.provider,
+            status: 'awaiting_code',
+            authUrl,
+            stateNonce,
+            expiresAt,
+        },
+    });
+
+    return {
+        sessionId: session.id,
+        provider: params.provider,
+        authUrl,
+        instructions,
+        expiresAt: expiresAt.toISOString(),
+    };
+}
+
+export async function completeAgentAuthSession(params: {
+    userId: string;
+    companyId: string;
+    provider: VideoAgentProvider;
+    sessionId: string;
+    authCode?: string;
+    sessionBundle?: Record<string, unknown>;
+    accountLabel?: string;
+    tokenExpiresAt?: string;
+}) {
+    const db = prisma as any;
+    const session = await db.userVideoAgentAuthSession.findFirst({
+        where: {
+            id: params.sessionId,
+            userId: params.userId,
+            companyId: params.companyId,
+            provider: params.provider,
+        },
+    });
+    if (!session) {
+        throw new VideoAgentError(404, 'AUTH_SESSION_NOT_FOUND', 'Authorization session not found.');
+    }
+    if (session.status === 'completed') {
+        throw new VideoAgentError(409, 'AUTH_SESSION_USED', 'Authorization session has already been completed.');
+    }
+    if (new Date(session.expiresAt).getTime() <= Date.now()) {
+        await db.userVideoAgentAuthSession.update({
+            where: { id: session.id },
+            data: { status: 'expired' },
+        });
+        throw new VideoAgentError(410, 'AUTH_SESSION_EXPIRED', 'Authorization session expired. Please try connecting again.');
+    }
+
+    const code = (params.authCode || '').trim();
+    if (!code && !params.sessionBundle) {
+        throw new VideoAgentError(400, 'AUTH_CODE_REQUIRED', 'Please provide the authorization code or session bundle.');
+    }
+
+    const bundlePayload: Record<string, unknown> = params.sessionBundle
+        ? { ...params.sessionBundle, linkedAt: new Date().toISOString() }
+        : {
+              authCode: code,
+              stateNonce: session.stateNonce,
+              exchangePending: true,
+              linkedAt: new Date().toISOString(),
+          };
+
+    const { encrypted, keyId } = encryptCredentialBundle(bundlePayload, {
+        companyId: params.companyId,
+        userId: params.userId,
+        provider: params.provider,
+    });
+
+    const existingCount = await db.userVideoAgentAccount.count({
+        where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+    });
+
+    const account = await db.userVideoAgentAccount.upsert({
+        where: {
+            userId_provider: {
+                userId: params.userId,
+                provider: params.provider,
+            },
+        },
+        update: {
+            companyId: params.companyId,
+            authMode: 'oauth_session',
+            accountLabel: maskAccountLabel(params.accountLabel) || null,
+            status: 'CONNECTED',
+            credentialBundleEnc: encrypted,
+            credentialKeyId: keyId,
+            tokenExpiresAt: params.tokenExpiresAt ? new Date(params.tokenExpiresAt) : null,
+            lastError: null,
+            ...(existingCount === 0 ? { isDefault: true } : {}),
+        },
+        create: {
+            companyId: params.companyId,
+            userId: params.userId,
+            provider: params.provider,
+            authMode: 'oauth_session',
+            accountLabel: maskAccountLabel(params.accountLabel) || null,
+            status: 'CONNECTED',
+            credentialBundleEnc: encrypted,
+            credentialKeyId: keyId,
+            tokenExpiresAt: params.tokenExpiresAt ? new Date(params.tokenExpiresAt) : null,
+            isDefault: existingCount === 0,
+        },
+    });
+
+    await db.userVideoAgentAuthSession.update({
+        where: { id: session.id },
+        data: { status: 'completed', completedAt: new Date() },
+    });
+
+    return toPublicAccount(params.provider, account);
+}
+
+export async function connectAgentApiKey(params: {
+    userId: string;
+    companyId: string;
+    provider: VideoAgentProvider;
+    apiKey: string;
+    accountLabel?: string;
+}) {
+    const trimmedKey = String(params.apiKey || '').trim();
+    if (trimmedKey.length < 12) {
+        throw new VideoAgentError(400, 'INVALID_API_KEY', 'Please enter a valid API key.');
+    }
+
+    const { encrypted, keyId } = encryptCredentialBundle(
+        { apiKey: trimmedKey, linkedAt: new Date().toISOString() },
+        { companyId: params.companyId, userId: params.userId, provider: params.provider }
+    );
+
+    const db = prisma as any;
+    const existingCount = await db.userVideoAgentAccount.count({
+        where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+    });
+
+    const maskedKeyLabel =
+        maskAccountLabel(params.accountLabel) || `API Key (${trimmedKey.slice(-4)})`;
+
+    const account = await db.userVideoAgentAccount.upsert({
+        where: {
+            userId_provider: {
+                userId: params.userId,
+                provider: params.provider,
+            },
+        },
+        update: {
+            companyId: params.companyId,
+            authMode: 'api_key',
+            accountLabel: maskedKeyLabel,
+            status: 'CONNECTED',
+            credentialBundleEnc: encrypted,
+            credentialKeyId: keyId,
+            tokenExpiresAt: null,
+            lastError: null,
+            ...(existingCount === 0 ? { isDefault: true } : {}),
+        },
+        create: {
+            companyId: params.companyId,
+            userId: params.userId,
+            provider: params.provider,
+            authMode: 'api_key',
+            accountLabel: maskedKeyLabel,
+            status: 'CONNECTED',
+            credentialBundleEnc: encrypted,
+            credentialKeyId: keyId,
+            isDefault: existingCount === 0,
+        },
+    });
+
+    return toPublicAccount(params.provider, account);
+}
+
+export async function setDefaultAgentProvider(params: {
+    userId: string;
+    companyId: string;
+    provider: VideoAgentProvider;
+}) {
+    const db = prisma as any;
+    const target = await db.userVideoAgentAccount.findFirst({
+        where: {
+            userId: params.userId,
+            companyId: params.companyId,
+            provider: params.provider,
+            status: 'CONNECTED',
+        },
+    });
+    if (!target) {
+        throw new VideoAgentError(404, 'AGENT_NOT_CONNECTED', 'Connect this provider before setting it as default.');
+    }
+
+    await db.$transaction([
+        db.userVideoAgentAccount.updateMany({
+            where: { userId: params.userId, companyId: params.companyId },
+            data: { isDefault: false },
+        }),
+        db.userVideoAgentAccount.update({
+            where: { id: target.id },
+            data: { isDefault: true },
+        }),
+    ]);
+
+    return toPublicAccount(params.provider, { ...target, isDefault: true });
+}
+
+export async function disconnectAgentProvider(params: {
+    userId: string;
+    companyId: string;
+    provider: VideoAgentProvider;
+}) {
+    const db = prisma as any;
+    const existing = await db.userVideoAgentAccount.findFirst({
+        where: {
+            userId: params.userId,
+            companyId: params.companyId,
+            provider: params.provider,
+        },
+    });
+    if (!existing) {
+        return toPublicAccount(params.provider, undefined);
+    }
+
+    const updated = await db.userVideoAgentAccount.update({
+        where: { id: existing.id },
+        data: {
+            status: 'DISCONNECTED',
+            credentialBundleEnc: null,
+            tokenExpiresAt: null,
+            accountLabel: null,
+            isDefault: false,
+            lastError: null,
+        },
+    });
+
+    // If that was the default provider, promote the other connected provider if any.
+    if (existing.isDefault) {
+        const fallback = await db.userVideoAgentAccount.findFirst({
+            where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+        });
+        if (fallback) {
+            await db.userVideoAgentAccount.update({
+                where: { id: fallback.id },
+                data: { isDefault: true },
+            });
+        }
+    }
+
+    return toPublicAccount(params.provider, updated);
+}
+
+async function enqueueRenderJobId(jobId: string): Promise<void> {
+    try {
+        if (redis && redis.status === 'ready') {
+            await redis.rpush(RENDER_QUEUE_KEY, jobId);
+        }
+    } catch {
+        // Render worker also polls Postgres for QUEUED jobs as a resilient fallback.
+    }
+}
+
+export async function createRenderJob(params: {
+    userId: string;
+    companyId: string;
+    provider?: VideoAgentProvider;
+    prompt: string;
+    instructions?: Record<string, unknown>;
+    sourceAssetUrls?: string[];
+    projectId?: string | null;
+    calendarPieceId?: string | null;
+    parentJobId?: string | null;
+}) {
+    const prompt = String(params.prompt || '').trim();
+    if (prompt.length < 5) {
+        throw new VideoAgentError(400, 'INVALID_PROMPT', 'Please describe the 2D animation video you want to create.');
+    }
+
+    const db = prisma as any;
+
+    // Enforce bounded active jobs per user.
+    const activeCount = await db.videoRenderJob.count({
+        where: {
+            userId: params.userId,
+            companyId: params.companyId,
+            status: { in: ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
+        },
+    });
+    if (activeCount >= MAX_ACTIVE_JOBS_PER_USER) {
+        throw new VideoAgentError(
+            429,
+            'TOO_MANY_ACTIVE_JOBS',
+            `You already have ${activeCount} video renders in progress. Wait for one to finish before starting another.`
+        );
+    }
+
+    // Resolve owning user's connected agent account (strict userId + companyId isolation).
+    let account: any = null;
+    if (params.provider) {
+        account = await db.userVideoAgentAccount.findFirst({
+            where: {
+                userId: params.userId,
+                companyId: params.companyId,
+                provider: params.provider,
+                status: 'CONNECTED',
+            },
+        });
+    } else {
+        account =
+            (await db.userVideoAgentAccount.findFirst({
+                where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED', isDefault: true },
+            })) ||
+            (await db.userVideoAgentAccount.findFirst({
+                where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+            }));
+    }
+
+    if (!account) {
+        throw new VideoAgentError(
+            409,
+            'AGENT_NOT_CONNECTED',
+            'Please connect Claude Code or Google Antigravity before creating a 2D animation video.'
+        );
+    }
+
+    if (params.parentJobId) {
+        const parent = await db.videoRenderJob.findFirst({
+            where: { id: params.parentJobId, userId: params.userId, companyId: params.companyId },
+            select: { id: true },
+        });
+        if (!parent) {
+            throw new VideoAgentError(404, 'PARENT_JOB_NOT_FOUND', 'Original render job not found.');
+        }
+    }
+
+    const job = await db.videoRenderJob.create({
+        data: {
+            companyId: params.companyId,
+            userId: params.userId,
+            agentAccountId: account.id,
+            provider: account.provider,
+            parentJobId: params.parentJobId || null,
+            projectId: params.projectId || null,
+            calendarPieceId: params.calendarPieceId || null,
+            prompt,
+            instructions: params.instructions || {},
+            sourceAssetUrls: Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 12) : [],
+            status: 'QUEUED',
+            progressPercent: 0,
+            progressMessage: 'Queued for your private render workspace...',
+        },
+    });
+
+    await enqueueRenderJobId(job.id);
+    return toPublicJob(job);
+}
+
+export function toPublicJob(row: any) {
+    return {
+        id: row.id,
+        provider: row.provider,
+        parentJobId: row.parentJobId || null,
+        projectId: row.projectId || null,
+        calendarPieceId: row.calendarPieceId || null,
+        prompt: row.prompt,
+        instructions: row.instructions || {},
+        status: row.status,
+        progressPercent: Number(row.progressPercent || 0),
+        progressMessage: row.progressMessage || null,
+        attemptCount: Number(row.attemptCount || 0),
+        errorCode: row.errorCode || null,
+        errorMessage: row.errorMessage || null,
+        outputVideoUrl: row.outputVideoUrl || null,
+        outputThumbnailUrl: row.outputThumbnailUrl || null,
+        hasSourceBundle: Boolean(row.sourceBundleKey),
+        durationMs: row.durationMs ?? null,
+        fileSizeBytes: row.fileSizeBytes ?? null,
+        queuedAt: row.queuedAt ? new Date(row.queuedAt).toISOString() : null,
+        startedAt: row.startedAt ? new Date(row.startedAt).toISOString() : null,
+        completedAt: row.completedAt ? new Date(row.completedAt).toISOString() : null,
+        updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
+    };
+}
+
+export async function listUserRenderJobs(params: { userId: string; companyId: string; limit?: number }) {
+    const db = prisma as any;
+    const take = Math.min(Math.max(Number(params.limit || 25), 1), 100);
+    const rows: any[] = await db.videoRenderJob.findMany({
+        where: { userId: params.userId, companyId: params.companyId },
+        orderBy: { queuedAt: 'desc' },
+        take,
+    });
+    return rows.map(toPublicJob);
+}
+
+export async function getUserRenderJob(params: { userId: string; companyId: string; jobId: string }) {
+    const db = prisma as any;
+    const row = await db.videoRenderJob.findFirst({
+        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+    });
+    if (!row) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
+    }
+    return toPublicJob(row);
+}
+
+export async function cancelUserRenderJob(params: { userId: string; companyId: string; jobId: string }) {
+    const db = prisma as any;
+    const row = await db.videoRenderJob.findFirst({
+        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+    });
+    if (!row) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
+    }
+    if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(String(row.status))) {
+        return toPublicJob(row);
+    }
+    const updated = await db.videoRenderJob.update({
+        where: { id: row.id },
+        data: {
+            status: 'CANCELLED',
+            progressMessage: 'Cancelled by user.',
+            completedAt: new Date(),
+        },
+    });
+    return toPublicJob(updated);
+}
+
+export async function deleteUserRenderJob(params: { userId: string; companyId: string; jobId: string }) {
+    const db = prisma as any;
+    const row = await db.videoRenderJob.findFirst({
+        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+    });
+    if (!row) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
+    }
+    if (isR2Configured()) {
+        const keys = [row.outputVideoKey, row.outputThumbnailKey, row.sourceBundleKey].filter(Boolean);
+        await Promise.allSettled(keys.map((k: string) => deleteObjectFromR2(k)));
+    }
+    await db.videoRenderJob.delete({ where: { id: row.id } });
+    return { deleted: true, id: row.id };
+}
+
+export async function notifyJobOutcome(job: {
+    id: string;
+    companyId: string;
+    userId: string;
+    status: string;
+    errorMessage?: string | null;
+}): Promise<void> {
+    if (job.status === 'COMPLETED') {
+        await sendPushToUser({
+            companyId: job.companyId,
+            userId: job.userId,
+            title: 'Your 2D video is ready!',
+            body: 'Tap to watch, save, or revise your rendered animation.',
+            data: { type: 'video_render_completed', jobId: job.id },
+        }).catch(() => {});
+    } else if (job.status === 'FAILED') {
+        await sendPushToUser({
+            companyId: job.companyId,
+            userId: job.userId,
+            title: '2D video render failed',
+            body: job.errorMessage || 'Tap to view details and retry.',
+            data: { type: 'video_render_failed', jobId: job.id },
+        }).catch(() => {});
+    }
+}

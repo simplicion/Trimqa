@@ -1,0 +1,287 @@
+enum VideoAgentProvider {
+  claudeCode('CLAUDE_CODE', 'Claude Code', 'Sign in with your Anthropic / Claude account'),
+  antigravity('ANTIGRAVITY', 'Google Antigravity', 'Sign in with your Google account');
+
+  const VideoAgentProvider(this.apiValue, this.displayName, this.subtitle);
+  final String apiValue;
+  final String displayName;
+  final String subtitle;
+
+  static VideoAgentProvider fromApi(String? raw) {
+    final upper = (raw ?? '').trim().toUpperCase().replaceAll('-', '_');
+    if (upper == 'ANTIGRAVITY' || upper == 'AGY') return VideoAgentProvider.antigravity;
+    return VideoAgentProvider.claudeCode;
+  }
+}
+
+class VideoAgentAccount {
+  const VideoAgentAccount({
+    required this.provider,
+    required this.connected,
+    required this.status,
+    required this.isDefault,
+    this.authMode,
+    this.accountLabel,
+    this.tokenExpiresAt,
+    this.lastUsedAt,
+    this.lastError,
+  });
+
+  final VideoAgentProvider provider;
+  final bool connected;
+  final String status;
+  final bool isDefault;
+  final String? authMode;
+  final String? accountLabel;
+  final DateTime? tokenExpiresAt;
+  final DateTime? lastUsedAt;
+  final String? lastError;
+
+  factory VideoAgentAccount.fromJson(Map<String, dynamic> json) {
+    return VideoAgentAccount(
+      provider: VideoAgentProvider.fromApi(json['provider']?.toString()),
+      connected: json['connected'] == true,
+      status: json['status']?.toString() ?? 'DISCONNECTED',
+      isDefault: json['isDefault'] == true,
+      authMode: json['authMode']?.toString(),
+      accountLabel: json['accountLabel']?.toString(),
+      tokenExpiresAt: DateTime.tryParse(json['tokenExpiresAt']?.toString() ?? ''),
+      lastUsedAt: DateTime.tryParse(json['lastUsedAt']?.toString() ?? ''),
+      lastError: json['lastError']?.toString(),
+    );
+  }
+}
+
+class VideoAgentAccountsSnapshot {
+  const VideoAgentAccountsSnapshot({
+    required this.accounts,
+    required this.hasConnectedAgent,
+    this.defaultProvider,
+    this.vaultConfigured = true,
+  });
+
+  final List<VideoAgentAccount> accounts;
+  final bool hasConnectedAgent;
+  final VideoAgentProvider? defaultProvider;
+  final bool vaultConfigured;
+
+  VideoAgentAccount accountFor(VideoAgentProvider provider) {
+    return accounts.firstWhere(
+      (a) => a.provider == provider,
+      orElse: () => VideoAgentAccount(
+        provider: provider,
+        connected: false,
+        status: 'DISCONNECTED',
+        isDefault: false,
+      ),
+    );
+  }
+
+  factory VideoAgentAccountsSnapshot.fromJson(Map<String, dynamic> json) {
+    final rawList = (json['accounts'] as List?) ?? const [];
+    final defaultRaw = json['defaultProvider']?.toString();
+    return VideoAgentAccountsSnapshot(
+      accounts: rawList
+          .whereType<Map>()
+          .map((e) => VideoAgentAccount.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      hasConnectedAgent: json['hasConnectedAgent'] == true,
+      defaultProvider: defaultRaw != null && defaultRaw.isNotEmpty
+          ? VideoAgentProvider.fromApi(defaultRaw)
+          : null,
+      vaultConfigured: json['vaultConfigured'] != false,
+    );
+  }
+}
+
+class VideoAgentAuthSession {
+  const VideoAgentAuthSession({
+    required this.sessionId,
+    required this.provider,
+    required this.authUrl,
+    required this.instructions,
+    required this.expiresAt,
+  });
+
+  final String sessionId;
+  final VideoAgentProvider provider;
+  final String authUrl;
+  final String instructions;
+  final DateTime expiresAt;
+
+  factory VideoAgentAuthSession.fromJson(Map<String, dynamic> json) {
+    return VideoAgentAuthSession(
+      sessionId: json['sessionId']?.toString() ?? '',
+      provider: VideoAgentProvider.fromApi(json['provider']?.toString()),
+      authUrl: json['authUrl']?.toString() ?? '',
+      instructions: json['instructions']?.toString() ?? '',
+      expiresAt: DateTime.tryParse(json['expiresAt']?.toString() ?? '') ??
+          DateTime.now().add(const Duration(minutes: 15)),
+    );
+  }
+}
+
+class VideoRenderJob {
+  const VideoRenderJob({
+    required this.id,
+    required this.provider,
+    required this.prompt,
+    required this.status,
+    required this.progressPercent,
+    this.parentJobId,
+    this.progressMessage,
+    this.errorCode,
+    this.errorMessage,
+    this.outputVideoUrl,
+    this.outputThumbnailUrl,
+    this.hasSourceBundle = false,
+    this.durationMs,
+    this.fileSizeBytes,
+    this.queuedAt,
+    this.completedAt,
+  });
+
+  final String id;
+  final VideoAgentProvider provider;
+  final String prompt;
+  final String status;
+  final int progressPercent;
+  final String? parentJobId;
+  final String? progressMessage;
+  final String? errorCode;
+  final String? errorMessage;
+  final String? outputVideoUrl;
+  final String? outputThumbnailUrl;
+  final bool hasSourceBundle;
+  final int? durationMs;
+  final int? fileSizeBytes;
+  final DateTime? queuedAt;
+  final DateTime? completedAt;
+
+  bool get isCompleted => status == 'COMPLETED';
+  bool get isFailed => status == 'FAILED';
+  bool get isCancelled => status == 'CANCELLED';
+  bool get isActive => !isCompleted && !isFailed && !isCancelled;
+
+  String get stageLabel {
+    switch (status) {
+      case 'QUEUED':
+        return 'Queued';
+      case 'PREPARING_SANDBOX':
+        return 'Setting up private workspace';
+      case 'PLANNING':
+        return 'Planning storyboard';
+      case 'GENERATING_SCENES':
+        return 'Animating 2D scenes';
+      case 'RENDERING':
+        return 'Rendering MP4';
+      case 'UPLOADING':
+        return 'Uploading video';
+      case 'COMPLETED':
+        return 'Ready to watch';
+      case 'FAILED':
+        return 'Failed';
+      case 'CANCELLED':
+        return 'Cancelled';
+      default:
+        return status;
+    }
+  }
+
+  factory VideoRenderJob.fromJson(Map<String, dynamic> json) {
+    return VideoRenderJob(
+      id: json['id']?.toString() ?? '',
+      provider: VideoAgentProvider.fromApi(json['provider']?.toString()),
+      prompt: json['prompt']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'QUEUED',
+      progressPercent: (json['progressPercent'] as num?)?.toInt() ?? 0,
+      parentJobId: json['parentJobId']?.toString(),
+      progressMessage: json['progressMessage']?.toString(),
+      errorCode: json['errorCode']?.toString(),
+      errorMessage: json['errorMessage']?.toString(),
+      outputVideoUrl: json['outputVideoUrl']?.toString(),
+      outputThumbnailUrl: json['outputThumbnailUrl']?.toString(),
+      hasSourceBundle: json['hasSourceBundle'] == true,
+      durationMs: (json['durationMs'] as num?)?.toInt(),
+      fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
+      queuedAt: DateTime.tryParse(json['queuedAt']?.toString() ?? ''),
+      completedAt: DateTime.tryParse(json['completedAt']?.toString() ?? ''),
+    );
+  }
+}
+
+class VideoSkillCategory {
+  const VideoSkillCategory({required this.id, required this.label});
+  final String id;
+  final String label;
+
+  factory VideoSkillCategory.fromJson(Map<String, dynamic> json) {
+    return VideoSkillCategory(
+      id: json['id']?.toString() ?? 'custom',
+      label: json['label']?.toString() ?? 'Custom',
+    );
+  }
+}
+
+class VideoAgentSkill {
+  const VideoAgentSkill({
+    required this.id,
+    required this.slug,
+    required this.name,
+    required this.category,
+    required this.source,
+    required this.isBase,
+    required this.isCustom,
+    required this.description,
+    required this.instructionsMd,
+    this.tags = const [],
+  });
+
+  final String id;
+  final String slug;
+  final String name;
+  final String category;
+  final String source;
+  final bool isBase;
+  final bool isCustom;
+  final String description;
+  final String instructionsMd;
+  final List<String> tags;
+
+  factory VideoAgentSkill.fromJson(Map<String, dynamic> json) {
+    final rawTags = (json['tags'] as List?) ?? const [];
+    return VideoAgentSkill(
+      id: json['id']?.toString() ?? '',
+      slug: json['slug']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      category: json['category']?.toString() ?? 'custom',
+      source: json['source']?.toString() ?? 'built_in',
+      isBase: json['isBase'] == true,
+      isCustom: json['isCustom'] == true,
+      description: json['description']?.toString() ?? '',
+      instructionsMd: json['instructionsMd']?.toString() ?? '',
+      tags: rawTags.map((e) => e.toString()).toList(),
+    );
+  }
+}
+
+class VideoSkillsCatalog {
+  const VideoSkillsCatalog({required this.skills, required this.categories});
+  final List<VideoAgentSkill> skills;
+  final List<VideoSkillCategory> categories;
+
+  factory VideoSkillsCatalog.fromJson(Map<String, dynamic> json) {
+    final rawSkills = (json['skills'] as List?) ?? const [];
+    final rawCats = (json['categories'] as List?) ?? const [];
+    return VideoSkillsCatalog(
+      skills: rawSkills
+          .whereType<Map>()
+          .map((e) => VideoAgentSkill.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      categories: rawCats
+          .whereType<Map>()
+          .map((e) => VideoSkillCategory.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+}

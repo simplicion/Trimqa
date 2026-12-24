@@ -1,0 +1,292 @@
+import { spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { AgentProviderId } from './adapters/types';
+import { claudeCodeAdapter } from './adapters/claude-code';
+import { antigravityAdapter } from './adapters/antigravity';
+import { downloadArtifactFromR2, uploadArtifactToR2 } from './r2-uploader';
+import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
+
+const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
+const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '2';
+const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || '4g';
+const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 8 * 60 * 1000);
+
+function getAdapter(provider: AgentProviderId) {
+    return provider === 'CLAUDE_CODE' ? claudeCodeAdapter : antigravityAdapter;
+}
+
+export interface RunRenderJobInput {
+    job: {
+        id: string;
+        companyId: string;
+        userId: string;
+        agentAccountId: string;
+        provider: AgentProviderId;
+        parentJobId: string | null;
+        prompt: string;
+        instructions: unknown;
+        sourceAssetUrls: string[];
+    };
+    account: {
+        id: string;
+        companyId: string;
+        userId: string;
+        provider: AgentProviderId;
+        authMode: string;
+        credentialBundleEnc: string | null;
+    };
+    parentSourceBundleKey?: string | null;
+    isCancelled?: () => Promise<boolean>;
+    onProgress: (status: string, percent: number, message: string) => Promise<void>;
+    onUpdatedCredentialBundle: (encrypted: string, keyId: string) => Promise<void>;
+}
+
+export interface RunRenderJobOutput {
+    outputVideoKey: string;
+    outputVideoUrl: string;
+    outputThumbnailKey: string | null;
+    outputThumbnailUrl: string | null;
+    sourceBundleKey: string | null;
+    durationMs: number | null;
+    fileSizeBytes: number;
+    logsSnippet: string;
+}
+
+function runDockerContainer(
+    args: string[],
+    timeoutMs: number,
+    containerName: string,
+    isCancelled?: () => Promise<boolean>
+): Promise<{ code: number; logs: string; cancelled: boolean }> {
+    return new Promise((resolve) => {
+        const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        let logs = '';
+        let cancelled = false;
+        const append = (chunk: Buffer) => {
+            logs += chunk.toString('utf8');
+            if (logs.length > 16_000) {
+                logs = logs.slice(-16_000);
+            }
+        };
+        proc.stdout.on('data', append);
+        proc.stderr.on('data', append);
+
+        const cancelPoll = isCancelled
+            ? setInterval(() => {
+                  isCancelled()
+                      .then((stop) => {
+                          if (stop && !cancelled) {
+                              cancelled = true;
+                              spawn('docker', ['kill', containerName], { stdio: 'ignore' });
+                              try {
+                                  proc.kill('SIGKILL');
+                              } catch {
+                                  // ignore
+                              }
+                          }
+                      })
+                      .catch(() => {});
+              }, 3000)
+            : null;
+
+        const timer = setTimeout(() => {
+            spawn('docker', ['kill', containerName], { stdio: 'ignore' });
+            try {
+                proc.kill('SIGKILL');
+            } catch {
+                // ignore
+            }
+            resolve({ code: 124, logs: `${logs}\n[timeout] Render exceeded ${timeoutMs}ms limit.`, cancelled: false });
+        }, timeoutMs);
+
+        proc.on('close', (code) => {
+            clearTimeout(timer);
+            if (cancelPoll) clearInterval(cancelPoll);
+            resolve({ code: code ?? 1, logs, cancelled });
+        });
+        proc.on('error', (err) => {
+            clearTimeout(timer);
+            if (cancelPoll) clearInterval(cancelPoll);
+            resolve({ code: 1, logs: `${logs}\n[spawn-error] ${err.message}`, cancelled });
+        });
+    });
+}
+
+/**
+ * Executes a single 2D video render job inside a strictly isolated ephemeral container.
+ * - Verifies userId/companyId ownership before decrypting credentials.
+ * - Never passes DB, Redis, JWT, or R2 secrets into the container.
+ * - Always deletes temporary workspace and decrypted home directory in `finally`.
+ */
+export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<RunRenderJobOutput> {
+    const { job, account } = input;
+
+    // Strict ownership enforcement (defense in depth)
+    if (job.userId !== account.userId || job.companyId !== account.companyId || job.provider !== account.provider) {
+        throw new Error('ACCOUNT_OWNERSHIP_MISMATCH: Refusing to run job with another user or provider account.');
+    }
+    if (!account.credentialBundleEnc) {
+        throw new Error('AGENT_CREDENTIAL_MISSING: User agent account has no encrypted credentials.');
+    }
+
+    const baseDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `trimqa-job-${job.id}-`));
+    const workspaceDir = path.join(baseDir, 'workspace');
+    const projectDir = path.join(workspaceDir, 'project');
+    const outDir = path.join(workspaceDir, 'out');
+    const homeDir = path.join(baseDir, 'home');
+
+    try {
+        await input.onProgress('PREPARING_SANDBOX', 10, 'Preparing your private render workspace...');
+        await fs.promises.mkdir(projectDir, { recursive: true, mode: 0o700 });
+        await fs.promises.mkdir(outDir, { recursive: true, mode: 0o700 });
+        await fs.promises.mkdir(homeDir, { recursive: true, mode: 0o700 });
+
+        // Decrypt ONLY this user's credentials (AAD-bound to companyId:userId:provider)
+        const aad = { companyId: job.companyId, userId: job.userId, provider: job.provider };
+        const bundle = decryptCredentialBundle(account.credentialBundleEnc, aad);
+        const adapter = getAdapter(job.provider);
+        const credMaterial = await adapter.prepareCredentials(homeDir, bundle, account.authMode);
+
+        // If revision job, download previous source.tar.gz for fast iterative edits
+        if (input.parentSourceBundleKey) {
+            const prevArchive = path.join(workspaceDir, 'prev-source.tar.gz');
+            await downloadArtifactFromR2(input.parentSourceBundleKey, prevArchive);
+            await new Promise<void>((resolve, reject) => {
+                const untar = spawn('tar', ['-xzf', prevArchive, '-C', projectDir]);
+                untar.on('close', (c) => (c === 0 ? resolve() : reject(new Error(`tar extract failed (${c})`))));
+                untar.on('error', reject);
+            });
+            await fs.promises.rm(prevArchive, { force: true });
+        }
+
+        // Materialize base + user-selected skills into /workspace/skills/ for the CLI agent
+        const skillsDir = path.join(workspaceDir, 'skills');
+        await fs.promises.mkdir(skillsDir, { recursive: true, mode: 0o700 });
+        const instructionsObj = (job.instructions && typeof job.instructions === 'object'
+            ? (job.instructions as Record<string, unknown>)
+            : {});
+        const selectedSkills = Array.isArray(instructionsObj.selectedSkills)
+            ? (instructionsObj.selectedSkills as Array<{ slug?: string; name?: string; category?: string; instructionsMd?: string }>)
+            : [];
+        const indexLines: string[] = ['# Active Skills for This Render Job', ''];
+        for (const skill of selectedSkills) {
+            const safeSlug = String(skill.slug || 'skill').replace(/[^a-zA-Z0-9._-]/g, '_');
+            const md = String(skill.instructionsMd || '').trim();
+            if (!md) continue;
+            await fs.promises.writeFile(path.join(skillsDir, `${safeSlug}.md`), md, 'utf8');
+            indexLines.push(`- **${skill.name || safeSlug}** (\`${skill.category || 'custom'}\`) -> \`/workspace/skills/${safeSlug}.md\``);
+        }
+        await fs.promises.writeFile(path.join(skillsDir, 'INDEX.md'), indexLines.join('\n') + '\n', 'utf8');
+
+        // Write job instructions
+        await fs.promises.writeFile(
+            path.join(workspaceDir, 'REQUEST.json'),
+            JSON.stringify(
+                {
+                    jobId: job.id,
+                    prompt: job.prompt,
+                    instructions: job.instructions || {},
+                    sourceAssetUrls: job.sourceAssetUrls || [],
+                    skillsIndex: '/workspace/skills/INDEX.md',
+                    isRevision: Boolean(input.parentJobId),
+                },
+                null,
+                2
+            ),
+            'utf8'
+        );
+
+        await input.onProgress('GENERATING_SCENES', 35, 'Building 2D animation scenes with your AI agent...');
+
+        const containerName = `trimqa-render-${job.id.slice(0, 12)}`;
+        const dockerArgs: string[] = [
+            'run',
+            '--rm',
+            '--name', containerName,
+            '--cpus', SANDBOX_CPUS,
+            '--memory', SANDBOX_MEMORY,
+            '--pids-limit', '256',
+            '--security-opt', 'no-new-privileges',
+            '-v', `${workspaceDir}:/workspace`,
+            '-v', `${homeDir}:/home/renderuser`,
+            '-e', `JOB_ID=${job.id}`,
+            '-e', 'REQUEST_JSON=/workspace/REQUEST.json',
+            '-e', 'OUT_DIR=/workspace/out',
+        ];
+
+        for (const [k, v] of Object.entries(credMaterial.env)) {
+            dockerArgs.push('-e', `${k}=${v}`);
+        }
+        dockerArgs.push(SANDBOX_IMAGE);
+
+        const result = await runDockerContainer(dockerArgs, SANDBOX_TIMEOUT_MS, containerName, input.isCancelled);
+
+        // Persist refreshed OAuth session back to the owning user's vault if changed
+        const refreshedBundle = await credMaterial.captureUpdatedBundle(homeDir, bundle).catch(() => null);
+        if (refreshedBundle) {
+            const { encrypted, keyId } = encryptCredentialBundle(refreshedBundle, aad);
+            await input.onUpdatedCredentialBundle(encrypted, keyId);
+        }
+
+        if (result.cancelled) {
+            throw new Error('JOB_CANCELLED: Render job was cancelled by user.');
+        }
+
+        if (result.code !== 0) {
+            throw new Error(`Sandbox render failed (exit ${result.code}): ${result.logs.slice(-1500)}`);
+        }
+
+        await input.onProgress('UPLOADING', 85, 'Uploading your finished video...');
+
+        const r2Prefix = `video-agent/${job.companyId}/${job.userId}/${job.id}`;
+        const videoPath = path.join(outDir, 'final.mp4');
+        const thumbPath = path.join(outDir, 'thumb.jpg');
+        const sourcePath = path.join(outDir, 'source.tar.gz');
+        const probePath = path.join(outDir, 'probe.json');
+
+        const uploadedVideo = await uploadArtifactToR2(videoPath, `${r2Prefix}/final.mp4`, 'video/mp4');
+
+        let outputThumbnailKey: string | null = null;
+        let outputThumbnailUrl: string | null = null;
+        if (fs.existsSync(thumbPath)) {
+            const uploadedThumb = await uploadArtifactToR2(thumbPath, `${r2Prefix}/thumb.jpg`, 'image/jpeg');
+            outputThumbnailKey = uploadedThumb.key;
+            outputThumbnailUrl = uploadedThumb.url;
+        }
+
+        let sourceBundleKey: string | null = null;
+        if (fs.existsSync(sourcePath)) {
+            const uploadedSrc = await uploadArtifactToR2(sourcePath, `${r2Prefix}/source.tar.gz`, 'application/gzip');
+            sourceBundleKey = uploadedSrc.key;
+        }
+
+        let durationMs: number | null = null;
+        if (fs.existsSync(probePath)) {
+            try {
+                const probe = JSON.parse(await fs.promises.readFile(probePath, 'utf8'));
+                const durSec = Number(probe?.format?.duration);
+                if (Number.isFinite(durSec) && durSec > 0) {
+                    durationMs = Math.round(durSec * 1000);
+                }
+            } catch {
+                // Non-fatal
+            }
+        }
+
+        return {
+            outputVideoKey: uploadedVideo.key,
+            outputVideoUrl: uploadedVideo.url,
+            outputThumbnailKey,
+            outputThumbnailUrl,
+            sourceBundleKey,
+            durationMs,
+            fileSizeBytes: uploadedVideo.sizeBytes,
+            logsSnippet: result.logs.slice(-2000),
+        };
+    } finally {
+        // Always wipe temporary workspace and decrypted credentials immediately
+        await fs.promises.rm(baseDir, { recursive: true, force: true }).catch(() => {});
+    }
+}

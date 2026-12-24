@@ -137,6 +137,7 @@ model User {
   User_UserFollows_A                 User[]               @relation("UserFollows")
   User_UserFollows_B                 User[]               @relation("UserFollows")
   teamActivityLogs  TeamActivityLog[]         @relation("UserTeamActivityLogs")
+  videoAgentAccounts UserVideoAgentAccount[]  @relation("UserVideoAgentAccounts")
 
   @@index([companyId])
   @@index([companyId, id])
@@ -1065,4 +1066,142 @@ model SharedContentOutput {
 
   @@index([sharedItemId, outputType])
   @@index([companyId, createdAt])
+}
+
+enum VideoAgentProvider {
+  CLAUDE_CODE
+  ANTIGRAVITY
+}
+
+enum VideoAgentAuthStatus {
+  DISCONNECTED
+  PENDING_AUTH
+  CONNECTED
+  EXPIRED
+  ERROR
+}
+
+enum VideoRenderJobStatus {
+  QUEUED
+  PREPARING_SANDBOX
+  PLANNING
+  GENERATING_SCENES
+  RENDERING
+  UPLOADING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+/// Strictly user-isolated CLI agent credentials (Claude Code or Google Antigravity).
+/// Encrypted at rest with AES-256-GCM (VIDEO_AGENT_VAULT_KEY). Never returned by API endpoints.
+model UserVideoAgentAccount {
+  id                  String               @id @default(uuid())
+  companyId           String
+  userId              String
+  provider            VideoAgentProvider
+  authMode            String               @default("oauth_session") // "oauth_session" | "api_key"
+  accountLabel        String?
+  status              VideoAgentAuthStatus @default(DISCONNECTED)
+  credentialBundleEnc String?              @db.Text
+  credentialKeyId     String
+  tokenExpiresAt      DateTime?
+  lastUsedAt          DateTime?
+  lastError           String?              @db.Text
+  isDefault           Boolean              @default(false)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  user                User                 @relation("UserVideoAgentAccounts", fields: [userId], references: [id], onDelete: Cascade)
+  renderJobs          VideoRenderJob[]
+
+  @@unique([userId, provider])
+  @@index([companyId, userId])
+  @@map("user_video_agent_accounts")
+}
+
+/// Short-lived onboarding session for linking a user's CLI agent account.
+model UserVideoAgentAuthSession {
+  id          String             @id @default(uuid())
+  companyId   String
+  userId      String
+  provider    VideoAgentProvider
+  status      String             @default("pending") // "pending" | "awaiting_code" | "completed" | "failed" | "expired"
+  authUrl     String?            @db.Text
+  stateNonce  String             @unique
+  error       String?            @db.Text
+  expiresAt   DateTime
+  completedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([userId, provider])
+  @@index([expiresAt])
+  @@map("user_video_agent_auth_sessions")
+}
+
+/// Tracks each isolated server-side 2D animation render job and its R2 outputs.
+model VideoRenderJob {
+  id                 String               @id @default(uuid())
+  companyId          String
+  userId             String
+  agentAccountId     String
+  provider           VideoAgentProvider
+  parentJobId        String?
+  projectId          String?
+  calendarPieceId    String?
+
+  prompt             String               @db.Text
+  instructions       Json?                @default("{}")
+  sourceAssetUrls    String[]             @default([])
+
+  status             VideoRenderJobStatus @default(QUEUED)
+  progressPercent    Int                  @default(0)
+  progressMessage    String?
+  attemptCount       Int                  @default(0)
+  maxAttempts        Int                  @default(2)
+  errorCode          String?
+  errorMessage       String?              @db.Text
+  logsSnippet        String?              @db.Text
+
+  outputVideoKey     String?
+  outputVideoUrl     String?              @db.Text
+  outputThumbnailKey String?
+  outputThumbnailUrl String?              @db.Text
+  sourceBundleKey    String?
+  durationMs         Int?
+  fileSizeBytes      Int?
+
+  queuedAt           DateTime             @default(now())
+  startedAt          DateTime?
+  completedAt        DateTime?
+  updatedAt          DateTime             @updatedAt
+
+  agentAccount       UserVideoAgentAccount @relation(fields: [agentAccountId], references: [id], onDelete: Restrict)
+  parentJob          VideoRenderJob?       @relation("JobRevisions", fields: [parentJobId], references: [id], onDelete: SetNull)
+  revisions          VideoRenderJob[]      @relation("JobRevisions")
+
+  @@index([companyId, userId, queuedAt(sort: Desc)])
+  @@index([status, queuedAt])
+  @@map("video_render_jobs")
+}
+
+/// Custom user-owned editing skills for the 2D animation CLI agents.
+/// Built-in skills live in the versioned server catalog; rows here are strictly isolated per (companyId, userId).
+model VideoAgentSkill {
+  id             String   @id @default(uuid())
+  companyId      String
+  userId         String
+  slug           String
+  name           String
+  category       String   @default("custom")
+  description    String   @db.Text
+  instructionsMd String   @db.Text
+  tags           String[] @default([])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([userId, slug])
+  @@index([companyId, userId])
+  @@map("video_agent_skills")
 }

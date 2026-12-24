@@ -12,9 +12,9 @@ import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
-import 'ai_2d_creator_sheet.dart';
+import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/render_jobs_section.dart';
 import 'studio_drafts_service.dart';
-import 'studio_feature_flags.dart';
 import 'teleprompter_setup_sheet.dart';
 import 'video_thumbnails.dart';
 
@@ -69,18 +69,12 @@ class StudioScreen extends ConsumerWidget {
               _Action(
                 icon: Icons.auto_awesome_motion_rounded,
                 label: 'AI 2D Video',
-                badge: StudioFeatureFlags.ai2dVideo ? null : 'Coming Soon',
-                hint: StudioFeatureFlags.ai2dVideo
-                    ? 'Free-hand 2D motion, templates & recipes'
-                    : 'Launching after V1 captions release',
+                hint: 'Cloud-rendered 2D motion (Claude Code / Antigravity)',
                 onTap: () {
-                  if (!StudioFeatureFlags.ai2dVideo) {
-                    showInfo(context, 'AI 2D Video is coming soon! Right now focus on fast Shoot, Captions & Publish.');
-                    return;
-                  }
-                  showAi2dCreatorSheet(context, projectId: projectId);
+                  open2dAnimationFlow(context, ref, projectId: projectId);
                 },
               ),
+              const RenderJobsSection(),
 
               // Saved Video Drafts
               if (drafts.isNotEmpty) ...[
@@ -378,42 +372,20 @@ class _DraftThumbnail extends StatelessWidget {
 }
 
 class _Action extends StatelessWidget {
-  const _Action({required this.icon, required this.label, required this.hint, required this.onTap, this.badge});
+  const _Action({required this.icon, required this.label, required this.hint, required this.onTap});
   final IconData icon;
   final String label;
   final String hint;
   final VoidCallback onTap;
-  final String? badge;
 
   @override
   Widget build(BuildContext context) => SectionCard(
         onTap: onTap,
-        child: Opacity(
-          opacity: badge == null ? 1.0 : 0.72,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(
-              children: [
-                Icon(icon, color: AppTheme.primary, size: 28),
-                if (badge != null) ...[
-                  const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      badge!,
-                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.primary),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            SizedBox(height: 12),
-            Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            Text(hint, style: Theme.of(context).textTheme.labelSmall),
-          ]),
-        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, color: AppTheme.primary, size: 28),
+          SizedBox(height: 12),
+          Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          Text(hint, style: Theme.of(context).textTheme.labelSmall),
+        ]),
       );
 }

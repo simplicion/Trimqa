@@ -1,0 +1,191 @@
+import Redis from 'ioredis';
+import { PrismaClient } from '@workspace/db-social-studio';
+import { runIsolatedRenderJob } from './sandbox-runner';
+
+const prisma = new PrismaClient() as any;
+const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
+const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || 2));
+const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.RENDER_POLL_INTERVAL_MS || 3000));
+
+let activeJobs = 0;
+let shuttingDown = false;
+
+async function notifyBackend(jobId: string): Promise<void> {
+    const baseUrl = (process.env.BACKEND_INTERNAL_URL || '').trim().replace(/\/+$/, '');
+    const secret = (process.env.RENDER_WORKER_SECRET || '').trim();
+    if (!baseUrl || !secret) return;
+    try {
+        await fetch(`${baseUrl}/internal/video-agent/jobs/${encodeURIComponent(jobId)}/notify`, {
+            method: 'POST',
+            headers: { 'x-render-worker-secret': secret },
+        });
+    } catch (err: any) {
+        console.warn(`[render-worker] Notify failed for job ${jobId}:`, err?.message || err);
+    }
+}
+
+async function claimNextJob(): Promise<any | null> {
+    const candidate = await prisma.videoRenderJob.findFirst({
+        where: { status: 'QUEUED' },
+        orderBy: { queuedAt: 'asc' },
+    });
+    if (!candidate) return null;
+
+    // Atomic claim so multiple workers never run the same job twice
+    const claimed = await prisma.videoRenderJob.updateMany({
+        where: { id: candidate.id, status: 'QUEUED' },
+        data: {
+            status: 'PREPARING_SANDBOX',
+            startedAt: new Date(),
+            attemptCount: { increment: 1 },
+            progressPercent: 5,
+            progressMessage: 'Claimed by render worker...',
+        },
+    });
+    if (claimed.count === 0) return null;
+
+    return prisma.videoRenderJob.findUnique({ where: { id: candidate.id } });
+}
+
+async function processJob(job: any): Promise<void> {
+    activeJobs++;
+    try {
+        const account = await prisma.userVideoAgentAccount.findUnique({ where: { id: job.agentAccountId } });
+        if (!account || account.status !== 'CONNECTED') {
+            throw new Error('AGENT_NOT_CONNECTED: Linked agent account is disconnected or expired.');
+        }
+
+        let parentSourceBundleKey: string | null = null;
+        if (job.parentJobId) {
+            const parent = await prisma.videoRenderJob.findFirst({
+                where: { id: job.parentJobId, userId: job.userId, companyId: job.companyId },
+                select: { sourceBundleKey: true },
+            });
+            parentSourceBundleKey = parent?.sourceBundleKey || null;
+        }
+
+        const out = await runIsolatedRenderJob({
+            job,
+            account,
+            parentSourceBundleKey,
+            isCancelled: async () => {
+                const latest = await prisma.videoRenderJob.findUnique({
+                    where: { id: job.id },
+                    select: { status: true },
+                });
+                return latest?.status === 'CANCELLED';
+            },
+            onProgress: async (status, progressPercent, progressMessage) => {
+                await prisma.videoRenderJob.update({
+                    where: { id: job.id },
+                    data: { status, progressPercent, progressMessage },
+                });
+            },
+            onUpdatedCredentialBundle: async (encrypted, keyId) => {
+                await prisma.userVideoAgentAccount.update({
+                    where: { id: account.id },
+                    data: { credentialBundleEnc: encrypted, credentialKeyId: keyId, lastUsedAt: new Date() },
+                });
+            },
+        });
+
+        await prisma.videoRenderJob.update({
+            where: { id: job.id },
+            data: {
+                status: 'COMPLETED',
+                progressPercent: 100,
+                progressMessage: 'Your 2D video is ready!',
+                outputVideoKey: out.outputVideoKey,
+                outputVideoUrl: out.outputVideoUrl,
+                outputThumbnailKey: out.outputThumbnailKey,
+                outputThumbnailUrl: out.outputThumbnailUrl,
+                sourceBundleKey: out.sourceBundleKey,
+                durationMs: out.durationMs,
+                fileSizeBytes: out.fileSizeBytes,
+                logsSnippet: out.logsSnippet,
+                completedAt: new Date(),
+            },
+        });
+        await prisma.userVideoAgentAccount.update({
+            where: { id: account.id },
+            data: { lastUsedAt: new Date(), lastError: null },
+        });
+        await notifyBackend(job.id);
+        console.log(`[render-worker] Completed job ${job.id}`);
+    } catch (err: any) {
+        const message = String(err?.message || 'Render job failed.');
+        if (message.startsWith('JOB_CANCELLED:')) {
+            console.log(`[render-worker] Job ${job.id} cancelled cleanly.`);
+            return;
+        }
+        console.error(`[render-worker] Job ${job.id} failed:`, message);
+        await prisma.videoRenderJob.update({
+            where: { id: job.id },
+            data: {
+                status: 'FAILED',
+                errorCode: message.split(':')[0] || 'RENDER_FAILED',
+                errorMessage: message.slice(0, 1000),
+                progressMessage: 'Render failed. Tap to retry.',
+                completedAt: new Date(),
+            },
+        });
+        await notifyBackend(job.id);
+    } finally {
+        activeJobs--;
+    }
+}
+
+async function main() {
+    console.log(`[render-worker] Starting (maxConcurrency=${MAX_CONCURRENCY})...`);
+    const redisUrl = process.env.REDIS_URL;
+    let redisSub: Redis | null = null;
+    if (redisUrl) {
+        try {
+            redisSub = new Redis(redisUrl, { maxRetriesPerRequest: null, lazyConnect: true });
+            await redisSub.connect();
+            console.log('[render-worker] Connected to Redis queue.');
+        } catch {
+            redisSub = null;
+            console.warn('[render-worker] Redis unavailable; falling back to Postgres polling.');
+        }
+    }
+
+    const tick = async () => {
+        if (shuttingDown) return;
+        while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
+            const job = await claimNextJob().catch(() => null);
+            if (!job) break;
+            void processJob(job);
+        }
+    };
+
+    const interval = setInterval(() => void tick(), POLL_INTERVAL_MS);
+    void tick();
+
+    const shutdown = async () => {
+        shuttingDown = true;
+        clearInterval(interval);
+        if (redisSub) {
+            await redisSub.quit().catch(() => {});
+        }
+        await prisma.$disconnect().catch(() => {});
+        process.exit(0);
+    };
+
+    process.on('SIGTERM', () => void shutdown());
+    process.on('SIGINT', () => void shutdown());
+
+    // Optional Redis wakeup loop for lower latency than polling
+    if (redisSub) {
+        while (!shuttingDown) {
+            try {
+                await redisSub.blpop(RENDER_QUEUE_KEY, 5);
+                void tick();
+            } catch {
+                await new Promise((r) => setTimeout(r, 2000));
+            }
+        }
+    }
+}
+
+void main();

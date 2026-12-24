@@ -25,6 +25,7 @@ import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
 import '../shared_content/shared_content_screen.dart';
 import '../trend_lab/trend_lab_sheet.dart';
+import '../video_agent/widgets/video_agent_settings_screen.dart';
 import 'home_upcoming_calendar.dart';
 
 /// One entry per web workspace tab (`/social-projects/:id?tab=`), plus mobile extras.
@@ -462,6 +463,55 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                           ),
                         );
                       },
+                    ),
+
+                    Material(
+                      key: const Key('profile.videoAgentTile'),
+                      color: Colors.transparent,
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        leading: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: AppDecorations.iconBadge(
+                            AppTheme.primary,
+                            radius: 10,
+                          ),
+                          child: Icon(
+                            Icons.auto_awesome_motion_rounded,
+                            color: AppTheme.primary,
+                            size: 20,
+                          ),
+                        ),
+                        title: Text(
+                          '2D Video Engine',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                            color: sheetText,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Manage Claude Code & Google Antigravity',
+                          style: TextStyle(fontSize: 11.5, color: sheetSub),
+                        ),
+                        trailing: Icon(
+                          Icons.chevron_right_rounded,
+                          size: 20,
+                          color: sheetSub,
+                        ),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const VideoAgentSettingsScreen(),
+                            ),
+                          );
+                        },
+                      ),
                     ),
 
                     if (project != null) ...[

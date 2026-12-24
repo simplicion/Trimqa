@@ -1,0 +1,42 @@
+# Pre-warmed ephemeral sandbox image for isolated 2D animation video rendering.
+# Zero Trimqa DB, JWT, Redis, or R2 secrets are ever passed into this container.
+FROM node:20-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    chromium \
+    ca-certificates \
+    fonts-inter \
+    fonts-noto-core \
+    fonts-noto-color-emoji \
+    tar \
+    gzip \
+    curl \
+    python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CHROME_PATH=/usr/bin/chromium
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+
+# Install agent CLIs globally (each job mounts ONLY its owning user's isolated HOME)
+RUN npm install -g @anthropic-ai/claude-code || true
+# Google Antigravity CLI (agy) — install from official release channel during image build
+# RUN curl -fsSL https://antigravity.google/install.sh | sh
+
+# Create non-root unprivileged execution user
+RUN groupadd -r renderuser && useradd -r -g renderuser -m -d /home/renderuser renderuser
+RUN mkdir -p /workspace/project /workspace/out /opt/template-remotion \
+    && chown -R renderuser:renderuser /workspace /home/renderuser /opt/template-remotion
+
+# Pre-warmed starter Remotion template so jobs skip npm install at runtime
+COPY template-remotion /opt/template-remotion
+RUN cd /opt/template-remotion && npm install --no-audit --no-fund && chown -R renderuser:renderuser /opt/template-remotion
+
+COPY run-job.sh /usr/local/bin/run-job.sh
+RUN chmod +x /usr/local/bin/run-job.sh
+
+USER renderuser
+WORKDIR /workspace/project
+ENTRYPOINT ["/usr/local/bin/run-job.sh"]

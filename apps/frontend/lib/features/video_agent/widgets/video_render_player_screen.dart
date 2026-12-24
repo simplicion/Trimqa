@@ -1,0 +1,285 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:video_player/video_player.dart';
+
+import '../models/video_agent_models.dart';
+import '../providers/video_agent_providers.dart';
+
+/// In-app R2 MP4 player with Share, Revise with AI, and Delete actions.
+class VideoRenderPlayerScreen extends ConsumerStatefulWidget {
+  const VideoRenderPlayerScreen({super.key, required this.job});
+
+  final VideoRenderJob job;
+
+  @override
+  ConsumerState<VideoRenderPlayerScreen> createState() => _VideoRenderPlayerScreenState();
+}
+
+class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScreen> {
+  VideoPlayerController? _controller;
+  String? _loadError;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initPlayer();
+  }
+
+  Future<void> _initPlayer() async {
+    final url = widget.job.outputVideoUrl;
+    if (url == null || url.isEmpty) {
+      setState(() => _loadError = 'No video URL available.');
+      return;
+    }
+    try {
+      final ctrl = VideoPlayerController.networkUrl(Uri.parse(url));
+      await ctrl.initialize();
+      await ctrl.setLooping(true);
+      await ctrl.play();
+      if (!mounted) {
+        await ctrl.dispose();
+        return;
+      }
+      setState(() => _controller = ctrl);
+    } catch (e) {
+      if (mounted) setState(() => _loadError = 'Could not load video: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _revise() async {
+    final ctrl = TextEditingController();
+    final instructions = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          left: 20,
+          right: 20,
+          top: 20,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Revise with AI',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Your previous scene source is reused from R2 for faster edits.',
+              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade400),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              maxLines: 3,
+              autofocus: true,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'e.g. Make the title 25% larger and switch accent color to emerald...',
+                hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+                filled: true,
+                fillColor: const Color(0xFF1E293B),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton.icon(
+                onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+                icon: const Icon(Icons.auto_fix_high_rounded),
+                label: const Text('Queue Revision Render', style: TextStyle(fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (instructions == null || instructions.length < 4 || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      await ref.read(videoAgentApiProvider).reviseJob(
+            parentJobId: widget.job.id,
+            prompt: instructions,
+          );
+      ref.invalidate(videoRenderJobsProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Revision queued! You will be notified when it is ready.')),
+        );
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Revision failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final confirmDelete = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0F172A),
+        title: const Text('Delete rendered video?', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'This removes the video and its saved source bundle from Cloudflare R2.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFF87171)),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmDelete != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(videoAgentApiProvider).deleteJob(widget.job.id);
+      ref.invalidate(videoRenderJobsProvider);
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = _controller;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        title: Text(widget.job.provider.displayName),
+        actions: [
+          if (widget.job.outputVideoUrl != null)
+            IconButton(
+              icon: const Icon(Icons.share_rounded),
+              tooltip: 'Share video link',
+              onPressed: () => SharePlus.instance.share(
+                ShareParams(text: widget.job.outputVideoUrl!),
+              ),
+            ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
+            tooltip: 'Delete video',
+            onPressed: _busy ? null : _delete,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: _loadError != null
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(_loadError!, style: const TextStyle(color: Color(0xFFF87171))),
+                    )
+                  : ctrl == null || !ctrl.value.isInitialized
+                      ? const CircularProgressIndicator(color: Color(0xFF38BDF8))
+                      : GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              ctrl.value.isPlaying ? ctrl.pause() : ctrl.play();
+                            });
+                          },
+                          child: AspectRatio(
+                            aspectRatio: ctrl.value.aspectRatio,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                VideoPlayer(ctrl),
+                                if (!ctrl.value.isPlaying)
+                                  Container(
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: const BoxDecoration(
+                                      color: Colors.black54,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 40),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+            ),
+          ),
+          if (ctrl != null && ctrl.value.isInitialized)
+            VideoProgressIndicator(
+              ctrl,
+              allowScrubbing: true,
+              colors: const VideoProgressColors(
+                playedColor: Color(0xFF38BDF8),
+                bufferedColor: Colors.white24,
+                backgroundColor: Colors.white10,
+              ),
+            ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+            color: const Color(0xFF0F172A),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.job.prompt,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: _busy ? null : _revise,
+                    icon: const Icon(Icons.auto_fix_high_rounded),
+                    label: Text(_busy ? 'Working...' : 'Revise with AI'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2563EB),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

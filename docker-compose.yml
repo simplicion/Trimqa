@@ -52,6 +52,32 @@ services:
     depends_on:
       - searxng
 
+  # Isolated 2D animation video render worker (Claude Code / Google Antigravity CLI sandboxes).
+  render-worker:
+    build:
+      context: services/render-worker
+    container_name: social-studio-render-worker
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-social_studio_db}?schema=public
+      REDIS_URL: ${REDIS_URL:-}
+      VIDEO_AGENT_VAULT_KEY: ${VIDEO_AGENT_VAULT_KEY:?set VIDEO_AGENT_VAULT_KEY}
+      VIDEO_AGENT_VAULT_KEY_ID: ${VIDEO_AGENT_VAULT_KEY_ID:-v1}
+      RENDER_WORKER_SECRET: ${RENDER_WORKER_SECRET:?set RENDER_WORKER_SECRET}
+      BACKEND_INTERNAL_URL: http://backend:4005
+      RENDER_SANDBOX_IMAGE: ${RENDER_SANDBOX_IMAGE:-trimqa/render-sandbox:latest}
+      MAX_CONCURRENT_RENDERS: ${MAX_CONCURRENT_RENDERS:-2}
+      CLOUDFLARE_R2_ENDPOINT: ${CLOUDFLARE_R2_ENDPOINT:-}
+      CLOUDFLARE_R2_ACCESS_KEY_ID: ${CLOUDFLARE_R2_ACCESS_KEY_ID:-}
+      CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-}
+      CLOUDFLARE_R2_BUCKET_NAME: ${CLOUDFLARE_R2_BUCKET_NAME:-}
+      CLOUDFLARE_R2_PUBLIC_URL: ${CLOUDFLARE_R2_PUBLIC_URL:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
   # Open-source metasearch used by trend-worker for keyless web & news search. Internal network only.
   searxng:
     image: searxng/searxng:latest

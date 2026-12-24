@@ -28,6 +28,9 @@ const { metaWebhookRouter } = require('./api/v1/social-media/webhooks/meta-webho
 const { socialBillingWebhookHandler } = require('./api/v1/social-media/billing/social-billing.routes');
 const { SocialBillingService } = require('./api/v1/social-media/billing/social-billing.service');
 const desktopRoutes = require('./api/v1/desktop/desktop.routes').default;
+const videoAgentModule = require('./api/v1/video-agent/video-agent.routes');
+const videoAgentRoutes = videoAgentModule.default;
+const videoAgentInternalRouter = videoAgentModule.videoAgentInternalRouter;
 
 const app = express();
 const server = http.createServer(app);
@@ -289,6 +292,11 @@ app.get('/api/billing', protect, async (req: AuthenticatedRequest, res: Response
 // Real Redis-backed Desktop/Mobile device registration, revocation, and push token routes
 app.use('/api/desktop', protect, desktopRoutes);
 app.use('/desktop', protect, desktopRoutes);
+
+// ─── Isolated 2D Animation Video Agent (Claude Code / Google Antigravity) ─────
+app.use('/api/v1/video-agent', protect, videoAgentRoutes);
+app.use('/v1/video-agent', protect, videoAgentRoutes);
+app.use('/internal/video-agent', videoAgentInternalRouter);
 
 // ─── Error Handling ───────────────────────────────────────────────────────────
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
