@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
+import 'editing_style_sheet.dart';
 import 'skills_picker_sheet.dart';
 import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
@@ -70,6 +71,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _aspectRatio = '9:16';
   int _durationSec = 30;
   String _stylePreset = 'kinetic_explainer';
+  VideoAgentEditingStyle? _selectedCustomStyle;
+  bool _appliedDefaultStyle = false;
   String _voiceMode = 'ai_voice';
   String _voiceId = 'ryan';
   Set<String> _selectedSkillIds = {};
@@ -146,6 +149,30 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
+  }
+
+  void _applyCustomStyle(VideoAgentEditingStyle style) {
+    setState(() {
+      _selectedCustomStyle = style;
+      _stylePreset = style.name;
+      if (style.defaultSkillIds.isNotEmpty) {
+        _selectedSkillIds = Set<String>.from(style.defaultSkillIds);
+      }
+      if (style.preferredAspectRatio != null &&
+          const {'9:16', '16:9', '1:1'}.contains(style.preferredAspectRatio)) {
+        _aspectRatio = style.preferredAspectRatio!;
+      }
+      if (widget.initialVoiceMode == null &&
+          style.preferredVoiceMode != null &&
+          const {'ai_voice', 'original_audio', 'custom_audio', 'silent'}
+              .contains(style.preferredVoiceMode)) {
+        _voiceMode = style.preferredVoiceMode!;
+      }
+      if (style.preferredVoiceId != null &&
+          const {'ryan', 'amy', 'lessac', 'rohan'}.contains(style.preferredVoiceId)) {
+        _voiceId = style.preferredVoiceId!;
+      }
+    });
   }
 
   @override
@@ -265,6 +292,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             provider: _selectedProvider,
             projectId: widget.projectId,
             calendarPieceId: widget.calendarPieceId,
+            styleId: _selectedCustomStyle?.id,
             skillIds: _selectedSkillIds.toList(),
             sourceAssets: _attachments.toList(),
             instructions: {
@@ -448,25 +476,98 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               ],
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: const [
-                ('kinetic_explainer', 'Kinetic Explainer'),
-                ('data_story', 'Animated Charts'),
-                ('saas_demo', 'SaaS Product'),
-                ('minimal_editorial', 'Editorial'),
-              ].map((entry) {
-                final selected = _stylePreset == entry.$1;
-                return ChoiceChip(
-                  label: Text(entry.$2),
-                  selected: selected,
-                  onSelected: (_) => setState(() => _stylePreset = entry.$1),
-                  selectedColor: const Color(0xFF0EA5E9),
-                  backgroundColor: const Color(0xFF1E293B),
-                  labelStyle: TextStyle(color: selected ? Colors.black : Colors.grey.shade300, fontSize: 12),
+            Consumer(
+              builder: (_, ref, _) {
+                final customStyles = ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
+                if (!_appliedDefaultStyle && customStyles.isNotEmpty) {
+                  final def = customStyles.where((s) => s.isDefault).firstOrNull;
+                  if (def != null) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && !_appliedDefaultStyle) {
+                        _appliedDefaultStyle = true;
+                        _applyCustomStyle(def);
+                      }
+                    });
+                  } else {
+                    _appliedDefaultStyle = true;
+                  }
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ...customStyles.map((style) {
+                          final selected = _selectedCustomStyle?.id == style.id;
+                          return ChoiceChip(
+                            avatar: Icon(
+                              style.referenceAssets.isNotEmpty ? Icons.video_library_rounded : Icons.palette_rounded,
+                              size: 14,
+                              color: selected ? Colors.black : const Color(0xFF38BDF8),
+                            ),
+                            label: Text(style.name),
+                            selected: selected,
+                            onSelected: (_) => _applyCustomStyle(style),
+                            selectedColor: const Color(0xFF10B981),
+                            backgroundColor: const Color(0xFF1E293B),
+                            labelStyle: TextStyle(
+                              color: selected ? Colors.black : Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          );
+                        }),
+                        ...[
+                          ('kinetic_explainer', 'Kinetic Explainer'),
+                          ('data_story', 'Animated Charts'),
+                          ('saas_demo', 'SaaS Product'),
+                          ('minimal_editorial', 'Editorial'),
+                        ].map((entry) {
+                          final selected = _selectedCustomStyle == null && _stylePreset == entry.$1;
+                          return ChoiceChip(
+                            label: Text(entry.$2),
+                            selected: selected,
+                            onSelected: (_) => setState(() {
+                              _selectedCustomStyle = null;
+                              _stylePreset = entry.$1;
+                            }),
+                            selectedColor: const Color(0xFF0EA5E9),
+                            backgroundColor: const Color(0xFF1E293B),
+                            labelStyle: TextStyle(color: selected ? Colors.black : Colors.grey.shade300, fontSize: 12),
+                          );
+                        }),
+                        ActionChip(
+                          avatar: const Icon(Icons.add_rounded, size: 15, color: Color(0xFF38BDF8)),
+                          label: const Text('My Styles', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12)),
+                          backgroundColor: const Color(0xFF1E293B),
+                          side: BorderSide(color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
+                          onPressed: () async {
+                            final picked = await EditingStylesManagerSheet.show(
+                              context,
+                              selectedStyleId: _selectedCustomStyle?.id,
+                            );
+                            ref.invalidate(videoAgentStylesProvider);
+                            if (picked != null && mounted) {
+                              _applyCustomStyle(picked);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    if (_selectedCustomStyle != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Style "${_selectedCustomStyle!.name}" active'
+                        '${_selectedCustomStyle!.referenceAssets.isNotEmpty ? ' · ${_selectedCustomStyle!.referenceAssets.length} reference media' : ''}'
+                        '${(_selectedCustomStyle!.learnedNotesMd ?? '').isNotEmpty ? ' · AI memory learned' : ''}',
+                        style: const TextStyle(color: Color(0xFF34D399), fontSize: 11.5),
+                      ),
+                    ],
+                  ],
                 );
-              }).toList(),
+              },
             ),
             const SizedBox(height: 12),
             SizedBox(

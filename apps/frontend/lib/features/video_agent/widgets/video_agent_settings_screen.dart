@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
+import 'editing_style_sheet.dart';
 
 /// Settings screen to manage, switch, reconnect, or disconnect
 /// isolated Claude Code / Google Antigravity accounts and inspect live AI credit/usage telemetry.
@@ -122,6 +123,41 @@ class VideoAgentSettingsScreen extends ConsumerWidget {
                         ],
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                InkWell(
+                  onTap: () => EditingStylesManagerSheet.show(context),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.palette_rounded, color: Color(0xFF38BDF8)),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'My Editing Styles & Reference Videos',
+                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                              Text(
+                                'Create unlimited custom styles with MP4 references & AI style memory',
+                                style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),

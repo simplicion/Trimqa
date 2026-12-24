@@ -577,6 +577,7 @@ export async function createRenderJob(params: {
     projectId?: string | null;
     calendarPieceId?: string | null;
     parentJobId?: string | null;
+    styleId?: string | null;
 }) {
     const prompt = assertVideoOnlyPrompt(String(params.prompt || ''), {
         isRevision: Boolean(params.parentJobId),
@@ -666,6 +667,7 @@ export async function createRenderJob(params: {
             agentAccountId: account.id,
             provider: account.provider,
             parentJobId: params.parentJobId || null,
+            styleId: params.styleId || null,
             projectId: params.projectId || null,
             calendarPieceId: params.calendarPieceId || null,
             prompt,
@@ -688,6 +690,7 @@ export function toPublicJob(row: any) {
         id: row.id,
         provider: row.provider,
         parentJobId: row.parentJobId || null,
+        styleId: row.styleId || null,
         projectId: row.projectId || null,
         calendarPieceId: row.calendarPieceId || null,
         prompt: row.prompt,
@@ -799,6 +802,7 @@ export async function resumeRenderJob(params: {
         companyId: params.companyId,
         provider: params.provider, // Defaults to user's currently active/default connected account
         parentJobId: prev.id,
+        styleId: prev.styleId || null,
         projectId: prev.projectId || null,
         calendarPieceId: prev.calendarPieceId || null,
         prompt: params.prompt && params.prompt.trim().length >= 8 ? params.prompt : String(prev.prompt || ''),

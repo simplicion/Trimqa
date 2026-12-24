@@ -34,6 +34,13 @@ import {
     resolveSkillsForJob,
     updateCustomVideoSkill,
 } from './video-agent-skills.service';
+import {
+    createUserEditingStyle,
+    deleteUserEditingStyle,
+    listUserEditingStyles,
+    resolveEditingStyleForJob,
+    updateUserEditingStyle,
+} from './video-agent-styles.service';
 
 const router = Router();
 const WORKER_HEALTH_KEY = 'trimqa:video_agent:worker_health';
@@ -247,6 +254,89 @@ router.delete('/skills/:id', async (req: AuthenticatedRequest, res: Response) =>
     }
 });
 
+// ─── Unlimited Personal Editing Styles + Reference MP4 Videos ────────────────
+
+router.get('/styles', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        const styles = await listUserEditingStyles({
+            userId,
+            companyId,
+            search: req.query.search ? String(req.query.search) : undefined,
+        });
+        return res.json({ success: true, styles });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/styles', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        const {
+            name,
+            description,
+            guidelinesPrompt,
+            referenceAssets,
+            defaultSkillIds,
+            preferredAspectRatio,
+            preferredVoiceMode,
+            preferredVoiceId,
+            isDefault,
+        } = req.body || {};
+        const style = await createUserEditingStyle({
+            userId,
+            companyId,
+            name: String(name || ''),
+            description: description ? String(description) : undefined,
+            guidelinesPrompt: String(guidelinesPrompt || ''),
+            referenceAssets: Array.isArray(referenceAssets) ? referenceAssets : [],
+            defaultSkillIds: Array.isArray(defaultSkillIds) ? defaultSkillIds.map(String) : [],
+            preferredAspectRatio: preferredAspectRatio ? String(preferredAspectRatio) : undefined,
+            preferredVoiceMode: preferredVoiceMode ? String(preferredVoiceMode) : undefined,
+            preferredVoiceId: preferredVoiceId ? String(preferredVoiceId) : undefined,
+            isDefault: Boolean(isDefault),
+        });
+        return res.status(201).json({ success: true, style });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.patch('/styles/:id', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        const body = req.body || {};
+        const style = await updateUserEditingStyle({
+            userId,
+            companyId,
+            styleId: String(req.params.id),
+            ...(body.name !== undefined ? { name: String(body.name) } : {}),
+            ...(body.description !== undefined ? { description: body.description ? String(body.description) : null } : {}),
+            ...(body.guidelinesPrompt !== undefined ? { guidelinesPrompt: String(body.guidelinesPrompt) } : {}),
+            ...(body.referenceAssets !== undefined ? { referenceAssets: Array.isArray(body.referenceAssets) ? body.referenceAssets : [] } : {}),
+            ...(body.defaultSkillIds !== undefined ? { defaultSkillIds: Array.isArray(body.defaultSkillIds) ? body.defaultSkillIds.map(String) : [] } : {}),
+            ...(body.preferredAspectRatio !== undefined ? { preferredAspectRatio: body.preferredAspectRatio ? String(body.preferredAspectRatio) : null } : {}),
+            ...(body.preferredVoiceMode !== undefined ? { preferredVoiceMode: body.preferredVoiceMode ? String(body.preferredVoiceMode) : null } : {}),
+            ...(body.preferredVoiceId !== undefined ? { preferredVoiceId: body.preferredVoiceId ? String(body.preferredVoiceId) : null } : {}),
+            ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
+        });
+        return res.json({ success: true, style });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.delete('/styles/:id', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        const out = await deleteUserEditingStyle({ userId, companyId, styleId: String(req.params.id) });
+        return res.json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
 const upload = multer({
     dest: path.join(os.tmpdir(), 'trimqa-video-agent-uploads'),
     limits: { fileSize: ATTACHMENT_LIMITS.video.maxBytes }, // Enforces 300 MB hard cap at transport layer
@@ -318,15 +408,27 @@ router.post('/uploads', upload.single('file'), async (req: AuthenticatedRequest,
 router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const { userId, companyId } = requireIdentity(req);
-        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds } = req.body || {};
+        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds, styleId } = req.body || {};
+
+        let editingStyle: Awaited<ReturnType<typeof resolveEditingStyleForJob>> | null = null;
+        if (styleId) {
+            editingStyle = await resolveEditingStyleForJob({ userId, companyId, styleId: String(styleId) });
+        }
+
+        const effectiveSkillIds =
+            Array.isArray(skillIds) && skillIds.length > 0
+                ? skillIds.map(String)
+                : (editingStyle?.defaultSkillIds || []);
+
         const resolvedSkills = await resolveSkillsForJob({
             userId,
             companyId,
-            skillIds: Array.isArray(skillIds) ? skillIds.map(String) : [],
+            skillIds: effectiveSkillIds,
         });
         const mergedInstructions = {
             ...(instructions && typeof instructions === 'object' ? instructions : {}),
             selectedSkills: resolvedSkills,
+            ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
             ...(Array.isArray(sourceAssets) ? { sourceAssets } : {}),
         };
         const job = await createRenderJob({
@@ -338,6 +440,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             sourceAssetUrls: Array.isArray(sourceAssetUrls) ? sourceAssetUrls.map(String) : [],
             projectId: projectId ? String(projectId) : null,
             calendarPieceId: calendarPieceId ? String(calendarPieceId) : null,
+            styleId: editingStyle ? editingStyle.id : null,
         });
         return res.status(201).json({ success: true, job });
     } catch (err) {

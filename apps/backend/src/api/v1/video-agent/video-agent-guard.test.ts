@@ -6,6 +6,7 @@ import {
     assertVideoOnlyPrompt,
     classifyAndValidateUpload,
     validateJobInstructionsAndAssets,
+    validateStyleReferenceAssets,
 } from './video-agent-guard';
 import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
 
@@ -133,4 +134,40 @@ test('parses quota exhaustion reset ETA and computes account quota status accura
         new Date(base.getTime() + 120_000)
     );
     assert.equal(clearedAfterReset.quotaExhausted, false);
+});
+
+test('validates unlimited personal editing style reference assets with strict user isolation', () => {
+    const valid = validateStyleReferenceAssets({
+        userId: 'u_alice',
+        companyId: 'c1',
+        rawAssets: [
+            {
+                key: 'video-agent-uploads/c1/u_alice/ref-1/style_demo.mp4',
+                url: 'https://r2.example/style_demo.mp4',
+                filename: 'style_demo.mp4',
+                mimeType: 'video/mp4',
+                sizeBytes: 25 * 1024 * 1024,
+            },
+        ],
+    });
+    assert.equal(valid.length, 1);
+    assert.equal(valid[0].category, 'video');
+
+    assert.throws(
+        () =>
+            validateStyleReferenceAssets({
+                userId: 'u_alice',
+                companyId: 'c1',
+                rawAssets: [
+                    {
+                        key: 'video-agent-uploads/c1/u_bob/ref-1/stolen.mp4',
+                        url: 'https://r2.example/stolen.mp4',
+                        filename: 'stolen.mp4',
+                        mimeType: 'video/mp4',
+                        sizeBytes: 1024,
+                    },
+                ],
+            }),
+        { code: 'STYLE_REFERENCE_OWNERSHIP_DENIED' }
+    );
 });

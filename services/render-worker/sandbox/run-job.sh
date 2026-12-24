@@ -20,6 +20,18 @@ fi
 if [ -d /opt/template-remotion/node_modules ] && [ ! -e /workspace/project/node_modules ]; then
   ln -s /opt/template-remotion/node_modules /workspace/project/node_modules
 fi
+# Extract 6-frame contact sheets + ffprobe JSON for any user style reference videos
+if [ -d /workspace/style/references ]; then
+  ref_idx=1
+  for ref_vid in /workspace/style/references/*.mp4 /workspace/style/references/*.mov /workspace/style/references/*.webm /workspace/style/references/*.mkv /workspace/style/references/*.m4v; do
+    [ -e "$ref_vid" ] || continue
+    ffprobe -v quiet -print_format json -show_format -show_streams "$ref_vid" > "/workspace/style/references/ref_${ref_idx}_probe.json" || true
+    dur=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$ref_vid" 2>/dev/null || echo "10")
+    step=$(python3 -c "d=max(1.0, float('${dur:-10}')); print(max(0.1, 6.0/d))" 2>/dev/null || echo "0.5")
+    ffmpeg -y -i "$ref_vid" -vf "fps=${step},scale=360:-1,tile=3x2" -frames:v 1 -q:v 3 "/workspace/style/references/ref_${ref_idx}_sheet.jpg" >/dev/null 2>&1 || true
+    ref_idx=$((ref_idx + 1))
+  done
+fi
 cd /workspace/project
 
 PROMPT_FILE="/workspace/agent_prompt.txt"
@@ -30,7 +42,11 @@ If /workspace/assets/MANIFEST.json exists, inspect the user-attached videos, ima
 
 Requirements:
 1. FIRST read /workspace/skills/INDEX.md and every skill file listed there (base building blocks + user-selected skills), and apply them throughout your video.
-2. CHECKPOINT / RESUME RULE:
+2. PERSONAL EDITING STYLE & REFERENCE MATCHING:
+   - If /workspace/style/STYLE.md exists, read it FIRST alongside any reference MP4 contact sheets (`/workspace/style/references/ref_*_sheet.jpg`), ffprobe metadata (`ref_*_probe.json`), and reference images/audio.
+   - Replicate the exact signature style described and shown (color palette hexes, font pairings, caption cadence & highlight pill style, cut pacing, transition speed, and visual motion tokens).
+   - Also write a concise <= 25-line reusable design summary into /workspace/out/style_notes.md before finishing so future renders in this style automatically remember and preserve the look like a persistent PC studio workspace.
+3. CHECKPOINT / RESUME RULE:
    - If `isResume` is true in /workspace/REQUEST.json, /workspace/project ALREADY holds files from an earlier interrupted run (scripts, audio/vo.wav, scenes, or renders). Inspect what already exists first, REUSE all valid completed scenes and audio, and only finish what remains so you save tokens and render time.
 3. VOICE & AUDIO (CRITICAL):
    - Check `instructions.voiceMode` in /workspace/REQUEST.json (`ai_voice`, `original_audio`, `custom_audio`, or `silent`).

@@ -1152,6 +1152,7 @@ model VideoRenderJob {
   agentAccountId     String
   provider           VideoAgentProvider
   parentJobId        String?
+  styleId            String?
   projectId          String?
   calendarPieceId    String?
 
@@ -1209,4 +1210,29 @@ model VideoAgentSkill {
   @@unique([userId, slug])
   @@index([companyId, userId])
   @@map("video_agent_skills")
+}
+
+/// Unlimited per-user personal 2D video editing styles with prompt guidelines,
+/// R2-stored reference MP4/media files, default skills, and auto-learned AI style memory.
+model VideoAgentStyle {
+  id                   String    @id @default(uuid())
+  companyId            String
+  userId               String
+  name                 String
+  description          String?   @db.Text
+  guidelinesPrompt     String    @db.Text
+  referenceAssets      Json      @default("[]")
+  defaultSkillIds      String[]  @default([])
+  preferredAspectRatio String?
+  preferredVoiceMode   String?
+  preferredVoiceId     String?
+  learnedNotesMd       String?   @db.Text
+  usageCount           Int       @default(0)
+  isDefault            Boolean   @default(false)
+  lastUsedAt           DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([companyId, userId])
+  @@map("video_agent_styles")
 }

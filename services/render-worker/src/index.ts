@@ -121,6 +121,24 @@ async function processJob(job: any): Promise<void> {
                 lastQuotaMessage: null,
             },
         });
+        if (job.styleId) {
+            const inst = (job.instructions && typeof job.instructions === 'object'
+                ? (job.instructions as Record<string, unknown>)
+                : {});
+            await prisma.videoAgentStyle
+                .updateMany({
+                    where: { id: job.styleId, userId: job.userId, companyId: job.companyId },
+                    data: {
+                        usageCount: { increment: 1 },
+                        lastUsedAt: new Date(),
+                        ...(out.learnedStyleNotes ? { learnedNotesMd: out.learnedStyleNotes } : {}),
+                        ...(typeof inst.aspectRatio === 'string' ? { preferredAspectRatio: inst.aspectRatio } : {}),
+                        ...(typeof inst.voiceMode === 'string' ? { preferredVoiceMode: inst.voiceMode } : {}),
+                        ...(typeof inst.voiceId === 'string' ? { preferredVoiceId: inst.voiceId } : {}),
+                    },
+                })
+                .catch(() => {});
+        }
         await notifyBackend(job.id);
         console.log(`[render-worker] Completed job ${job.id}`);
     } catch (err: any) {

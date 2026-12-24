@@ -6,6 +6,7 @@ import 'package:social_studio_mobile/core/services/push_notifications.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/editing_style_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
 
@@ -282,6 +283,73 @@ void main() {
       expect(find.text('Videos Ready'), findsOneWidget);
       expect(find.text('4'), findsOneWidget);
       expect(find.text('Switch / New ID'), findsOneWidget);
+    });
+
+    test('parses VideoAgentEditingStyle with MP4 references and learned memory', () {
+      final style = VideoAgentEditingStyle.fromJson({
+        'id': 'style_1',
+        'name': 'Dark Neon Reels',
+        'guidelinesPrompt': 'Bold cyan pill captions, punch-in zoom, dark glassmorphic charts.',
+        'defaultSkillIds': ['builtin:reel-kinetic-captions'],
+        'learnedNotesMd': '- Font: Inter Bold\n- BG: #060913',
+        'usageCount': 7,
+        'isDefault': true,
+        'referenceAssets': [
+          {
+            'key': 'video-agent-uploads/c1/u1/r1/ref.mp4',
+            'url': 'https://r2.example/ref.mp4',
+            'category': 'video',
+            'filename': 'ref.mp4',
+            'mimeType': 'video/mp4',
+            'sizeBytes': 1234567,
+          },
+        ],
+      });
+      expect(style.name, 'Dark Neon Reels');
+      expect(style.referenceVideoCount, 1);
+      expect(style.usageCount, 7);
+      expect(style.isDefault, isTrue);
+      expect(style.learnedNotesMd, contains('#060913'));
+    });
+
+    testWidgets('EditingStylesManagerSheet displays custom styles, reference count, and memory indicator', (tester) async {
+      final mockStyles = [
+        const VideoAgentEditingStyle(
+          id: 's1',
+          name: 'My Agency Reel Style',
+          guidelinesPrompt: 'Fast cuts, Hinglish yellow pills, subtle bass hits.',
+          usageCount: 3,
+          isDefault: true,
+          learnedNotesMd: 'Inter Black + #0B1220 canvas',
+          referenceAssets: [
+            UploadedVideoAsset(
+              key: 'video-agent-uploads/c1/u1/r1/demo.mp4',
+              url: 'https://r2.example/demo.mp4',
+              category: 'video',
+              filename: 'demo.mp4',
+              mimeType: 'video/mp4',
+              sizeBytes: 500000,
+            ),
+          ],
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentStylesProvider.overrideWith((ref) async => mockStyles),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: EditingStylesManagerSheet()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('My Agency Reel Style'), findsOneWidget);
+      expect(find.text('1 ref files'), findsOneWidget);
+      expect(find.text('3 uses'), findsOneWidget);
+      expect(find.text('Memory learned'), findsOneWidget);
     });
   });
 }

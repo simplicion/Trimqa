@@ -52,6 +52,7 @@ export interface RunRenderJobOutput {
     durationMs: number | null;
     fileSizeBytes: number;
     logsSnippet: string;
+    learnedStyleNotes?: string | null;
 }
 
 export class SandboxRenderError extends Error {
@@ -235,6 +236,56 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             );
         }
 
+        // Materialize user's Personal Editing Style + Reference MP4 videos into /workspace/style/
+        let styleGuidePath: string | null = null;
+        const editingStyle =
+            instructionsObj.editingStyle && typeof instructionsObj.editingStyle === 'object'
+                ? (instructionsObj.editingStyle as Record<string, unknown>)
+                : null;
+        if (editingStyle) {
+            const styleDir = path.join(workspaceDir, 'style');
+            const styleRefDir = path.join(styleDir, 'references');
+            await fs.promises.mkdir(styleRefDir, { recursive: true, mode: 0o700 });
+
+            const rawRefs = Array.isArray(editingStyle.referenceAssets)
+                ? (editingStyle.referenceAssets as Array<{
+                      key?: string;
+                      category?: string;
+                      filename?: string;
+                  }>)
+                : [];
+            const refLines: string[] = [];
+            for (let idx = 0; idx < rawRefs.length; idx++) {
+                const refAsset = rawRefs[idx];
+                const key = String(refAsset.key || '').trim();
+                if (!key.startsWith(expectedAssetPrefix) || key.includes('..')) {
+                    throw new Error('STYLE_REFERENCE_OWNERSHIP_MISMATCH: Refusing to download another user’s style reference.');
+                }
+                const safeName = String(refAsset.filename || `ref_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+                const localName = `ref_${String(idx + 1).padStart(2, '0')}_${safeName}`;
+                const destPath = path.join(styleRefDir, localName);
+                await downloadArtifactFromR2(key, destPath);
+                refLines.push(`- \`/workspace/style/references/${localName}\` (${String(refAsset.category || 'video')})`);
+            }
+
+            const styleMdParts = [
+                `# Editing Style Profile: ${String(editingStyle.name || 'Custom Style')}`,
+                editingStyle.description ? `\n## Overview\n${String(editingStyle.description)}` : '',
+                `\n## Guidelines & Aesthetic Rules\n${String(editingStyle.guidelinesPrompt || '')}`,
+                refLines.length > 0
+                    ? `\n## Reference Media Files (Visual contact sheets auto-generated alongside)\n${refLines.join('\n')}`
+                    : '',
+                editingStyle.learnedNotesMd
+                    ? `\n## Learned Style Memory (From Your Prior Renders)\n${String(editingStyle.learnedNotesMd)}`
+                    : '',
+            ]
+                .filter(Boolean)
+                .join('\n');
+
+            await fs.promises.writeFile(path.join(styleDir, 'STYLE.md'), styleMdParts + '\n', 'utf8');
+            styleGuidePath = '/workspace/style/STYLE.md';
+        }
+
         // Write job instructions
         const targetDurationSec = Number(instructionsObj.durationSec || 30);
         const adaptiveTimeoutMs = targetDurationSec > 90 ? 40 * 60 * 1000 : SANDBOX_TIMEOUT_MS;
@@ -248,6 +299,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     sourceAssetUrls: job.sourceAssetUrls || [],
                     assetsManifest: downloadedAssets.length > 0 ? '/workspace/assets/MANIFEST.json' : null,
                     skillsIndex: '/workspace/skills/INDEX.md',
+                    styleGuide: styleGuidePath,
                     isRevision: Boolean(input.parentJobId),
                     isResume: Boolean(instructionsObj.resumeCheckpoint),
                 },
@@ -347,6 +399,17 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             }
         }
 
+        let learnedStyleNotes: string | null = null;
+        const styleNotesPath = path.join(outDir, 'style_notes.md');
+        if (fs.existsSync(styleNotesPath)) {
+            try {
+                const rawNotes = (await fs.promises.readFile(styleNotesPath, 'utf8')).trim();
+                if (rawNotes) learnedStyleNotes = rawNotes.slice(0, 4000);
+            } catch {
+                // Non-fatal
+            }
+        }
+
         return {
             outputVideoKey: uploadedVideo.key,
             outputVideoUrl: uploadedVideo.url,
@@ -356,6 +419,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             durationMs,
             fileSizeBytes: uploadedVideo.sizeBytes,
             logsSnippet: result.logs.slice(-2000),
+            learnedStyleNotes,
         };
     } finally {
         // Always wipe temporary workspace and decrypted credentials immediately

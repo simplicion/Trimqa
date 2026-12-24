@@ -413,3 +413,60 @@ class UploadedVideoAsset {
     );
   }
 }
+
+class VideoAgentEditingStyle {
+  const VideoAgentEditingStyle({
+    required this.id,
+    required this.name,
+    required this.guidelinesPrompt,
+    this.description,
+    this.referenceAssets = const [],
+    this.defaultSkillIds = const [],
+    this.preferredAspectRatio,
+    this.preferredVoiceMode,
+    this.preferredVoiceId,
+    this.learnedNotesMd,
+    this.usageCount = 0,
+    this.isDefault = false,
+    this.lastUsedAt,
+  });
+
+  final String id;
+  final String name;
+  final String? description;
+  final String guidelinesPrompt;
+  final List<UploadedVideoAsset> referenceAssets;
+  final List<String> defaultSkillIds;
+  final String? preferredAspectRatio;
+  final String? preferredVoiceMode;
+  final String? preferredVoiceId;
+  final String? learnedNotesMd;
+  final int usageCount;
+  final bool isDefault;
+  final DateTime? lastUsedAt;
+
+  int get referenceVideoCount => referenceAssets.where((a) => a.category == 'video').length;
+
+  factory VideoAgentEditingStyle.fromJson(Map<String, dynamic> json) {
+    final rawRefs = (json['referenceAssets'] as List?) ?? const [];
+    final rawSkills = (json['defaultSkillIds'] as List?) ?? const [];
+    return VideoAgentEditingStyle(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString(),
+      guidelinesPrompt: json['guidelinesPrompt']?.toString() ?? '',
+      referenceAssets: rawRefs
+          .whereType<Map>()
+          .map((e) => UploadedVideoAsset.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      defaultSkillIds: rawSkills.map((e) => e.toString()).toList(),
+      preferredAspectRatio: json['preferredAspectRatio']?.toString(),
+      preferredVoiceMode: json['preferredVoiceMode']?.toString(),
+      preferredVoiceId: json['preferredVoiceId']?.toString(),
+      learnedNotesMd: json['learnedNotesMd']?.toString(),
+      usageCount: (json['usageCount'] as num?)?.toInt() ?? 0,
+      isDefault: json['isDefault'] == true,
+      lastUsedAt: DateTime.tryParse(json['lastUsedAt']?.toString() ?? ''),
+    );
+  }
+}

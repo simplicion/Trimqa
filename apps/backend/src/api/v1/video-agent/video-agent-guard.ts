@@ -139,12 +139,37 @@ export function validateJobInstructionsAndAssets(params: {
     }
     raw.voiceId = voiceId;
 
-    const rawAssets = Array.isArray(params.sourceAssets) ? params.sourceAssets : [];
-    if (rawAssets.length > MAX_TOTAL_ATTACHMENTS) {
-        throw new VideoAgentGuardError(400, 'TOO_MANY_ATTACHMENTS', `Maximum ${MAX_TOTAL_ATTACHMENTS} attachments per video.`);
+    const expectedPrefix = `video-agent-uploads/${params.companyId}/${params.userId}/`;
+    const validated = validateAttachmentList({
+        rawAssets: params.sourceAssets,
+        expectedPrefix,
+        maxCount: MAX_TOTAL_ATTACHMENTS,
+        ownershipErrorCode: 'ATTACHMENT_OWNERSHIP_DENIED',
+        ownershipErrorMessage: 'Attachment key does not belong to your private upload workspace.',
+        enforcePerCategoryLimit: true,
+    });
+
+    if (validated.length > 0) {
+        raw.sourceAssets = validated;
     }
 
-    const expectedPrefix = `video-agent-uploads/${params.companyId}/${params.userId}/`;
+    return { instructions: raw, assets: validated };
+}
+
+export function validateAttachmentList(params: {
+    rawAssets?: unknown[];
+    expectedPrefix: string;
+    maxCount?: number;
+    ownershipErrorCode?: string;
+    ownershipErrorMessage?: string;
+    enforcePerCategoryLimit?: boolean;
+}): ValidatedAttachment[] {
+    const rawAssets = Array.isArray(params.rawAssets) ? params.rawAssets : [];
+    const maxCount = params.maxCount ?? MAX_TOTAL_ATTACHMENTS;
+    if (rawAssets.length > maxCount) {
+        throw new VideoAgentGuardError(400, 'TOO_MANY_ATTACHMENTS', `Maximum ${maxCount} attachments allowed.`);
+    }
+
     const counts: Record<AttachmentCategory, number> = { video: 0, image: 0, audio: 0 };
     let totalBytes = 0;
     const validated: ValidatedAttachment[] = [];
@@ -160,17 +185,17 @@ export function validateJobInstructionsAndAssets(params: {
         const mimeType = String(obj.mimeType || '').trim();
         const sizeBytes = Number(obj.sizeBytes || 0);
 
-        if (!key.startsWith(expectedPrefix) || key.includes('..')) {
+        if (!key.startsWith(params.expectedPrefix) || key.includes('..')) {
             throw new VideoAgentGuardError(
                 403,
-                'ATTACHMENT_OWNERSHIP_DENIED',
-                'Attachment key does not belong to your private upload workspace.'
+                params.ownershipErrorCode || 'ATTACHMENT_OWNERSHIP_DENIED',
+                params.ownershipErrorMessage || 'Attachment key does not belong to your private upload workspace.'
             );
         }
 
         const { category, safeFilename } = classifyAndValidateUpload({ filename, mimeType, sizeBytes });
         counts[category] += 1;
-        if (counts[category] > ATTACHMENT_LIMITS[category].maxFiles) {
+        if (params.enforcePerCategoryLimit !== false && counts[category] > ATTACHMENT_LIMITS[category].maxFiles) {
             throw new VideoAgentGuardError(
                 400,
                 'ATTACHMENT_LIMIT_EXCEEDED',
@@ -190,11 +215,22 @@ export function validateJobInstructionsAndAssets(params: {
         validated.push({ key, url, category, filename: safeFilename, mimeType, sizeBytes });
     }
 
-    if (validated.length > 0) {
-        raw.sourceAssets = validated;
-    }
+    return validated;
+}
 
-    return { instructions: raw, assets: validated };
+export function validateStyleReferenceAssets(params: {
+    userId: string;
+    companyId: string;
+    rawAssets?: unknown[];
+}): ValidatedAttachment[] {
+    return validateAttachmentList({
+        rawAssets: params.rawAssets,
+        expectedPrefix: `video-agent-uploads/${params.companyId}/${params.userId}/`,
+        maxCount: 6,
+        ownershipErrorCode: 'STYLE_REFERENCE_OWNERSHIP_DENIED',
+        ownershipErrorMessage: 'Style reference asset does not belong to your account.',
+        enforcePerCategoryLimit: false,
+    });
 }
 
 const FORBIDDEN_SYSTEM_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [

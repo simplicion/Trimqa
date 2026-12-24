@@ -69,6 +69,7 @@ class VideoAgentApi {
     String? calendarPieceId,
     List<String>? skillIds,
     List<UploadedVideoAsset>? sourceAssets,
+    String? styleId,
   }) async {
     final json = await _client.post(
       '$_base/jobs',
@@ -78,6 +79,7 @@ class VideoAgentApi {
         'instructions': ?instructions,
         'projectId': ?projectId,
         'calendarPieceId': ?calendarPieceId,
+        if (styleId != null && styleId.isNotEmpty) 'styleId': styleId,
         if (skillIds != null && skillIds.isNotEmpty) 'skillIds': skillIds,
         if (sourceAssets != null && sourceAssets.isNotEmpty)
           'sourceAssets': sourceAssets.map((a) => a.toJson()).toList(),
@@ -158,6 +160,75 @@ class VideoAgentApi {
 
   Future<void> deleteCustomSkill(String skillId) async {
     await _client.delete('$_base/skills/$skillId');
+  }
+
+  Future<List<VideoAgentEditingStyle>> listStyles({String? search}) async {
+    final json = await _client.get(
+      '$_base/styles',
+      query: {
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      },
+    );
+    final raw = (json['styles'] as List?) ?? const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  Future<VideoAgentEditingStyle> createStyle({
+    required String name,
+    String? description,
+    required String guidelinesPrompt,
+    List<UploadedVideoAsset> referenceAssets = const [],
+    List<String> defaultSkillIds = const [],
+    String? preferredAspectRatio,
+    String? preferredVoiceMode,
+    String? preferredVoiceId,
+    bool isDefault = false,
+  }) async {
+    final json = await _client.post(
+      '$_base/styles',
+      body: {
+        'name': name.trim(),
+        if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
+        'guidelinesPrompt': guidelinesPrompt.trim(),
+        'referenceAssets': referenceAssets.map((a) => a.toJson()).toList(),
+        'defaultSkillIds': defaultSkillIds,
+        'preferredAspectRatio': ?preferredAspectRatio,
+        'preferredVoiceMode': ?preferredVoiceMode,
+        'preferredVoiceId': ?preferredVoiceId,
+        'isDefault': isDefault,
+      },
+    );
+    return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(json['style'] as Map));
+  }
+
+  Future<VideoAgentEditingStyle> updateStyle({
+    required String styleId,
+    String? name,
+    String? description,
+    String? guidelinesPrompt,
+    List<UploadedVideoAsset>? referenceAssets,
+    List<String>? defaultSkillIds,
+    bool? isDefault,
+  }) async {
+    final json = await _client.patch(
+      '$_base/styles/$styleId',
+      body: {
+        if (name != null) 'name': name.trim(),
+        if (description != null) 'description': description.trim(),
+        if (guidelinesPrompt != null) 'guidelinesPrompt': guidelinesPrompt.trim(),
+        if (referenceAssets != null) 'referenceAssets': referenceAssets.map((a) => a.toJson()).toList(),
+        'defaultSkillIds': ?defaultSkillIds,
+        'isDefault': ?isDefault,
+      },
+    );
+    return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(json['style'] as Map));
+  }
+
+  Future<void> deleteStyle(String styleId) async {
+    await _client.delete('$_base/styles/$styleId');
   }
 
   Future<VideoRenderJob> reviseJob({

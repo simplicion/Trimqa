@@ -23,6 +23,10 @@ final videoAgentSkillsProvider = FutureProvider.autoDispose<VideoSkillsCatalog>(
   return ref.read(videoAgentApiProvider).listSkills();
 });
 
+final videoAgentStylesProvider = FutureProvider.autoDispose<List<VideoAgentEditingStyle>>((ref) async {
+  return ref.read(videoAgentApiProvider).listStyles();
+});
+
 /// Entry point when the user taps "2D Animation Video":
 /// - First time (no connected engine): opens [AgentProviderSheet] so they pick
 ///   Claude Code or Google Antigravity and sign in to their isolated account.
