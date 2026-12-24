@@ -41,7 +41,7 @@ EOF
 case "${AGENT_PROVIDER:-}" in
   CLAUDE_CODE)
     if command -v claude >/dev/null 2>&1; then
-      claude -p --dangerously-skip-permissions "$(cat "$PROMPT_FILE")"
+      claude --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")"
     else
       echo "ERROR: claude CLI is not installed in sandbox image." >&2
       exit 127
@@ -49,7 +49,7 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   ANTIGRAVITY)
     if command -v agy >/dev/null 2>&1; then
-      agy -p --no-server --dangerously-skip-permissions "$(cat "$PROMPT_FILE")"
+      agy --no-server --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")"
     else
       echo "ERROR: agy (Google Antigravity CLI) is not installed in sandbox image." >&2
       exit 127
