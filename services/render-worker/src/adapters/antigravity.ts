@@ -17,6 +17,12 @@ export const antigravityAdapter: AgentProviderAdapter = {
 
         if (authMode === 'api_key' && typeof bundle.apiKey === 'string') {
             env.GEMINI_API_KEY = bundle.apiKey;
+        } else if (typeof bundle.serviceAccountJson === 'string') {
+            const configDir = path.join(homeDir, '.gemini', 'antigravity-cli');
+            await fs.promises.mkdir(configDir, { recursive: true, mode: 0o700 });
+            const saPath = path.join(configDir, 'sa.json');
+            await fs.promises.writeFile(saPath, bundle.serviceAccountJson, { mode: 0o600 });
+            env.GOOGLE_APPLICATION_CREDENTIALS = '/home/renderuser/.gemini/antigravity-cli/sa.json';
         } else if (typeof bundle.settingsJson === 'string') {
             const configDir = path.join(homeDir, '.gemini', 'antigravity-cli');
             await fs.promises.mkdir(configDir, { recursive: true, mode: 0o700 });

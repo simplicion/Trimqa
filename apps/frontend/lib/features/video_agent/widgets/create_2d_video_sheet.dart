@@ -280,6 +280,28 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 ),
               ),
             ),
+            if (_selectedSkillIds.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Consumer(
+                builder: (_, ref, _) {
+                  final catalog = ref.watch(videoAgentSkillsProvider).valueOrNull;
+                  return Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _selectedSkillIds.map((id) {
+                      final match = catalog?.skills.where((s) => s.id == id).firstOrNull;
+                      final label = match?.name ?? id.replaceFirst('builtin:', '');
+                      return InputChip(
+                        label: Text(label, style: const TextStyle(fontSize: 11, color: Colors.white)),
+                        backgroundColor: const Color(0xFF1E293B),
+                        deleteIconColor: Colors.white70,
+                        onDeleted: () => setState(() => _selectedSkillIds.remove(id)),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 10),
               Text(_error!, style: const TextStyle(color: Color(0xFFF87171), fontSize: 12)),

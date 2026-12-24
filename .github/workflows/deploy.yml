@@ -152,11 +152,14 @@ jobs:
             fi
 
             echo "=== [5/6] Starting / Reloading PM2 Service ==="
-            if [ -f "services/trend-worker/.venv/bin/uvicorn" ] || [ -f "services/diarize-worker/.venv/bin/uvicorn" ] || [ -f "services/align-worker/.venv/bin/uvicorn" ]; then
+            if [ -f "services/trend-worker/.venv/bin/uvicorn" ] || [ -f "services/diarize-worker/.venv/bin/uvicorn" ] || [ -f "services/align-worker/.venv/bin/uvicorn" ] || [ -f "services/render-worker/src/index.ts" ]; then
               pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend || pm2 start ecosystem.config.cjs --only 180socialstudio-backend
               [ -f "services/trend-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-trend-worker || echo "::warning::trend-worker reload failed")
               [ -f "services/diarize-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-diarize-worker || echo "::warning::diarize-worker reload failed")
               [ -f "services/align-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-align-worker || echo "::warning::align-worker reload failed")
+              if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && [ -f "services/render-worker/src/index.ts" ]; then
+                pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker || echo "::warning::render-worker reload failed"
+              fi
             else
               pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend || pm2 start ecosystem.config.cjs --only 180socialstudio-backend
             fi

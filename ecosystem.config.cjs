@@ -95,5 +95,42 @@ module.exports = {
           },
         }]
       : []),
+    // Isolated 2D animation video render worker (enabled when VIDEO_AGENT_VAULT_KEY is set on the host).
+    ...(be.VIDEO_AGENT_VAULT_KEY && fs.existsSync(path.join(__dirname, 'services/render-worker/src/index.ts'))
+      ? [{
+          name: '180socialstudio-render-worker',
+          script: 'node_modules/.bin/tsx',
+          args: 'services/render-worker/src/index.ts',
+          cwd: __dirname,
+          exec_mode: 'fork',
+          instances: 1,
+          autorestart: true,
+          watch: false,
+          max_memory_restart: '900M',
+          env: {
+            NODE_ENV: 'production',
+            BACKEND_INTERNAL_URL: 'http://127.0.0.1:4005',
+            ...pick(
+              'DATABASE_URL',
+              'REDIS_URL',
+              'VIDEO_AGENT_VAULT_KEY',
+              'VIDEO_AGENT_VAULT_KEY_ID',
+              'RENDER_WORKER_SECRET',
+              'RENDER_SANDBOX_IMAGE',
+              'MAX_CONCURRENT_RENDERS',
+              'R2_ENDPOINT',
+              'R2_BUCKET_NAME',
+              'R2_ACCESS_KEY',
+              'R2_SECRET_KEY',
+              'REELS_CDN_URL',
+              'CLOUDFLARE_R2_ENDPOINT',
+              'CLOUDFLARE_R2_BUCKET_NAME',
+              'CLOUDFLARE_R2_ACCESS_KEY_ID',
+              'CLOUDFLARE_R2_SECRET_ACCESS_KEY',
+              'CLOUDFLARE_R2_PUBLIC_URL',
+            ),
+          },
+        }]
+      : []),
   ],
 };

@@ -1,0 +1,187 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:social_studio_mobile/core/services/push_notifications.dart';
+import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
+import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
+
+void main() {
+  group('VideoAgentModels', () {
+    test('parses provider aliases accurately', () {
+      expect(VideoAgentProvider.fromApi('CLAUDE_CODE'), VideoAgentProvider.claudeCode);
+      expect(VideoAgentProvider.fromApi('claude'), VideoAgentProvider.claudeCode);
+      expect(VideoAgentProvider.fromApi('ANTIGRAVITY'), VideoAgentProvider.antigravity);
+      expect(VideoAgentProvider.fromApi('agy'), VideoAgentProvider.antigravity);
+    });
+
+    test('parses VideoSkillsCatalog with base, built-in, and private custom skills', () {
+      final catalog = VideoSkillsCatalog.fromJson({
+        'categories': [
+          {'id': 'base', 'label': 'Base Building Blocks'},
+          {'id': 'custom', 'label': 'My Custom Skills'},
+        ],
+        'skills': [
+          {
+            'id': 'builtin:base-beat-sheet',
+            'slug': 'base-beat-sheet',
+            'name': 'Beat Sheet & Storyboard',
+            'category': 'base',
+            'source': 'core_base',
+            'isBase': true,
+            'isCustom': false,
+            'description': 'Structure prompts into timed beats',
+            'instructionsMd': '# Beat Sheet',
+            'tags': ['base'],
+          },
+          {
+            'id': 'custom_uuid_1',
+            'slug': 'brand-hooks',
+            'name': 'Brand Kinetic Hooks',
+            'category': 'custom',
+            'source': 'user_custom',
+            'isBase': false,
+            'isCustom': true,
+            'description': 'Private brand hook recipe',
+            'instructionsMd': '# Custom Hook',
+            'tags': ['brand'],
+          },
+        ],
+      });
+
+      expect(catalog.skills.length, 2);
+      expect(catalog.skills.first.isBase, isTrue);
+      expect(catalog.skills.last.isCustom, isTrue);
+      expect(catalog.categories.length, 2);
+    });
+
+    test('routes FCM push notification payloads for 2D renders', () {
+      expect(
+        PushNotificationService.locationFor({
+          'type': 'video_render_completed',
+          'jobId': 'job_123',
+        }),
+        '/video-agent/job_123',
+      );
+      expect(
+        PushNotificationService.locationFor({
+          'type': 'video_render_failed',
+          'jobId': 'job_999',
+        }),
+        '/video-agent/job_999',
+      );
+    });
+  });
+
+  group('VideoAgent Widgets', () {
+    testWidgets('AgentProviderSheet shows Claude Code, Google Antigravity, and isolation note', (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: AgentProviderSheet()),
+          ),
+        ),
+      );
+
+      expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
+      expect(find.text('Claude Code'), findsOneWidget);
+      expect(find.text('Google Antigravity'), findsOneWidget);
+      expect(find.textContaining('Strict account isolation'), findsOneWidget);
+    });
+
+    testWidgets('SkillsPickerSheet searches, filters categories, and selects checkboxes', (tester) async {
+      final mockCatalog = VideoSkillsCatalog(
+        categories: const [
+          VideoSkillCategory(id: 'base', label: 'Base Building Blocks'),
+          VideoSkillCategory(id: 'reel_engine', label: 'Reel Engine'),
+          VideoSkillCategory(id: 'custom', label: 'My Custom Skills'),
+        ],
+        skills: const [
+          VideoAgentSkill(
+            id: 'builtin:base-beat-sheet',
+            slug: 'base-beat-sheet',
+            name: 'Beat Sheet & Storyboard',
+            category: 'base',
+            source: 'core_base',
+            isBase: true,
+            isCustom: false,
+            description: 'Timed beats',
+            instructionsMd: '# Base',
+            tags: ['base'],
+          ),
+          VideoAgentSkill(
+            id: 'builtin:reel-kinetic-captions',
+            slug: 'reel-kinetic-captions',
+            name: 'Kinetic ASS Captions',
+            category: 'reel_engine',
+            source: 'rahul_vidat',
+            isBase: false,
+            isCustom: false,
+            description: 'Word-by-word captions',
+            instructionsMd: '# Captions',
+            tags: ['captions'],
+          ),
+          VideoAgentSkill(
+            id: 'custom_1',
+            slug: 'my-secret-sauce',
+            name: 'My Private Brand Style',
+            category: 'custom',
+            source: 'user_custom',
+            isBase: false,
+            isCustom: true,
+            description: 'Private skill',
+            instructionsMd: '# Secret',
+            tags: ['brand'],
+          ),
+        ],
+      );
+
+      Set<String>? result;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentSkillsProvider.overrideWith((ref) async => mockCatalog),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      result = await SkillsPickerSheet.show(ctx, initialSelectedIds: {});
+                    },
+                    child: const Text('Open Skills'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Skills'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Beat Sheet & Storyboard'), findsOneWidget);
+      expect(find.text('Kinetic ASS Captions'), findsOneWidget);
+      expect(find.text('My Private Brand Style'), findsOneWidget);
+      expect(find.text('PRIVATE'), findsOneWidget);
+
+      // Search filters list
+      await tester.enterText(find.byType(TextField), 'captions');
+      await tester.pumpAndSettle();
+      expect(find.text('Kinetic ASS Captions'), findsOneWidget);
+      expect(find.text('My Private Brand Style'), findsNothing);
+
+      // Select checkbox and apply
+      await tester.tap(find.text('Kinetic ASS Captions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply Skills (1 extra + 5 base)'));
+      await tester.pumpAndSettle();
+
+      expect(result, equals({'builtin:reel-kinetic-captions'}));
+    });
+  });
+}

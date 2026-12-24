@@ -255,11 +255,11 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                               itemBuilder: (_, idx) {
                                 final s = filtered[idx];
                                 final checked = s.isBase || _selectedIds.contains(s.id);
-                                return Container(
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF1E293B),
+                                return Material(
+                                  color: const Color(0xFF1E293B),
+                                  shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
+                                    side: BorderSide(
                                       color: s.isBase
                                           ? const Color(0xFF38BDF8).withValues(alpha: 0.4)
                                           : checked
@@ -267,6 +267,7 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                                               : Colors.transparent,
                                     ),
                                   ),
+                                  clipBehavior: Clip.antiAlias,
                                   child: CheckboxListTile(
                                     value: checked,
                                     onChanged: s.isBase

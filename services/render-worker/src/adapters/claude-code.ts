@@ -17,15 +17,20 @@ export const claudeCodeAdapter: AgentProviderAdapter = {
 
         if (authMode === 'api_key' && typeof bundle.apiKey === 'string') {
             env.ANTHROPIC_API_KEY = bundle.apiKey;
-        } else if (typeof bundle.configTarballB64 === 'string') {
-            const targetDir = path.join(homeDir, '.claude');
-            await fs.promises.mkdir(targetDir, { recursive: true, mode: 0o700 });
-            const tarPath = path.join(targetDir, 'session.json');
-            await fs.promises.writeFile(tarPath, JSON.stringify(bundle), { mode: 0o600 });
+        } else if (typeof bundle.oauthToken === 'string') {
+            // Long-lived token minted by `claude setup-token`
+            env.CLAUDE_CODE_OAUTH_TOKEN = bundle.oauthToken;
+        } else if (typeof bundle.authCode === 'string' && bundle.authCode.startsWith('sk-ant-oat')) {
+            // User pasted a `claude setup-token` OAuth token directly in the code box
+            env.CLAUDE_CODE_OAUTH_TOKEN = bundle.authCode;
         } else if (typeof bundle.credentialsJson === 'string') {
             const targetDir = path.join(homeDir, '.claude');
             await fs.promises.mkdir(targetDir, { recursive: true, mode: 0o700 });
             await fs.promises.writeFile(path.join(targetDir, '.credentials.json'), bundle.credentialsJson, { mode: 0o600 });
+        } else if (typeof bundle.configTarballB64 === 'string') {
+            const targetDir = path.join(homeDir, '.claude');
+            await fs.promises.mkdir(targetDir, { recursive: true, mode: 0o700 });
+            await fs.promises.writeFile(path.join(targetDir, 'session.json'), JSON.stringify(bundle), { mode: 0o600 });
         }
 
         return {
