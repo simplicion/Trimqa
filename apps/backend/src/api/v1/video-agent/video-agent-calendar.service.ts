@@ -572,7 +572,7 @@ export async function handleCalendarVideoOutcome(job: {
         select: { id: true },
     });
     if (existingPost) {
-        await db.socialPostVariant.deleteMany({ where: { socialPostId: existingPost.id } });
+        await db.socialPostVariant.deleteMany({ where: { postId: existingPost.id } });
     }
 
     const post = await db.socialPost.upsert({
