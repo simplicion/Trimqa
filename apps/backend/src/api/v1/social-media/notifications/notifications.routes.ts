@@ -23,14 +23,18 @@ export function createNotificationsRouter(dbOverride?: any) {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
             const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 25));
+            const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+            const where: Record<string, unknown> = projectId
+                ? { userId, OR: [{ projectId }, { projectId: null }] }
+                : { userId };
             const [items, unreadCount] = await Promise.all([
                 db().notification.findMany({
-                    where: { userId },
+                    where,
                     orderBy: [{ createdAt: 'desc' }],
                     take: limit,
                 }),
                 typeof db().notification.count === 'function'
-                    ? db().notification.count({ where: { userId, isRead: false } })
+                    ? db().notification.count({ where: { ...where, isRead: false } })
                     : Promise.resolve(0),
             ]);
             const resolvedUnread = typeof db().notification.count === 'function'

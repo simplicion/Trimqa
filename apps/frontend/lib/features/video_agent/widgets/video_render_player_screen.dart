@@ -298,6 +298,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       await ref.read(videoAgentApiProvider).reviseJob(
             parentJobId: widget.job.id,
             prompt: instructions,
+            projectId: widget.job.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
           );
       ref.invalidate(videoRenderJobsProvider);
       if (mounted) {
@@ -340,7 +341,10 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
     if (confirmDelete != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await ref.read(videoAgentApiProvider).deleteJob(widget.job.id);
+      await ref.read(videoAgentApiProvider).deleteJob(
+            widget.job.id,
+            projectId: widget.job.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
+          );
       ref.invalidate(videoRenderJobsProvider);
       if (mounted) Navigator.of(context).pop();
     } catch (e) {

@@ -1,5 +1,5 @@
 import { prisma } from '@workspace/db';
-import { VideoAgentError } from './video-agent.service';
+import { VideoAgentError, normalizeProjectId } from './video-agent.service';
 import { assertSafeSkillInstructions } from './video-agent-guard';
 import {
     BUILT_IN_VIDEO_SKILLS,
@@ -73,12 +73,14 @@ function customToPublic(row: any): PublicVideoSkill {
 
 export async function listUserVideoSkills(params: {
     userId: string;
+    projectId?: string | null;
     search?: string;
     category?: string;
 }): Promise<{ skills: PublicVideoSkill[]; categories: typeof SKILL_CATEGORIES }> {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const customRows: any[] = await db.videoAgentSkill.findMany({
-        where: { userId: params.userId, NOT: { category: 'carousel_template' } },
+        where: { userId: params.userId, projectId: scopedProjectId, NOT: { category: 'carousel_template' } },
         orderBy: { createdAt: 'desc' },
     });
 
@@ -110,6 +112,7 @@ export async function listUserVideoSkills(params: {
 
 export async function createCustomVideoSkill(params: {
     userId: string;
+    projectId?: string | null;
     name: string;
     description: string;
     instructionsMd: string;
@@ -130,8 +133,9 @@ export async function createCustomVideoSkill(params: {
 
     const baseSlug = slugify(name) || `custom-skill-${Date.now()}`;
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const existing = await db.videoAgentSkill.findFirst({
-        where: { userId: params.userId, slug: baseSlug },
+        where: { userId: params.userId, projectId: scopedProjectId, slug: baseSlug },
         select: { id: true },
     });
     const slug = existing ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
@@ -143,6 +147,7 @@ export async function createCustomVideoSkill(params: {
     const row = await db.videoAgentSkill.create({
         data: {
             userId: params.userId,
+            projectId: scopedProjectId,
             slug,
             name,
             category: params.category ? String(params.category).trim().toLowerCase() : 'custom',
@@ -157,14 +162,20 @@ export async function createCustomVideoSkill(params: {
 export async function updateCustomVideoSkill(params: {
     userId: string;
     skillId: string;
+    projectId?: string | null;
     name?: string;
     description?: string;
     instructionsMd?: string;
     tags?: string[];
 }): Promise<PublicVideoSkill> {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const existing = await db.videoAgentSkill.findFirst({
-        where: { id: params.skillId, userId: params.userId },
+        where: {
+            id: params.skillId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!existing) {
         throw new VideoAgentError(404, 'SKILL_NOT_FOUND', 'Custom skill not found.');
@@ -191,10 +202,16 @@ export async function updateCustomVideoSkill(params: {
 export async function deleteCustomVideoSkill(params: {
     userId: string;
     skillId: string;
+    projectId?: string | null;
 }): Promise<{ deleted: true; id: string }> {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const existing = await db.videoAgentSkill.findFirst({
-        where: { id: params.skillId, userId: params.userId },
+        where: {
+            id: params.skillId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
         select: { id: true },
     });
     if (!existing) {
@@ -208,11 +225,12 @@ export async function deleteCustomVideoSkill(params: {
  * Resolves the exact skill bundle injected into a render job's sandbox:
  * - Always includes all 5 Base Building-Block skills.
  * - Automatically attaches `3d-pbr-cinematic-engine` when a prompt or style targets 3D objects/scenes.
- * - Adds any built-in or owning-user custom skills explicitly selected by the user.
- * - Never leaks another user's custom skills.
+ * - Adds any built-in or owning-project custom skills explicitly selected by the user.
+ * - Never leaks another project's or another user's custom skills.
  */
 export async function resolveSkillsForJob(params: {
     userId: string;
+    projectId?: string | null;
     skillIds?: string[];
     prompt?: string;
     stylePreset?: string;
@@ -228,10 +246,12 @@ export async function resolveSkillsForJob(params: {
 
     if (customIds.length > 0) {
         const db = prisma as any;
+        const scopedProjectId = normalizeProjectId(params.projectId);
         const rows: any[] = await db.videoAgentSkill.findMany({
             where: {
                 id: { in: customIds },
                 userId: params.userId,
+                projectId: scopedProjectId,
             },
         });
         for (const row of rows) {

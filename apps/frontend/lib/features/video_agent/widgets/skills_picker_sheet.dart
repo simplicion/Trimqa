@@ -157,6 +157,7 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                             name: name,
                             description: descCtrl.text.trim(),
                             instructionsMd: body,
+                            projectId: ref.read(activeVideoAgentProjectIdProvider),
                           );
                       if (ctx.mounted) Navigator.of(ctx).pop(skill);
                     } catch (e) {
@@ -355,20 +356,25 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                                             onPressed: ref.watch(isActionInFlightProvider('video_skill:delete:${s.id}'))
                                                 ? null
                                                 : () async {
-                                                    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                                                      await ref.read(inFlightActionsProvider.notifier).runExclusive(
                                                       'video_skill:delete:${s.id}',
                                                       () async {
+                                                        final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+                                                        final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
                                                         setState(() => _selectedIds.remove(s.id));
-                                                        ref.read(optimisticDeletedSkillIdsProvider.notifier).update(
-                                                              (prev) => {...prev, s.id},
-                                                            );
+                                                        ref
+                                                            .read(optimisticDeletedSkillIdsForProjectProvider(projectKey).notifier)
+                                                            .update((prev) => {...prev, s.id});
                                                         try {
-                                                          await ref.read(videoAgentApiProvider).deleteCustomSkill(s.id);
+                                                          await ref.read(videoAgentApiProvider).deleteCustomSkill(
+                                                                s.id,
+                                                                projectId: effectiveProjectId,
+                                                              );
                                                           ref.invalidate(videoAgentSkillsProvider);
                                                         } catch (e) {
-                                                          ref.read(optimisticDeletedSkillIdsProvider.notifier).update(
-                                                                (prev) => {...prev}..remove(s.id),
-                                                              );
+                                                          ref
+                                                              .read(optimisticDeletedSkillIdsForProjectProvider(projectKey).notifier)
+                                                              .update((prev) => {...prev}..remove(s.id));
                                                           showGlobalError('Could not delete skill: ${errorText(e)}');
                                                         }
                                                       },

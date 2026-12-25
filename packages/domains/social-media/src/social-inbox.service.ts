@@ -156,6 +156,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
         const lead = await db.lead.create({
             data: {
                 userId,
+                projectId: conversation.projectId ?? null,
                 name: conversation.participantName || `@${conversation.participantHandle}`,
                 email: contact.email ?? null,
                 phone: contact.phone ?? null,

@@ -221,9 +221,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
   void _startPolling(String jobId) {
     _pollTimer?.cancel();
+    final effectiveProjectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
       try {
-        final updated = await ref.read(videoAgentApiProvider).getJob(jobId);
+        final updated = await ref.read(videoAgentApiProvider).getJob(jobId, projectId: effectiveProjectId);
         if (!mounted) return;
         setState(() => _activeJob = updated);
         if (!updated.isActive) {
@@ -238,7 +239,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   Future<void> _switchOrConnect(VideoAgentProvider provider) async {
     final acc = widget.snapshot.accountFor(provider);
     if (!acc.connected) {
-      final linked = await AgentConnectFlowSheet.show(context, provider: provider);
+      final linked = await AgentConnectFlowSheet.show(
+        context,
+        provider: provider,
+        projectId: widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
+      );
       if (linked == true) {
         ref.invalidate(videoAgentAccountsProvider);
         setState(() => _selectedProvider = provider);
@@ -337,10 +342,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         });
       }
       try {
+        final effectiveProjectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
         final job = await ref.read(videoAgentApiProvider).createJob(
               prompt: prompt,
               provider: _selectedProvider,
-              projectId: widget.projectId,
+              projectId: effectiveProjectId,
               calendarPieceId: widget.calendarPieceId,
               styleId: _selectedCustomStyle?.id,
               skillIds: _selectedSkillIds.toList(),
@@ -361,7 +367,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                   'voiceStyle': _voiceStyleController.text.trim(),
               },
             );
-        ref.read(optimisticVideoJobsOverlayProvider.notifier).applyUpsert(job);
+        ref
+            .read(optimisticVideoJobsOverlayForProjectProvider(effectiveProjectId ?? '').notifier)
+            .applyUpsert(job);
         ref.invalidate(videoRenderJobsProvider);
         if (mounted) {
           setState(() => _activeJob = job);
@@ -490,7 +498,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         textPrimary: textPrimary,
                         onReconnect: () async {
                           final nav = Navigator.of(context);
-                          final linked = await AgentConnectFlowSheet.show(context, provider: _selectedProvider);
+                          final linked = await AgentConnectFlowSheet.show(
+                            context,
+                            provider: _selectedProvider,
+                            projectId: widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
+                          );
                           if (linked == true && mounted) {
                             ref.invalidate(videoAgentAccountsProvider);
                             nav.pop();

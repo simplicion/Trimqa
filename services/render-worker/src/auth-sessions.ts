@@ -292,8 +292,9 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
         };
         const { encrypted, keyId } = encryptCredentialBundle(bundlePayload, aad);
 
+        const scopedProjectId = String(session.projectId || '').trim();
         const existingCount = await prisma.userVideoAgentAccount.count({
-            where: { userId: session.userId, status: 'CONNECTED' },
+            where: { userId: session.userId, projectId: scopedProjectId, status: 'CONNECTED' },
         });
         const defaultLabel =
             provider === 'CLAUDE_CODE'
@@ -303,7 +304,7 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
                   : 'Google Antigravity';
 
         await prisma.userVideoAgentAccount.upsert({
-            where: { userId_provider: { userId: session.userId, provider } },
+            where: { userId_projectId_provider: { userId: session.userId, projectId: scopedProjectId, provider } },
             update: {
                 authMode: 'oauth_session',
                 ...(accountLabelRaw ? { accountLabel: accountLabelRaw } : {}),
@@ -318,6 +319,7 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
             },
             create: {
                 userId: session.userId,
+                projectId: scopedProjectId,
                 provider,
                 authMode: 'oauth_session',
                 accountLabel: accountLabelRaw || defaultLabel,

@@ -91,7 +91,11 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
               ),
               onTap: () async {
                 Navigator.of(ctx).pop();
-                final ok = await AgentConnectFlowSheet.show(context, provider: activeAcc.provider);
+                final ok = await AgentConnectFlowSheet.show(
+                  context,
+                  provider: activeAcc.provider,
+                  projectId: ref.read(activeVideoAgentProjectIdProvider),
+                );
                 if (ok == true) ref.invalidate(videoAgentAccountsProvider);
               },
             ),
@@ -119,7 +123,10 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                   );
                   if (!ok || !mounted) return;
                   try {
-                    await ref.read(videoAgentApiProvider).disconnect(activeAcc.provider);
+                    await ref.read(videoAgentApiProvider).disconnect(
+                          activeAcc.provider,
+                          projectId: ref.read(activeVideoAgentProjectIdProvider),
+                        );
                     ref.invalidate(videoAgentAccountsProvider);
                     if (mounted) showSuccess(context, '${activeAcc.provider.displayName} disconnected');
                   } catch (e) {

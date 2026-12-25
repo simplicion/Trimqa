@@ -373,7 +373,7 @@ class _RuleCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final accounts = ref.watch(allAccountsProvider).valueOrNull ?? const <SocialAccount>[];
+    final accounts = ref.watch(projectAccountsProvider(projectId)).valueOrNull ?? const <SocialAccount>[];
     final linkedAccount = rule.socialAccountId == null
         ? null
         : accounts.where((a) => a.id == rule.socialAccountId).firstOrNull;
@@ -644,7 +644,7 @@ class _RuleDetailSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detailAsync = ref.watch(engagementRuleDetailProvider(ruleId));
-    final accounts = ref.watch(allAccountsProvider).valueOrNull ?? const <SocialAccount>[];
+    final accounts = ref.watch(projectAccountsProvider(projectId)).valueOrNull ?? const <SocialAccount>[];
     final rule = detailAsync.valueOrNull ?? initialRule;
     final linkedAccount = rule.socialAccountId == null
         ? null
@@ -1096,7 +1096,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
 
   @override
   Widget build(BuildContext context) {
-    final accountsAsync = ref.watch(allAccountsProvider);
+    final accountsAsync = ref.watch(projectAccountsProvider(widget.projectId));
     final allAccs = accountsAsync.valueOrNull ?? const <SocialAccount>[];
     final eligibleAccounts = allAccs
         .where((a) =>

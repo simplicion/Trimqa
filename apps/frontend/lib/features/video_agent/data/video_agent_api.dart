@@ -12,13 +12,19 @@ class VideoAgentApi {
   final ApiClient _client;
   static const _base = '/api/v1/video-agent';
 
-  Future<VideoAgentAccountsSnapshot> fetchAccounts() async {
-    final json = await _client.get('$_base/accounts');
+  Future<VideoAgentAccountsSnapshot> fetchAccounts({String? projectId}) async {
+    final json = await _client.get(
+      '$_base/accounts',
+      query: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
     return VideoAgentAccountsSnapshot.fromJson(json);
   }
 
-  Future<VideoAgentAuthSession> startAuth(VideoAgentProvider provider) async {
-    final json = await _client.post('$_base/accounts/${provider.apiValue}/auth/start');
+  Future<VideoAgentAuthSession> startAuth(VideoAgentProvider provider, {String? projectId}) async {
+    final json = await _client.post(
+      '$_base/accounts/${provider.apiValue}/auth/start',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
     return VideoAgentAuthSession.fromJson(json);
   }
 
@@ -27,12 +33,14 @@ class VideoAgentApi {
     required String sessionId,
     required String authCode,
     String? accountLabel,
+    String? projectId,
   }) async {
     final json = await _client.post(
       '$_base/accounts/${provider.apiValue}/auth/complete',
       body: {
         'sessionId': sessionId,
         'authCode': authCode,
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (accountLabel != null && accountLabel.trim().isNotEmpty) 'accountLabel': accountLabel.trim(),
       },
     );
@@ -43,24 +51,32 @@ class VideoAgentApi {
     required VideoAgentProvider provider,
     required String apiKey,
     String? accountLabel,
+    String? projectId,
   }) async {
     final json = await _client.post(
       '$_base/accounts/${provider.apiValue}/api-key',
       body: {
         'apiKey': apiKey.trim(),
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (accountLabel != null && accountLabel.trim().isNotEmpty) 'accountLabel': accountLabel.trim(),
       },
     );
     return VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map));
   }
 
-  Future<VideoAgentAccount> setDefault(VideoAgentProvider provider) async {
-    final json = await _client.patch('$_base/accounts/${provider.apiValue}/default');
+  Future<VideoAgentAccount> setDefault(VideoAgentProvider provider, {String? projectId}) async {
+    final json = await _client.patch(
+      '$_base/accounts/${provider.apiValue}/default',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
     return VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map));
   }
 
-  Future<VideoAgentAccount> disconnect(VideoAgentProvider provider) async {
-    final json = await _client.delete('$_base/accounts/${provider.apiValue}');
+  Future<VideoAgentAccount> disconnect(VideoAgentProvider provider, {String? projectId}) async {
+    final json = await _client.delete(
+      '$_base/accounts/${provider.apiValue}',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
     return VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map));
   }
 
@@ -188,10 +204,11 @@ class VideoAgentApi {
     return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(json['asset'] as Map));
   }
 
-  Future<VideoSkillsCatalog> listSkills({String? search, String? category}) async {
+  Future<VideoSkillsCatalog> listSkills({String? projectId, String? search, String? category}) async {
     final json = await _client.get(
       '$_base/skills',
       query: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
         if (category != null && category.trim().isNotEmpty) 'category': category.trim(),
       },
@@ -204,6 +221,7 @@ class VideoAgentApi {
     required String description,
     required String instructionsMd,
     List<String> tags = const [],
+    String? projectId,
   }) async {
     final json = await _client.post(
       '$_base/skills',
@@ -212,19 +230,24 @@ class VideoAgentApi {
         'description': description.trim(),
         'instructionsMd': instructionsMd.trim(),
         'tags': tags,
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
       },
     );
     return VideoAgentSkill.fromJson(Map<String, dynamic>.from(json['skill'] as Map));
   }
 
-  Future<void> deleteCustomSkill(String skillId) async {
-    await _client.delete('$_base/skills/$skillId');
+  Future<void> deleteCustomSkill(String skillId, {String? projectId}) async {
+    await _client.delete(
+      '$_base/skills/$skillId',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
   }
 
-  Future<List<VideoAgentEditingStyle>> listStyles({String? search}) async {
+  Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search}) async {
     final json = await _client.get(
       '$_base/styles',
       query: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       },
     );
@@ -245,11 +268,13 @@ class VideoAgentApi {
     String? preferredVoiceMode,
     String? preferredVoiceId,
     bool isDefault = false,
+    String? projectId,
   }) async {
     final json = await _client.post(
       '$_base/styles',
       body: {
         'name': name.trim(),
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
         'guidelinesPrompt': guidelinesPrompt.trim(),
         'referenceAssets': referenceAssets.map((a) => a.toJson()).toList(),
@@ -271,10 +296,12 @@ class VideoAgentApi {
     List<UploadedVideoAsset>? referenceAssets,
     List<String>? defaultSkillIds,
     bool? isDefault,
+    String? projectId,
   }) async {
     final json = await _client.patch(
       '$_base/styles/$styleId',
       body: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (name != null) 'name': name.trim(),
         if (description != null) 'description': description.trim(),
         if (guidelinesPrompt != null) 'guidelinesPrompt': guidelinesPrompt.trim(),
@@ -286,19 +313,24 @@ class VideoAgentApi {
     return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(json['style'] as Map));
   }
 
-  Future<void> deleteStyle(String styleId) async {
-    await _client.delete('$_base/styles/$styleId');
+  Future<void> deleteStyle(String styleId, {String? projectId}) async {
+    await _client.delete(
+      '$_base/styles/$styleId',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
   }
 
   Future<VideoRenderJob> reviseJob({
     required String parentJobId,
     required String prompt,
     Map<String, dynamic>? instructions,
+    String? projectId,
   }) async {
     final json = await _client.post(
       '$_base/jobs/$parentJobId/revise',
       body: {
         'prompt': prompt.trim(),
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         'instructions': ?instructions,
       },
     );
@@ -309,19 +341,27 @@ class VideoAgentApi {
     required String jobId,
     VideoAgentProvider? provider,
     String? prompt,
+    String? projectId,
   }) async {
     final json = await _client.post(
       '$_base/jobs/$jobId/resume',
       body: {
         if (provider != null) 'provider': provider.apiValue,
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (prompt != null && prompt.trim().isNotEmpty) 'prompt': prompt.trim(),
       },
     );
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
 
-  Future<List<VideoRenderJob>> listJobs({int limit = 25}) async {
-    final json = await _client.get('$_base/jobs', query: {'limit': limit});
+  Future<List<VideoRenderJob>> listJobs({String? projectId, int limit = 25}) async {
+    final json = await _client.get(
+      '$_base/jobs',
+      query: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        'limit': limit,
+      },
+    );
     final list = (json['jobs'] as List?) ?? const [];
     return list
         .whereType<Map>()
@@ -329,33 +369,47 @@ class VideoAgentApi {
         .toList();
   }
 
-  Future<VideoRenderJob> getJob(String jobId) async {
-    final json = await _client.get('$_base/jobs/$jobId');
+  Future<VideoRenderJob> getJob(String jobId, {String? projectId}) async {
+    final json = await _client.get(
+      '$_base/jobs/$jobId',
+      query: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
 
-  Future<VideoRenderJob> cancelJob(String jobId) async {
-    final json = await _client.post('$_base/jobs/$jobId/cancel');
+  Future<VideoRenderJob> cancelJob(String jobId, {String? projectId}) async {
+    final json = await _client.post(
+      '$_base/jobs/$jobId/cancel',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
 
-  Future<void> deleteJob(String jobId) async {
-    await _client.delete('$_base/jobs/$jobId');
+  Future<void> deleteJob(String jobId, {String? projectId}) async {
+    await _client.delete(
+      '$_base/jobs/$jobId',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
   }
 
-  Future<Map<String, dynamic>> deleteCheckpoint(String jobId) async {
-    return _client.delete('$_base/jobs/$jobId/checkpoint');
+  Future<Map<String, dynamic>> deleteCheckpoint(String jobId, {String? projectId}) async {
+    return _client.delete(
+      '$_base/jobs/$jobId/checkpoint',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
   }
 
   Future<Map<String, dynamic>> batchDeleteJobs({
     required List<String> jobIds,
     required String target, // 'history' | 'checkpoints'
+    String? projectId,
   }) async {
     return _client.post(
       '$_base/jobs/batch-delete',
       body: {
         'jobIds': jobIds,
         'target': target,
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
       },
     );
   }

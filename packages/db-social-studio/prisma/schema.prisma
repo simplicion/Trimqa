@@ -115,6 +115,7 @@ model Milestone {
 model Notification {
   id        String   @id @default(uuid())
   userId    String
+  projectId String?
   title     String
   message   String
   type      String   @default("system")
@@ -127,6 +128,7 @@ model Notification {
 
   @@index([userId, isRead])
   @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, projectId, createdAt(sort: Desc)])
 }
 
 model CalendarContentPiece {
@@ -204,6 +206,7 @@ model ContentCalendar {
 model Lead {
   id              String    @id @default(uuid())
   userId          String?
+  projectId       String?
   name            String
   email           String?
   phone           String?
@@ -224,6 +227,7 @@ model Lead {
   @@index([status])
   @@index([createdAt(sort: Desc), id])
   @@index([userId])
+  @@index([userId, projectId])
 }
 
 model SocialAccount {
@@ -860,11 +864,12 @@ enum VideoRenderJobStatus {
   CANCELLED
 }
 
-/// Strictly user-isolated CLI agent credentials (Claude Code or Google Antigravity).
+/// Strictly user + project isolated CLI agent credentials (Claude Code, Google Antigravity, or Devin).
 /// Encrypted at rest with AES-256-GCM (VIDEO_AGENT_VAULT_KEY) using AAD `${userId}:${provider}`.
 model UserVideoAgentAccount {
   id                  String               @id @default(uuid())
   userId              String
+  projectId           String               @default("")
   provider            VideoAgentProvider
   authMode            String               @default("oauth_session") // "oauth_session" | "api_key"
   accountLabel        String?
@@ -884,15 +889,16 @@ model UserVideoAgentAccount {
   user       User             @relation("UserVideoAgentAccounts", fields: [userId], references: [id], onDelete: Cascade)
   renderJobs VideoRenderJob[]
 
-  @@unique([userId, provider])
-  @@index([userId])
+  @@unique([userId, projectId, provider])
+  @@index([userId, projectId])
   @@map("user_video_agent_accounts")
 }
 
-/// Short-lived onboarding session for linking a user's CLI agent account.
+/// Short-lived onboarding session for linking a project's CLI agent account.
 model UserVideoAgentAuthSession {
   id          String             @id @default(uuid())
   userId      String
+  projectId   String             @default("")
   provider    VideoAgentProvider
   status      String             @default("pending")
   authUrl     String?            @db.Text
@@ -904,7 +910,7 @@ model UserVideoAgentAuthSession {
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 
-  @@index([userId, provider])
+  @@index([userId, projectId, provider])
   @@index([expiresAt])
   @@map("user_video_agent_auth_sessions")
 }
@@ -952,14 +958,16 @@ model VideoRenderJob {
   revisions    VideoRenderJob[]      @relation("JobRevisions")
 
   @@index([userId, queuedAt(sort: Desc)])
+  @@index([userId, projectId, queuedAt(sort: Desc)])
   @@index([status, queuedAt])
   @@map("video_render_jobs")
 }
 
-/// Custom user-owned editing skills for the 2D animation CLI agents.
+/// Custom user-owned editing skills scoped per user + project.
 model VideoAgentSkill {
   id             String   @id @default(uuid())
   userId         String
+  projectId      String   @default("")
   slug           String
   name           String
   category       String   @default("custom")
@@ -969,16 +977,17 @@ model VideoAgentSkill {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  @@unique([userId, slug])
-  @@index([userId])
+  @@unique([userId, projectId, slug])
+  @@index([userId, projectId])
   @@map("video_agent_skills")
 }
 
-/// Unlimited per-user personal 2D video editing styles with prompt guidelines,
+/// Unlimited per-project personal 2D video editing styles with prompt guidelines,
 /// R2-stored reference MP4/media files, default skills, and auto-learned AI style memory.
 model VideoAgentStyle {
   id                   String    @id @default(uuid())
   userId               String
+  projectId            String    @default("")
   name                 String
   description          String?   @db.Text
   guidelinesPrompt     String    @db.Text
@@ -994,7 +1003,7 @@ model VideoAgentStyle {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  @@index([userId])
+  @@index([userId, projectId])
   @@map("video_agent_styles")
 }
 

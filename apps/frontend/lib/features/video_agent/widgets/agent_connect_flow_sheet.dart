@@ -10,11 +10,16 @@ import '../providers/video_agent_providers.dart';
 /// Connects the current user's Claude Code or Google Antigravity account
 /// via browser OAuth code-relay (or optional BYOK API key).
 class AgentConnectFlowSheet extends ConsumerStatefulWidget {
-  const AgentConnectFlowSheet({super.key, required this.provider});
+  const AgentConnectFlowSheet({super.key, required this.provider, this.projectId});
 
   final VideoAgentProvider provider;
+  final String? projectId;
 
-  static Future<bool?> show(BuildContext context, {required VideoAgentProvider provider}) {
+  static Future<bool?> show(
+    BuildContext context, {
+    required VideoAgentProvider provider,
+    String? projectId,
+  }) {
     return showModalBottomSheet<bool>(
       context: context,
       useRootNavigator: true,
@@ -22,7 +27,7 @@ class AgentConnectFlowSheet extends ConsumerStatefulWidget {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      builder: (_) => AgentConnectFlowSheet(provider: provider),
+      builder: (_) => AgentConnectFlowSheet(provider: provider, projectId: projectId),
     );
   }
 
@@ -48,6 +53,9 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
     super.dispose();
   }
 
+  String? get _effectiveProjectId =>
+      widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
+
   Future<void> _startOAuth() async {
     setState(() {
       _busy = true;
@@ -55,7 +63,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
     });
     try {
       final api = ref.read(videoAgentApiProvider);
-      final session = await api.startAuth(widget.provider);
+      final session = await api.startAuth(widget.provider, projectId: _effectiveProjectId);
       setState(() => _session = session);
       final uri = Uri.tryParse(session.authUrl);
       if (uri != null) {
@@ -89,6 +97,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
             sessionId: session.sessionId,
             authCode: code,
             accountLabel: _labelController.text.trim(),
+            projectId: _effectiveProjectId,
           );
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -113,6 +122,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
             provider: widget.provider,
             apiKey: key,
             accountLabel: _labelController.text.trim(),
+            projectId: _effectiveProjectId,
           );
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {

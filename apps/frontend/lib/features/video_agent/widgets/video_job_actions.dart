@@ -283,8 +283,11 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
                     child: OutlinedButton.icon(
                       onPressed: () async {
                         Navigator.of(ctx).pop(null);
-                        final linked =
-                            await AgentConnectFlowSheet.show(context, provider: prov);
+                        final linked = await AgentConnectFlowSheet.show(
+                          context,
+                          provider: prov,
+                          projectId: ref.read(activeVideoAgentProjectIdProvider),
+                        );
                         if (linked == true) {
                           linkedProvider = prov;
                           ref.invalidate(videoAgentAccountsProvider);
@@ -320,7 +323,9 @@ Future<VideoRenderJob?> _executeResumeOptimistic(
   VideoRenderJob job,
   VideoAgentProvider? provider,
 ) async {
-  final overlay = ref.read(optimisticVideoJobsOverlayProvider.notifier);
+  final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+  final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
+  final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
   final effectiveProvider = provider ?? job.provider;
   final optimistic = job.copyWith(
     provider: effectiveProvider,
@@ -335,6 +340,7 @@ Future<VideoRenderJob?> _executeResumeOptimistic(
     final resumed = await ref.read(videoAgentApiProvider).resumeJob(
           jobId: job.id,
           provider: provider,
+          projectId: effectiveProjectId,
         );
     overlay.commitSuccess(job.id, epoch, serverItem: resumed);
     ref.invalidate(videoRenderJobsProvider);
@@ -353,7 +359,9 @@ Future<void> cancelVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) asy
   await ref.read(inFlightActionsProvider.notifier).runExclusive(
     jobCancelActionKey(job.id),
     () async {
-      final overlay = ref.read(optimisticVideoJobsOverlayProvider.notifier);
+      final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+      final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
+      final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
       final epoch = overlay.applyPatch(
         job.id,
         job.copyWith(
@@ -362,7 +370,10 @@ Future<void> cancelVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) asy
         ),
       );
       try {
-        final cancelled = await ref.read(videoAgentApiProvider).cancelJob(job.id);
+        final cancelled = await ref.read(videoAgentApiProvider).cancelJob(
+              job.id,
+              projectId: effectiveProjectId,
+            );
         overlay.commitSuccess(job.id, epoch, serverItem: cancelled);
         ref.invalidate(videoRenderJobsProvider);
         ref.invalidate(videoAgentAccountsProvider);
@@ -379,10 +390,12 @@ Future<bool> deleteVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) asy
   final result = await ref.read(inFlightActionsProvider.notifier).runExclusive<bool>(
     jobDeleteActionKey(job.id),
     () async {
-      final overlay = ref.read(optimisticVideoJobsOverlayProvider.notifier);
+      final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+      final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
+      final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
       final epoch = overlay.markDeleted(job.id);
       try {
-        await ref.read(videoAgentApiProvider).deleteJob(job.id);
+        await ref.read(videoAgentApiProvider).deleteJob(job.id, projectId: effectiveProjectId);
         overlay.commitSuccess(job.id, epoch);
         ref.invalidate(videoRenderJobsProvider);
         ref.invalidate(videoAgentAccountsProvider);
@@ -403,10 +416,12 @@ Future<bool> deleteVideoCheckpointOptimistically(WidgetRef ref, VideoRenderJob j
   final result = await ref.read(inFlightActionsProvider.notifier).runExclusive<bool>(
     jobCheckpointDeleteActionKey(job.id),
     () async {
-      final overlay = ref.read(optimisticVideoJobsOverlayProvider.notifier);
+      final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+      final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
+      final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
       final epoch = overlay.applyPatch(job.id, job.copyWith(hasSourceBundle: false));
       try {
-        await ref.read(videoAgentApiProvider).deleteCheckpoint(job.id);
+        await ref.read(videoAgentApiProvider).deleteCheckpoint(job.id, projectId: effectiveProjectId);
         overlay.commitSuccess(job.id, epoch);
         ref.invalidate(videoRenderJobsProvider);
         showGlobalSuccess('Checkpoint deleted');
@@ -428,7 +443,9 @@ Future<void> batchDeleteVideoJobsOptimistically(
   required String target,
 }) async {
   final isCheckpoints = target == 'checkpoints';
-  final overlay = ref.read(optimisticVideoJobsOverlayProvider.notifier);
+  final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+  final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
+  final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
   final epochs = <String, int>{};
 
   for (final job in targets) {
@@ -441,6 +458,7 @@ Future<void> batchDeleteVideoJobsOptimistically(
     final res = await ref.read(videoAgentApiProvider).batchDeleteJobs(
           jobIds: [for (final j in targets) j.id],
           target: target,
+          projectId: effectiveProjectId,
         );
     final deleted = (res['deletedIds'] as List?)?.length ?? targets.length;
     ref.invalidate(videoRenderJobsProvider);

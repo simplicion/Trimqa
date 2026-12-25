@@ -393,14 +393,15 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
     });
 
-    // GET /api/v1/social-media/ai/carousel-templates — list user's saved custom carousel templates.
+    // GET /api/v1/social-media/ai/carousel-templates — list project's saved custom carousel templates.
     router.get('/carousel-templates', async (req: Request, res: Response) => {
         try {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
             const db = prisma as any;
             const rows: any[] = await db.videoAgentSkill.findMany({
-                where: { userId, category: 'carousel_template' },
+                where: { userId, projectId, category: 'carousel_template' },
                 orderBy: { createdAt: 'desc' },
             });
             const templates = rows.map((r) => {
@@ -451,11 +452,12 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
     });
 
-    // POST /api/v1/social-media/ai/carousel-templates — save a custom AI carousel template to user's account.
+    // POST /api/v1/social-media/ai/carousel-templates — save a custom AI carousel template to user's project.
     router.post('/carousel-templates', async (req: Request, res: Response) => {
         try {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
             const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
             const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
             if (name.length < 2) {
@@ -477,6 +479,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             const created = await db.videoAgentSkill.create({
                 data: {
                     userId,
+                    projectId,
                     slug,
                     name: name.slice(0, 80),
                     category: 'carousel_template',
@@ -505,9 +508,15 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         try {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
             const db = prisma as any;
             const existing = await db.videoAgentSkill.findFirst({
-                where: { id: String(req.params.id), userId, category: 'carousel_template' },
+                where: {
+                    id: String(req.params.id),
+                    userId,
+                    category: 'carousel_template',
+                    ...(projectId ? { projectId } : {}),
+                },
                 select: { id: true },
             });
             if (!existing) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found' });

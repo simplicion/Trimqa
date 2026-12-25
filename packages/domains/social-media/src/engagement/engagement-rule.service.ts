@@ -429,12 +429,13 @@ export class EngagementRuleService {
         const crmById = new Map<string, any>(crmLeads.map((l: any) => [l.id, l]));
         const seenLeadIds = new Set<string>(convertedIds);
 
-        // Also include comment-discovered leads stored directly in the Lead table.
+        // Also include comment-discovered leads stored directly in the Lead table (strictly project-scoped).
         const commentLeads = await db.lead.findMany({
             where: {
                 userId,
                 deletedAt: null,
                 source: { startsWith: 'social_comment:' },
+                ...(filters?.projectId ? { projectId: filters.projectId } : {}),
             },
             orderBy: { createdAt: 'desc' },
             take: 300,

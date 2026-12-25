@@ -210,7 +210,7 @@ export async function listCalendarAi2dAutomations(params: {
             where: {
                 userId: params.userId,
                 isActive: true,
-                ...(calendar.projectId ? { OR: [{ projectId: calendar.projectId }, { projectId: null }] } : {}),
+                ...(calendar.projectId ? { projectId: calendar.projectId } : {}),
             },
             select: {
                 id: true,
@@ -279,23 +279,24 @@ export async function scheduleCalendarAi2dBatch(
         throw new VideoAgentError(404, 'PIECES_NOT_FOUND', 'Selected calendar items were not found.');
     }
 
+    const scopedProjectId = String(calendar.projectId || '').trim();
     const hasVideoPieces = pieces.some((p) => normalizeCalendarContentType(p.contentType) === 'video');
 
-    // Only video generation requires a connected Video CLI engine; Text & Carousel run via Brand/AI synthesis directly.
+    // Only video generation requires a connected Video CLI engine inside THIS project; Text & Carousel run via Brand/AI synthesis directly.
     let provider: VideoAgentProvider | null = input.provider ?? null;
     if (hasVideoPieces) {
         let account: any = null;
         if (provider) {
             account = await db.userVideoAgentAccount.findFirst({
-                where: { userId: input.userId, provider, status: 'CONNECTED' },
+                where: { userId: input.userId, projectId: scopedProjectId, provider, status: 'CONNECTED' },
             });
         } else {
             account =
                 (await db.userVideoAgentAccount.findFirst({
-                    where: { userId: input.userId, status: 'CONNECTED', isDefault: true },
+                    where: { userId: input.userId, projectId: scopedProjectId, status: 'CONNECTED', isDefault: true },
                 })) ||
                 (await db.userVideoAgentAccount.findFirst({
-                    where: { userId: input.userId, status: 'CONNECTED' },
+                    where: { userId: input.userId, projectId: scopedProjectId, status: 'CONNECTED' },
                 }));
             provider = account?.provider ?? null;
         }
@@ -303,25 +304,26 @@ export async function scheduleCalendarAi2dBatch(
             throw new VideoAgentError(
                 409,
                 'AGENT_NOT_CONNECTED',
-                'Connect Google Antigravity or Claude Code first to enable AI Auto Post for video items.'
+                'Connect Google Antigravity or Claude Code in this project first to enable AI Auto Post for video items.'
             );
         }
     } else if (provider) {
         // Optional engine stored cleanly
         const acc = await db.userVideoAgentAccount.findFirst({
-            where: { userId: input.userId, provider, status: 'CONNECTED' },
+            where: { userId: input.userId, projectId: scopedProjectId, provider, status: 'CONNECTED' },
             select: { provider: true },
         });
         if (!acc) provider = null;
     }
 
-    // Validate selected connected social accounts belong strictly to calling user
+    // Validate selected connected social accounts belong strictly to calling user and project
     const selectedAccountIds = Array.from(new Set((input.socialAccountIds || []).map(String).filter(Boolean)));
     const accounts: any[] = selectedAccountIds.length
         ? await db.socialAccount.findMany({
               where: {
                   id: { in: selectedAccountIds },
                   userId: input.userId,
+                  ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
                   isActive: true,
               },
               select: {
@@ -805,18 +807,19 @@ async function queueVideoAutomationRender(
         return { queued: false, quotaPaused: false, deferredConcurrency: true };
     }
 
-    // 2. Resolve exact provider account WITHOUT silently falling back to the other provider
+    // 2. Resolve exact provider account WITHOUT silently falling back to another provider or another project
+    const scopedProjectId = String(row.projectId || '').trim();
     const provider: VideoAgentProvider = row.provider
         ? normalizeProvider(String(row.provider))
         : (
               await db.userVideoAgentAccount.findFirst({
-                  where: { userId: row.userId, status: 'CONNECTED', isDefault: true },
+                  where: { userId: row.userId, projectId: scopedProjectId, status: 'CONNECTED', isDefault: true },
                   select: { provider: true },
               })
           )?.provider || 'ANTIGRAVITY';
 
     const account = await db.userVideoAgentAccount.findFirst({
-        where: { userId: row.userId, provider, status: 'CONNECTED' },
+        where: { userId: row.userId, projectId: scopedProjectId, provider, status: 'CONNECTED' },
     });
 
     if (!account) {
@@ -856,12 +859,17 @@ async function queueVideoAutomationRender(
     const prompt = buildCalendarPieceRenderPrompt(piece, Number(row.durationSec || 60));
     const resolvedSkills = await resolveSkillsForJob({
         userId: row.userId,
+        projectId: row.projectId || null,
         skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
         prompt,
     });
     let editingStyle = null;
     if (row.styleId) {
-        editingStyle = await resolveEditingStyleForJob({ userId: row.userId, styleId: row.styleId }).catch(() => null);
+        editingStyle = await resolveEditingStyleForJob({
+            userId: row.userId,
+            projectId: row.projectId || null,
+            styleId: row.styleId,
+        }).catch(() => null);
     }
 
     const job = await createJob({
@@ -933,8 +941,9 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
 
     for (const row of pausedQuotaRows) {
         const provider = row.provider || 'ANTIGRAVITY';
+        const rowProjectId = String(row.projectId || '').trim();
         const acc = await db.userVideoAgentAccount
-            .findFirst({ where: { userId: row.userId, provider, status: 'CONNECTED' } })
+            .findFirst({ where: { userId: row.userId, projectId: rowProjectId, provider, status: 'CONNECTED' } })
             .catch(() => null);
         if (acc && !getAccountQuotaStatus(acc, now).quotaExhausted) {
             await db.videoCalendarAutomation.update({

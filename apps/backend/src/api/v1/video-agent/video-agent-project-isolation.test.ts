@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { prisma } from '@workspace/db';
+import {
+    connectAgentApiKey,
+    createRenderJob,
+    getUserRenderJob,
+    listUserAgentAccounts,
+    listUserRenderJobs,
+    resumeRenderJob,
+} from './video-agent.service';
+import { createCustomVideoSkill, listUserVideoSkills } from './video-agent-skills.service';
+import { createUserEditingStyle, listUserEditingStyles } from './video-agent-styles.service';
+
+test('strict per-project isolation for connected agents, render jobs, styles, and custom skills', async () => {
+    process.env.VIDEO_AGENT_VAULT_KEY = process.env.VIDEO_AGENT_VAULT_KEY || 'test-secret-key-for-project-isolation';
+    const db = prisma as any;
+
+    const origAccount = db.userVideoAgentAccount;
+    const origJob = db.videoRenderJob;
+    const origStyle = db.videoAgentStyle;
+    const origSkill = db.videoAgentSkill;
+
+    const accounts: any[] = [];
+    const jobs: any[] = [];
+    const styles: any[] = [];
+    const skills: any[] = [];
+
+    const matchWhere = (row: any, where: any = {}) => {
+        for (const [k, v] of Object.entries(where)) {
+            if (k === 'status' && v && typeof v === 'object' && Array.isArray((v as any).in)) {
+                if (!(v as any).in.includes(row.status)) return false;
+                continue;
+            }
+            if (k === 'userId_projectId_provider' && v && typeof v === 'object') {
+                const key = v as any;
+                if (row.userId !== key.userId || row.projectId !== key.projectId || row.provider !== key.provider) {
+                    return false;
+                }
+                continue;
+            }
+            if (row[k] !== v) return false;
+        }
+        return true;
+    };
+
+    db.userVideoAgentAccount = {
+        findMany: async ({ where }: any) => accounts.filter((a) => matchWhere(a, where)),
+        findFirst: async ({ where }: any) => accounts.find((a) => matchWhere(a, where)) ?? null,
+        count: async ({ where }: any) => accounts.filter((a) => matchWhere(a, where)).length,
+        upsert: async ({ where, update, create }: any) => {
+            const existing = accounts.find((a) => matchWhere(a, where));
+            if (existing) {
+                Object.assign(existing, update);
+                return existing;
+            }
+            const created = { id: `acc_${accounts.length + 1}`, ...create };
+            accounts.push(created);
+            return created;
+        },
+        update: async ({ where, data }: any) => {
+            const row = accounts.find((a) => a.id === where.id);
+            Object.assign(row, data);
+            return row;
+        },
+    };
+
+    db.videoRenderJob = {
+        findMany: async ({ where }: any) => jobs.filter((j) => matchWhere(j, where)),
+        findFirst: async ({ where }: any) => jobs.find((j) => matchWhere(j, where)) ?? null,
+        count: async ({ where }: any) => jobs.filter((j) => matchWhere(j, where)).length,
+        create: async ({ data }: any) => {
+            const created = {
+                id: `job_${jobs.length + 1}`,
+                queuedAt: new Date(),
+                updatedAt: new Date(),
+                ...data,
+            };
+            jobs.push(created);
+            return created;
+        },
+    };
+
+    db.videoAgentStyle = {
+        findMany: async ({ where }: any) => styles.filter((s) => matchWhere(s, where)),
+        findFirst: async ({ where }: any) => styles.find((s) => matchWhere(s, where)) ?? null,
+        updateMany: async ({ where, data }: any) => {
+            for (const s of styles) {
+                if (matchWhere(s, where)) Object.assign(s, data);
+            }
+        },
+        create: async ({ data }: any) => {
+            const created = { id: `style_${styles.length + 1}`, createdAt: new Date(), updatedAt: new Date(), ...data };
+            styles.push(created);
+            return created;
+        },
+    };
+
+    db.videoAgentSkill = {
+        findMany: async ({ where }: any) =>
+            skills.filter((s) => s.userId === where.userId && s.projectId === where.projectId),
+        findFirst: async ({ where }: any) => skills.find((s) => matchWhere(s, where)) ?? null,
+        create: async ({ data }: any) => {
+            const created = { id: `skill_${skills.length + 1}`, createdAt: new Date(), updatedAt: new Date(), ...data };
+            skills.push(created);
+            return created;
+        },
+    };
+
+    try {
+        const userId = 'user_multi_proj';
+        const projA = 'proj_alpha';
+        const projB = 'proj_beta';
+
+        // 1. Connect Antigravity ONLY in Project A
+        await connectAgentApiKey({
+            userId,
+            projectId: projA,
+            provider: 'ANTIGRAVITY',
+            apiKey: 'AIzaSyProjectAlphaKey123456',
+            accountLabel: 'Alpha Key',
+        });
+
+        const snapA = await listUserAgentAccounts(userId, projA);
+        const snapB = await listUserAgentAccounts(userId, projB);
+        assert.equal(snapA.hasConnectedAgent, true);
+        assert.equal(snapB.hasConnectedAgent, false, 'Project B must remain disconnected when Project A links an agent');
+
+        // 2. Creating a job in Project B without connecting Project B rejects cleanly
+        await assert.rejects(
+            createRenderJob({
+                userId,
+                projectId: projB,
+                prompt: 'Explain quarterly revenue in crisp 2D motion graphics.',
+            }),
+            (err: any) => err?.code === 'AGENT_NOT_CONNECTED'
+        );
+
+        // 3. Job created in Project A stays invisible in Project B & blocks cross-project lookup/resume
+        const jobA = await createRenderJob({
+            userId,
+            projectId: projA,
+            prompt: 'Explain SaaS retention loop with white orange clean cards.',
+        });
+
+        const jobsInA = await listUserRenderJobs({ userId, projectId: projA });
+        const jobsInB = await listUserRenderJobs({ userId, projectId: projB });
+        assert.equal(jobsInA.length, 1);
+        assert.equal(jobsInA[0].id, jobA.id);
+        assert.equal(jobsInB.length, 0, 'Project A videos must never appear in Project B');
+
+        await assert.rejects(
+            getUserRenderJob({ userId, jobId: jobA.id, projectId: projB }),
+            (err: any) => err?.code === 'JOB_NOT_FOUND'
+        );
+        await assert.rejects(
+            resumeRenderJob({ userId, jobId: jobA.id, projectId: projB }),
+            (err: any) => err?.code === 'JOB_NOT_FOUND'
+        );
+
+        // 4. Editing styles and custom skills stay strictly isolated between Project A and Project B
+        await createUserEditingStyle({
+            userId,
+            projectId: projA,
+            name: 'Alpha Studio Style',
+            guidelinesPrompt: 'White and orange clean geometric slides',
+        });
+        await createCustomVideoSkill({
+            userId,
+            projectId: projA,
+            name: 'Alpha Kinetic Cards',
+            description: 'Custom kinetic layout',
+            instructionsMd: 'Use bold kinetic callout cards with 0.25s ease-out slides.',
+        });
+
+        const stylesA = await listUserEditingStyles({ userId, projectId: projA });
+        const stylesB = await listUserEditingStyles({ userId, projectId: projB });
+        assert.equal(stylesA.length, 1);
+        assert.equal(stylesB.length, 0, 'Editing styles from Project A must not leak into Project B');
+
+        const skillsA = await listUserVideoSkills({ userId, projectId: projA });
+        const skillsB = await listUserVideoSkills({ userId, projectId: projB });
+        assert.equal(skillsA.skills.some((s) => s.isCustom && s.name === 'Alpha Kinetic Cards'), true);
+        assert.equal(skillsB.skills.some((s) => s.isCustom), false, 'Custom skills must not leak across projects');
+    } finally {
+        db.userVideoAgentAccount = origAccount;
+        db.videoRenderJob = origJob;
+        db.videoAgentStyle = origStyle;
+        db.videoAgentSkill = origSkill;
+    }
+});

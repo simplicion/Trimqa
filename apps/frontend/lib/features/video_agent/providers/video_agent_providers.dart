@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/widgets/common.dart';
+import '../../projects/project_provider.dart';
 import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../widgets/agent_provider_sheet.dart';
@@ -13,20 +14,30 @@ final videoAgentApiProvider = Provider<VideoAgentApi>(
   (ref) => VideoAgentApi(ref.watch(apiClientProvider)),
 );
 
+/// Active project scope for AI 2D Studio (every connected engine, render job,
+/// custom style, custom skill, credit balance & history stays 100% isolated per project).
+final activeVideoAgentProjectIdProvider = Provider<String?>((ref) {
+  return ref.watch(activeProjectProvider).valueOrNull?.id ?? ref.watch(activeProjectIdProvider);
+});
+
 final videoAgentAccountsProvider = FutureProvider.autoDispose<VideoAgentAccountsSnapshot>((ref) async {
-  return ref.read(videoAgentApiProvider).fetchAccounts();
+  final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  return ref.read(videoAgentApiProvider).fetchAccounts(projectId: projectId);
 });
 
 final videoRenderJobsProvider = FutureProvider.autoDispose<List<VideoRenderJob>>((ref) async {
-  return ref.read(videoAgentApiProvider).listJobs();
+  final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  return ref.read(videoAgentApiProvider).listJobs(projectId: projectId);
 });
 
 final videoAgentSkillsProvider = FutureProvider.autoDispose<VideoSkillsCatalog>((ref) async {
-  return ref.read(videoAgentApiProvider).listSkills();
+  final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  return ref.read(videoAgentApiProvider).listSkills(projectId: projectId);
 });
 
 final videoAgentStylesProvider = FutureProvider.autoDispose<List<VideoAgentEditingStyle>>((ref) async {
-  return ref.read(videoAgentApiProvider).listStyles();
+  final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  return ref.read(videoAgentApiProvider).listStyles(projectId: projectId);
 });
 
 final videoAgentCalendarAutomationsProvider =
@@ -35,49 +46,56 @@ final videoAgentCalendarAutomationsProvider =
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Optimistic UI overlays — keep render jobs, styles, skills, and calendar
-// automations instant on tap and immune to multi-tap or stale poll flicker.
+// Project-isolated Optimistic UI overlays — keep render jobs, styles, skills,
+// and calendar automations instant on tap and 100% isolated per projectId.
 // ─────────────────────────────────────────────────────────────────────────────
 
-final optimisticVideoJobsOverlayProvider = StateNotifierProvider<
+final optimisticVideoJobsOverlayForProjectProvider = StateNotifierProvider.family<
     OptimisticOverlayNotifier<VideoRenderJob>,
-    OptimisticOverlayState<VideoRenderJob>>(
-  (ref) => OptimisticOverlayNotifier<VideoRenderJob>(idOf: (j) => j.id),
+    OptimisticOverlayState<VideoRenderJob>,
+    String>(
+  (ref, projectKey) => OptimisticOverlayNotifier<VideoRenderJob>(idOf: (j) => j.id),
 );
 
-/// Merged live + optimistic render jobs list watched by Studio & History UI.
+/// Default-keyed overlay provider scoped automatically to the active project.
+final optimisticVideoJobsOverlayProvider = optimisticVideoJobsOverlayForProjectProvider('');
+
+/// Merged live + optimistic render jobs list watched by Studio & History UI (project-isolated).
 final optimisticVideoRenderJobsProvider =
     Provider.autoDispose<AsyncValue<List<VideoRenderJob>>>((ref) {
+  final projectKey = ref.watch(activeVideoAgentProjectIdProvider) ?? '';
   final base = ref.watch(videoRenderJobsProvider);
-  final overlay = ref.watch(optimisticVideoJobsOverlayProvider);
-  final notifier = ref.read(optimisticVideoJobsOverlayProvider.notifier);
-  // Ensure provider rebuilds when overlay changes while still using merge helper.
+  final overlay = ref.watch(optimisticVideoJobsOverlayForProjectProvider(projectKey));
+  final notifier = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
   overlay;
   return base.whenData((list) => notifier.merge(list));
 });
 
-final optimisticVideoStylesOverlayProvider = StateNotifierProvider<
+final optimisticVideoStylesOverlayForProjectProvider = StateNotifierProvider.family<
     OptimisticOverlayNotifier<VideoAgentEditingStyle>,
-    OptimisticOverlayState<VideoAgentEditingStyle>>(
-  (ref) => OptimisticOverlayNotifier<VideoAgentEditingStyle>(idOf: (s) => s.id),
+    OptimisticOverlayState<VideoAgentEditingStyle>,
+    String>(
+  (ref, projectKey) => OptimisticOverlayNotifier<VideoAgentEditingStyle>(idOf: (s) => s.id),
 );
 
 final optimisticVideoStylesProvider =
     Provider.autoDispose<AsyncValue<List<VideoAgentEditingStyle>>>((ref) {
+  final projectKey = ref.watch(activeVideoAgentProjectIdProvider) ?? '';
   final base = ref.watch(videoAgentStylesProvider);
-  final overlay = ref.watch(optimisticVideoStylesOverlayProvider);
-  final notifier = ref.read(optimisticVideoStylesOverlayProvider.notifier);
+  final overlay = ref.watch(optimisticVideoStylesOverlayForProjectProvider(projectKey));
+  final notifier = ref.read(optimisticVideoStylesOverlayForProjectProvider(projectKey).notifier);
   overlay;
   return base.whenData((list) => notifier.merge(list));
 });
 
-final optimisticDeletedSkillIdsProvider =
-    StateProvider<Set<String>>((ref) => const <String>{});
+final optimisticDeletedSkillIdsForProjectProvider =
+    StateProvider.family<Set<String>, String>((ref, projectKey) => const <String>{});
 
 final optimisticVideoSkillsProvider =
     Provider.autoDispose<AsyncValue<VideoSkillsCatalog>>((ref) {
+  final projectKey = ref.watch(activeVideoAgentProjectIdProvider) ?? '';
   final base = ref.watch(videoAgentSkillsProvider);
-  final deletedIds = ref.watch(optimisticDeletedSkillIdsProvider);
+  final deletedIds = ref.watch(optimisticDeletedSkillIdsForProjectProvider(projectKey));
   if (deletedIds.isEmpty) return base;
   return base.whenData(
     (cat) => VideoSkillsCatalog(
@@ -113,9 +131,9 @@ final optimisticCalendarAutomationsProvider = Provider.autoDispose
 });
 
 /// Entry point when the user taps "2D Animation Video":
-/// - First time (no connected engine): opens [AgentProviderSheet] so they pick
-///   Claude Code or Google Antigravity and sign in to their isolated account.
-/// - Returning user: opens [Create2dVideoSheet] directly.
+/// - First time (no connected engine in THIS project): opens [AgentProviderSheet] so
+///   they pick Claude Code or Google Antigravity and sign in for this project.
+/// - Returning user in this project: opens [Create2dVideoSheet] directly.
 Future<VideoRenderJob?> open2dAnimationFlow(
   BuildContext context,
   WidgetRef ref, {
@@ -126,6 +144,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   String? initialVoiceMode,
   int? initialDurationSec,
 }) async {
+  final effectiveProjectId = projectId ?? ref.read(activeVideoAgentProjectIdProvider);
   final VideoAgentAccountsSnapshot? cached =
       ref.read(videoAgentAccountsProvider).valueOrNull;
   late VideoAgentAccountsSnapshot snapshot;
@@ -142,14 +161,13 @@ Future<VideoRenderJob?> open2dAnimationFlow(
     }
   } else {
     snapshot = cached;
-    // Revalidate in background while opening instantly with warm cache.
     ref.invalidate(videoAgentAccountsProvider);
   }
 
   if (!context.mounted) return null;
 
   if (!snapshot.hasConnectedAgent) {
-    final connected = await AgentProviderSheet.show(context);
+    final connected = await AgentProviderSheet.show(context, projectId: effectiveProjectId);
     if (connected != true || !context.mounted) return null;
     snapshot = await ref.refresh(videoAgentAccountsProvider.future);
     if (!context.mounted || !snapshot.hasConnectedAgent) return null;
@@ -158,7 +176,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   return Create2dVideoSheet.show(
     context,
     snapshot: snapshot,
-    projectId: projectId,
+    projectId: effectiveProjectId,
     calendarPieceId: calendarPieceId,
     initialPrompt: initialPrompt,
     initialAttachmentPaths: initialAttachmentPaths,

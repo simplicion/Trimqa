@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../projects/project_provider.dart';
 import 'carousel_slide_renderer.dart';
 
 class CustomCarouselTemplate {
@@ -34,8 +35,12 @@ class CustomCarouselTemplate {
 }
 
 final customCarouselTemplatesProvider = FutureProvider.autoDispose<List<CustomCarouselTemplate>>((ref) async {
+  final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
   try {
-    final res = await ref.watch(apiClientProvider).get('/api/v1/social-media/ai/carousel-templates');
+    final res = await ref.watch(apiClientProvider).get(
+      '/api/v1/social-media/ai/carousel-templates',
+      query: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
     final raw = res['templates'];
     if (raw is List) {
       return raw
@@ -175,11 +180,13 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
       _error = null;
     });
     try {
+      final projectId = ref.read(activeProjectProvider).valueOrNull?.id;
       final res = await ref.read(apiClientProvider).post(
         '/api/v1/social-media/ai/carousel-templates',
         body: {
           'name': name,
           'prompt': prompt.isNotEmpty ? prompt : name,
+          if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
           if (_previewSpec != null)
             'designSpec': {
               'presetId': _previewSpec!.presetId,
@@ -366,7 +373,10 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
                   onTap: () => Navigator.of(context).pop(tpl.designSpec),
                   onDelete: () async {
                     try {
-                      await ref.read(apiClientProvider).delete('/api/v1/social-media/ai/carousel-templates/${tpl.id}');
+                      final projectId = ref.read(activeProjectProvider).valueOrNull?.id;
+                      await ref.read(apiClientProvider).delete(
+                        '/api/v1/social-media/ai/carousel-templates/${tpl.id}${projectId != null && projectId.isNotEmpty ? '?projectId=$projectId' : ''}',
+                      );
                       ref.invalidate(customCarouselTemplatesProvider);
                     } catch (_) {}
                   },

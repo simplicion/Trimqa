@@ -219,10 +219,17 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                                           await ref.read(inFlightActionsProvider.notifier).runExclusive(
                                             'video_style:delete:${s.id}',
                                             () async {
-                                              final overlay = ref.read(optimisticVideoStylesOverlayProvider.notifier);
+                                              final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+                                              final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
+                                              final overlay = ref.read(
+                                                optimisticVideoStylesOverlayForProjectProvider(projectKey).notifier,
+                                              );
                                               final epoch = overlay.markDeleted(s.id);
                                               try {
-                                                await ref.read(videoAgentApiProvider).deleteStyle(s.id);
+                                                await ref.read(videoAgentApiProvider).deleteStyle(
+                                                      s.id,
+                                                      projectId: effectiveProjectId,
+                                                    );
                                                 overlay.commitSuccess(s.id, epoch);
                                                 ref.invalidate(videoAgentStylesProvider);
                                               } catch (e) {
@@ -401,6 +408,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
     });
     try {
       final api = ref.read(videoAgentApiProvider);
+      final effectiveProjectId = ref.read(activeVideoAgentProjectIdProvider);
       final saved = widget.existing == null
           ? await api.createStyle(
               name: name,
@@ -408,6 +416,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
               referenceAssets: _refs,
               defaultSkillIds: _skillIds.toList(),
               isDefault: _isDefault,
+              projectId: effectiveProjectId,
             )
           : await api.updateStyle(
               styleId: widget.existing!.id,
@@ -416,6 +425,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
               referenceAssets: _refs,
               defaultSkillIds: _skillIds.toList(),
               isDefault: _isDefault,
+              projectId: effectiveProjectId,
             );
       if (mounted) Navigator.of(context).pop(saved);
     } catch (e) {

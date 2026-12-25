@@ -121,7 +121,8 @@ function handleError(res: Response, err: any) {
 router.get('/accounts', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const data = await listUserAgentAccounts(userId);
+        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const data = await listUserAgentAccounts(userId, projectId);
         return res.json({ success: true, ...data });
     } catch (err) {
         return handleError(res, err);
@@ -132,7 +133,10 @@ router.post('/accounts/:provider/auth/start', async (req: AuthenticatedRequest, 
     try {
         const userId = requireUser(req);
         const provider = normalizeProvider(req.params.provider);
-        const session = await startAgentAuthSession({ userId, provider });
+        const projectId = (req.body?.projectId ?? req.query.projectId)
+            ? String(req.body?.projectId ?? req.query.projectId)
+            : undefined;
+        const session = await startAgentAuthSession({ userId, provider, projectId });
         return res.status(201).json({ success: true, ...session });
     } catch (err) {
         return handleError(res, err);
@@ -143,7 +147,7 @@ router.post('/accounts/:provider/auth/complete', async (req: AuthenticatedReques
     try {
         const userId = requireUser(req);
         const provider = normalizeProvider(req.params.provider);
-        const { sessionId, authCode, sessionBundle, accountLabel, tokenExpiresAt } = req.body || {};
+        const { sessionId, authCode, sessionBundle, accountLabel, tokenExpiresAt, projectId } = req.body || {};
         if (!sessionId) {
             throw new VideoAgentError(400, 'SESSION_ID_REQUIRED', 'sessionId is required.');
         }
@@ -151,6 +155,7 @@ router.post('/accounts/:provider/auth/complete', async (req: AuthenticatedReques
             userId,
             provider,
             sessionId: String(sessionId),
+            projectId: projectId ? String(projectId) : undefined,
             authCode: authCode ? String(authCode) : undefined,
             sessionBundle: sessionBundle && typeof sessionBundle === 'object' ? sessionBundle : undefined,
             accountLabel: accountLabel ? String(accountLabel) : undefined,
@@ -166,10 +171,11 @@ router.post('/accounts/:provider/api-key', async (req: AuthenticatedRequest, res
     try {
         const userId = requireUser(req);
         const provider = normalizeProvider(req.params.provider);
-        const { apiKey, accountLabel } = req.body || {};
+        const { apiKey, accountLabel, projectId } = req.body || {};
         const account = await connectAgentApiKey({
             userId,
             provider,
+            projectId: projectId ? String(projectId) : undefined,
             apiKey: String(apiKey || ''),
             accountLabel: accountLabel ? String(accountLabel) : undefined,
         });
@@ -183,7 +189,10 @@ router.patch('/accounts/:provider/default', async (req: AuthenticatedRequest, re
     try {
         const userId = requireUser(req);
         const provider = normalizeProvider(req.params.provider);
-        const account = await setDefaultAgentProvider({ userId, provider });
+        const projectId = (req.body?.projectId ?? req.query.projectId)
+            ? String(req.body?.projectId ?? req.query.projectId)
+            : undefined;
+        const account = await setDefaultAgentProvider({ userId, provider, projectId });
         return res.json({ success: true, account });
     } catch (err) {
         return handleError(res, err);
@@ -194,20 +203,24 @@ router.delete('/accounts/:provider', async (req: AuthenticatedRequest, res: Resp
     try {
         const userId = requireUser(req);
         const provider = normalizeProvider(req.params.provider);
-        const account = await disconnectAgentProvider({ userId, provider });
+        const projectId = (req.query.projectId ?? req.body?.projectId)
+            ? String(req.query.projectId ?? req.body?.projectId)
+            : undefined;
+        const account = await disconnectAgentProvider({ userId, provider, projectId });
         return res.json({ success: true, account });
     } catch (err) {
         return handleError(res, err);
     }
 });
 
-// ─── Skills Library (Built-in Base + Extracted + Private User Custom Skills) ──
+// ─── Skills Library (Built-in Base + Extracted + Private Project Custom Skills) ──
 
 router.get('/skills', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const data = await listUserVideoSkills({
             userId,
+            projectId: req.query.projectId ? String(req.query.projectId) : undefined,
             search: req.query.search ? String(req.query.search) : undefined,
             category: req.query.category ? String(req.query.category) : undefined,
         });
@@ -220,9 +233,10 @@ router.get('/skills', async (req: AuthenticatedRequest, res: Response) => {
 router.post('/skills', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { name, description, instructionsMd, category, tags } = req.body || {};
+        const { name, description, instructionsMd, category, tags, projectId } = req.body || {};
         const skill = await createCustomVideoSkill({
             userId,
+            projectId: projectId ? String(projectId) : undefined,
             name: String(name || ''),
             description: String(description || ''),
             instructionsMd: String(instructionsMd || ''),
@@ -238,10 +252,11 @@ router.post('/skills', async (req: AuthenticatedRequest, res: Response) => {
 router.patch('/skills/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { name, description, instructionsMd, tags } = req.body || {};
+        const { name, description, instructionsMd, tags, projectId } = req.body || {};
         const skill = await updateCustomVideoSkill({
             userId,
             skillId: String(req.params.id),
+            projectId: (projectId ?? req.query.projectId) ? String(projectId ?? req.query.projectId) : undefined,
             name: name !== undefined ? String(name) : undefined,
             description: description !== undefined ? String(description) : undefined,
             instructionsMd: instructionsMd !== undefined ? String(instructionsMd) : undefined,
@@ -256,7 +271,10 @@ router.patch('/skills/:id', async (req: AuthenticatedRequest, res: Response) => 
 router.delete('/skills/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const out = await deleteCustomVideoSkill({ userId, skillId: String(req.params.id) });
+        const projectId = (req.query.projectId ?? req.body?.projectId)
+            ? String(req.query.projectId ?? req.body?.projectId)
+            : undefined;
+        const out = await deleteCustomVideoSkill({ userId, skillId: String(req.params.id), projectId });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
@@ -270,6 +288,7 @@ router.get('/styles', async (req: AuthenticatedRequest, res: Response) => {
         const userId = requireUser(req);
         const styles = await listUserEditingStyles({
             userId,
+            projectId: req.query.projectId ? String(req.query.projectId) : undefined,
             search: req.query.search ? String(req.query.search) : undefined,
         });
         return res.json({ success: true, styles });
@@ -291,9 +310,11 @@ router.post('/styles', async (req: AuthenticatedRequest, res: Response) => {
             preferredVoiceMode,
             preferredVoiceId,
             isDefault,
+            projectId,
         } = req.body || {};
         const style = await createUserEditingStyle({
             userId,
+            projectId: projectId ? String(projectId) : undefined,
             name: String(name || ''),
             description: description ? String(description) : undefined,
             guidelinesPrompt: String(guidelinesPrompt || ''),
@@ -317,6 +338,7 @@ router.patch('/styles/:id', async (req: AuthenticatedRequest, res: Response) => 
         const style = await updateUserEditingStyle({
             userId,
             styleId: String(req.params.id),
+            projectId: (body.projectId ?? req.query.projectId) ? String(body.projectId ?? req.query.projectId) : undefined,
             ...(body.name !== undefined ? { name: String(body.name) } : {}),
             ...(body.description !== undefined ? { description: body.description ? String(body.description) : null } : {}),
             ...(body.guidelinesPrompt !== undefined ? { guidelinesPrompt: String(body.guidelinesPrompt) } : {}),
@@ -336,7 +358,10 @@ router.patch('/styles/:id', async (req: AuthenticatedRequest, res: Response) => 
 router.delete('/styles/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const out = await deleteUserEditingStyle({ userId, styleId: String(req.params.id) });
+        const projectId = (req.query.projectId ?? req.body?.projectId)
+            ? String(req.query.projectId ?? req.body?.projectId)
+            : undefined;
+        const out = await deleteUserEditingStyle({ userId, styleId: String(req.params.id), projectId });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
@@ -541,7 +566,11 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
 
         let editingStyle: Awaited<ReturnType<typeof resolveEditingStyleForJob>> | null = null;
         if (styleId) {
-            editingStyle = await resolveEditingStyleForJob({ userId, styleId: String(styleId) });
+            editingStyle = await resolveEditingStyleForJob({
+                userId,
+                styleId: String(styleId),
+                projectId: projectId ? String(projectId) : undefined,
+            });
         }
 
         const effectiveSkillIds =
@@ -551,6 +580,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
 
         const resolvedSkills = await resolveSkillsForJob({
             userId,
+            projectId: projectId ? String(projectId) : undefined,
             skillIds: effectiveSkillIds,
             prompt: String(prompt || ''),
             stylePreset: typeof (instructions as any)?.style === 'string' ? String((instructions as any).style) : undefined,
@@ -581,10 +611,11 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
 router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { prompt, instructions, provider } = req.body || {};
+        const { prompt, instructions, provider, projectId } = req.body || {};
         const job = await reviseRenderJob({
             userId,
             jobId: String(req.params.id),
+            projectId: projectId ? String(projectId) : undefined,
             provider: provider ? normalizeProvider(String(provider)) : undefined,
             prompt: String(prompt || ''),
             instructions: instructions && typeof instructions === 'object' ? instructions : undefined,
@@ -598,10 +629,11 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
 router.post('/jobs/:id/resume', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { provider, prompt } = req.body || {};
+        const { provider, prompt, projectId } = req.body || {};
         const job = await resumeRenderJob({
             userId,
             jobId: String(req.params.id),
+            projectId: projectId ? String(projectId) : undefined,
             provider: provider ? normalizeProvider(String(provider)) : undefined,
             prompt: prompt ? String(prompt) : undefined,
         });
@@ -616,6 +648,7 @@ router.get('/jobs', async (req: AuthenticatedRequest, res: Response) => {
         const userId = requireUser(req);
         const jobs = await listUserRenderJobs({
             userId,
+            projectId: req.query.projectId ? String(req.query.projectId) : undefined,
             limit: req.query.limit ? Number(req.query.limit) : 25,
         });
         return res.json({ success: true, jobs });
@@ -627,7 +660,8 @@ router.get('/jobs', async (req: AuthenticatedRequest, res: Response) => {
 router.get('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const job = await getUserRenderJob({ userId, jobId: String(req.params.id) });
+        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const job = await getUserRenderJob({ userId, jobId: String(req.params.id), projectId });
         return res.json({ success: true, job });
     } catch (err) {
         return handleError(res, err);
@@ -681,7 +715,10 @@ router.get('/jobs/:id/media', async (req: AuthenticatedRequest, res: Response) =
 router.post('/jobs/:id/cancel', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const job = await cancelUserRenderJob({ userId, jobId: String(req.params.id) });
+        const projectId = (req.body?.projectId ?? req.query.projectId)
+            ? String(req.body?.projectId ?? req.query.projectId)
+            : undefined;
+        const job = await cancelUserRenderJob({ userId, jobId: String(req.params.id), projectId });
         return res.json({ success: true, job });
     } catch (err) {
         return handleError(res, err);
@@ -691,7 +728,10 @@ router.post('/jobs/:id/cancel', async (req: AuthenticatedRequest, res: Response)
 router.delete('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const out = await deleteUserRenderJob({ userId, jobId: String(req.params.id) });
+        const projectId = (req.query.projectId ?? req.body?.projectId)
+            ? String(req.query.projectId ?? req.body?.projectId)
+            : undefined;
+        const out = await deleteUserRenderJob({ userId, jobId: String(req.params.id), projectId });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
@@ -701,7 +741,10 @@ router.delete('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
 router.delete('/jobs/:id/checkpoint', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const out = await deleteUserJobCheckpoint({ userId, jobId: String(req.params.id) });
+        const projectId = (req.query.projectId ?? req.body?.projectId)
+            ? String(req.query.projectId ?? req.body?.projectId)
+            : undefined;
+        const out = await deleteUserJobCheckpoint({ userId, jobId: String(req.params.id), projectId });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
@@ -713,7 +756,8 @@ router.post('/jobs/batch-delete', async (req: AuthenticatedRequest, res: Respons
         const userId = requireUser(req);
         const jobIds = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : [];
         const target = req.body?.target === 'checkpoints' ? 'checkpoints' : 'history';
-        const out = await batchDeleteUserRenderItems({ userId, jobIds, target });
+        const projectId = req.body?.projectId ? String(req.body.projectId) : undefined;
+        const out = await batchDeleteUserRenderItems({ userId, jobIds, target, projectId });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);

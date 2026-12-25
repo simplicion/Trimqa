@@ -259,6 +259,7 @@ class VideoRenderJob {
     required this.prompt,
     required this.status,
     required this.progressPercent,
+    this.projectId,
     this.parentJobId,
     this.progressMessage,
     this.errorCode,
@@ -278,6 +279,7 @@ class VideoRenderJob {
   final String prompt;
   final String status;
   final int progressPercent;
+  final String? projectId;
   final String? parentJobId;
   final String? progressMessage;
   final String? errorCode;
@@ -303,6 +305,7 @@ class VideoRenderJob {
     String? prompt,
     String? status,
     int? progressPercent,
+    String? projectId,
     String? parentJobId,
     String? progressMessage,
     bool clearProgressMessage = false,
@@ -324,6 +327,7 @@ class VideoRenderJob {
       prompt: prompt ?? this.prompt,
       status: status ?? this.status,
       progressPercent: progressPercent ?? this.progressPercent,
+      projectId: projectId ?? this.projectId,
       parentJobId: parentJobId ?? this.parentJobId,
       progressMessage: clearProgressMessage ? null : (progressMessage ?? this.progressMessage),
       errorCode: clearError ? null : (errorCode ?? this.errorCode),
@@ -371,6 +375,7 @@ class VideoRenderJob {
       prompt: json['prompt']?.toString() ?? '',
       status: json['status']?.toString() ?? 'QUEUED',
       progressPercent: (json['progressPercent'] as num?)?.toInt() ?? 0,
+      projectId: json['projectId']?.toString(),
       parentJobId: json['parentJobId']?.toString(),
       progressMessage: json['progressMessage']?.toString(),
       errorCode: json['errorCode']?.toString(),

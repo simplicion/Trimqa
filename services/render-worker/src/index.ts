@@ -158,11 +158,12 @@ async function processJob(job: any): Promise<void> {
                 })
                 .catch(() => {});
         } else if (out.learnedStyleNotes) {
-            // Auto-evolve the user's persistent personal memory style even when no named style was chosen
+            // Auto-evolve this project's persistent personal memory style (isolated per project)
             try {
+                const scopedProjectId = String(job.projectId || '').trim();
                 const autoName = 'My Personal Style (Auto)';
                 const existingAuto = await prisma.videoAgentStyle.findFirst({
-                    where: { userId: job.userId, name: autoName },
+                    where: { userId: job.userId, projectId: scopedProjectId, name: autoName },
                 });
                 if (existingAuto) {
                     await prisma.videoAgentStyle.update({
@@ -178,11 +179,12 @@ async function processJob(job: any): Promise<void> {
                     });
                 } else {
                     const existingCount = await prisma.videoAgentStyle.count({
-                        where: { userId: job.userId },
+                        where: { userId: job.userId, projectId: scopedProjectId },
                     });
                     await prisma.videoAgentStyle.create({
                         data: {
                             userId: job.userId,
+                            projectId: scopedProjectId,
                             name: autoName,
                             description: 'Automatically learned from your past 2D renders and preferences.',
                             guidelinesPrompt: 'Maintain consistency with my past successful 2D motion renders and caption/audio pacing.',

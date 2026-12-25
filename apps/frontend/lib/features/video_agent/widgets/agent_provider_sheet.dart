@@ -9,9 +9,11 @@ import 'agent_connect_flow_sheet.dart';
 /// First-time bottom sheet shown when a user taps "2D Animation Video"
 /// and has not connected Claude Code or Google Antigravity yet.
 class AgentProviderSheet extends ConsumerWidget {
-  const AgentProviderSheet({super.key});
+  const AgentProviderSheet({super.key, this.projectId});
 
-  static Future<bool?> show(BuildContext context) {
+  final String? projectId;
+
+  static Future<bool?> show(BuildContext context, {String? projectId}) {
     return showModalBottomSheet<bool>(
       context: context,
       useRootNavigator: true,
@@ -19,12 +21,16 @@ class AgentProviderSheet extends ConsumerWidget {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      builder: (_) => const AgentProviderSheet(),
+      builder: (_) => AgentProviderSheet(projectId: projectId),
     );
   }
 
   Future<void> _select(BuildContext context, WidgetRef ref, VideoAgentProvider provider) async {
-    final linked = await AgentConnectFlowSheet.show(context, provider: provider);
+    final linked = await AgentConnectFlowSheet.show(
+      context,
+      provider: provider,
+      projectId: projectId ?? ref.read(activeVideoAgentProjectIdProvider),
+    );
     if (linked == true && context.mounted) {
       ref.invalidate(videoAgentAccountsProvider);
       Navigator.of(context).pop(true);

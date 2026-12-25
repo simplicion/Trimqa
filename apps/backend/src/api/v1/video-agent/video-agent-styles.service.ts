@@ -1,5 +1,5 @@
 import { prisma } from '@workspace/db';
-import { VideoAgentError } from './video-agent.service';
+import { VideoAgentError, normalizeProjectId } from './video-agent.service';
 import {
     ValidatedAttachment,
     assertSafeSkillInstructions,
@@ -47,11 +47,13 @@ function toPublicStyle(row: any): PublicVideoEditingStyle {
 
 export async function listUserEditingStyles(params: {
     userId: string;
+    projectId?: string | null;
     search?: string;
 }): Promise<PublicVideoEditingStyle[]> {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const rows: any[] = await db.videoAgentStyle.findMany({
-        where: { userId: params.userId },
+        where: { userId: params.userId, projectId: scopedProjectId },
         orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
     });
 
@@ -65,6 +67,7 @@ export async function listUserEditingStyles(params: {
 
 export async function createUserEditingStyle(params: {
     userId: string;
+    projectId?: string | null;
     name: string;
     description?: string;
     guidelinesPrompt: string;
@@ -86,9 +89,10 @@ export async function createUserEditingStyle(params: {
     });
 
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     if (params.isDefault) {
         await db.videoAgentStyle.updateMany({
-            where: { userId: params.userId },
+            where: { userId: params.userId, projectId: scopedProjectId },
             data: { isDefault: false },
         });
     }
@@ -96,6 +100,7 @@ export async function createUserEditingStyle(params: {
     const row = await db.videoAgentStyle.create({
         data: {
             userId: params.userId,
+            projectId: scopedProjectId,
             name,
             description: params.description ? String(params.description).trim() : null,
             guidelinesPrompt,
@@ -115,6 +120,7 @@ export async function createUserEditingStyle(params: {
 export async function updateUserEditingStyle(params: {
     userId: string;
     styleId: string;
+    projectId?: string | null;
     name?: string;
     description?: string | null;
     guidelinesPrompt?: string;
@@ -126,8 +132,13 @@ export async function updateUserEditingStyle(params: {
     isDefault?: boolean;
 }): Promise<PublicVideoEditingStyle> {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const existing = await db.videoAgentStyle.findFirst({
-        where: { id: params.styleId, userId: params.userId },
+        where: {
+            id: params.styleId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!existing) {
         throw new VideoAgentError(404, 'STYLE_NOT_FOUND', 'Editing style not found.');
@@ -164,7 +175,7 @@ export async function updateUserEditingStyle(params: {
 
     if (params.isDefault === true) {
         await db.videoAgentStyle.updateMany({
-            where: { userId: params.userId },
+            where: { userId: params.userId, projectId: normalizeProjectId(existing.projectId) },
             data: { isDefault: false },
         });
         data.isDefault = true;
@@ -182,10 +193,16 @@ export async function updateUserEditingStyle(params: {
 export async function deleteUserEditingStyle(params: {
     userId: string;
     styleId: string;
+    projectId?: string | null;
 }) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const existing = await db.videoAgentStyle.findFirst({
-        where: { id: params.styleId, userId: params.userId },
+        where: {
+            id: params.styleId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!existing) {
         throw new VideoAgentError(404, 'STYLE_NOT_FOUND', 'Editing style not found.');
@@ -197,10 +214,16 @@ export async function deleteUserEditingStyle(params: {
 export async function resolveEditingStyleForJob(params: {
     userId: string;
     styleId: string;
+    projectId?: string | null;
 }): Promise<PublicVideoEditingStyle> {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const row = await db.videoAgentStyle.findFirst({
-        where: { id: params.styleId, userId: params.userId },
+        where: {
+            id: params.styleId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!row) {
         throw new VideoAgentError(404, 'STYLE_NOT_FOUND', 'Selected editing style not found.');

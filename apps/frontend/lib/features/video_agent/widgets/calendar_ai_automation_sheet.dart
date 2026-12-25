@@ -444,7 +444,10 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                             ),
                             TextButton(
                               onPressed: () async {
-                                final ok = await AgentProviderSheet.show(context);
+                                final ok = await AgentProviderSheet.show(
+                                  context,
+                                  projectId: overview?.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
+                                );
                                 if (ok == true && mounted) ref.invalidate(videoAgentAccountsProvider);
                               },
                               child: const Text('Connect'),

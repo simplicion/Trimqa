@@ -41,6 +41,10 @@ export class VideoAgentError extends Error {
     }
 }
 
+export function normalizeProjectId(projectId?: string | null): string {
+    return String(projectId || '').trim();
+}
+
 export function normalizeProvider(input: string): VideoAgentProvider {
     const upper = String(input || '').trim().toUpperCase().replace(/-/g, '_');
     if (upper === 'CLAUDE_CODE' || upper === 'CLAUDE') return 'CLAUDE_CODE';
@@ -126,7 +130,7 @@ export function toPublicAccount(
     };
 }
 
-export async function listUserAgentAccounts(userId: string): Promise<{
+export async function listUserAgentAccounts(userId: string, projectId?: string | null): Promise<{
     accounts: PublicAgentAccount[];
     hasConnectedAgent: boolean;
     defaultProvider: VideoAgentProvider | null;
@@ -134,9 +138,10 @@ export async function listUserAgentAccounts(userId: string): Promise<{
     usageSummary: AccountUsageStats;
 }> {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(projectId);
     const [rows, jobRows]: [any[], any[]] = await Promise.all([
         db.userVideoAgentAccount.findMany({
-            where: { userId },
+            where: { userId, projectId: scopedProjectId },
             select: {
                 provider: true,
                 status: true,
@@ -152,7 +157,7 @@ export async function listUserAgentAccounts(userId: string): Promise<{
             },
         }),
         db.videoRenderJob.findMany({
-            where: { userId },
+            where: scopedProjectId ? { userId, projectId: scopedProjectId } : { userId },
             select: {
                 provider: true,
                 status: true,
@@ -239,8 +244,10 @@ function buildAuthInstructions(provider: VideoAgentProvider, stateNonce: string)
 export async function startAgentAuthSession(params: {
     userId: string;
     provider: VideoAgentProvider;
+    projectId?: string | null;
 }) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const stateNonce = crypto.randomBytes(24).toString('base64url');
     const expiresAt = new Date(Date.now() + AUTH_SESSION_TTL_MS);
 
@@ -248,6 +255,7 @@ export async function startAgentAuthSession(params: {
         const session = await db.userVideoAgentAuthSession.create({
             data: {
                 userId: params.userId,
+                projectId: scopedProjectId,
                 provider: params.provider,
                 status: 'pending',
                 stateNonce,
@@ -291,6 +299,7 @@ export async function startAgentAuthSession(params: {
     const session = await db.userVideoAgentAuthSession.create({
         data: {
             userId: params.userId,
+            projectId: scopedProjectId,
             provider: params.provider,
             status: 'awaiting_code',
             authUrl,
@@ -312,17 +321,20 @@ export async function completeAgentAuthSession(params: {
     userId: string;
     provider: VideoAgentProvider;
     sessionId: string;
+    projectId?: string | null;
     authCode?: string;
     sessionBundle?: Record<string, unknown>;
     accountLabel?: string;
     tokenExpiresAt?: string;
 }) {
     const db = prisma as any;
+    const requestedProjectId = normalizeProjectId(params.projectId);
     const session = await db.userVideoAgentAuthSession.findFirst({
         where: {
             id: params.sessionId,
             userId: params.userId,
             provider: params.provider,
+            ...(requestedProjectId ? { projectId: requestedProjectId } : {}),
         },
     });
     if (!session) {
@@ -362,6 +374,7 @@ export async function completeAgentAuthSession(params: {
         });
 
         const providerName = getProviderDisplayName(params.provider);
+        const scopedProjectId = normalizeProjectId(session.projectId || requestedProjectId);
         const deadline = Date.now() + 25_000;
         while (Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 500));
@@ -369,7 +382,13 @@ export async function completeAgentAuthSession(params: {
             if (!latest) break;
             if (latest.status === 'completed') {
                 const account = await db.userVideoAgentAccount.findUnique({
-                    where: { userId_provider: { userId: params.userId, provider: params.provider } },
+                    where: {
+                        userId_projectId_provider: {
+                            userId: params.userId,
+                            projectId: scopedProjectId,
+                            provider: params.provider,
+                        },
+                    },
                 });
                 return toPublicAccount(params.provider, account);
             }
@@ -380,6 +399,7 @@ export async function completeAgentAuthSession(params: {
         throw new VideoAgentError(504, 'AUTH_EXCHANGE_TIMEOUT', `Sign-in for ${providerName} took too long. Please try again.`);
     }
 
+    const scopedProjectId = normalizeProjectId(session.projectId || requestedProjectId);
     const bundlePayload: Record<string, unknown> = params.sessionBundle
         ? { ...params.sessionBundle, linkedAt: new Date().toISOString() }
         : {
@@ -395,13 +415,14 @@ export async function completeAgentAuthSession(params: {
     });
 
     const existingCount = await db.userVideoAgentAccount.count({
-        where: { userId: params.userId, status: 'CONNECTED' },
+        where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
     });
 
     const account = await db.userVideoAgentAccount.upsert({
         where: {
-            userId_provider: {
+            userId_projectId_provider: {
                 userId: params.userId,
+                projectId: scopedProjectId,
                 provider: params.provider,
             },
         },
@@ -420,6 +441,7 @@ export async function completeAgentAuthSession(params: {
         },
         create: {
             userId: params.userId,
+            projectId: scopedProjectId,
             provider: params.provider,
             authMode: 'oauth_session',
             accountLabel: maskAccountLabel(params.accountLabel) || null,
@@ -442,6 +464,7 @@ export async function completeAgentAuthSession(params: {
 export async function connectAgentApiKey(params: {
     userId: string;
     provider: VideoAgentProvider;
+    projectId?: string | null;
     apiKey: string;
     accountLabel?: string;
 }) {
@@ -450,6 +473,7 @@ export async function connectAgentApiKey(params: {
         throw new VideoAgentError(400, 'INVALID_API_KEY', 'Please enter a valid API key.');
     }
 
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const { encrypted, keyId } = encryptCredentialBundle(
         { apiKey: trimmedKey, linkedAt: new Date().toISOString() },
         { userId: params.userId, provider: params.provider }
@@ -457,7 +481,7 @@ export async function connectAgentApiKey(params: {
 
     const db = prisma as any;
     const existingCount = await db.userVideoAgentAccount.count({
-        where: { userId: params.userId, status: 'CONNECTED' },
+        where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
     });
 
     const maskedKeyLabel =
@@ -465,8 +489,9 @@ export async function connectAgentApiKey(params: {
 
     const account = await db.userVideoAgentAccount.upsert({
         where: {
-            userId_provider: {
+            userId_projectId_provider: {
                 userId: params.userId,
+                projectId: scopedProjectId,
                 provider: params.provider,
             },
         },
@@ -485,6 +510,7 @@ export async function connectAgentApiKey(params: {
         },
         create: {
             userId: params.userId,
+            projectId: scopedProjectId,
             provider: params.provider,
             authMode: 'api_key',
             accountLabel: maskedKeyLabel,
@@ -501,11 +527,14 @@ export async function connectAgentApiKey(params: {
 export async function setDefaultAgentProvider(params: {
     userId: string;
     provider: VideoAgentProvider;
+    projectId?: string | null;
 }) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const target = await db.userVideoAgentAccount.findFirst({
         where: {
             userId: params.userId,
+            projectId: scopedProjectId,
             provider: params.provider,
             status: 'CONNECTED',
         },
@@ -516,7 +545,7 @@ export async function setDefaultAgentProvider(params: {
 
     await db.$transaction([
         db.userVideoAgentAccount.updateMany({
-            where: { userId: params.userId },
+            where: { userId: params.userId, projectId: scopedProjectId },
             data: { isDefault: false },
         }),
         db.userVideoAgentAccount.update({
@@ -531,11 +560,14 @@ export async function setDefaultAgentProvider(params: {
 export async function disconnectAgentProvider(params: {
     userId: string;
     provider: VideoAgentProvider;
+    projectId?: string | null;
 }) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const existing = await db.userVideoAgentAccount.findFirst({
         where: {
             userId: params.userId,
+            projectId: scopedProjectId,
             provider: params.provider,
         },
     });
@@ -558,10 +590,10 @@ export async function disconnectAgentProvider(params: {
         },
     });
 
-    // If that was the default provider, promote the other connected provider if any.
+    // If that was the default provider, promote another connected provider in THIS project only.
     if (existing.isDefault) {
         const fallback = await db.userVideoAgentAccount.findFirst({
-            where: { userId: params.userId, status: 'CONNECTED' },
+            where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
         });
         if (fallback) {
             await db.userVideoAgentAccount.update({
@@ -634,12 +666,15 @@ export async function createRenderJob(params: {
                 ? `Pending (#${queuePosition}) — will start right after current video...`
                 : 'Queued to start...';
 
-    // Resolve owning user's connected agent account (strict userId isolation).
+    const scopedProjectId = normalizeProjectId(params.projectId);
+
+    // Resolve owning project's connected agent account (strict userId + projectId isolation).
     let account: any = null;
     if (params.provider) {
         account = await db.userVideoAgentAccount.findFirst({
             where: {
                 userId: params.userId,
+                projectId: scopedProjectId,
                 provider: params.provider,
                 status: 'CONNECTED',
             },
@@ -647,10 +682,10 @@ export async function createRenderJob(params: {
     } else {
         account =
             (await db.userVideoAgentAccount.findFirst({
-                where: { userId: params.userId, status: 'CONNECTED', isDefault: true },
+                where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED', isDefault: true },
             })) ||
             (await db.userVideoAgentAccount.findFirst({
-                where: { userId: params.userId, status: 'CONNECTED' },
+                where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
             }));
     }
 
@@ -658,7 +693,7 @@ export async function createRenderJob(params: {
         throw new VideoAgentError(
             409,
             'AGENT_NOT_CONNECTED',
-            'Please connect Claude Code, Google Antigravity, or Devin before creating a 2D animation video.'
+            'Please connect Claude Code, Google Antigravity, or Devin in this project before creating a 2D animation video.'
         );
     }
 
@@ -677,22 +712,26 @@ export async function createRenderJob(params: {
 
     if (params.parentJobId) {
         const parent = await db.videoRenderJob.findFirst({
-            where: { id: params.parentJobId, userId: params.userId },
+            where: {
+                id: params.parentJobId,
+                userId: params.userId,
+                ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            },
             select: { id: true },
         });
         if (!parent) {
-            throw new VideoAgentError(404, 'PARENT_JOB_NOT_FOUND', 'Original render job not found.');
+            throw new VideoAgentError(404, 'PARENT_JOB_NOT_FOUND', 'Original render job not found in this project.');
         }
     }
 
     if (!params.styleId && !(validatedInstructions as any).editingStyle && (validatedInstructions as any).usePersonalMemory !== false) {
         const memStyle =
             (await db.videoAgentStyle.findFirst({
-                where: { userId: params.userId, isDefault: true, learnedNotesMd: { not: null } },
+                where: { userId: params.userId, projectId: scopedProjectId, isDefault: true, learnedNotesMd: { not: null } },
                 select: { learnedNotesMd: true },
             })) ||
             (await db.videoAgentStyle.findFirst({
-                where: { userId: params.userId, learnedNotesMd: { not: null } },
+                where: { userId: params.userId, projectId: scopedProjectId, learnedNotesMd: { not: null } },
                 orderBy: { lastUsedAt: 'desc' },
                 select: { learnedNotesMd: true },
             }));
@@ -754,21 +793,37 @@ export function toPublicJob(row: any) {
     };
 }
 
-export async function listUserRenderJobs(params: { userId: string; limit?: number }) {
+export async function listUserRenderJobs(params: {
+    userId: string;
+    projectId?: string | null;
+    limit?: number;
+}) {
     const db = prisma as any;
     const take = Math.min(Math.max(Number(params.limit || 25), 1), 100);
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const rows: any[] = await db.videoRenderJob.findMany({
-        where: { userId: params.userId },
+        where: scopedProjectId
+            ? { userId: params.userId, projectId: scopedProjectId }
+            : { userId: params.userId },
         orderBy: { queuedAt: 'desc' },
         take,
     });
     return rows.map(toPublicJob);
 }
 
-export async function getUserRenderJob(params: { userId: string; jobId: string }) {
+export async function getUserRenderJob(params: {
+    userId: string;
+    jobId: string;
+    projectId?: string | null;
+}) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const row = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId },
+        where: {
+            id: params.jobId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -776,10 +831,19 @@ export async function getUserRenderJob(params: { userId: string; jobId: string }
     return toPublicJob(row);
 }
 
-export async function cancelUserRenderJob(params: { userId: string; jobId: string }) {
+export async function cancelUserRenderJob(params: {
+    userId: string;
+    jobId: string;
+    projectId?: string | null;
+}) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const row = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId },
+        where: {
+            id: params.jobId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -863,10 +927,19 @@ async function isR2AssetReferencedElsewhere(params: {
     return false;
 }
 
-export async function deleteUserRenderJob(params: { userId: string; jobId: string }) {
+export async function deleteUserRenderJob(params: {
+    userId: string;
+    jobId: string;
+    projectId?: string | null;
+}) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const row = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId },
+        where: {
+            id: params.jobId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -912,10 +985,19 @@ export async function deleteUserRenderJob(params: { userId: string; jobId: strin
     return { deleted: true, id: row.id, skippedSharedKeys };
 }
 
-export async function deleteUserJobCheckpoint(params: { userId: string; jobId: string }) {
+export async function deleteUserJobCheckpoint(params: {
+    userId: string;
+    jobId: string;
+    projectId?: string | null;
+}) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const row = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId },
+        where: {
+            id: params.jobId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -967,6 +1049,7 @@ export async function batchDeleteUserRenderItems(params: {
     userId: string;
     jobIds: string[];
     target: 'history' | 'checkpoints';
+    projectId?: string | null;
 }) {
     const uniqueIds = Array.from(new Set((params.jobIds || []).map((s) => String(s).trim()).filter(Boolean))).slice(0, 100);
     const deletedIds: string[] = [];
@@ -976,11 +1059,19 @@ export async function batchDeleteUserRenderItems(params: {
     for (const jobId of uniqueIds) {
         try {
             if (params.target === 'checkpoints') {
-                const res = await deleteUserJobCheckpoint({ userId: params.userId, jobId });
+                const res = await deleteUserJobCheckpoint({
+                    userId: params.userId,
+                    jobId,
+                    projectId: params.projectId,
+                });
                 if (res.deleted) deletedIds.push(jobId);
                 if (res.skippedShared) skippedSharedKeys.push(jobId);
             } else {
-                const res = await deleteUserRenderJob({ userId: params.userId, jobId });
+                const res = await deleteUserRenderJob({
+                    userId: params.userId,
+                    jobId,
+                    projectId: params.projectId,
+                });
                 deletedIds.push(jobId);
                 if (res.skippedSharedKeys.length > 0) skippedSharedKeys.push(...res.skippedSharedKeys);
             }
@@ -1003,12 +1094,18 @@ export async function batchDeleteUserRenderItems(params: {
 export async function resumeRenderJob(params: {
     userId: string;
     jobId: string;
+    projectId?: string | null;
     provider?: VideoAgentProvider;
     prompt?: string;
 }) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const prev = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId },
+        where: {
+            id: params.jobId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!prev) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');
@@ -1053,13 +1150,19 @@ export async function resumeRenderJob(params: {
 export async function reviseRenderJob(params: {
     userId: string;
     jobId: string;
+    projectId?: string | null;
     provider?: VideoAgentProvider;
     prompt: string;
     instructions?: Record<string, unknown>;
 }) {
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
     const prev = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId },
+        where: {
+            id: params.jobId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
     });
     if (!prev) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');

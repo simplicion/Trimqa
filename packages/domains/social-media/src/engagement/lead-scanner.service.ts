@@ -260,6 +260,7 @@ export class LeadScannerService {
                             const existingLead = await db.lead.findFirst({
                                 where: {
                                     userId,
+                                    ...(opts.projectId ? { projectId: opts.projectId } : {}),
                                     source: sourceTag,
                                     deletedAt: null,
                                     OR: [
@@ -302,6 +303,7 @@ export class LeadScannerService {
                                 await db.lead.create({
                                     data: {
                                         userId,
+                                        projectId: opts.projectId || null,
                                         name: authorName,
                                         email: signal.email,
                                         phone: signal.phone,

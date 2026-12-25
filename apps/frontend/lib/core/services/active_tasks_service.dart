@@ -288,9 +288,12 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
           }
         } catch (_) {}
       }
-      // 3) Hydrate server Notification Center items (auto-posted, ready-to-review, scheduled, failed)
+      // 3) Hydrate server Notification Center items scoped strictly to the active project
       try {
-        final notifRes = await api.get('/api/v1/social-media/notifications', query: {'limit': '25'});
+        final notifRes = await api.get(
+          '/api/v1/social-media/notifications',
+          query: {'limit': '25', 'projectId': project.id},
+        );
         final rawItems = notifRes['items'];
         if (rawItems is List && mounted) {
           ref.read(serverNotificationsProvider.notifier).state = rawItems

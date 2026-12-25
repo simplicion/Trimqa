@@ -167,5 +167,26 @@ void main() {
       expect(find.text('Resuming from checkpoint...'), findsOneWidget);
       expect(find.text('Continue Video'), findsNothing);
     });
+
+    test('per-project optimistic overlays remain isolated across projects', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final jobA = _sampleJob(id: 'job_a', status: 'COMPLETED', errorMessage: null)
+          .copyWith(projectId: 'proj_a');
+      container
+          .read(optimisticVideoJobsOverlayForProjectProvider('proj_a').notifier)
+          .applyUpsert(jobA);
+
+      final mergedA = container
+          .read(optimisticVideoJobsOverlayForProjectProvider('proj_a').notifier)
+          .merge(const []);
+      final mergedB = container
+          .read(optimisticVideoJobsOverlayForProjectProvider('proj_b').notifier)
+          .merge(const []);
+
+      expect(mergedA.map((j) => j.id).toList(), ['job_a']);
+      expect(mergedB, isEmpty);
+    });
   });
 }
