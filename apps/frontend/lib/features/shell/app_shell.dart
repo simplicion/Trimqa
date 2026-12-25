@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// Bottom navigation: Home (active project), Planner (AI calendars), Engage (Auto-DM & Automations), Library, Studio.
+/// Bottom navigation: Home (active project), Calendar (AI calendars), Engage (Auto-DM & Automations), Library, Studio.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
@@ -16,7 +16,7 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   static const _destinations = [
     (Icons.dashboard_rounded, 'Home'),
-    (Icons.calendar_month_rounded, 'Planner'),
+    (Icons.calendar_month_rounded, 'Calendar'),
     (Icons.bolt_rounded, 'Engage'),
     (Icons.perm_media_rounded, 'Library'),
     (Icons.videocam_rounded, 'Studio'),

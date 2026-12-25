@@ -15,6 +15,79 @@ import 'universal_skeleton.dart';
 
 export 'bottom_sheet.dart';
 
+String humanizeTechnicalText(String raw) {
+  var text = raw
+      .replaceFirst('Exception: ', '')
+      .replaceFirst(RegExp(r'^ApiException\([^)]*\):\s*'), '')
+      .trim();
+
+  if (text.isEmpty) return 'Something went wrong. Please try again.';
+
+  // Redact any secrets or provider internal links
+  text = text
+      .replaceAll(RegExp(r'sk-[a-zA-Z0-9_*-]{8,}'), '[redacted]')
+      .replaceAll(RegExp(r'AIza[a-zA-Z0-9_*-]{8,}'), '[redacted]')
+      .replaceAll(RegExp(r'Bearer\s+[^\s,;]+', caseSensitive: false), '[redacted]')
+      .replaceAll(RegExp(r'https?://platform\.openai\.com/\S*'), 'AI settings');
+
+  final lower = text.toLowerCase();
+
+  if (lower.contains('broken pipe') || lower.contains('errno = 32') || lower.contains('connection reset')) {
+    return 'Connection was interrupted during upload. Please check your internet connection and try again.';
+  }
+  if (lower.contains('socketexception') || lower.contains('failed host lookup') || lower.contains('connection refused')) {
+    return 'Could not connect right now. Check your internet connection and try again.';
+  }
+  if (lower.contains('timeoutexception') || lower.contains('timed out')) {
+    return 'This took a bit too long. Please try again.';
+  }
+  if (RegExp(r'auth\s*401|incorrect api key|invalid[_ ]api[_ ]key|ai_not_configured', caseSensitive: false).hasMatch(text)) {
+    return 'Cloud AI is temporarily unavailable. Please try again shortly.';
+  }
+  if (lower.contains('quota reached') ||
+      lower.contains('resource_exhausted') ||
+      lower.contains('agent_quota_reached') ||
+      lower.contains('credit balance is too low')) {
+    return 'AI credits exhausted. Switch account or try again after your limit refreshes.';
+  }
+  if (lower.contains('sandbox render failed') ||
+      lower.contains('exit code') ||
+      RegExp(r'\bexit\s+\d+').hasMatch(lower) ||
+      lower.contains('stderr') ||
+      lower.contains('stdout') ||
+      lower.contains('ffmpeg') ||
+      lower.contains('ffprobe') ||
+      lower.contains('puppeteer') ||
+      lower.contains('chromium') ||
+      lower.contains('docker')) {
+    return 'Could not finish creating your video. Tap Continue or Try Again to resume.';
+  }
+  if (lower.contains('prisma') ||
+      lower.contains('postgres') ||
+      lower.contains('p1001') ||
+      lower.contains('econnrefused') ||
+      lower.contains('sql')) {
+    return 'Temporary service hiccup. Please try again in a moment.';
+  }
+  if (lower.contains('formatexception') || lower.contains('nosuchmethoderror') || lower.contains('typeerror') || lower.contains('stateerror')) {
+    return 'Something went wrong. Please try again.';
+  }
+
+  // Strip internal error-code prefixes & storage/infrastructure names
+  text = text
+      .replaceFirst(RegExp(r'^[A-Z][A-Z0-9_]{2,}:\s*'), '')
+      .replaceAll(RegExp(r'\s*\(HTTP\s*\d+\)', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\bCloudflare\s+R2\b', caseSensitive: false), 'cloud storage')
+      .replaceAll(RegExp(r'\bR2\b'), 'cloud')
+      .replaceAll(RegExp(r'\buploading to cloud\b', caseSensitive: false), 'Uploading')
+      .replaceAll(RegExp(r'\bfrom cloud\b', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\bon cloud\b', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .trim();
+
+  return text.isEmpty ? 'Something went wrong. Please try again.' : text;
+}
+
 String errorText(Object error) {
   String raw;
   if (error is ApiException) {
@@ -27,21 +100,9 @@ String errorText(Object error) {
   } else if (error is String) {
     raw = error;
   } else {
-    raw = error.toString().replaceFirst('Exception: ', '');
+    raw = error.toString();
   }
-  if (raw.contains('Broken pipe') || raw.contains('errno = 32')) {
-    return 'Connection was lost during transfer (Broken pipe). Please check your internet connection and try again.';
-  }
-  // Never expose raw API keys or internal provider console URLs to creators.
-  final scrubbed = raw
-      .replaceAll(RegExp(r'sk-[a-zA-Z0-9_*-]{8,}'), '[redacted-key]')
-      .replaceAll(RegExp(r'AIza[a-zA-Z0-9_*-]{8,}'), '[redacted-key]')
-      .replaceAll(RegExp(r'Bearer\s+[^\s,;]+', caseSensitive: false), 'Bearer [redacted]')
-      .replaceAll(RegExp(r'https?://platform\.openai\.com/\S*'), 'AI provider settings');
-  if (RegExp(r'auth\s*401|incorrect api key|invalid[_ ]api[_ ]key|ai_not_configured', caseSensitive: false).hasMatch(scrubbed)) {
-    return 'Cloud AI is temporarily unavailable. Please try again shortly.';
-  }
-  return scrubbed;
+  return humanizeTechnicalText(raw);
 }
 
 /// Global ScaffoldMessenger key so background tasks and share intake can always show

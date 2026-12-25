@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers.dart';
+import '../../../core/widgets/common.dart';
 import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../widgets/agent_provider_sheet.dart';
@@ -52,7 +53,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not check AI video engine status: $e')),
+        SnackBar(content: Text('Could not open AI 2D Studio: ${errorText(e)}')),
       );
     }
     return null;

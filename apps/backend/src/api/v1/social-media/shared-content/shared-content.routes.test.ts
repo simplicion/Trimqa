@@ -262,6 +262,21 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     const attached: any = await attachRes.json();
     assert.equal(attached.output.outputType, "video_2d");
 
+    // Carousel R2 media persistence enforces ownership (404 for cross-user) and validates storage/slides cleanly
+    const crossUserMedia = await fetch(`${base}/seed_a/outputs/out_a/carousel-media`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "u_B" },
+      body: JSON.stringify({ slides: [] }),
+    });
+    assert.equal(crossUserMedia.status, 404);
+
+    const mediaOwnerCall = await fetch(`${base}/seed_a/outputs/out_a/carousel-media`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
+      body: JSON.stringify({ slides: [] }),
+    });
+    assert.ok(mediaOwnerCall.status === 400 || mediaOwnerCall.status === 503);
+
     process.env.SHARED_VISION_MODE = "auto";
     assert.equal((await fetch(`${base}/seed_a/bridge-frames`, { headers: { "x-test-user": "u_A" } })).status, 404);
     process.env.SHARED_VISION_MODE = "bridge";

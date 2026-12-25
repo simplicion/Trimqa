@@ -92,29 +92,29 @@ class ApiException implements Exception {
       case DioExceptionType.transformTimeout:
         return ApiException(
           kind: ApiErrorKind.timeout,
-          message: 'The server took too long to respond. Check your connection and try again.',
+          message: 'Taking too long to respond. Please check your connection and try again.',
         );
       case DioExceptionType.cancel:
         return ApiException(kind: ApiErrorKind.cancelled, message: 'Request cancelled.');
       case DioExceptionType.connectionError:
         return ApiException(
           kind: ApiErrorKind.network,
-          message: 'Cannot reach Trimqa. You appear to be offline.',
+          message: 'You appear to be offline. Please check your internet connection.',
         );
       case DioExceptionType.badCertificate:
-        return ApiException(kind: ApiErrorKind.network, message: 'The server certificate could not be verified.');
+        return ApiException(kind: ApiErrorKind.network, message: 'Could not establish a secure connection. Please try again.');
       case DioExceptionType.badResponse:
       case DioExceptionType.unknown:
         final response = e.response;
         if (response == null) {
           final inner = e.error;
           if (inner is ApiException) return inner;
-          final innerStr = inner?.toString() ?? e.message ?? 'no response';
-          String userMsg = 'Cannot reach Trimqa ($innerStr).';
+          final innerStr = inner?.toString() ?? e.message ?? '';
+          String userMsg = 'Could not connect. Please check your internet and try again.';
           if (innerStr.contains('Broken pipe') || innerStr.contains('errno = 32') || innerStr.contains('Connection reset')) {
-            userMsg = 'Connection to Trimqa was interrupted during transfer (Broken pipe). The file may be too large or the network dropped.';
+            userMsg = 'Connection was interrupted during upload. Please check your connection and try again.';
           } else if (innerStr.contains('Connection refused')) {
-            userMsg = 'Cannot connect to Trimqa server. Please check your network or server status.';
+            userMsg = 'Service is temporarily unreachable. Please try again in a moment.';
           }
           return ApiException(
             kind: ApiErrorKind.network,
@@ -181,12 +181,12 @@ class ApiException implements Exception {
 
     message ??= switch (kind) {
       ApiErrorKind.unauthorized => 'Your session has expired. Please sign in again.',
-      ApiErrorKind.notFound => 'Not found (HTTP 404). This feature may not be available on the server yet.',
-      ApiErrorKind.tooLarge => 'File size exceeds server upload limit (HTTP 413). Please choose a smaller file.',
-      ApiErrorKind.rateLimited => 'Too many requests (HTTP 429). Please wait a moment and try again.',
-      ApiErrorKind.server => code != null ? 'Server error: $code' : 'The server failed to handle the request (HTTP $status).',
-      ApiErrorKind.unavailable => 'The service is temporarily unavailable (HTTP 503).',
-      _ => code != null ? code : 'Request failed (HTTP $status).',
+      ApiErrorKind.notFound => 'This item could not be found.',
+      ApiErrorKind.tooLarge => 'This file is too large to upload. Please choose a smaller file.',
+      ApiErrorKind.rateLimited => 'Too many requests right now. Please wait a moment and try again.',
+      ApiErrorKind.server => 'Something went wrong on our side. Please try again shortly.',
+      ApiErrorKind.unavailable => 'This service is temporarily unavailable. Please try again shortly.',
+      _ => 'Something went wrong. Please try again.',
     };
     return ApiException(kind: kind, message: message, statusCode: status, code: code, data: body);
   }

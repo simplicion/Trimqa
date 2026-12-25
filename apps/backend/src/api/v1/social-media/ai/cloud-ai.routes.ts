@@ -393,6 +393,131 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
     });
 
+    // GET /api/v1/social-media/ai/carousel-templates — list user's saved custom carousel templates.
+    router.get('/carousel-templates', async (req: Request, res: Response) => {
+        try {
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const db = prisma as any;
+            const rows: any[] = await db.videoAgentSkill.findMany({
+                where: { userId, category: 'carousel_template' },
+                orderBy: { createdAt: 'desc' },
+            });
+            const templates = rows.map((r) => {
+                let designSpec: any = null;
+                try {
+                    designSpec = JSON.parse(String(r.instructionsMd || '{}'));
+                } catch {}
+                return {
+                    id: String(r.id),
+                    name: String(r.name),
+                    prompt: String(r.description || ''),
+                    designSpec,
+                    createdAt: r.createdAt,
+                };
+            });
+            return res.json({ success: true, templates });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-templates-list');
+        }
+    });
+
+    // POST /api/v1/social-media/ai/carousel-templates/preview — live AI preview of a custom template prompt before saving.
+    router.post('/carousel-templates/preview', async (req: Request, res: Response) => {
+        try {
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+            if (rawPrompt.length < 3) {
+                return res.status(400).json({ success: false, code: 'INVALID_PROMPT', error: 'Describe the carousel template style you want (at least 3 chars).' });
+            }
+            const parsed = CarouselDesignRequestSchema.safeParse({
+                prompt: rawPrompt,
+                slides: Array.isArray(req.body?.slides) ? req.body.slides : [],
+                creatorName: typeof req.body?.creatorName === 'string' ? req.body.creatorName : undefined,
+                creatorHandle: typeof req.body?.creatorHandle === 'string' ? req.body.creatorHandle : undefined,
+                rtl: Boolean(req.body?.rtl),
+            });
+            if (!parsed.success) {
+                return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'Invalid template preview prompt.' });
+            }
+            const gate = await enforceAiRateAndBudget(req, res);
+            if (!gate) return;
+            const designSpec = await designCarouselFromPrompt({ companyId: userId, request: parsed.data });
+            await incrSpend(gate.spendKey, 0.001, 40 * 24 * 3600);
+            return res.json({ success: true, designSpec });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-template-preview');
+        }
+    });
+
+    // POST /api/v1/social-media/ai/carousel-templates — save a custom AI carousel template to user's account.
+    router.post('/carousel-templates', async (req: Request, res: Response) => {
+        try {
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+            const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+            if (name.length < 2) {
+                return res.status(400).json({ success: false, code: 'INVALID_NAME', error: 'Enter a template name (min 2 chars).' });
+            }
+            if (rawPrompt.length < 3 && !req.body?.designSpec) {
+                return res.status(400).json({ success: false, code: 'INVALID_PROMPT', error: 'Provide a style prompt or preview spec.' });
+            }
+            const designSpec = req.body?.designSpec && typeof req.body.designSpec === 'object'
+                ? req.body.designSpec
+                : await designCarouselFromPrompt({
+                    companyId: userId,
+                    request: CarouselDesignRequestSchema.parse({ prompt: rawPrompt || name, slides: [] }),
+                });
+
+            const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'carousel-tpl';
+            const slug = `${slugBase}-${Date.now().toString(36).slice(-4)}`;
+            const db = prisma as any;
+            const created = await db.videoAgentSkill.create({
+                data: {
+                    userId,
+                    slug,
+                    name: name.slice(0, 80),
+                    category: 'carousel_template',
+                    description: rawPrompt.slice(0, 600) || name,
+                    instructionsMd: JSON.stringify({ ...designSpec, presetId: slug, designSummary: name }),
+                    tags: ['carousel_template'],
+                },
+            });
+            return res.status(201).json({
+                success: true,
+                template: {
+                    id: String(created.id),
+                    name: String(created.name),
+                    prompt: String(created.description || ''),
+                    designSpec: { ...designSpec, presetId: slug, designSummary: name },
+                    createdAt: created.createdAt,
+                },
+            });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-template-create');
+        }
+    });
+
+    // DELETE /api/v1/social-media/ai/carousel-templates/:id — delete a user's saved custom carousel template.
+    router.delete('/carousel-templates/:id', async (req: Request, res: Response) => {
+        try {
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const db = prisma as any;
+            const existing = await db.videoAgentSkill.findFirst({
+                where: { id: String(req.params.id), userId, category: 'carousel_template' },
+                select: { id: true },
+            });
+            if (!existing) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found' });
+            await db.videoAgentSkill.delete({ where: { id: existing.id } });
+            return res.json({ success: true, deletedId: existing.id });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-template-delete');
+        }
+    });
+
     return router;
 }
 

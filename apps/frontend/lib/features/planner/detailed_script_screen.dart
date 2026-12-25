@@ -175,11 +175,11 @@ class _DetailedScriptScreenState extends ConsumerState<DetailedScriptScreen> wit
       body: TabBarView(controller: _tabs, children: [_scriptTab(brief), _shootingTab(brief)]),
       bottomNavigationBar: SafeArea(
         minimum: EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Row(children: [Expanded(flex: 2, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: Size.fromHeight(48)), onPressed: _regeneratingScript ? null : _improveScript, icon: _regeneratingScript ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(Icons.auto_fix_high_rounded, size: 18), label: Text('Improve script', maxLines: 1, overflow: TextOverflow.ellipsis))), SizedBox(width: 10), Expanded(flex: 3, child: FilledButton.icon(
-          style: FilledButton.styleFrom(minimumSize: Size.fromHeight(48)),
+        child: Row(children: [Expanded(flex: 2, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: Size.fromHeight(48), padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10)), onPressed: _regeneratingScript ? null : _improveScript, icon: _regeneratingScript ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(Icons.auto_fix_high_rounded, size: 18), label: FittedBox(fit: BoxFit.scaleDown, child: Text('Improve script', maxLines: 1, softWrap: false)))), SizedBox(width: 10), Expanded(flex: 3, child: FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: Size.fromHeight(48), padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
           onPressed: () => _record(brief),
-          icon: Icon(Icons.videocam_rounded),
-          label: Text('Record with teleprompter', maxLines: 1, overflow: TextOverflow.ellipsis),
+          icon: Icon(Icons.videocam_rounded, size: 18),
+          label: FittedBox(fit: BoxFit.scaleDown, child: Text('Record with teleprompter', maxLines: 1, softWrap: false)),
         )),
       ],
     ),

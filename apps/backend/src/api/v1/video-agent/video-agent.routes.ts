@@ -454,7 +454,7 @@ router.post('/uploads/presign', async (req: AuthenticatedRequest, res: Response)
     try {
         const userId = requireUser(req);
         if (!isR2Configured()) {
-            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'Cloudflare R2 storage is not configured.');
+            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'File upload storage is temporarily unavailable.');
         }
         const filename = String(req.body?.filename || '').trim();
         const mimeType = String(req.body?.mimeType || 'application/octet-stream').trim();
@@ -499,7 +499,7 @@ router.post('/uploads', upload.single('file'), async (req: AuthenticatedRequest,
             throw new VideoAgentError(400, 'FILE_REQUIRED', 'Please attach a file.');
         }
         if (!isR2Configured()) {
-            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'Cloudflare R2 storage is not configured.');
+            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'File upload storage is temporarily unavailable.');
         }
 
         const { category, safeFilename } = classifyAndValidateUpload({

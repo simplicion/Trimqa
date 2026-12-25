@@ -430,7 +430,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                'Connect Google Antigravity or Claude Code for Video generation.',
+                                'Connect Antigravity, Claude Code, or Devin for Video generation.',
                                 style: TextStyle(color: textSecondary, fontSize: 12),
                               ),
                             ),
@@ -454,11 +454,9 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                           final selected = (_provider ?? accountsSnap?.defaultProvider) == acc.provider;
                           return ChoiceChip(
                             avatar: Icon(
-                              acc.provider == VideoAgentProvider.claudeCode
-                                  ? Icons.terminal_rounded
-                                  : Icons.auto_awesome_rounded,
+                              acc.provider.icon,
                               size: 16,
-                              color: selected ? Colors.white : AppTheme.primary,
+                              color: selected ? Colors.white : acc.provider.accentColor,
                             ),
                             label: Text(acc.provider.displayName),
                             selected: selected,

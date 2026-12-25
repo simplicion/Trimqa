@@ -8,7 +8,7 @@ import { parseWorkerQuotaError } from './quota-parser';
 
 const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
-const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || 2));
+const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || 1));
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.RENDER_POLL_INTERVAL_MS || 3000));
 
 let activeJobs = 0;
@@ -43,7 +43,7 @@ async function claimNextJob(): Promise<any | null> {
             startedAt: new Date(),
             attemptCount: { increment: 1 },
             progressPercent: 5,
-            progressMessage: 'Claimed by render worker...',
+            progressMessage: 'Starting your video...',
         },
     });
     if (claimed.count === 0) return null;
@@ -193,30 +193,34 @@ async function processJob(job: any): Promise<void> {
         }
         const computeDurationMs = Date.now() - jobStartMs;
         const partialBundleKey = err instanceof SandboxRenderError ? err.sourceBundleKey : null;
+        const logsSnippet = err instanceof SandboxRenderError && err.logsSnippet ? err.logsSnippet : message.slice(0, 2000);
         const lower = message.toLowerCase();
         const quotaInfo = parseWorkerQuotaError(message);
 
         let errorCode = message.split(':')[0] || 'RENDER_FAILED';
-        let progressMessage = 'Render paused. Tap Continue to resume.';
+        let progressMessage = 'Paused. Tap Continue to resume.';
+        let userErrorMessage = 'Could not finish creating your video. Tap Continue to resume.';
 
         if (quotaInfo.isQuotaError) {
             errorCode = 'AGENT_QUOTA_REACHED';
             const waitLabel = quotaInfo.humanWaitLabel ? ` Resets in ${quotaInfo.humanWaitLabel}.` : '';
-            progressMessage = `AI credits exhausted.${waitLabel} Connect another account to continue from checkpoint.`;
+            progressMessage = `AI credits exhausted.${waitLabel} Connect another account to continue from saved progress.`;
+            userErrorMessage = progressMessage;
             await prisma.userVideoAgentAccount
                 .update({
                     where: { id: job.agentAccountId },
                     data: {
                         quotaExhaustedAt: new Date(),
                         quotaResetAt: quotaInfo.resetAt,
-                        lastQuotaMessage: message.slice(0, 500),
+                        lastQuotaMessage: progressMessage,
                         lastError: progressMessage,
                     },
                 })
                 .catch(() => {});
         } else if (lower.includes('unauthorized') || lower.includes('login') || lower.includes('authentication')) {
             errorCode = 'AGENT_AUTH_EXPIRED';
-            progressMessage = 'Your linked AI account session expired. Reconnect in Settings.';
+            progressMessage = 'Your linked AI account session expired. Please reconnect in AI 2D Studio.';
+            userErrorMessage = progressMessage;
             await prisma.userVideoAgentAccount
                 .update({
                     where: { id: job.agentAccountId },
@@ -230,9 +234,10 @@ async function processJob(job: any): Promise<void> {
             data: {
                 status: 'FAILED',
                 errorCode,
-                errorMessage: message.slice(0, 1000),
+                errorMessage: userErrorMessage.slice(0, 1000),
                 progressMessage,
                 computeDurationMs,
+                logsSnippet,
                 ...(partialBundleKey ? { sourceBundleKey: partialBundleKey } : {}),
                 completedAt: new Date(),
             },
@@ -275,8 +280,8 @@ async function recoverOrphanedJobs(): Promise<void> {
                 data: {
                     status: 'FAILED',
                     errorCode: 'WORKER_INTERRUPTED',
-                    errorMessage: 'Render stopped after a server restart or timeout. Tap Retry or Continue to run again.',
-                    progressMessage: 'Render interrupted. Tap Continue to resume.',
+                    errorMessage: 'Video creation was interrupted. Tap Continue to pick up where it left off.',
+                    progressMessage: 'Interrupted. Tap Continue to resume.',
                     completedAt: new Date(),
                 },
             });

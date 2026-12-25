@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 
@@ -159,7 +160,7 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                       if (ctx.mounted) Navigator.of(ctx).pop(skill);
                     } catch (e) {
                       if (ctx.mounted) {
-                        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Error: $e')));
+                        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(errorText(e))));
                       }
                     }
                   },

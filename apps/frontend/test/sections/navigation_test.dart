@@ -26,7 +26,7 @@ void main() {
   appTest('every bottom tab opens its real screen', (tester) async {
     await pumpApp(tester, seededBackend());
     final screens = {
-      'Planner': PlannerScreen,
+      'Calendar': PlannerScreen,
       'Engage': EngagementNavScreen,
       'Library': LibraryScreen,
       'Studio': StudioScreen,

@@ -382,11 +382,22 @@ class _AccountRow extends StatelessWidget {
               ),
             const SizedBox(height: 6),
             SegmentedButton<String>(
+              style: const ButtonStyle(
+                padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
+              ),
               segments: [
                 for (final m in _modes)
                   ButtonSegment(
                     value: m.$1,
-                    label: Text(m.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        m.$2,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ),
               ],
               selected: {a.mode},

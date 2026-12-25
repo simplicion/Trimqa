@@ -837,6 +837,7 @@ model SharedContentOutput {
 enum VideoAgentProvider {
   CLAUDE_CODE
   ANTIGRAVITY
+  DEVIN
 }
 
 enum VideoAgentAuthStatus {

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../inbox/ai_inbox_settings_sheet.dart';
 import '../../core/widgets/platform_brand_icon.dart';
@@ -113,17 +113,12 @@ class EngagementTab extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
           children: [
-            statsAsync.when(
-              data: (stats) => _buildStatsRow(context, stats),
-              loading: () => const SizedBox(height: 84, child: UniversalSkeleton(type: SkeletonType.metrics)),
-              error: (err, _) => ErrorView(
-                error: err,
-                compact: true,
-                onRetry: () => ref.invalidate(engagementStatsProvider(project.id)),
-              ),
+            _buildTopActionStrip(
+              context,
+              ref,
+              automationCount: statsAsync.valueOrNull?.totalAutomations ?? rulesAsync.valueOrNull?.length ?? 0,
+              aiDmAsync: aiDmAsync,
             ),
-            const SizedBox(height: 12),
-            _buildAutoDmAndLeadsBar(context, ref, aiDmAsync),
             const SizedBox(height: 20),
             const SectionHeader('Automations'),
             const SizedBox(height: 8),
@@ -164,7 +159,12 @@ class EngagementTab extends ConsumerWidget {
     );
   }
 
-  Widget _buildAutoDmAndLeadsBar(BuildContext context, WidgetRef ref, AsyncValue<List<AiInboxAccount>> aiDmAsync) {
+  Widget _buildTopActionStrip(
+    BuildContext context,
+    WidgetRef ref, {
+    required int automationCount,
+    required AsyncValue<List<AiInboxAccount>> aiDmAsync,
+  }) {
     final accounts = aiDmAsync.valueOrNull ?? const [];
     final activePlatforms = accounts
         .where((a) => a.mode != 'off' && a.dmSupported)
@@ -173,200 +173,144 @@ class EngagementTab extends ConsumerWidget {
         .toList();
     final isOn = activePlatforms.isNotEmpty;
 
-    return Row(
-      children: [
-        Expanded(
-          child: Material(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              key: const Key('engagement.autoDmCard'),
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => showAiInboxSettings(context, projectId: project.id),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isOn ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.borderSubtle,
-                  ),
-                ),
-                child: Row(
+    return SizedBox(
+      height: 64,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 68, maxWidth: 88),
+            child: Container(
+              key: const Key('engagement.automationCount'),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const AiBrandIcon(size: 26, borderRadius: 8),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Flexible(
-                                child: Text(
-                                  'Auto-DM',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: (isOn ? AppTheme.success : AppTheme.textMuted).withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  isOn ? 'ON' : 'OFF',
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w800,
-                                    color: isOn ? AppTheme.success : AppTheme.textMuted,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            isOn ? '${activePlatforms.join(', ')} · Tap to configure' : 'Tap to choose platforms & profiles',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                          ),
-                        ],
-                      ),
+                    Text(
+                      '$automationCount',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                     ),
-                    Transform.scale(
-                      scale: 0.82,
-                      child: Switch.adaptive(
-                        key: const Key('engagement.autoDmSwitch'),
-                        value: isOn,
-                        activeTrackColor: AppTheme.primary,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        onChanged: (v) => _toggleAutoDmQuick(context, ref, accounts, v),
-                      ),
+                    const SizedBox(height: 2),
+                    Text(
+                      automationCount == 1 ? 'Automation' : 'Automations',
+                      maxLines: 1,
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
               ),
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Material(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            key: const Key('engagement.viewLeads'),
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => context.push('/projects/${project.id}/leads'),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-              decoration: BoxDecoration(
+          const SizedBox(width: 6),
+          Expanded(
+            child: Material(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                key: const Key('engagement.autoDmCard'),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppTheme.borderSubtle),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.person_pin_rounded, size: 20, color: AppTheme.success),
-                  const SizedBox(height: 3),
-                  const Text('Leads', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStatsRow(BuildContext context, EngagementStats stats) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.insights_rounded, color: AppTheme.primary, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                'Automation Summary',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: _metricTile(
-                  'Automations',
-                  '${stats.totalAutomations}',
-                  Icons.auto_fix_high_rounded,
-                  AppTheme.primary,
-                ),
-              ),
-              Expanded(
-                child: _metricTile(
-                  'DMs Sent',
-                  '${stats.totalDmsSent}',
-                  Icons.send_rounded,
-                  AppTheme.primary,
-                ),
-              ),
-              Expanded(
-                child: _metricTile(
-                  'Likes',
-                  '${stats.totalLiked}',
-                  Icons.favorite_rounded,
-                  AppTheme.primary,
-                ),
-              ),
-              Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => context.push('/projects/${project.id}/leads'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: _metricTile(
-                      'Leads',
-                      '${stats.totalLeadsGenerated}',
-                      Icons.person_pin_rounded,
-                      AppTheme.success,
+                onTap: () => showAiInboxSettings(context, projectId: project.id),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isOn ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.borderSubtle,
                     ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: isOn ? AppTheme.success : AppTheme.textMuted,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Flexible(
+                                  child: Text(
+                                    'Auto-DM',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              isOn ? '${activePlatforms.join(', ')} · Tap to edit' : 'Tap to configure',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      SizedBox(
+                        width: 38,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Switch.adaptive(
+                            key: const Key('engagement.autoDmSwitch'),
+                            value: isOn,
+                            activeTrackColor: AppTheme.primary,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            onChanged: (v) => _toggleAutoDmQuick(context, ref, accounts, v),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Material(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              key: const Key('engagement.viewLeads'),
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => context.push('/projects/${project.id}/leads'),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.borderSubtle),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.person_pin_rounded, size: 18, color: AppTheme.success),
+                    const SizedBox(height: 2),
+                    const Text('Leads', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ),
+            ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _metricTile(String label, String value, IconData icon, Color color) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 20, color: color),
-        const SizedBox(height: 4),
-        Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-        ),
-      ],
     );
   }
 }
@@ -532,12 +476,35 @@ class _RuleCard extends ConsumerWidget {
               ],
               Divider(height: 20, color: AppTheme.borderSubtle),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
-                    child: Text(
-                      '${rule.totalCommentReplies} replies · ${rule.totalLiked} likes · ${rule.totalDmsSent} DMs',
-                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                      overflow: TextOverflow.ellipsis,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (rule.createdAt != null || rule.updatedAt != null)
+                          _ruleStatChip(
+                            Icons.calendar_today_rounded,
+                            DateFormat('MMM d').format((rule.createdAt ?? rule.updatedAt)!.toLocal()),
+                            AppTheme.textSecondary,
+                          ),
+                        _ruleStatChip(
+                          Icons.send_rounded,
+                          '${rule.totalDmsSent} DMs',
+                          AppTheme.primary,
+                        ),
+                        _ruleStatChip(
+                          Icons.chat_bubble_outline_rounded,
+                          '${rule.totalCommentReplies} replies',
+                          AppTheme.accentBlue,
+                        ),
+                        _ruleStatChip(
+                          Icons.favorite_rounded,
+                          '${rule.totalLiked} likes',
+                          AppTheme.accent,
+                        ),
+                      ],
                     ),
                   ),
                   IconButton(
@@ -578,9 +545,29 @@ class _RuleCard extends ConsumerWidget {
           borderRadius: BorderRadius.circular(6),
           border: Border.all(color: AppTheme.border),
         ),
-        child: Text(
-          label,
-          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
+      ),
+    );
+
+  Widget _ruleStatChip(IconData icon, String label, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: color.withValues(alpha: 0.24)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 11.5, color: color),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+            ),
+          ],
         ),
       );
 }
@@ -718,15 +705,19 @@ class _RuleDetailSheet extends ConsumerWidget {
                       ),
                     ),
 
-                  // 4 Real Telemetry Counters
+                  // 4 Real Telemetry Counters (2x2 grid so multi-word labels stay on one line)
                   Row(
                     children: [
                       Expanded(child: _detailStat('Replies', '${rule.totalCommentReplies}', AppTheme.accentBlue)),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(child: _detailStat('Likes', '${rule.totalLiked}', AppTheme.accent)),
-                      const SizedBox(width: 8),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
                       Expanded(child: _detailStat('DMs Sent', '${rule.totalDmsSent}', AppTheme.primary)),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(child: _detailStat('Follows', '${rule.totalFollowVerified}', AppTheme.success)),
                     ],
                   ),

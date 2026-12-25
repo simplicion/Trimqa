@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
@@ -169,7 +170,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         }
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => _error = errorText(e));
     } finally {
       if (mounted) {
         setState(() {
@@ -308,7 +309,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         }
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => _error = errorText(e));
     } finally {
       if (mounted) {
         setState(() {
@@ -356,7 +357,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         _startPolling(job.id);
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -727,7 +728,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                             : Icon(Icons.attach_file_rounded, size: 18, color: AppTheme.success),
                         label: Text(
                           _uploading
-                              ? 'Uploading to R2 (${(_uploadFraction * 100).round()}%)...'
+                              ? 'Uploading (${(_uploadFraction * 100).round()}%)...'
                               : 'Attach Videos / Images / Voice (${_attachments.length})',
                           style: TextStyle(color: textPrimary),
                         ),
@@ -822,7 +823,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       )
                     : const Icon(Icons.cloud_upload_rounded),
                 label: Text(
-                  _submitting ? 'Starting Render...' : 'Generate on Cloud Server',
+                  _submitting ? 'Starting...' : 'Create Video',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
                 style: ElevatedButton.styleFrom(
@@ -934,13 +935,15 @@ class _SameScreenJobTracker extends ConsumerWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  job.progressMessage ?? 'Rendering on your private cloud workspace...',
+                  job.progressMessage != null && job.progressMessage!.trim().isNotEmpty
+                      ? humanizeTechnicalText(job.progressMessage!)
+                      : 'Creating your video...',
                   style: TextStyle(color: textSecondary, fontSize: 12),
                 ),
               ],
               if (job.isFailed && job.errorMessage != null) ...[
                 const SizedBox(height: 10),
-                Text(job.errorMessage!, style: TextStyle(color: AppTheme.error, fontSize: 12.5)),
+                Text(errorText(job.errorMessage!), style: TextStyle(color: AppTheme.error, fontSize: 12.5)),
               ],
               if (job.canContinue) ...[
                 const SizedBox(height: 12),
@@ -990,8 +993,15 @@ class _SameScreenJobTracker extends ConsumerWidget {
                       child: OutlinedButton.icon(
                         onPressed: () => downloadVideoToGallery(context, job),
                         icon: const Icon(Icons.download_rounded, size: 17),
-                        label: const Text('Download'),
-                        style: OutlinedButton.styleFrom(foregroundColor: textPrimary),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Download', maxLines: 1, softWrap: false),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: textPrimary,
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -999,8 +1009,15 @@ class _SameScreenJobTracker extends ConsumerWidget {
                       child: OutlinedButton.icon(
                         onPressed: () => openSocialPostWithVideo(context, job, projectId: projectId),
                         icon: Icon(Icons.send_rounded, size: 17, color: AppTheme.primary),
-                        label: const Text('Post Social'),
-                        style: OutlinedButton.styleFrom(foregroundColor: AppTheme.primary),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Post Social', maxLines: 1, softWrap: false),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.primary,
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        ),
                       ),
                     ),
                   ],
@@ -1065,25 +1082,28 @@ class _QuotaWarningBanner extends StatelessWidget {
             style: TextStyle(color: textPrimary, fontSize: 11.5),
           ),
           const SizedBox(height: 8),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               OutlinedButton(
                 onPressed: onReconnect,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppTheme.warning,
                   side: BorderSide(color: AppTheme.warning),
-                  visualDensity: VisualDensity.compact,
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
-                child: const Text('Link New ID', style: TextStyle(fontSize: 11.5)),
+                child: const Text('Link New ID', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12)),
               ),
-              const SizedBox(width: 8),
               TextButton(
                 onPressed: onOpenSettings,
                 style: TextButton.styleFrom(
                   foregroundColor: AppTheme.primary,
-                  visualDensity: VisualDensity.compact,
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
-                child: const Text('View Credits', style: TextStyle(fontSize: 11.5)),
+                child: const Text('View Credits', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12)),
               ),
             ],
           ),

@@ -285,7 +285,7 @@ class AutoKeeperJobNotifier extends StateNotifier<AutoKeeperJobState> {
         final label = stepIdx == 0
             ? 'Harvesting video & audio...'
             : stepIdx == 1
-                ? 'Transcribing dialogue with Whisper...'
+                ? 'Transcribing speech...'
                 : stepIdx == 2
                     ? 'Scoring speech peaks & retention moments...'
                     : 'Compiling cropped clips & subtitles...';
@@ -500,10 +500,10 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
   String? _localVideoName;
 
   final List<String> _processingSteps = [
-    'Uploading or harvesting audio & video...',
-    'Transcribing dialogue with Whisper...',
-    'Scoring speech peaks & retention moments...',
-    'Compiling cropped clips & subtitles...',
+    'Preparing your audio & video...',
+    'Transcribing speech...',
+    'Finding top highlights & hooks...',
+    'Creating cropped clips & captions...',
   ];
 
   @override
@@ -1265,12 +1265,16 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
               Expanded(
                 child: ElevatedButton.icon(
                   icon: const Icon(Icons.send_rounded, size: 16),
-                  label: const Text('Post to Platforms'),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('Post to Platforms', maxLines: 1, softWrap: false),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.primary,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    minimumSize: const Size(0, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   onPressed: () => _postDirectlyToPlatforms(short),
                 ),
@@ -1278,10 +1282,11 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
               const SizedBox(width: 8),
               OutlinedButton.icon(
                 icon: const Icon(Icons.movie_edit, size: 16),
-                label: const Text('Studio'),
+                label: const Text('Studio', maxLines: 1, softWrap: false),
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
                 onPressed: () => _openInVideoStudio(short),
               ),

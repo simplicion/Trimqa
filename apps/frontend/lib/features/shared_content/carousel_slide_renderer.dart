@@ -81,6 +81,18 @@ class CarouselDesignSpec {
       designSummary: 'Editorial Cream',
     ),
     CarouselDesignSpec(
+      presetId: 'clean_studio_orange',
+      theme: 'grid_clean',
+      layoutStyle: 'sidebar_stripe',
+      visualMotif: 'paper_grain',
+      background: Color(0xFFFAFAFA),
+      surface: Color(0xFFFFFFFF),
+      ink: Color(0xFF111827),
+      accent: Color(0xFFEA580C),
+      secondaryAccent: Color(0xFFF97316),
+      designSummary: 'White & Orange Studio',
+    ),
+    CarouselDesignSpec(
       presetId: 'clean_light',
       theme: 'grid_clean',
       layoutStyle: 'big_number',
@@ -90,7 +102,7 @@ class CarouselDesignSpec {
       ink: Color(0xFF0F172A),
       accent: Color(0xFF2563EB),
       secondaryAccent: Color(0xFF64748B),
-      designSummary: 'Clean Light',
+      designSummary: 'Clean Studio Grid',
     ),
     CarouselDesignSpec(
       presetId: 'bold_sunset',
@@ -130,6 +142,170 @@ class CarouselDesignSpec {
       secondaryAccent: Color(0xFF34D399),
       designSummary: 'Emerald Dark',
     ),
+    CarouselDesignSpec(
+      presetId: 'swiss_bold',
+      theme: 'grid_clean',
+      layoutStyle: 'swiss_editorial',
+      visualMotif: 'grid',
+      background: Color(0xFFFFFFFF),
+      surface: Color(0xFFF4F4F5),
+      ink: Color(0xFF09090B),
+      accent: Color(0xFFDC2626),
+      secondaryAccent: Color(0xFF18181B),
+      showIcons: false,
+      showProgressBar: false,
+      designSummary: 'Swiss Editorial',
+    ),
+    CarouselDesignSpec(
+      presetId: 'creator_browser',
+      theme: 'grid_clean',
+      layoutStyle: 'browser_frame',
+      visualMotif: 'dots',
+      background: Color(0xFFEEF2FF),
+      surface: Color(0xFFFFFFFF),
+      ink: Color(0xFF1E1B4B),
+      accent: Color(0xFF4F46E5),
+      secondaryAccent: Color(0xFF6366F1),
+      designSummary: 'Creator Window',
+    ),
+    CarouselDesignSpec(
+      presetId: 'midnight_neon',
+      theme: 'gradient_modern',
+      layoutStyle: 'minimal_pill',
+      visualMotif: 'mesh_gradient',
+      background: Color(0xFF060814),
+      surface: Color(0xFF0E132B),
+      ink: Color(0xFFF8FAFC),
+      accent: Color(0xFF06B6D4),
+      secondaryAccent: Color(0xFF3B82F6),
+      designSummary: 'Midnight Cyber',
+    ),
+    CarouselDesignSpec(
+      presetId: 'executive_gold',
+      theme: 'minimal_dark',
+      layoutStyle: 'quote_focus',
+      visualMotif: 'corner_rings',
+      background: Color(0xFF12100E),
+      surface: Color(0xFF1C1917),
+      ink: Color(0xFFFAF7F2),
+      accent: Color(0xFFD97706),
+      secondaryAccent: Color(0xFFF59E0B),
+      showProgressBar: false,
+      alignment: 'center',
+      designSummary: 'Executive Gold',
+    ),
+    CarouselDesignSpec(
+      presetId: 'minimal_sand',
+      theme: 'editorial_cream',
+      layoutStyle: 'minimal_pill',
+      visualMotif: 'paper_grain',
+      background: Color(0xFFEFE9DF),
+      surface: Color(0xFFFBF8F3),
+      ink: Color(0xFF292524),
+      accent: Color(0xFF78350F),
+      secondaryAccent: Color(0xFFA16207),
+      showIcons: false,
+      showProgressBar: false,
+      designSummary: 'Minimal Sand',
+    ),
+    CarouselDesignSpec(
+      presetId: 'mono_stark',
+      theme: 'bold_contrast',
+      layoutStyle: 'swiss_editorial',
+      visualMotif: 'none',
+      background: Color(0xFF000000),
+      surface: Color(0xFF0A0A0A),
+      ink: Color(0xFFFFFFFF),
+      accent: Color(0xFFE4E4E7),
+      secondaryAccent: Color(0xFFA1A1AA),
+      showIcons: false,
+      designSummary: 'Stark Monochrome',
+    ),
+    CarouselDesignSpec(
+      presetId: 'pastel_lavender',
+      theme: 'editorial_cream',
+      layoutStyle: 'comparison_box',
+      visualMotif: 'dots',
+      background: Color(0xFFF5F3FF),
+      surface: Color(0xFFFFFFFF),
+      ink: Color(0xFF1E1B4B),
+      accent: Color(0xFF7C3AED),
+      secondaryAccent: Color(0xFFA855F7),
+      designSummary: 'Soft Lavender',
+    ),
+    CarouselDesignSpec(
+      presetId: 'amber_terminal',
+      theme: 'minimal_dark',
+      layoutStyle: 'browser_frame',
+      visualMotif: 'grid',
+      background: Color(0xFF0A0A0C),
+      surface: Color(0xFF111216),
+      ink: Color(0xFFF4F4F5),
+      accent: Color(0xFFF59E0B),
+      secondaryAccent: Color(0xFF10B981),
+      designSummary: 'Dev Terminal',
+    ),
+    CarouselDesignSpec(
+      presetId: 'coral_punch',
+      theme: 'bold_contrast',
+      layoutStyle: 'comparison_box',
+      visualMotif: 'diagonal_lines',
+      background: Color(0xFFFFF1F2),
+      surface: Color(0xFFFFFFFF),
+      ink: Color(0xFF1F1215),
+      accent: Color(0xFFE11D48),
+      secondaryAccent: Color(0xFFFB7185),
+      designSummary: 'Coral Punch',
+    ),
+    CarouselDesignSpec(
+      presetId: 'royal_cobalt',
+      theme: 'bold_contrast',
+      layoutStyle: 'full_bleed',
+      visualMotif: 'stat_ring',
+      background: Color(0xFF0F1E46),
+      surface: Color(0xFF172A5E),
+      ink: Color(0xFFFFFFFF),
+      accent: Color(0xFF60A5FA),
+      secondaryAccent: Color(0xFF93C5FD),
+      designSummary: 'Royal Cobalt',
+    ),
+    CarouselDesignSpec(
+      presetId: 'sage_journal',
+      theme: 'editorial_cream',
+      layoutStyle: 'split_header',
+      visualMotif: 'paper_grain',
+      background: Color(0xFFECFDF5),
+      surface: Color(0xFFFFFFFF),
+      ink: Color(0xFF064E3B),
+      accent: Color(0xFF059669),
+      secondaryAccent: Color(0xFF10B981),
+      designSummary: 'Sage Journal',
+    ),
+    CarouselDesignSpec(
+      presetId: 'magazine_crimson',
+      theme: 'magazine_split',
+      layoutStyle: 'big_number',
+      visualMotif: 'diagonal_lines',
+      background: Color(0xFFFAF9F6),
+      surface: Color(0xFFFFFFFF),
+      ink: Color(0xFF111827),
+      accent: Color(0xFFB91C1C),
+      secondaryAccent: Color(0xFF111827),
+      showIcons: false,
+      designSummary: 'Magazine Issue',
+    ),
+    CarouselDesignSpec(
+      presetId: 'aurora_violet',
+      theme: 'gradient_modern',
+      layoutStyle: 'sidebar_stripe',
+      visualMotif: 'mesh_gradient',
+      background: Color(0xFF0D0914),
+      surface: Color(0xFF171123),
+      ink: Color(0xFFFAF5FF),
+      accent: Color(0xFFA855F7),
+      secondaryAccent: Color(0xFFEC4899),
+      designSummary: 'Aurora Violet',
+    ),
   ];
 
   static Color _hex(Object? raw, Color fallback) {
@@ -166,6 +342,34 @@ class CarouselDesignSpec {
       userPrompt: j['userPrompt']?.toString(),
     );
   }
+
+  static String _toHex(Color c) =>
+      '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  Map<String, dynamic> toJson() => {
+        'presetId': presetId,
+        'theme': theme,
+        'layoutStyle': layoutStyle,
+        'visualMotif': visualMotif,
+        'palette': {
+          'background': _toHex(background),
+          'surface': _toHex(surface),
+          'ink': _toHex(ink),
+          'accent': _toHex(accent),
+          if (secondaryAccent != null) 'secondaryAccent': _toHex(secondaryAccent!),
+        },
+        'showIcons': showIcons,
+        'slideIcons': slideIcons,
+        if (creatorName != null) 'creatorName': creatorName,
+        if (creatorHandle != null) 'creatorHandle': creatorHandle,
+        'showSlideNumber': showSlideNumber,
+        'showProgressBar': showProgressBar,
+        'showSwipeHint': showSwipeHint,
+        'alignment': alignment,
+        'rtl': rtl,
+        if (designSummary != null) 'designSummary': designSummary,
+        if (userPrompt != null) 'userPrompt': userPrompt,
+      };
 
   CarouselDesignSpec copyWith({
     String? creatorName,
@@ -308,6 +512,24 @@ void _drawVisualMotif(Canvas canvas, double w, double h, CarouselDesignSpec spec
           Paint()..color = s < index ? spec.accent : spec.ink.withValues(alpha: 0.14),
         );
       }
+    case 'mesh_gradient':
+      canvas.drawCircle(
+        Offset(w * 0.15, h * 0.18),
+        380,
+        Paint()..color = spec.accent.withValues(alpha: 0.16),
+      );
+      canvas.drawCircle(
+        Offset(w * 0.88, h * 0.78),
+        420,
+        Paint()..color = (spec.secondaryAccent ?? spec.accent).withValues(alpha: 0.14),
+      );
+    case 'paper_grain':
+      final dot = Paint()..color = spec.ink.withValues(alpha: 0.035);
+      for (double y = 36; y < h; y += 44) {
+        for (double x = (y.toInt() % 88 == 0 ? 22 : 44); x < w; x += 48) {
+          canvas.drawCircle(Offset(x, y), 1.8, dot);
+        }
+      }
     case 'orb_glow':
     default:
       canvas.drawCircle(Offset(w * 0.5, h * 0.12), 460, motifPaint);
@@ -335,34 +557,20 @@ void _paintVectorIcon(Canvas canvas, Offset center, IconData icon, double size, 
   tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
 }
 
-/// Pure Flutter/Canvas 1080×1350 editorial Carousel slide PNG generator.
-/// Zero external network calls or server rendering cost.
-Future<Uint8List> renderCarouselSlidePngBytes({
+/// Pure Flutter/Canvas 1080×1350 editorial Carousel slide painter shared by live previews & PNG/JPEG export.
+void paintCarouselSlideCanvas(
+  Canvas canvas, {
   required int index,
   required int total,
   required String role,
   required String headline,
   required String body,
-  CarouselDesignSpec? designSpec,
-  Color? background,
-  Color? surface,
-  Color? ink,
-  Color? accent,
+  required CarouselDesignSpec spec,
   String brandLabel = 'TRIMQA',
   String? fontFamily,
-}) async {
-  final spec = designSpec ??
-      CarouselDesignSpec(
-        background: background ?? const Color(0xFF09090B),
-        surface: surface ?? const Color(0xFF141418),
-        ink: ink ?? const Color(0xFFFAFAFA),
-        accent: accent ?? const Color(0xFF0066FF),
-      );
-
+}) {
   const width = 1080.0;
   const height = 1350.0;
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, width, height));
   final isCentered = spec.alignment == 'center' || spec.layoutStyle == 'quote_focus';
   final textDir = spec.rtl ? TextDirection.rtl : TextDirection.ltr;
   final textAlign = isCentered ? TextAlign.center : (spec.rtl ? TextAlign.right : TextAlign.left);
@@ -373,29 +581,47 @@ Future<Uint8List> renderCarouselSlidePngBytes({
 
   // 2. Layout surface frame
   final fullBleed = spec.layoutStyle == 'full_bleed';
-  final padX = fullBleed ? 96.0 : 148.0;
+  final isSwiss = spec.layoutStyle == 'swiss_editorial';
+  final isBrowser = spec.layoutStyle == 'browser_frame';
+  final isStripe = spec.layoutStyle == 'sidebar_stripe';
+  final isComparison = spec.layoutStyle == 'comparison_box';
+  final isPill = spec.layoutStyle == 'minimal_pill';
+  final padX = fullBleed ? 96.0 : (isStripe ? 164.0 : 144.0);
   final contentW = width - padX * 2;
+
   if (!fullBleed) {
-    final cardRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(78, 128, width - 156, height - 256),
-      const Radius.circular(38),
+    final frameRect = const Rect.fromLTWH(78, 128, width - 156, height - 256);
+    final cardRRect = RRect.fromRectAndRadius(
+      frameRect,
+      Radius.circular(isSwiss ? 4 : (isBrowser ? 26 : 36)),
     );
-    canvas.drawRRect(cardRect, Paint()..color = spec.surface);
+    canvas.drawRRect(cardRRect, Paint()..color = spec.surface);
     canvas.drawRRect(
-      cardRect,
+      cardRRect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5
-        ..color = spec.ink.withValues(alpha: 0.12),
+        ..strokeWidth = isSwiss ? 4.0 : 2.5
+        ..color = isSwiss ? spec.ink : spec.ink.withValues(alpha: 0.14),
     );
+    canvas.save();
+    canvas.clipRRect(cardRRect);
     if (spec.layoutStyle == 'split_header') {
-      canvas.clipRRect(cardRect);
-      canvas.drawRect(const Rect.fromLTWH(78, 128, width - 156, 18), Paint()..color = spec.accent);
+      canvas.drawRect(const Rect.fromLTWH(78, 128, width - 156, 22), Paint()..color = spec.accent);
+    } else if (isStripe) {
+      canvas.drawRect(const Rect.fromLTWH(78, 128, 22, height - 256), Paint()..color = spec.accent);
+    } else if (isBrowser) {
+      canvas.drawRect(const Rect.fromLTWH(78, 128, width - 156, 54), Paint()..color = spec.ink.withValues(alpha: 0.06));
+      canvas.drawCircle(const Offset(122, 155), 9, Paint()..color = const Color(0xFFEF4444));
+      canvas.drawCircle(const Offset(152, 155), 9, Paint()..color = const Color(0xFFF59E0B));
+      canvas.drawCircle(const Offset(182, 155), 9, Paint()..color = const Color(0xFF10B981));
+    } else if (isSwiss) {
+      canvas.drawRect(const Rect.fromLTWH(78, 210, width - 156, 3), Paint()..color = spec.ink.withValues(alpha: 0.18));
     }
+    canvas.restore();
   }
 
   // 3. Top progress bar
-  double yCursor = fullBleed ? 150.0 : 200.0;
+  double yCursor = fullBleed ? 150.0 : (isBrowser ? 222.0 : 200.0);
   if (spec.showProgressBar) {
     canvas.drawRRect(
       RRect.fromRectAndRadius(Rect.fromLTWH(padX, yCursor, contentW, 8), const Radius.circular(99)),
@@ -409,9 +635,25 @@ Future<Uint8List> renderCarouselSlidePngBytes({
     yCursor += 44;
   }
 
-  // 4. Icon badge + role label + big slide number
+  // 4. Icon badge or minimal pill + role label + big slide number
   final iconKey = spec.slideIcons.isNotEmpty ? spec.slideIcons[(index - 1) % spec.slideIcons.length] : 'sparkles';
-  if (spec.showIcons) {
+  if (isPill) {
+    final pillW = 240.0;
+    final pillX = isCentered ? (width - pillW) / 2 : (spec.rtl ? width - padX - pillW : padX);
+    final pillRect = RRect.fromRectAndRadius(Rect.fromLTWH(pillX, yCursor, pillW, 48), const Radius.circular(99));
+    canvas.drawRRect(pillRect, Paint()..color = spec.accent.withValues(alpha: 0.15));
+    _paintText(
+      canvas,
+      'SLIDE $index/$total',
+      offset: Offset(pillX, yCursor + 10),
+      maxWidth: pillW,
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      style: TextStyle(color: spec.accent, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 1.5, fontFamily: fontFamily),
+      maxLines: 1,
+    );
+    yCursor += 74;
+  } else if (spec.showIcons) {
     final badgeX = isCentered ? (width / 2 - 44) : (spec.rtl ? width - padX - 88 : padX);
     final badgeRect = RRect.fromRectAndRadius(Rect.fromLTWH(badgeX, yCursor, 88, 88), const Radius.circular(24));
     canvas.drawRRect(badgeRect, Paint()..color = spec.accent.withValues(alpha: 0.14));
@@ -436,7 +678,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
       style: TextStyle(
-        color: spec.accent.withValues(alpha: 0.25),
+        color: spec.accent.withValues(alpha: 0.28),
         fontSize: 132,
         fontWeight: FontWeight.w900,
         height: 0.95,
@@ -446,24 +688,26 @@ Future<Uint8List> renderCarouselSlidePngBytes({
     yCursor += 112;
   }
 
-  final roleLabel = spec.showSlideNumber ? '$role · $index/$total'.toUpperCase() : role.toUpperCase();
-  _paintText(
-    canvas,
-    roleLabel,
-    offset: Offset(padX, yCursor),
-    maxWidth: contentW,
-    textDirection: textDir,
-    textAlign: textAlign,
-    style: TextStyle(
-      color: spec.accent,
-      fontSize: 27,
-      fontWeight: FontWeight.w800,
-      letterSpacing: 2.2,
-      fontFamily: fontFamily,
-      fontFamilyFallback: _indicFontFallback,
-    ),
-  );
-  yCursor += 64;
+  if (!isPill) {
+    final roleLabel = spec.showSlideNumber ? '$role · $index/$total'.toUpperCase() : role.toUpperCase();
+    _paintText(
+      canvas,
+      roleLabel,
+      offset: Offset(padX, yCursor),
+      maxWidth: contentW,
+      textDirection: textDir,
+      textAlign: textAlign,
+      style: TextStyle(
+        color: spec.accent,
+        fontSize: 27,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 2.2,
+        fontFamily: fontFamily,
+        fontFamilyFallback: _indicFontFallback,
+      ),
+    );
+    yCursor += 64;
+  }
 
   // 5. Quote glyph for quote_focus layout
   if (spec.layoutStyle == 'quote_focus') {
@@ -505,7 +749,7 @@ Future<Uint8List> renderCarouselSlidePngBytes({
     ),
     maxLines: 4,
   );
-  yCursor += headHeight + 34;
+  yCursor += headHeight + 30;
 
   // 7. Accent divider bar positioned strictly below measured headline
   final divX = isCentered ? width / 2 - 48 : (spec.rtl ? width - padX - 96 : padX);
@@ -513,11 +757,26 @@ Future<Uint8List> renderCarouselSlidePngBytes({
     RRect.fromRectAndRadius(Rect.fromLTWH(divX, yCursor, 96, 8), const Radius.circular(99)),
     Paint()..color = spec.accent,
   );
-  yCursor += 38;
+  yCursor += 36;
 
-  // 8. Body copy (bounded cleanly above footer safe margin)
+  // 8. Body copy (bounded cleanly above footer safe margin, optional comparison callout card)
   final bodyBudget = (footerY - 48 - yCursor).clamp(60.0, 420.0);
   if (body.trim().isNotEmpty && bodyBudget >= 60.0) {
+    if (isComparison) {
+      final boxH = math.min(bodyBudget, 280.0);
+      final compRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(padX - 18, yCursor - 12, contentW + 36, boxH),
+        const Radius.circular(20),
+      );
+      canvas.drawRRect(compRect, Paint()..color = spec.accent.withValues(alpha: 0.08));
+      canvas.drawRRect(
+        compRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = spec.accent.withValues(alpha: 0.35),
+      );
+    }
     final maxBodyLines = (bodyBudget / (34 * 1.44)).floor().clamp(2, 6);
     _paintText(
       canvas,
@@ -573,6 +832,138 @@ Future<Uint8List> renderCarouselSlidePngBytes({
       maxLines: 1,
     );
   }
+}
+
+/// Live 4:5 Flutter preview widget using the exact same painter as 1080×1350 slide export.
+class CarouselSlidePreviewCard extends StatelessWidget {
+  const CarouselSlidePreviewCard({
+    super.key,
+    required this.spec,
+    this.index = 1,
+    this.total = 6,
+    this.role = 'HOOK',
+    this.headline = 'How top creators hook viewers in 2 seconds',
+    this.body = 'Clean typography, structured flow, and clear takeaway.',
+    this.brandLabel = 'TRIMQA',
+  });
+
+  final CarouselDesignSpec spec;
+  final int index;
+  final int total;
+  final String role;
+  final String headline;
+  final String body;
+  final String brandLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return AspectRatio(
+      aspectRatio: 1080 / 1350,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: CustomPaint(
+          painter: _CarouselSlidePainter(
+            spec: spec,
+            index: index,
+            total: total,
+            role: role,
+            headline: headline,
+            body: body,
+            brandLabel: brandLabel,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CarouselSlidePainter extends CustomPainter {
+  const _CarouselSlidePainter({
+    required this.spec,
+    required this.index,
+    required this.total,
+    required this.role,
+    required this.headline,
+    required this.body,
+    required this.brandLabel,
+  });
+
+  final CarouselDesignSpec spec;
+  final int index;
+  final int total;
+  final String role;
+  final String headline;
+  final String body;
+  final String brandLabel;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 1080.0, size.height / 1350.0);
+    paintCarouselSlideCanvas(
+      canvas,
+      index: index,
+      total: total,
+      role: role,
+      headline: headline,
+      body: body,
+      spec: spec,
+      brandLabel: brandLabel,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CarouselSlidePainter oldDelegate) =>
+      oldDelegate.spec.presetId != spec.presetId ||
+      oldDelegate.spec.background != spec.background ||
+      oldDelegate.spec.surface != spec.surface ||
+      oldDelegate.spec.accent != spec.accent ||
+      oldDelegate.spec.layoutStyle != spec.layoutStyle ||
+      oldDelegate.spec.visualMotif != spec.visualMotif ||
+      oldDelegate.headline != headline ||
+      oldDelegate.body != body;
+}
+
+/// Pure Flutter/Canvas 1080×1350 editorial Carousel slide PNG generator.
+/// Zero external network calls or server rendering cost.
+Future<Uint8List> renderCarouselSlidePngBytes({
+  required int index,
+  required int total,
+  required String role,
+  required String headline,
+  required String body,
+  CarouselDesignSpec? designSpec,
+  Color? background,
+  Color? surface,
+  Color? ink,
+  Color? accent,
+  String brandLabel = 'TRIMQA',
+  String? fontFamily,
+}) async {
+  final spec = designSpec ??
+      CarouselDesignSpec(
+        background: background ?? const Color(0xFF09090B),
+        surface: surface ?? const Color(0xFF141418),
+        ink: ink ?? const Color(0xFFFAFAFA),
+        accent: accent ?? const Color(0xFF0066FF),
+      );
+
+  const width = 1080.0;
+  const height = 1350.0;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, width, height));
+  paintCarouselSlideCanvas(
+    canvas,
+    index: index,
+    total: total,
+    role: role,
+    headline: headline,
+    body: body,
+    spec: spec,
+    brandLabel: brandLabel,
+    fontFamily: fontFamily,
+  );
 
   final picture = recorder.endRecording();
   final image = await picture.toImage(width.toInt(), height.toInt());

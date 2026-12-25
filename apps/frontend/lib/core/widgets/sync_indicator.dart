@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../offline/outbox.dart';
 import '../providers.dart';
 import '../theme/app_theme.dart';
+import 'common.dart';
 
 /// App-bar badge for the offline outbox: offline, pending writes, or writes needing attention.
 class SyncIndicator extends ConsumerWidget {
@@ -113,7 +114,7 @@ class InlineSyncStatusSection extends ConsumerWidget {
                             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                           ),
                           Text(
-                            [m.status.name, if (m.lastError != null) m.lastError!].join(' · '),
+                            [m.status.name, if (m.lastError != null) errorText(m.lastError!)].join(' · '),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11, color: AppTheme.textMuted),

@@ -6,9 +6,10 @@ import '../providers.dart';
 import '../theme/app_theme.dart';
 import 'common.dart';
 
-/// Universal "Ask AI to Edit / Rewrite / Translate" bar embeddable on ANY generated content asset:
-/// Calendar pieces, Shared Content scripts & carousels, Post Composer, Teleprompter, and Trend Lab drafts.
-class AiCommandEditBar extends ConsumerStatefulWidget {
+/// Compact translate & AI-edit icon trigger embeddable across generated content assets
+/// (Shared Content scripts & carousels, Post Composer, Calendar pieces, Teleprompter, Trend Lab drafts).
+/// Tapping opens a focused bottom sheet so screens stay clean and uncluttered.
+class AiCommandEditBar extends ConsumerWidget {
   const AiCommandEditBar({
     super.key,
     required this.contentType, // video_script | carousel | text_post | caption | calendar_piece
@@ -28,15 +29,108 @@ class AiCommandEditBar extends ConsumerStatefulWidget {
   final VoidCallback? onUndo;
   final bool canUndo;
 
+  Future<void> _openSheet(BuildContext context, WidgetRef ref) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _AiCommandEditSheet(
+        contentType: contentType,
+        getCurrentContent: getCurrentContent,
+        onTransformed: onTransformed,
+        projectId: projectId,
+        hintText: hintText,
+        onUndo: onUndo,
+        canUndo: canUndo,
+      ),
+    );
+  }
+
   @override
-  ConsumerState<AiCommandEditBar> createState() => _AiCommandEditBarState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: 'Translate or edit with AI',
+          child: InkWell(
+            key: const Key('aiEdit.trigger'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _openSheet(context, ref),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.translate_rounded, size: 16, color: AppTheme.primary),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'Translate / Edit',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (canUndo && onUndo != null) ...[
+          const SizedBox(width: 8),
+          TextButton.icon(
+            key: const Key('aiEdit.undo'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            onPressed: onUndo,
+            icon: const Icon(Icons.undo_rounded, size: 15),
+            label: const Text('Undo', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
-class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
+class _AiCommandEditSheet extends ConsumerStatefulWidget {
+  const _AiCommandEditSheet({
+    required this.contentType,
+    required this.getCurrentContent,
+    required this.onTransformed,
+    required this.hintText,
+    this.projectId,
+    this.onUndo,
+    this.canUndo = false,
+  });
+
+  final String contentType;
+  final Map<String, dynamic> Function() getCurrentContent;
+  final void Function(Map<String, dynamic> updated, String summary) onTransformed;
+  final String? projectId;
+  final String hintText;
+  final VoidCallback? onUndo;
+  final bool canUndo;
+
+  @override
+  ConsumerState<_AiCommandEditSheet> createState() => _AiCommandEditSheetState();
+}
+
+class _AiCommandEditSheetState extends ConsumerState<_AiCommandEditSheet> {
   final _ctl = TextEditingController();
   ContentLanguageSpec? _targetLang;
   bool _running = false;
-  String? _lastSummary;
+  String? _error;
 
   @override
   void dispose() {
@@ -53,7 +147,7 @@ class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
 
     setState(() {
       _running = true;
-      _lastSummary = null;
+      _error = null;
     });
     try {
       final res = await ref.read(apiClientProvider).post(
@@ -71,17 +165,13 @@ class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
       final summary = res['summary']?.toString() ?? 'Updated with AI.';
       if (updated is Map) {
         widget.onTransformed(Map<String, dynamic>.from(updated), summary);
-        _ctl.clear();
-        setState(() {
-          _lastSummary = summary;
-          _targetLang = null;
-        });
-        showSuccess(context, summary);
+        Navigator.of(context).pop();
+        showGlobalSuccess(summary);
       } else {
-        showError(context, 'AI returned an empty rewrite. Try again.');
+        setState(() => _error = 'AI returned an empty rewrite. Try again.');
       }
     } catch (e) {
-      if (mounted) showError(context, e);
+      if (mounted) setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _running = false);
     }
@@ -89,34 +179,36 @@ class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.28)),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 24,
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const AppSheetGrabHandle(),
+          const SizedBox(height: 12),
           Row(
             children: [
-              Icon(Icons.auto_awesome_rounded, size: 15, color: AppTheme.primary),
-              const SizedBox(width: 6),
+              Icon(Icons.translate_rounded, size: 19, color: AppTheme.primary),
+              const SizedBox(width: 8),
               const Expanded(
-                child: Text('Customize or Change Language with AI', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-              ),
-              if (widget.canUndo && widget.onUndo != null)
-                TextButton.icon(
-                  key: const Key('aiEdit.undo'),
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  onPressed: _running ? null : widget.onUndo,
-                  icon: const Icon(Icons.undo_rounded, size: 15),
-                  label: const Text('Undo', style: TextStyle(fontSize: 12)),
+                child: Text(
+                  'Translate or Edit with AI',
+                  style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
                 ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 20),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -125,10 +217,9 @@ class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
                   key: const Key('aiEdit.langChip'),
                   avatar: Icon(Icons.translate_rounded, size: 14, color: AppTheme.primary),
                   label: Text(
-                    _targetLang?.displayLabel ?? 'Language…',
-                    style: const TextStyle(fontSize: 11.5),
+                    _targetLang?.displayLabel ?? 'Choose Language…',
+                    style: const TextStyle(fontSize: 12),
                   ),
-                  visualDensity: VisualDensity.compact,
                   onPressed: _running
                       ? null
                       : () async {
@@ -152,15 +243,14 @@ class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ActionChip(
-                      label: Text(prompt.$1, style: const TextStyle(fontSize: 11.5)),
-                      visualDensity: VisualDensity.compact,
+                      label: Text(prompt.$1, style: const TextStyle(fontSize: 12)),
                       onPressed: _running ? null : () => _submit(prompt.$2),
                     ),
                   ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -172,10 +262,9 @@ class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
                   onSubmitted: (_) => _submit(),
                   decoration: InputDecoration(
                     hintText: widget.hintText,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   ),
-                  style: const TextStyle(fontSize: 13),
+                  style: const TextStyle(fontSize: 13.5),
                 ),
               ),
               const SizedBox(width: 8),
@@ -184,17 +273,17 @@ class _AiCommandEditBarState extends ConsumerState<AiCommandEditBar> {
                 onPressed: _running ? null : () => _submit(),
                 icon: _running
                     ? const SizedBox(
-                        width: 16,
-                        height: 16,
+                        width: 18,
+                        height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
-                    : const Icon(Icons.arrow_upward_rounded, size: 18),
+                    : const Icon(Icons.arrow_upward_rounded, size: 20),
               ),
             ],
           ),
-          if (_lastSummary != null) ...[
-            const SizedBox(height: 6),
-            Text(_lastSummary!, style: TextStyle(fontSize: 11.5, color: AppTheme.success, fontWeight: FontWeight.w500)),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(fontSize: 12, color: AppTheme.error)),
           ],
         ],
       ),

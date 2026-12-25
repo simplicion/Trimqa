@@ -33,8 +33,12 @@ export function parseQuotaResetInfo(rawMessage: string, now: Date = new Date()):
     const lower = text.toLowerCase();
     const isQuotaError =
         lower.includes('quota reached') ||
+        lower.includes('quota exceeded') ||
         lower.includes('resource_exhausted') ||
         lower.includes('insufficient_quota') ||
+        lower.includes('insufficient acu') ||
+        lower.includes('out of acu') ||
+        lower.includes('acu limit') ||
         lower.includes('rate limit') ||
         lower.includes('credit balance is too low') ||
         lower.includes('credits exhausted') ||

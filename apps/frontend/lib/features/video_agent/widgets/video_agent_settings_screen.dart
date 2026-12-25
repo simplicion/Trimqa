@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'agent_connect_flow_sheet.dart';
 import 'editing_style_sheet.dart';
 import 'render_job_status_card.dart';
 import 'video_render_player_screen.dart';
@@ -35,12 +36,102 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
     return rem == 0 ? '${mins}m' : '${mins}m ${rem}s';
   }
 
-  String _formatResetDateTime(DateTime? dt) {
-    if (dt == null) return 'Unavailable';
-    final local = dt.toLocal();
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
-    return '${local.month}/${local.day} $hh:$mm';
+  Future<void> _openProviderMenuSheet(VideoAgentAccount activeAcc) async {
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : AppTheme.surface;
+    final border = isLight ? const Color(0xFFE4E4E7) : AppTheme.borderSubtle;
+    final textPrimary = isLight ? const Color(0xFF09090B) : AppTheme.textPrimary;
+    final textSecondary = isLight ? const Color(0xFF52525B) : AppTheme.textSecondary;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
+      backgroundColor: bg,
+      builder: (ctx) => Container(
+        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
+        decoration: BoxDecoration(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(top: BorderSide(color: border)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              activeAcc.provider.displayName,
+              style: TextStyle(color: textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              activeAcc.connected
+                  ? (activeAcc.accountLabel ?? 'Connected')
+                  : 'Not connected',
+              style: TextStyle(color: textSecondary, fontSize: 12.5),
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.swap_horiz_rounded, color: AppTheme.primary),
+              title: Text(
+                activeAcc.connected ? 'Reconnect / Switch Account' : 'Connect Account',
+                style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+              subtitle: Text(
+                'Sign in with a new ${activeAcc.provider.displayName} account',
+                style: TextStyle(color: textSecondary, fontSize: 12),
+              ),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                final ok = await AgentConnectFlowSheet.show(context, provider: activeAcc.provider);
+                if (ok == true) ref.invalidate(videoAgentAccountsProvider);
+              },
+            ),
+            if (activeAcc.connected) ...[
+              Divider(color: border, height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.link_off_rounded, color: AppTheme.error),
+                title: Text(
+                  'Disconnect ${activeAcc.provider.displayName}',
+                  style: TextStyle(color: AppTheme.error, fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                subtitle: Text(
+                  'Remove linked credentials from this studio',
+                  style: TextStyle(color: textSecondary, fontSize: 12),
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final ok = await confirm(
+                    context,
+                    title: 'Disconnect ${activeAcc.provider.displayName}?',
+                    message: 'Future cloud renders using this provider will pause until you sign in again.',
+                    action: 'Disconnect',
+                    destructive: true,
+                  );
+                  if (!ok || !mounted) return;
+                  try {
+                    await ref.read(videoAgentApiProvider).disconnect(activeAcc.provider);
+                    ref.invalidate(videoAgentAccountsProvider);
+                    if (mounted) showSuccess(context, '${activeAcc.provider.displayName} disconnected');
+                  } catch (e) {
+                    if (mounted) showError(context, e);
+                  }
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   void _toggleSelection(String jobId) {
@@ -61,7 +152,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
     final ok = await confirm(
       context,
       title: 'Delete render history entry?',
-      message: 'Removes this job record and any unreferenced cloud media assets. Shared files remain safe.',
+      message: 'Removes this video from your history. Shared files remain safe.',
       action: 'Delete',
       destructive: true,
     );
@@ -84,7 +175,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
     final ok = await confirm(
       context,
       title: 'Delete checkpoint?',
-      message: 'Removes this saved workspace checkpoint from cloud storage unless shared by another active render.',
+      message: 'Removes this saved progress unless another video still needs it.',
       action: 'Delete Checkpoint',
       destructive: true,
     );
@@ -174,12 +265,27 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
     final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
+    final snapshotValue = asyncSnap.valueOrNull;
+    final headerFocused = widget.focusProvider ??
+        snapshotValue?.defaultProvider ??
+        VideoAgentProvider.antigravity;
+    final headerAccount = snapshotValue?.accountFor(headerFocused);
+
     return Scaffold(
       backgroundColor: bg,
       appBar: AppBar(
         backgroundColor: bg,
         foregroundColor: textPrimary,
         title: const Text('AI 2D Studio'),
+        actions: [
+          if (headerAccount != null)
+            IconButton(
+              key: const Key('videoAgentSettings.moreMenu'),
+              icon: const Icon(Icons.more_vert_rounded),
+              tooltip: 'Account options',
+              onPressed: () => _openProviderMenuSheet(headerAccount),
+            ),
+        ],
       ),
       body: asyncSnap.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -214,15 +320,9 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
               ? 'Not connected'
               : isExhausted
                   ? (activeAcc.quotaResetLabel != null
-                      ? 'Exhausted (resets in ${activeAcc.quotaResetLabel})'
-                      : 'Exhausted (reset time unavailable)')
-                  : 'Connected · Live balance unavailable';
-
-          final refreshLimitValue = isExhausted && activeAcc.quotaResetAt != null
-              ? 'Resets ${_formatResetDateTime(activeAcc.quotaResetAt)}'
-              : (activeAcc.lastQuotaMessage != null && activeAcc.lastQuotaMessage!.isNotEmpty)
-                  ? activeAcc.lastQuotaMessage!
-                  : 'Unavailable';
+                      ? 'Exhausted · Resets in ${activeAcc.quotaResetLabel}'
+                      : 'Exhausted')
+                  : 'Active';
 
           final selectableJobs = jobs.where((j) => !j.isActive).toList();
 
@@ -235,7 +335,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
               children: [
-                // Account Information Card (No encryption/isolation boilerplate; real values only)
+                // Minimal Provider & AI Credits Card
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -246,41 +346,21 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Account Information',
-                        style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
-                      const SizedBox(height: 12),
                       _InfoLine(
-                        label: 'Current Provider',
-                        value: activeAcc.provider.displayName,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                      ),
-                      _InfoLine(
-                        label: 'Account Status',
-                        value: activeAcc.connected
-                            ? (activeAcc.accountLabel ?? 'Connected (${activeAcc.authMode ?? 'session'})')
-                            : 'Disconnected',
+                        label: activeAcc.provider.displayName,
+                        value: activeAcc.connected ? 'Connected' : 'Disconnected',
+                        valueColor: activeAcc.connected ? AppTheme.success : textSecondary,
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                       ),
                       _InfoLine(
                         label: 'AI Credits',
                         value: creditsValue,
-                        valueColor: isExhausted ? AppTheme.warning : null,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                      ),
-                      _InfoLine(
-                        label: 'Refresh Limit',
-                        value: refreshLimitValue,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                      ),
-                      _InfoLine(
-                        label: 'Renderer Usage',
-                        value: '${activeAcc.usage.jobsCompleted}/${activeAcc.usage.jobsTotal} completed',
+                        valueColor: !activeAcc.connected
+                            ? textSecondary
+                            : isExhausted
+                                ? AppTheme.warning
+                                : AppTheme.success,
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         isLast: true,
@@ -315,9 +395,16 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                       Row(
                         children: [
                           _UsageMetricTile(label: 'Videos Created', value: '$totalCreated', textPrimary: textPrimary, textSecondary: textSecondary),
+                          const SizedBox(width: 12),
                           _UsageMetricTile(label: 'Total Runs', value: '$totalRuns', textPrimary: textPrimary, textSecondary: textSecondary),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
                           _UsageMetricTile(label: 'Output Duration', value: _formatSeconds(totalOutputSec), textPrimary: textPrimary, textSecondary: textSecondary),
-                          _UsageMetricTile(label: 'Server Time', value: _formatSeconds(totalComputeSec), textPrimary: textPrimary, textSecondary: textSecondary),
+                          const SizedBox(width: 12),
+                          _UsageMetricTile(label: 'Processing Time', value: _formatSeconds(totalComputeSec), textPrimary: textPrimary, textSecondary: textSecondary),
                         ],
                       ),
                     ],
@@ -325,12 +412,12 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                 ),
                 const SizedBox(height: 12),
 
-                // Simplified Editing Style Row + Compact Secondary Menu
+                // Direct Editing Style shortcut (opens management bottom sheet)
                 InkWell(
                   onTap: () => EditingStylesManagerSheet.show(context),
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                     decoration: BoxDecoration(
                       color: surface,
                       borderRadius: BorderRadius.circular(14),
@@ -346,22 +433,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                             style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5),
                           ),
                         ),
-                        PopupMenuButton<String>(
-                          icon: Icon(Icons.more_horiz_rounded, color: textSecondary),
-                          tooltip: 'Editing style options',
-                          onSelected: (val) async {
-                            if (val == 'manage') {
-                              await EditingStylesManagerSheet.show(context);
-                            } else if (val == 'create') {
-                              final created = await EditingStyleEditorSheet.show(context);
-                              if (created != null) ref.invalidate(videoAgentStylesProvider);
-                            }
-                          },
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'manage', child: Text('Manage styles & references')),
-                            PopupMenuItem(value: 'create', child: Text('Create new editing style')),
-                          ],
-                        ),
+                        Icon(Icons.chevron_right_rounded, color: textSecondary, size: 20),
                       ],
                     ),
                   ),
@@ -563,9 +635,18 @@ class _UsageMetricTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(value, style: TextStyle(color: textPrimary, fontSize: 15, fontWeight: FontWeight.bold)),
+          Text(value, style: TextStyle(color: textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
           const SizedBox(height: 2),
-          Text(label, style: TextStyle(color: textSecondary, fontSize: 11)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(color: textSecondary, fontSize: 11.5),
+            ),
+          ),
         ],
       ),
     );

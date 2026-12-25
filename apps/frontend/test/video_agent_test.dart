@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:social_studio_mobile/core/services/push_notifications.dart';
+import 'package:social_studio_mobile/core/widgets/common.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
@@ -21,6 +22,9 @@ void main() {
       expect(VideoAgentProvider.fromApi('claude'), VideoAgentProvider.claudeCode);
       expect(VideoAgentProvider.fromApi('ANTIGRAVITY'), VideoAgentProvider.antigravity);
       expect(VideoAgentProvider.fromApi('agy'), VideoAgentProvider.antigravity);
+      expect(VideoAgentProvider.fromApi('DEVIN'), VideoAgentProvider.devin);
+      expect(VideoAgentProvider.fromApi('devin_cli'), VideoAgentProvider.devin);
+      expect(VideoAgentProvider.fromApi('cognition'), VideoAgentProvider.devin);
     });
 
     test('parses VideoSkillsCatalog with base, built-in, and private custom skills', () {
@@ -82,7 +86,7 @@ void main() {
   });
 
   group('VideoAgent Widgets', () {
-    testWidgets('AgentProviderSheet shows Claude Code, Google Antigravity, and isolation note', (tester) async {
+    testWidgets('AgentProviderSheet shows Claude Code, Google Antigravity, Devin, and isolation note', (tester) async {
       await tester.pumpWidget(
         const ProviderScope(
           child: MaterialApp(
@@ -94,6 +98,7 @@ void main() {
       expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
       expect(find.text('Claude Code'), findsOneWidget);
       expect(find.text('Google Antigravity'), findsOneWidget);
+      expect(find.text('Devin'), findsOneWidget);
       expect(find.textContaining('Strict account isolation'), findsOneWidget);
     });
 
@@ -287,13 +292,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('AI 2D Studio'), findsOneWidget);
+      expect(find.text('AI Credits'), findsOneWidget);
       expect(find.text('Usage Statistics'), findsOneWidget);
       expect(find.text('Videos Created'), findsOneWidget);
       expect(find.text('4'), findsOneWidget);
       expect(find.text('Editing Style'), findsOneWidget);
       expect(find.textContaining('AES-256-GCM'), findsNothing);
+      expect(find.textContaining('Current Provider'), findsNothing);
+      expect(find.textContaining('Unavailable'), findsNothing);
       expect(find.text('Claude Code'), findsNothing);
       expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+      expect(find.byKey(const Key('videoAgentSettings.moreMenu')), findsOneWidget);
+
+      // Opening header 3-dot sheet surfaces Reconnect & Disconnect controls
+      await tester.tap(find.byKey(const Key('videoAgentSettings.moreMenu')));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnect Google Antigravity'), findsOneWidget);
+      expect(find.text('Reconnect / Switch Account'), findsOneWidget);
     });
 
     test('parses VideoAgentEditingStyle with MP4 references and learned memory', () {
@@ -616,10 +631,30 @@ void main() {
 
       expect(find.text('Antigravity'), findsOneWidget);
       expect(find.text('Claude'), findsOneWidget);
+      expect(find.text('Devin'), findsOneWidget);
+      expect(find.text('Connect'), findsNWidgets(2));
+      expect(find.text('Disconnect'), findsNothing);
       expect(find.text('64%'), findsOneWidget);
       expect(find.text('Active render job prompt'), findsOneWidget);
       expect(find.text('Old failed render should stay hidden'), findsNothing);
       expect(find.text('Old cancelled render should stay hidden'), findsNothing);
+    });
+
+    test('humanizeTechnicalText strips technical jargon, HTTP codes, and raw engine errors', () {
+      expect(
+        humanizeTechnicalText('Sandbox render failed (exit 124): root agent idle stderr'),
+        'Could not finish creating your video. Tap Continue or Try Again to resume.',
+      );
+      expect(
+        humanizeTechnicalText('Cloudflare R2 upload failed (HTTP 503)'),
+        contains('cloud storage'),
+      );
+      expect(humanizeTechnicalText('Cloudflare R2 upload failed (HTTP 503)'), isNot(contains('R2')));
+      expect(humanizeTechnicalText('Cloudflare R2 upload failed (HTTP 503)'), isNot(contains('HTTP')));
+      expect(
+        humanizeTechnicalText('Uploading to R2 (45%)...'),
+        'Uploading (45%)...',
+      );
     });
   });
 }

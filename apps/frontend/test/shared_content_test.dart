@@ -2,21 +2,48 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/share/share_intake_service.dart';
+import 'package:social_studio_mobile/core/theme/app_theme.dart';
+import 'package:social_studio_mobile/core/widgets/ai_brand_icon.dart';
+import 'package:social_studio_mobile/core/widgets/ai_command_edit_bar.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_slide_renderer.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_models.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_popup.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_screen.dart';
 import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
-import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
 
 void main() {
-  test('ProjectSection renames Auto Keeper to Auto Clipper and adds Shared Content beside it', () {
+  test('ProjectSection renames Auto Keeper to Auto Clipper and puts Shared Content & Publishing at end', () {
     final labels = ProjectSection.all.map((s) => s.label).toList();
     expect(labels.contains('Auto Keeper'), isFalse);
     expect(labels.contains('Auto Clipper'), isTrue);
     expect(labels.contains('Shared Content'), isTrue);
+    expect(labels.contains('Publishing'), isTrue);
     expect(labels.indexOf('Shared Content'), labels.indexOf('Auto Clipper') + 1);
+    expect(labels.indexOf('Publishing'), labels.indexOf('Shared Content') + 1);
+    expect(labels.last, 'Publishing');
+  });
+
+  test('CarouselDesignSpec provides 20 distinct presets and SharedContentOutput parses R2 renderedSlides sorted', () {
+    expect(CarouselDesignSpec.presets.length, 20);
+    final ids = CarouselDesignSpec.presets.map((p) => p.presetId).toSet();
+    expect(ids.length, 20);
+
+    final out = SharedContentOutput.fromJson({
+      'id': 'o_car',
+      'outputType': 'carousel',
+      'status': 'ready',
+      'payloadJson': {
+        'slides': [],
+        'renderedSlides': [
+          {'index': 2, 'key': 'k2', 'url': 'https://cdn.example.com/2.jpg'},
+          {'index': 1, 'key': 'k1', 'url': 'https://cdn.example.com/1.jpg'},
+        ],
+      },
+    });
+    expect(out.renderedSlides.length, 2);
+    expect(out.renderedSlides.first.index, 1);
+    expect(out.renderedSlides.last.url, 'https://cdn.example.com/2.jpg');
   });
 
   test('IncomingSharePayload parses URL, text, platformHint, and media files', () {
@@ -134,20 +161,38 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Adapt to Me'), findsOneWidget);
     expect(find.text('View Script'), findsOneWidget);
     expect(find.text('View Carousel'), findsOneWidget);
-    // V1 launch default gates AI 2D behind Coming Soon; enabling the flag restores View 2D Video.
-    expect(find.text('2D Animator · Coming Soon'), findsOneWidget);
+    expect(find.text('2D Animator · Coming Soon'), findsNothing);
+    expect(find.text('View 2D Video'), findsOneWidget);
 
-    StudioFeatureFlags.ai2dVideo = true;
-    addTearDown(StudioFeatureFlags.resetDefaults);
+    final itemReadyFor2d = SharedContentItem.fromJson({
+      'id': 's2_no_2d',
+      'projectId': 'p1',
+      'sourcePlatform': 'instagram',
+      'sourceFormat': 'reel',
+      'status': 'ready',
+      'stage': 'done',
+      'progress': 100,
+      'title': 'Ready Script Item',
+      'outputs': [
+        {
+          'id': 'o1',
+          'outputType': 'reel_script',
+          'status': 'ready',
+          'title': 'Script',
+          'payloadJson': {'script': 'Hook line', 'lines': ['Hook line']},
+        },
+      ],
+    });
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: SharedContentDetailSheet(
-              key: const ValueKey('reopen-2d-enabled'),
-              initialItem: itemWithOutputs,
+              key: const ValueKey('ready-2d-launch'),
+              initialItem: itemReadyFor2d,
               onChanged: () {},
             ),
           ),
@@ -155,7 +200,44 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('View 2D Video'), findsOneWidget);
+    expect(find.text('Make 2D Video'), findsOneWidget);
+    expect(find.text('2D Animator · Coming Soon'), findsNothing);
+  });
+
+  testWidgets('AiBrandIcon renders exposed icon without box container and AiCommandEditBar opens compact bottom sheet',
+      (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(
+            body: Row(
+              children: [
+                const AiBrandIcon(),
+                AiCommandEditBar(
+                  projectId: 'p1',
+                  contentType: 'video_script',
+                  getCurrentContent: () => {'script': 'Hello world'},
+                  onTransformed: (_, _) async {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Exposed icon has no wrapping Container box
+    expect(find.descendant(of: find.byType(AiBrandIcon), matching: find.byType(Container)), findsNothing);
+    // Compact trigger replaces old bulky card; opens sheet on tap
+    expect(find.text('Customize or Change Language with AI'), findsNothing);
+    expect(find.byKey(const Key('aiEdit.trigger')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('aiEdit.trigger')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('aiEdit.langChip')), findsOneWidget);
+    expect(find.byKey(const Key('aiEdit.input')), findsOneWidget);
+    expect(find.byKey(const Key('aiEdit.send')), findsOneWidget);
   });
 
   testWidgets('SharedContentDetailSheet orders Carousel button primary when sourceFormat is carousel', (tester) async {

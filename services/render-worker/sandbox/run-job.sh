@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Expected environment (passed strictly per-job by host render-worker):
-#   AGENT_PROVIDER   = CLAUDE_CODE | ANTIGRAVITY
+#   AGENT_PROVIDER   = CLAUDE_CODE | ANTIGRAVITY | DEVIN
 #   JOB_ID           = uuid
 #   REQUEST_JSON     = /workspace/REQUEST.json
 #   OUT_DIR          = /workspace/out
@@ -21,9 +21,9 @@ elif [ -d /opt/template-remotion/src/lib ]; then
   cp -f /opt/template-remotion/src/lib/threeStage.ts /workspace/project/src/lib/threeStage.ts
   cp -f /opt/template-remotion/src/lib/rapierRig.ts /workspace/project/src/lib/rapierRig.ts
 fi
-# Ensure headless WebGL works cleanly even on older resumed workspaces
-if [ -f /opt/template-remotion/remotion.config.ts ] && [ ! -f /workspace/project/remotion.config.ts ]; then
-  cp -n /opt/template-remotion/remotion.config.ts /workspace/project/remotion.config.ts
+# Always refresh remotion.config.ts from template so GL & Webpack cache optimizations apply even on resumed jobs
+if [ -f /opt/template-remotion/remotion.config.ts ]; then
+  cp -f /opt/template-remotion/remotion.config.ts /workspace/project/remotion.config.ts
 fi
 # Link pre-warmed node_modules so Remotion runs without network install
 if [ -d /opt/template-remotion/node_modules ] && [ ! -e /workspace/project/node_modules ]; then
@@ -56,8 +56,11 @@ Requirements:
 2. DESIGN DISCIPLINE, REALISTIC 3D SHADERS & FULL TOOLKIT:
    - Always make scenes look studio-crafted, clean, clear, and uncluttered (`>= 35%` open whitespace), restricting palettes to 2-3 cohesive tones unless the user asks for vivid colors.
    - **Default Palette (Crisp White & Warm Orange Studio):** Unless the user prompt or selected custom style explicitly requests a dark/night look or different colors, default to a bright, crisp **White / Off-White (`#FFFFFF` / `#F8FAFC`)** background with clean **Charcoal (`#18181B`)** text, subtle light cards (`#F4F4F5`), and **Warm Orange (`#EA580C` / `#F97316`)** accent highlights. NEVER default to dark cyan or dark neon templates.
-   - **CRITICAL HEADLESS SPEED GUARDRAIL (NO CPU STALLS):** NEVER use CSS `filter: blur(...)`, `backdropFilter: blur(...)`, or large multi-pass CSS drop-shadows on animated/full-screen DOM elements (software Chromium takes minutes per frame). Use crisp solid translucent fills or multi-stop SVG/CSS `radial-gradient` glow shapes instead!
-   - **LIVE PROGRESS TRACKING:** Update `${OUT_DIR:-/workspace/out}/progress.json` at major stages (`{"percent":28,"status":"PLANNING","message":"Synthesizing voice & timeline beats..."}`, `{"percent":42,"status":"GENERATING_SCENES","message":"Building motion scenes & verifying stills..."}`, `{"percent":82,"status":"RENDERING","message":"Mastering audio & finalizing MP4..."}`). The host automatically streams Remotion frame % while rendering!
+   - **CRITICAL HEADLESS SPEED GUARDRAIL (NO CPU STALLS — MANDATORY EVEN WITH CUSTOM STYLES):**
+     - NEVER use CSS `filter: blur(...)`, `backdropFilter: blur(...)`, large multi-pass `boxShadow` blur radius `> 12px`, animated CSS `radial-gradient(...)`, or repeating CSS `radial-gradient(...)` dot-grids anywhere in TSX (software Chromium stalls ~3s/frame).
+     - Use solid flat colors, crisp `1px–1.5px` translucent borders, lightweight static `<svg>` dot/grid patterns (`<pattern>`), or static pre-rendered PNG/JPG backdrops generated once via Python/Pillow if you want glows/vignettes.
+     - Remotion `remotion.config.ts` automatically selects fast `--gl=swiftshader` for 2D (~100ms/frame) and `--gl=swangle` for Three.js WebGL 3D. NEVER override `--gl=swangle` on pure 2D compositions and NEVER run speculative multi-pass render benchmarks!
+   - **LIVE PROGRESS TRACKING:** Update `${OUT_DIR:-/workspace/out}/progress.json` cleanly at early stages ONLY: `{"percent":24,"status":"PLANNING","message":"Generating voiceover & Whisper captions..."}` -> `{"percent":34,"status":"GENERATING_SCENES","message":"Building motion scenes..."}` -> `{"percent":44,"status":"GENERATING_SCENES","message":"Checking type safety & 2 preview stills..."}`. **NEVER write `percent >= 46` manually** — `/usr/local/bin/render-final` automatically streams live Remotion frame % (`46%` -> `84%`) to `progress.json` during rendering!
    - **Photoreal 3D & Physics (`threeStage.ts`, `rapierRig.ts`, `@react-three/fiber`, `@react-three/drei`, `@react-three/postprocessing` + `n8ao`):** When creating 3D worlds, environments, terrain, vehicles, water, cabins, forests, or objects, use real procedural FBM textures (`createProceduralTexturePack()`), tangent-space `normalMap` cracks, contrasting chrome-vs-rust `roughnessMap`, displacement-carved cliffs/dunes (`createDisplacementTerrainMesh`), recursive fractal trees with `alphaTest: 0.45` cutout foliage (`createFractalTreeGroup`), `PCFSoftShadowMap` tight shadow frustums + `N8AO` (`halfRes`, `aoSamples=8`) anti-float AO, planar `Reflector` water + flow maps + underwater caustics (`createReflectiveWaterWithCaustics`, `createCausticFloorMaterial`), backlit `Subsurface Scattering` (`createSubsurfaceMaterial`), `Fresnel` rim shaders (`createFresnelRimMaterial`), volumetric `FogExp2` + god-ray light shafts (`createVolumetricShaftCone`), FBM blackbody HDR fire (`createProceduralFireMesh`), `Bloom`, and `ACESFilmicToneMapping`. Use `bakeRapierTrajectory()` (`@dimforge/rapier3d-compat`) for deterministic rigid-body physics, `@remotion/lottie` for vector micro-icons, `/usr/local/bin/manim` for math/geometry proofs, `/usr/local/bin/motion-python` (MoviePy v2) for Python B-roll/masks, `/usr/local/bin/blender` for custom `.glb` meshes or hero Cycles stills (never long CPU sequences), and `/usr/local/bin/sfx-synth` (`whoosh`, `riser`, `boom`, `chime`, `click`, `wind_bed`, `desert_drone`, `fire_crackle`, `water_stream`, `arp`) for broadcast-clean procedural audio!
    - ALWAYS initialize WebGL (`createStudioStage`) AND call `renderAt()` inside `React.useLayoutEffect` so single-frame `remotion still` renders never capture blank canvases. If the user explicitly asks for simple/minimalist/flat visuals, honor their simplicity override.
 3. PERSONAL EDITING STYLE & REFERENCE MATCHING:
@@ -76,9 +79,8 @@ Requirements:
    - For user-attached videos in /workspace/assets/, first pre-normalize to clean 30fps CFR MP4 in /workspace/project/public/ via `ffmpeg -y -i <src> -r 30 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k <dest>.mp4` and reference with Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
    - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
 7. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
-8. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx (and copy any needed assets into public/ so staticFile() works) and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p --concurrency=2` synchronously (do NOT spawn background render polling loops so you preserve user quota) and verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
-9. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.
-10. Keep preview QA compact (check 2-3 key frames or 1 contact sheet before final render, max 1 polish pass).
+8. Update `src/Composition.tsx` / `src/Root.tsx` (and copy any needed assets into `public/` so `staticFile()` works), run `npx tsc --noEmit`, inspect **at most 2–3 key stills** (e.g., hook + main hero frame via `npx remotion still` with `--log=error`), and then run **`/usr/local/bin/render-final src/index.ts Main`** synchronously in the foreground (do NOT spawn background render polling loops, do NOT call `npx remotion render` manually when `/usr/local/bin/render-final` already handles `--gl`, `+faststart`, `thumb.jpg`, and `ffprobe` in one fast pass).
+9. Write a concise <= 25-line style summary to `/workspace/out/style_notes.md` and confirm `/workspace/out/final.mp4` and `/workspace/out/thumb.jpg` exist before finishing.
 EOF
 
 AGENT_EXIT=0
@@ -99,6 +101,15 @@ case "${AGENT_PROVIDER:-}" in
       AGENT_EXIT=$?
     else
       echo "ERROR: agy (Google Antigravity CLI) is not installed in sandbox image." >&2
+      AGENT_EXIT=127
+    fi
+    ;;
+  DEVIN)
+    if command -v devin >/dev/null 2>&1; then
+      devin --respect-workspace-trust false -p "$(cat "$PROMPT_FILE")"
+      AGENT_EXIT=$?
+    else
+      echo "ERROR: devin CLI is not installed in sandbox image." >&2
       AGENT_EXIT=127
     fi
     ;;

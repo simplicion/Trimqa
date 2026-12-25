@@ -41,6 +41,7 @@ class AgentProviderSheet extends ConsumerWidget {
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
     return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
@@ -52,10 +53,11 @@ class AgentProviderSheet extends ConsumerWidget {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         border: Border(top: BorderSide(color: border)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           Center(
             child: Container(
               width: 40,
@@ -85,34 +87,29 @@ class AgentProviderSheet extends ConsumerWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'AI motion videos are rendered on our cloud server using your own AI account. Pick one to connect — you can switch anytime in Settings.',
+            'AI motion videos are created securely using your own AI account. Pick one to connect — you can switch anytime.',
             style: TextStyle(fontSize: 13, color: textSecondary, height: 1.4),
           ),
           const SizedBox(height: 18),
-          _ProviderCard(
-            title: VideoAgentProvider.claudeCode.displayName,
-            subtitle: VideoAgentProvider.claudeCode.subtitle,
-            icon: Icons.terminal_rounded,
-            accent: const Color(0xFFD97757),
-            surfaceColor: cardBg,
-            borderColor: border,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-            onTap: () => _select(context, ref, VideoAgentProvider.claudeCode),
-          ),
-          const SizedBox(height: 12),
-          _ProviderCard(
-            title: VideoAgentProvider.antigravity.displayName,
-            subtitle: VideoAgentProvider.antigravity.subtitle,
-            icon: Icons.rocket_launch_rounded,
-            accent: AppTheme.primary,
-            surfaceColor: cardBg,
-            borderColor: border,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-            onTap: () => _select(context, ref, VideoAgentProvider.antigravity),
-          ),
-          const SizedBox(height: 16),
+          for (final p in [
+            VideoAgentProvider.antigravity,
+            VideoAgentProvider.claudeCode,
+            VideoAgentProvider.devin,
+          ]) ...[
+            _ProviderCard(
+              title: p.displayName,
+              subtitle: p.subtitle,
+              icon: p.icon,
+              accent: p.accentColor,
+              surfaceColor: cardBg,
+              borderColor: border,
+              textPrimary: textPrimary,
+              textSecondary: textSecondary,
+              onTap: () => _select(context, ref, p),
+            ),
+            const SizedBox(height: 10),
+          ],
+          const SizedBox(height: 6),
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -127,7 +124,7 @@ class AgentProviderSheet extends ConsumerWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Strict account isolation: your session is encrypted and mounted inside a private container used only to render your own videos.',
+                    'Strict account isolation: your session is kept private and used only to create your own videos.',
                     style: TextStyle(fontSize: 12, color: textSecondary, height: 1.35),
                   ),
                 ),
@@ -135,6 +132,7 @@ class AgentProviderSheet extends ConsumerWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

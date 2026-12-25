@@ -3,19 +3,28 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
-import { AgentProviderId } from './adapters/types';
+import { AgentProviderAdapter, AgentProviderId } from './adapters/types';
 import { claudeCodeAdapter } from './adapters/claude-code';
 import { antigravityAdapter } from './adapters/antigravity';
+import { devinAdapter } from './adapters/devin';
 import { downloadArtifactFromR2, uploadArtifactToR2 } from './r2-uploader';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
-const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '3';
-const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || '5g';
-const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 20 * 60 * 1000);
+const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '4';
+const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || '6g';
+const SANDBOX_PIDS_LIMIT = process.env.RENDER_SANDBOX_PIDS_LIMIT || '2048';
+const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 30 * 60 * 1000);
+const STALL_TIMEOUT_MS = Number(process.env.RENDER_STALL_TIMEOUT_MS || 10 * 60 * 1000);
 
-function getAdapter(provider: AgentProviderId) {
-    return provider === 'CLAUDE_CODE' ? claudeCodeAdapter : antigravityAdapter;
+const PROVIDER_ADAPTERS: Record<AgentProviderId, AgentProviderAdapter> = {
+    CLAUDE_CODE: claudeCodeAdapter,
+    ANTIGRAVITY: antigravityAdapter,
+    DEVIN: devinAdapter,
+};
+
+function getAdapter(provider: AgentProviderId): AgentProviderAdapter {
+    return PROVIDER_ADAPTERS[provider] || antigravityAdapter;
 }
 
 export interface RunRenderJobInput {
@@ -56,14 +65,16 @@ export interface RunRenderJobOutput {
 
 export class SandboxRenderError extends Error {
     sourceBundleKey: string | null;
-    constructor(message: string, sourceBundleKey: string | null = null) {
+    logsSnippet: string | null;
+    constructor(message: string, sourceBundleKey: string | null = null, logsSnippet: string | null = null) {
         super(message);
         this.name = 'SandboxRenderError';
         this.sourceBundleKey = sourceBundleKey;
+        this.logsSnippet = logsSnippet;
     }
 }
 
-function parseStageFromLogs(
+export function parseStageFromLogs(
     chunk: string,
     lastPct: number
 ): { status: string; percent: number; message: string } | null {
@@ -73,7 +84,7 @@ function parseStageFromLogs(
         const done = Number(frameMatch[1]);
         const total = Number(frameMatch[2]);
         if (total > 0 && done >= 0 && done <= total) {
-            const pct = Math.min(82, Math.max(46, 46 + Math.round((done / total) * 36)));
+            const pct = Math.min(83, Math.max(49, 49 + Math.round((done / total) * 34)));
             const ratioPct = Math.round((done / total) * 100);
             return {
                 status: 'RENDERING',
@@ -82,17 +93,17 @@ function parseStageFromLogs(
             };
         }
     }
-    if (/Encoding audio|loudnorm|ffmpeg.*final\.mp4/i.test(chunk)) {
-        return { status: 'RENDERING', percent: Math.max(lastPct, 83), message: 'Mastering audio (-14 LUFS) & encoding MP4...' };
+    if (/Finalizing faststart|Encoding audio|loudnorm|ffmpeg.*final\.mp4/i.test(chunk)) {
+        return { status: 'RENDERING', percent: Math.max(lastPct, 84), message: 'Mastering audio (-14 LUFS) & finalizing MP4...' };
     }
     if (/Bundling/i.test(chunk)) {
-        return { status: 'RENDERING', percent: Math.max(lastPct, 44), message: 'Bundling composition for 30fps render...' };
+        return { status: 'RENDERING', percent: Math.max(lastPct, 45), message: 'Bundling composition for 30fps render...' };
     }
     if (/whisper-transcribe/i.test(chunk)) {
-        return { status: 'GENERATING_SCENES', percent: Math.max(lastPct, 34), message: 'Syncing word-level Whisper captions...' };
+        return { status: 'GENERATING_SCENES', percent: Math.max(lastPct, 28), message: 'Syncing word-level Whisper captions...' };
     }
     if (/tts-generate/i.test(chunk)) {
-        return { status: 'GENERATING_SCENES', percent: Math.max(lastPct, 28), message: 'Synthesizing voiceover track...' };
+        return { status: 'GENERATING_SCENES', percent: Math.max(lastPct, 24), message: 'Synthesizing voiceover track...' };
     }
     return null;
 }
@@ -109,16 +120,19 @@ function runDockerContainer(
         const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
         let logs = '';
         let cancelled = false;
+        let finished = false;
         let lastSentPct = 15;
         let lastSentMsg = '';
         let lastSentAt = 0;
+        let lastActivityAt = Date.now();
+        let lastProgressRaw = '';
 
         const reportProgress = (status: string, percent: number, message: string) => {
             if (!onLiveProgress) return;
             const now = Date.now();
             const clampedPct = Math.min(84, Math.max(lastSentPct, Math.round(percent)));
             if (clampedPct === lastSentPct && message === lastSentMsg) return;
-            if (clampedPct - lastSentPct < 2 && now - lastSentAt < 3500 && message === lastSentMsg) return;
+            if (clampedPct - lastSentPct < 1 && now - lastSentAt < 2500 && message === lastSentMsg) return;
             lastSentPct = clampedPct;
             lastSentMsg = message;
             lastSentAt = now;
@@ -126,6 +140,7 @@ function runDockerContainer(
         };
 
         const append = (chunk: Buffer) => {
+            lastActivityAt = Date.now();
             const text = chunk.toString('utf8');
             logs += text;
             if (logs.length > 16_000) {
@@ -139,11 +154,22 @@ function runDockerContainer(
         proc.stdout.on('data', append);
         proc.stderr.on('data', append);
 
+        const cleanupAll = () => {
+            clearTimeout(timer);
+            clearInterval(progressPoll);
+            clearInterval(stallCheck);
+            if (cancelPoll) clearInterval(cancelPoll);
+        };
+
         const progressFile = path.join(outDir, 'progress.json');
         const progressPoll = setInterval(() => {
             fs.promises
                 .readFile(progressFile, 'utf8')
                 .then((raw) => {
+                    if (raw !== lastProgressRaw) {
+                        lastProgressRaw = raw;
+                        lastActivityAt = Date.now();
+                    }
                     const obj = JSON.parse(raw);
                     if (typeof obj?.percent === 'number' && typeof obj?.message === 'string') {
                         const st = typeof obj?.status === 'string' && obj.status ? obj.status : 'GENERATING_SCENES';
@@ -151,13 +177,13 @@ function runDockerContainer(
                     }
                 })
                 .catch(() => {});
-        }, 2500);
+        }, 2000);
 
         const cancelPoll = isCancelled
             ? setInterval(() => {
                   isCancelled()
                       .then((stop) => {
-                          if (stop && !cancelled) {
+                          if (stop && !cancelled && !finished) {
                               cancelled = true;
                               spawn('docker', ['kill', containerName], { stdio: 'ignore' });
                               try {
@@ -171,28 +197,48 @@ function runDockerContainer(
               }, 3000)
             : null;
 
+        const stallCheck = setInterval(() => {
+            if (finished || cancelled) return;
+            if (Date.now() - lastActivityAt > STALL_TIMEOUT_MS) {
+                finished = true;
+                spawn('docker', ['kill', containerName], { stdio: 'ignore' });
+                try {
+                    proc.kill('SIGKILL');
+                } catch {
+                    // ignore
+                }
+                cleanupAll();
+                resolve({
+                    code: 124,
+                    logs: `${logs}\n[stall-timeout] No render progress or logs for ${Math.round(STALL_TIMEOUT_MS / 60000)} minutes.`,
+                    cancelled: false,
+                });
+            }
+        }, 15_000);
+
         const timer = setTimeout(() => {
+            if (finished) return;
+            finished = true;
             spawn('docker', ['kill', containerName], { stdio: 'ignore' });
             try {
                 proc.kill('SIGKILL');
             } catch {
                 // ignore
             }
-            clearInterval(progressPoll);
-            if (cancelPoll) clearInterval(cancelPoll);
+            cleanupAll();
             resolve({ code: 124, logs: `${logs}\n[timeout] Render exceeded ${timeoutMs}ms limit.`, cancelled: false });
         }, timeoutMs);
 
         proc.on('close', (code) => {
-            clearTimeout(timer);
-            clearInterval(progressPoll);
-            if (cancelPoll) clearInterval(cancelPoll);
+            if (finished) return;
+            finished = true;
+            cleanupAll();
             resolve({ code: code ?? 1, logs, cancelled });
         });
         proc.on('error', (err) => {
-            clearTimeout(timer);
-            clearInterval(progressPoll);
-            if (cancelPoll) clearInterval(cancelPoll);
+            if (finished) return;
+            finished = true;
+            cleanupAll();
             resolve({ code: 1, logs: `${logs}\n[spawn-error] ${err.message}`, cancelled });
         });
     });
@@ -327,7 +373,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
     let ttsProxy: { close: () => Promise<void> } | null = null;
 
     try {
-        await input.onProgress('PREPARING_SANDBOX', 10, 'Preparing your private render workspace...');
+        await input.onProgress('PREPARING_SANDBOX', 10, 'Setting up your workspace...');
         await fs.promises.mkdir(projectDir, { recursive: true, mode: 0o700 });
         await fs.promises.mkdir(outDir, { recursive: true, mode: 0o700 });
         await fs.promises.mkdir(homeDir, { recursive: true, mode: 0o700 });
@@ -481,7 +527,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
 
         // Write job instructions
         const targetDurationSec = Number(instructionsObj.durationSec || 30);
-        const adaptiveTimeoutMs = targetDurationSec > 90 ? 40 * 60 * 1000 : SANDBOX_TIMEOUT_MS;
+        const adaptiveTimeoutMs = targetDurationSec > 90 ? 45 * 60 * 1000 : SANDBOX_TIMEOUT_MS;
         await fs.promises.writeFile(
             path.join(workspaceDir, 'REQUEST.json'),
             JSON.stringify(
@@ -502,7 +548,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             'utf8'
         );
 
-        await input.onProgress('GENERATING_SCENES', 35, 'Building 2D animation scenes with your AI agent...');
+        await input.onProgress('GENERATING_SCENES', 35, 'Creating your 2D scenes...');
 
         const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
         const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
@@ -515,10 +561,10 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '--cpus', SANDBOX_CPUS,
             '--memory', SANDBOX_MEMORY,
             '--shm-size=1g',
-            '--pids-limit', '256',
+            '--pids-limit', SANDBOX_PIDS_LIMIT,
             '--read-only',
             '--cap-drop=ALL',
-            '--tmpfs', '/tmp:rw,noexec,nosuid,size=512m',
+            '--tmpfs', '/tmp:rw,noexec,nosuid,size=1536m',
             '--security-opt', 'no-new-privileges',
             '-v', `${workspaceDir}:/workspace`,
             '-v', `${homeDir}:/home/renderuser`,
@@ -559,6 +605,20 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         const probePath = path.join(outDir, 'probe.json');
 
         let sourceBundleKey: string | null = null;
+        if (!fs.existsSync(sourcePath) && fs.existsSync(projectDir)) {
+            const entries = await fs.promises.readdir(projectDir).catch(() => [] as string[]);
+            if (entries.length > 0) {
+                await new Promise<void>((resolve) => {
+                    const pack = spawn(
+                        'tar',
+                        ['--exclude=node_modules', '--exclude=.env*', '--exclude=.git', '-czf', sourcePath, '-C', projectDir, '.'],
+                        { stdio: 'ignore' }
+                    );
+                    pack.on('close', () => resolve());
+                    pack.on('error', () => resolve());
+                });
+            }
+        }
         if (fs.existsSync(sourcePath)) {
             const st = await fs.promises.stat(sourcePath).catch(() => null);
             if (st && st.size > 100) {
@@ -570,7 +630,8 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         if (result.code !== 0) {
             throw new SandboxRenderError(
                 `Sandbox render failed (exit ${result.code}): ${result.logs.slice(-1500)}`,
-                sourceBundleKey
+                sourceBundleKey,
+                result.logs.slice(-2000)
             );
         }
 

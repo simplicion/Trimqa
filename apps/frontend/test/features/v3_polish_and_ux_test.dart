@@ -7,6 +7,7 @@ import 'package:social_studio_mobile/data/models/vault_item.dart';
 import 'package:social_studio_mobile/features/command_center/channel_analytics_sheet.dart';
 import 'package:social_studio_mobile/features/info/more_info_screen.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
+import 'package:social_studio_mobile/features/studio/camera_screen.dart';
 import 'package:social_studio_mobile/features/studio/teleprompter_setup_sheet.dart';
 
 import '../support/app_harness.dart';
@@ -213,6 +214,88 @@ void main() {
     expect(find.text('No Instagram account connected'), findsOneWidget);
     expect(find.text('Connect Instagram'), findsOneWidget);
     expect(find.text('24h AI Agent'), findsNothing);
+  });
+
+  testWidgets('showPostShootClipSheet shows clean Clip title + Save/Retake/Shoot Next Clip -> Save sheet options', (tester) async {
+    bool retaken = false;
+    bool nextShot = false;
+    bool savedPhone = false;
+    bool edited = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: ElevatedButton(
+                onPressed: () {
+                  showPostShootClipSheet(
+                    ctx,
+                    clipTitle: 'Clip 1',
+                    durationSeconds: 14,
+                    onRetake: () => retaken = true,
+                    onShootNextClip: () async {
+                      nextShot = true;
+                      return true;
+                    },
+                    onAddToFolder: (_) async => 'Reels',
+                    onSaveToPhone: () async {
+                      savedPhone = true;
+                      return true;
+                    },
+                    onEditVideo: () async {
+                      edited = true;
+                      return true;
+                    },
+                    onOpenInstagramEdits: () async {},
+                  );
+                },
+                child: const Text('Open Post Shoot'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Post Shoot'));
+    await tester.pumpAndSettle();
+
+    // First sheet: clean title, no "Take Shoot", only Save + Retake + Shoot Next Clip
+    expect(find.text('Clip 1'), findsOneWidget);
+    expect(find.text('14s'), findsOneWidget);
+    expect(find.textContaining('Take Shoot'), findsNothing);
+    expect(find.text('Save'), findsOneWidget);
+    expect(find.text('Retake'), findsOneWidget);
+    expect(find.text('Shoot Next Clip'), findsOneWidget);
+    expect(find.text('Add Clip to Folder'), findsNothing);
+    expect(find.text('Save Video to Phone'), findsNothing);
+
+    // Tapping Save opens second sheet with folder, phone, editor & Instagram Edits options
+    await tester.tap(find.byKey(const ValueKey('camera.savePrimary')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Save Clip 1'), findsOneWidget);
+    expect(find.text('Add Clip to Folder'), findsOneWidget);
+    expect(find.text('Save Video to Phone'), findsOneWidget);
+    expect(find.text('Edit Video'), findsOneWidget);
+    expect(find.text('Open in Instagram Edits'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('camera.saveToGallery')));
+    await tester.pumpAndSettle();
+    expect(savedPhone, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('camera.editVideo')));
+    await tester.pumpAndSettle();
+    expect(edited, isTrue);
+
+    // Reopen first sheet and test Retake
+    await tester.tap(find.text('Open Post Shoot'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('camera.retake')));
+    await tester.pumpAndSettle();
+    expect(retaken, isTrue);
+    expect(nextShot, isFalse);
   });
 }
 

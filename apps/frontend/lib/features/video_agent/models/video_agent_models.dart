@@ -1,3 +1,7 @@
+import 'package:flutter/material.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 class VideoAgentVoiceOption {
   const VideoAgentVoiceOption({required this.id, required this.label, required this.isGemini});
   final String id;
@@ -22,16 +26,36 @@ final kAllowedVideoVoiceIds = {for (final v in kVideoAgentVoices) v.id};
 
 enum VideoAgentProvider {
   claudeCode('CLAUDE_CODE', 'Claude Code', 'Sign in with your Anthropic / Claude account'),
-  antigravity('ANTIGRAVITY', 'Google Antigravity', 'Sign in with your Google account');
+  antigravity('ANTIGRAVITY', 'Google Antigravity', 'Sign in with your Google account'),
+  devin('DEVIN', 'Devin', 'Sign in with your Devin account');
 
   const VideoAgentProvider(this.apiValue, this.displayName, this.subtitle);
   final String apiValue;
   final String displayName;
   final String subtitle;
 
+  String get shortLabel => switch (this) {
+        VideoAgentProvider.claudeCode => 'Claude',
+        VideoAgentProvider.antigravity => 'Antigravity',
+        VideoAgentProvider.devin => 'Devin',
+      };
+
+  Color get accentColor => switch (this) {
+        VideoAgentProvider.claudeCode => const Color(0xFFD97757),
+        VideoAgentProvider.antigravity => AppTheme.primary,
+        VideoAgentProvider.devin => const Color(0xFF10B981),
+      };
+
+  IconData get icon => switch (this) {
+        VideoAgentProvider.claudeCode => Icons.terminal_rounded,
+        VideoAgentProvider.antigravity => Icons.rocket_launch_rounded,
+        VideoAgentProvider.devin => Icons.memory_rounded,
+      };
+
   static VideoAgentProvider fromApi(String? raw) {
     final upper = (raw ?? '').trim().toUpperCase().replaceAll('-', '_');
     if (upper == 'ANTIGRAVITY' || upper == 'AGY') return VideoAgentProvider.antigravity;
+    if (upper == 'DEVIN' || upper == 'COGNITION' || upper == 'DEVIN_CLI') return VideoAgentProvider.devin;
     return VideoAgentProvider.claudeCode;
   }
 }

@@ -117,6 +117,13 @@ export const ScriptOutputPayloadSchema = z.object({
   cta: z.string().max(240).default(""),
 });
 
+export const RenderedCarouselSlideSchema = z.object({
+  index: z.number().int().min(1),
+  key: z.string().min(1).max(320),
+  url: z.string().min(1).max(1024),
+});
+export type RenderedCarouselSlide = z.infer<typeof RenderedCarouselSlideSchema>;
+
 export const CarouselOutputPayloadSchema = z.object({
   title: z.string().min(1).max(160),
   caption: z.string().max(2200).default(""),
@@ -124,6 +131,7 @@ export const CarouselOutputPayloadSchema = z.object({
   slideCount: z.number().int().min(3).max(10),
   slides: z.array(CarouselSlideSpecSchema).min(3).max(10),
   designSpec: CarouselDesignSpecSchema.optional(),
+  renderedSlides: z.array(RenderedCarouselSlideSchema).max(12).optional(),
 });
 
 export const SceneDirectionCardSchema = z.object({

@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/media/gallery_saver.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
@@ -34,7 +35,7 @@ Future<void> downloadVideoToGallery(BuildContext context, VideoRenderJob job) as
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Download failed: $e')),
+        SnackBar(content: Text('Could not download video: ${errorText(e)}')),
       );
     }
   }
@@ -72,7 +73,7 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not check account quota: $e')),
+        SnackBar(content: Text('Could not check account status: ${errorText(e)}')),
       );
     }
     return null;
@@ -129,8 +130,8 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
             Text(
               needsSwitch
                   ? 'Your ${activeAccount?.provider.displayName ?? "AI"} credits are exhausted${waitLabel != null ? " (resets in $waitLabel)" : ""}. '
-                      '${job.hasSourceBundle ? "Your workspace checkpoint is safely saved — connect another ID or switch engines to resume without starting over." : "Connect another account to continue this video."}'
-                  : 'Resume this video from its saved R2 checkpoint using ${activeAccount.provider.displayName}.',
+                      '${job.hasSourceBundle ? "Your progress is safely saved — connect another ID or switch engines to resume without starting over." : "Connect another account to continue this video."}'
+                  : 'Continue this video from your saved progress using ${activeAccount.provider.displayName}.',
               style: TextStyle(fontSize: 13, color: textSecondary, height: 1.4),
             ),
             const SizedBox(height: 16),
@@ -214,14 +215,14 @@ Future<VideoRenderJob?> _executeResume(
     ref.invalidate(videoAgentAccountsProvider);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Resumed video from saved checkpoint!')),
+        const SnackBar(content: Text('Resumed video from saved progress!')),
       );
     }
     return resumed;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not resume: $e')),
+        SnackBar(content: Text('Could not resume: ${errorText(e)}')),
       );
     }
     return null;

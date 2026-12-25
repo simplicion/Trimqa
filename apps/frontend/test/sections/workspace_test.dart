@@ -212,4 +212,62 @@ void main() {
     expect(find.text('Jordan Fan'), findsOneWidget);
     expect(b.last('GET', '$sm/inbox/conversations')!.query['projectId'], 'p1');
   });
+
+  appTest('Home removes Engagement tile and Profile sheet removes AI 2D Studio', (tester) async {
+    final b = seededBackend();
+    await pumpApp(tester, b, location: '/home');
+    expect(find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text('Engagement')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text('Auto Clipper')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text('Shared Content')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('header.profileAvatar')));
+    await settle(tester);
+    expect(find.text('AI 2D Studio'), findsNothing);
+  });
+
+  appTest('Engage tab replaces Automation Summary with count + Auto-DM + Leads and per-rule stats', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/engagement/rules', {
+        'rules': [
+          {
+            'id': 'r1',
+            'userId': 'u1',
+            'projectId': 'p1',
+            'name': 'Reel Guide Reply',
+            'status': 'active',
+            'triggerType': 'comment_keyword',
+            'triggerKeywords': ['guide'],
+            'actionAutoLike': true,
+            'actionSendDm': true,
+            'actionDmTemplate': 'Sent you the guide!',
+            'totalTriggered': 12,
+            'totalDmsSent': 9,
+            'totalLiked': 11,
+            'totalCommentReplies': 7,
+            'totalFollowVerified': 2,
+            'createdAt': '2026-12-20T10:00:00.000Z',
+          },
+        ],
+      })
+      ..json('GET', '$sm/engagement/stats', {
+        'stats': {
+          'totalAutomations': 1,
+          'activeAutomations': 1,
+          'totalDmsSent': 9,
+          'totalLiked': 11,
+          'totalCommentReplies': 7,
+          'totalLeadsGenerated': 3,
+        },
+      });
+    await pumpApp(tester, b, location: '/projects/p1/engagement');
+    expect(find.text('Automation Summary'), findsNothing);
+    expect(find.byKey(const Key('engagement.automationCount')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
+    expect(find.text('Reel Guide Reply'), findsOneWidget);
+    expect(find.text('9 DMs'), findsOneWidget);
+    expect(find.text('7 replies'), findsOneWidget);
+    expect(find.text('11 likes'), findsOneWidget);
+    expect(find.text('Dec 20'), findsOneWidget);
+  });
 }

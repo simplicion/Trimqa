@@ -10,23 +10,46 @@ import '../support/fake_backend.dart';
 import '../support/fixtures.dart';
 
 void main() {
-  group('Planner', () {
-    appTest('skeleton, then calendars; tapping one opens pieces by week', (tester) async {
+  group('Calendar', () {
+    appTest('loads default calendar inline and switches calendars via dropdown sheet', (tester) async {
       final b = seededBackend();
-      final gate = b.hold('GET', '$sm/content-calendar', {'calendars': [calendarJson()]});
+      final gate = b.hold('GET', '$sm/content-calendar', {
+        'calendars': [
+          calendarJson(),
+          {
+            ...calendarJson(),
+            'id': 'cal2',
+            'name': 'February Growth Sprint',
+            'brandName': 'February Growth Sprint',
+          },
+        ],
+      });
+      final cal2Body = {
+        ...calendarJson(),
+        'id': 'cal2',
+        'name': 'February Growth Sprint',
+        'brandName': 'February Growth Sprint',
+      };
+      b.json('GET', '$sm/content-calendar/cal2', {'calendar': cal2Body});
       final h = await pumpApp(tester, b);
       h.router.go('/planner');
       await settle(tester);
       expect(find.byType(UniversalSkeleton), findsWidgets);
       gate.complete();
       await settle(tester);
-      await tester.tap(find.text('Acme').first);
-      await settle(tester);
+
+      // Loads first active calendar inline on Calendar tab without AI/List View toolbar buttons
       expect(find.byType(CalendarDetailScreen), findsOneWidget);
-      await tester.tap(find.byTooltip('Switch to Week List'));
+      expect(find.byTooltip('Switch to Week List'), findsNothing);
+      expect(find.byKey(const Key('calendar.selectorDropdown')), findsOneWidget);
+
+      // Opening dropdown sheet lets user switch calendar in-place
+      await tester.tap(find.byKey(const Key('calendar.selectorDropdown')));
       await settle(tester);
-      expect(find.text('WEEK 1'), findsOneWidget);
-      expect(find.text('3 myths about shipping'), findsOneWidget);
+      expect(find.text('Select Content Calendar'), findsOneWidget);
+      await tester.tap(find.text('February Growth Sprint'));
+      await settle(tester);
+      expect(find.text('February Growth Sprint'), findsWidgets);
     });
 
     appTest('empty planner offers "Generate calendar"', (tester) async {

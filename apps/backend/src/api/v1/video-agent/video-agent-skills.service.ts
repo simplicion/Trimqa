@@ -78,7 +78,7 @@ export async function listUserVideoSkills(params: {
 }): Promise<{ skills: PublicVideoSkill[]; categories: typeof SKILL_CATEGORIES }> {
     const db = prisma as any;
     const customRows: any[] = await db.videoAgentSkill.findMany({
-        where: { userId: params.userId },
+        where: { userId: params.userId, NOT: { category: 'carousel_template' } },
         orderBy: { createdAt: 'desc' },
     });
 

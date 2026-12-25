@@ -1,4 +1,4 @@
-export type AgentProviderId = 'CLAUDE_CODE' | 'ANTIGRAVITY';
+export type AgentProviderId = 'CLAUDE_CODE' | 'ANTIGRAVITY' | 'DEVIN';
 
 export interface SandboxCredentialMaterial {
     /** Environment variables injected ONLY into the ephemeral sandbox container */

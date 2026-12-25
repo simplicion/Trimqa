@@ -99,7 +99,7 @@ Future<void> showEditDestinationSheet(
             textPrimary: textPrimary,
             textSecondary: textSecondary,
             title: 'AI 2D Motion Studio',
-            subtitle: 'Claude Code & Antigravity',
+            subtitle: 'Claude Code, Antigravity & Devin',
             onTap: () => Navigator.of(ctx).pop('ai_cli'),
           ),
           if (localVideoPath == null || localVideoPath.isEmpty) ...[

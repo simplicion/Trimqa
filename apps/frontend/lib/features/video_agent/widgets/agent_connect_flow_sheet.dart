@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 
@@ -61,7 +62,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -91,7 +92,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
           );
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -115,7 +116,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
           );
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -129,8 +130,28 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
     final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
     final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
-    final isClaude = widget.provider == VideoAgentProvider.claudeCode;
-    final accent = isClaude ? const Color(0xFFD97757) : AppTheme.primary;
+    final provider = widget.provider;
+    final accent = provider.accentColor;
+    final codeFieldLabel = switch (provider) {
+      VideoAgentProvider.claudeCode => 'Authorization Code',
+      VideoAgentProvider.antigravity => 'Authorization Code (or link)',
+      VideoAgentProvider.devin => 'Devin Token / Authorization Code',
+    };
+    final codeHint = switch (provider) {
+      VideoAgentProvider.claudeCode => 'e.g. abc123#state or sk-ant-oat01-...',
+      VideoAgentProvider.antigravity => 'e.g. 4/0A... or full redirect link',
+      VideoAgentProvider.devin => 'e.g. cog_... / apk_... or sign-in code',
+    };
+    final apiKeyFieldLabel = switch (provider) {
+      VideoAgentProvider.claudeCode => 'Anthropic API Key',
+      VideoAgentProvider.antigravity => 'Gemini / Antigravity API Key',
+      VideoAgentProvider.devin => 'Devin API Key / Personal Token',
+    };
+    final apiKeyHint = switch (provider) {
+      VideoAgentProvider.claudeCode => 'sk-ant-...',
+      VideoAgentProvider.antigravity => 'AIza...',
+      VideoAgentProvider.devin => 'cog_... or apk_...',
+    };
 
     InputDecoration fieldDeco(String hint) => InputDecoration(
           hintText: hint,
@@ -171,7 +192,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
             const SizedBox(height: 14),
             Row(
               children: [
-                Icon(isClaude ? Icons.terminal_rounded : Icons.rocket_launch_rounded, color: accent, size: 22),
+                Icon(provider.icon, color: accent, size: 22),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -212,7 +233,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                   const SizedBox(width: 4),
                   Expanded(
                     child: _ModeTabButton(
-                      label: 'API Key (BYOK)',
+                      label: 'API Key',
                       selected: _useApiKey,
                       accent: accent,
                       textSecondary: textSecondary,
@@ -265,16 +286,14 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
               if (_session != null) ...[
                 const SizedBox(height: 14),
                 Text(
-                  isClaude ? 'Authorization Code (or setup-token)' : 'Authorization Code (or callback URL)',
+                  codeFieldLabel,
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
                 ),
                 const SizedBox(height: 6),
                 TextField(
                   controller: _codeController,
                   style: TextStyle(color: textPrimary, fontSize: 14),
-                  decoration: fieldDeco(
-                    isClaude ? 'e.g. abc123#state or sk-ant-oat01-...' : 'e.g. 4/0A... or full redirect URL',
-                  ),
+                  decoration: fieldDeco(codeHint),
                 ),
                 const SizedBox(height: 14),
                 SizedBox(
@@ -299,7 +318,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
               ],
             ] else ...[
               Text(
-                isClaude ? 'Anthropic API Key' : 'Gemini / Antigravity API Key',
+                apiKeyFieldLabel,
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
               ),
               const SizedBox(height: 6),
@@ -307,7 +326,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                 controller: _apiKeyController,
                 obscureText: true,
                 style: TextStyle(color: textPrimary, fontSize: 14),
-                decoration: fieldDeco(isClaude ? 'sk-ant-...' : 'AIza...'),
+                decoration: fieldDeco(apiKeyHint),
               ),
               const SizedBox(height: 14),
               SizedBox(

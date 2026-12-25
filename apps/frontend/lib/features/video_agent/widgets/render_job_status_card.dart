@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
@@ -132,7 +133,9 @@ class RenderJobStatusCard extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    job.progressMessage ?? 'Working in private cloud workspace...',
+                    job.progressMessage != null && job.progressMessage!.trim().isNotEmpty
+                        ? humanizeTechnicalText(job.progressMessage!)
+                        : 'Creating your video...',
                     style: TextStyle(color: textSecondary, fontSize: 11.5),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -154,8 +157,8 @@ class RenderJobStatusCard extends ConsumerWidget {
             const SizedBox(height: 8),
             Text(
               job.isQuotaExhausted
-                  ? (job.progressMessage ?? 'AI credits exhausted. Switch account or wait until quota refreshes.')
-                  : job.errorMessage!,
+                  ? (job.progressMessage ?? 'AI credits exhausted. Switch account or wait until your limit refreshes.')
+                  : errorText(job.errorMessage!),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -166,22 +169,26 @@ class RenderJobStatusCard extends ConsumerWidget {
           ],
           if (job.canContinue) ...[
             const SizedBox(height: 10),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (job.hasSourceBundle)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       color: AppTheme.success.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      'Checkpoint Saved',
+                      'Progress Saved',
+                      maxLines: 1,
+                      softWrap: false,
                       style: TextStyle(color: AppTheme.success, fontSize: 10.5, fontWeight: FontWeight.w600),
                     ),
                   ),
-                const Spacer(),
                 ElevatedButton.icon(
                   onPressed: () => resumeOrSwitchAccountForJob(context, ref, job),
                   icon: Icon(
@@ -190,12 +197,15 @@ class RenderJobStatusCard extends ConsumerWidget {
                   ),
                   label: Text(
                     job.isQuotaExhausted ? 'Switch ID & Continue' : 'Continue Video',
+                    maxLines: 1,
+                    softWrap: false,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: job.isQuotaExhausted ? AppTheme.warning : AppTheme.primary,
                     foregroundColor: Colors.white,
-                    visualDensity: VisualDensity.compact,
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   ),
                 ),
               ],
@@ -213,10 +223,15 @@ class RenderJobStatusCard extends ConsumerWidget {
                       );
                     },
                     icon: const Icon(Icons.play_arrow_rounded),
-                    label: const Text('Watch Video'),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Watch Video', maxLines: 1, softWrap: false),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.success,
                       foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 42),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     ),
                   ),
                 ),
@@ -224,8 +239,12 @@ class RenderJobStatusCard extends ConsumerWidget {
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: onRevise,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 42),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
                     icon: const Icon(Icons.edit_rounded, size: 16),
-                    label: const Text('Revise'),
+                    label: const Text('Revise', maxLines: 1, softWrap: false),
                   ),
                 ],
               ],

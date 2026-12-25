@@ -22,6 +22,7 @@ import { analyzeSharedPost } from "../../../../services/shared-content/post-anal
 import { repurposeSharedContent } from "../../../../services/shared-content/repurpose.service";
 import { reapExpiredBridgeDirs, resolveVisionMode } from "../../../../services/shared-content/visual-analyzer.service";
 import { sendPushToUser } from "../../../../services/push/fcm.service";
+import { deleteObjectFromR2, isR2Configured, uploadBufferToR2 } from "../../../../services/storage/r2-storage";
 
 const router = Router();
 
@@ -692,6 +693,83 @@ router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: 
     return res.json({ success: true, designSpec, output: updated });
   } catch (err) {
     return sendRouteError(res, err, "shared-content:design-carousel");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/:id/outputs/:outputId/carousel-media
+// Persists rendered 4:5 carousel slide images to Cloudflare R2 and automatically replaces any previous R2 slides.
+router.post("/:id/outputs/:outputId/carousel-media", async (req: Request, res: Response) => {
+  try {
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
+
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
+    if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+
+    const existing = await db().sharedContentOutput.findFirst({
+      where: { id: String(req.params.outputId), sharedItemId: item.id, userId },
+    });
+    if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Carousel output not found" });
+
+    if (!isR2Configured()) {
+      return res.status(503).json({
+        success: false,
+        code: "STORAGE_UNAVAILABLE",
+        error: "Cloud storage is not configured on this server yet.",
+      });
+    }
+
+    const slideUploadSchema = z.object({
+      slides: z.array(
+        z.object({
+          index: z.number().int().min(1).max(20),
+          imageBase64: z.string().min(64).max(8_000_000),
+          mimeType: z.enum(["image/jpeg", "image/png"]).default("image/jpeg"),
+        })
+      ).min(1).max(12),
+      designSpec: z.record(z.unknown()).optional(),
+    });
+    const parsed = slideUploadSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, code: "INVALID_SLIDES", error: "Provide 1 to 12 valid encoded carousel slides." });
+    }
+
+    const prevPayload = existing.payloadJson && typeof existing.payloadJson === "object" ? existing.payloadJson : {};
+    const prevSlides: Array<{ key?: string }> = Array.isArray(prevPayload.renderedSlides) ? prevPayload.renderedSlides : [];
+
+    const versionTs = Date.now().toString(36);
+    const uploadedSlides: Array<{ index: number; key: string; url: string }> = [];
+    for (const s of parsed.data.slides) {
+      const ext = s.mimeType === "image/png" ? "png" : "jpg";
+      const cleanB64 = s.imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, "");
+      const buf = Buffer.from(cleanB64, "base64");
+      if (buf.length < 256 || buf.length > 8 * 1024 * 1024) {
+        return res.status(400).json({ success: false, code: "INVALID_IMAGE_SIZE", error: `Slide ${s.index} image size is invalid.` });
+      }
+      const key = `shared-carousels/${userId}/${item.id}/${existing.id}/${versionTs}_slide_${s.index}.${ext}`;
+      const put = await uploadBufferToR2(buf, key, s.mimeType);
+      uploadedSlides.push({ index: s.index, key: put.key, url: put.url });
+    }
+
+    // Delete old R2 slide objects after new slides are safely uploaded
+    for (const oldSlide of prevSlides) {
+      if (oldSlide?.key && typeof oldSlide.key === "string") {
+        await deleteObjectFromR2(oldSlide.key).catch(() => {});
+      }
+    }
+
+    const nextPayload = {
+      ...prevPayload,
+      ...(parsed.data.designSpec ? { designSpec: parsed.data.designSpec } : {}),
+      renderedSlides: uploadedSlides,
+    };
+    const updated = await db().sharedContentOutput.update({
+      where: { id: existing.id },
+      data: { payloadJson: nextPayload },
+    });
+    return res.json({ success: true, renderedSlides: uploadedSlides, output: updated });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:carousel-media");
   }
 });
 

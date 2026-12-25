@@ -25,7 +25,6 @@ import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
 import '../shared_content/shared_content_screen.dart';
 import '../trend_lab/trend_lab_sheet.dart';
-import '../video_agent/widgets/video_agent_settings_screen.dart';
 import 'home_upcoming_calendar.dart';
 
 /// One entry per web workspace tab (`/social-projects/:id?tab=`), plus mobile extras.
@@ -36,9 +35,9 @@ class ProjectSection {
   final IconData icon;
 
   static const all = [
-    ProjectSection('engagement', 'Engagement', Icons.bolt_rounded),
     ProjectSection('auto_clipper', 'Auto Clipper', Icons.movie_filter_rounded),
     ProjectSection('shared_content', 'Shared Content', Icons.share_rounded),
+    ProjectSection('publishing', 'Publishing', Icons.send_rounded),
   ];
 
   static ProjectSection? byTab(String tab) =>
@@ -64,6 +63,11 @@ class ProjectSection {
           'Social Accounts',
           Icons.hub_rounded,
         ),
+        'engagement' => const ProjectSection(
+          'engagement',
+          'Engagement',
+          Icons.bolt_rounded,
+        ),
         'inbox' => const ProjectSection('inbox', 'Inbox', Icons.forum_rounded),
         _ => null,
       };
@@ -85,20 +89,7 @@ PreferredSizeWidget workspaceAppBar(
     actions: [
       ...actions,
       IconButton(
-        icon: Icon(Icons.send_rounded, color: AppTheme.accent),
-        tooltip: 'Publishing',
-        visualDensity: VisualDensity.compact,
-        onPressed: () {
-          final p = ref.read(activeProjectProvider).valueOrNull;
-          if (p != null) {
-            context.push('/projects/${p.id}/publishing');
-          } else {
-            context.push('/planner');
-          }
-        },
-      ),
-      IconButton(
-        icon: const AiBrandIcon(size: 26, borderRadius: 8),
+        icon: const AiBrandIcon(size: 24),
         tooltip: 'Trimqa Manager AI',
         visualDensity: VisualDensity.compact,
         onPressed: () {
@@ -465,19 +456,6 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                       },
                     ),
 
-                    _ProfileSheetTile(
-                      icon: Icons.auto_awesome_motion_rounded,
-                      iconColor: AppTheme.primary,
-                      title: 'AI 2D Studio',
-                      subtitle: 'Usage statistics, credits & render history',
-                      onTap: () {
-                        Navigator.of(sheetContext).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
-                        );
-                      },
-                    ),
-
                     if (project != null) ...[
                       Material(
                         color: Colors.transparent,
@@ -728,7 +706,7 @@ class _OverviewState extends ConsumerState<_Overview> {
         children: [
           // Horizontally scrollable workspace tools (zero top spacer or redundant Workspace label).
           SizedBox(
-            height: 82,
+            height: 76,
             child: ListView(
               key: const Key('workspace-tiles'),
               scrollDirection: Axis.horizontal,
@@ -748,7 +726,9 @@ class _OverviewState extends ConsumerState<_Overview> {
                     label: s.label,
                     color: s.tab == 'auto_clipper'
                         ? AppTheme.textMuted
-                        : AppTheme.primary,
+                        : s.tab == 'publishing'
+                            ? AppTheme.accent
+                            : AppTheme.primary,
                     badgeText: s.tab == 'auto_clipper' ? 'SOON' : null,
                     badgeCount: s.tab == 'shared_content'
                         ? (ref
@@ -1687,11 +1667,11 @@ class _WorkspaceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 8),
+    padding: const EdgeInsets.only(right: 10),
     child: SizedBox(
-      width: 76,
+      width: 112,
       child: SectionCard(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         borderColor: isNew ? color.withValues(alpha: 0.6) : null,
         onTap: onTap,
         child: Stack(
@@ -1699,12 +1679,12 @@ class _WorkspaceTile extends StatelessWidget {
           children: [
             if (badgeText != null && badgeText!.isNotEmpty)
               Positioned(
-                right: 1,
+                right: 0,
                 top: -2,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 5,
-                    vertical: 1,
+                    vertical: 1.5,
                   ),
                   decoration: BoxDecoration(
                     color: AppTheme.warning.withValues(alpha: 0.2),
@@ -1715,6 +1695,8 @@ class _WorkspaceTile extends StatelessWidget {
                   ),
                   child: Text(
                     badgeText!,
+                    maxLines: 1,
+                    softWrap: false,
                     style: TextStyle(
                       color: AppTheme.warning,
                       fontSize: 8,
@@ -1726,12 +1708,12 @@ class _WorkspaceTile extends StatelessWidget {
               )
             else if (badgeCount > 0)
               Positioned(
-                right: 2,
+                right: 0,
                 top: -2,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 5,
-                    vertical: 1,
+                    vertical: 1.5,
                   ),
                   decoration: BoxDecoration(
                     color: AppTheme.primary,
@@ -1752,16 +1734,19 @@ class _WorkspaceTile extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(icon, color: color, size: 20),
-                  const SizedBox(height: 4),
-                  Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      height: 1.1,
+                  const SizedBox(height: 6),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        height: 1.15,
+                      ),
                     ),
                   ),
                 ],
@@ -1769,8 +1754,8 @@ class _WorkspaceTile extends StatelessWidget {
             ),
             if (isNew)
               Positioned(
-                top: -2,
-                right: -2,
+                top: -1,
+                right: -1,
                 child: Container(
                   width: 8,
                   height: 8,

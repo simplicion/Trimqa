@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'skills_picker_sheet.dart';
@@ -361,7 +362,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
         if (mounted) setState(() => _refs.add(uploaded));
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
@@ -402,7 +403,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
             );
       if (mounted) Navigator.of(context).pop(saved);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -491,99 +492,176 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                 enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
               ),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: _uploading || _saving ? null : _pickReferences,
-                icon: _uploading
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(Icons.video_library_rounded, size: 18, color: AppTheme.success),
-                label: Text(
-                  _uploading
-                      ? 'Uploading reference media...'
-                      : 'Attach Reference MP4 Videos / Images (${_refs.length}/6)',
-                  style: TextStyle(color: textPrimary),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: AppTheme.success),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.video_library_rounded, size: 17, color: AppTheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Reference Media (${_refs.length}/6)',
+                          style: TextStyle(color: textPrimary, fontSize: 13, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: (_uploading || _saving || _refs.length >= 6) ? null : _pickReferences,
+                        icon: _uploading
+                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.add_rounded, size: 17),
+                        label: Text(_uploading ? 'Uploading…' : 'Add MP4 / Image', style: const TextStyle(fontSize: 12)),
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppTheme.primary,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_refs.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Optional: attach up to 6 reference clips or screenshots to match pacing and look.',
+                        style: TextStyle(color: textSecondary, fontSize: 11.5),
+                      ),
+                    )
+                  else ...[
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < _refs.length; i++) ...[
+                      if (i > 0) Divider(height: 10, color: border),
+                      Row(
+                        children: [
+                          Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: AppTheme.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              _refs[i].category == 'video'
+                                  ? Icons.videocam_rounded
+                                  : Icons.image_rounded,
+                              size: 16,
+                              color: AppTheme.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _refs[i].filename.isNotEmpty ? _refs[i].filename : 'Reference ${i + 1}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                                Text(
+                                  '${_refs[i].category.toUpperCase()} · ${(_refs[i].sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+                                  style: TextStyle(color: textSecondary, fontSize: 10.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Remove',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(Icons.close_rounded, size: 17, color: textSecondary),
+                            onPressed: () => setState(() => _refs.removeAt(i)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ],
               ),
             ),
-            if (_refs.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: _refs.asMap().entries.map((e) {
-                  return InputChip(
-                    label: Text(
-                      '${e.value.category.toUpperCase()}: ${e.value.filename}',
-                      style: TextStyle(fontSize: 11, color: textPrimary),
-                    ),
-                    backgroundColor: surface,
-                    deleteIconColor: textSecondary,
-                    onDeleted: () => setState(() => _refs.removeAt(e.key)),
-                  );
-                }).toList(),
-              ),
-            ],
             const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await SkillsPickerSheet.show(context, initialSelectedIds: _skillIds);
-                  if (picked != null && mounted) setState(() => _skillIds = picked);
-                },
-                icon: Icon(Icons.auto_stories_rounded, size: 18, color: AppTheme.primary),
-                label: Text(
-                  _skillIds.isEmpty
-                      ? 'Default Skills for This Style (Optional)'
-                      : '${_skillIds.length} Skills Linked to Style',
-                  style: TextStyle(color: textPrimary),
+            InkWell(
+              onTap: () async {
+                final picked = await SkillsPickerSheet.show(context, initialSelectedIds: _skillIds);
+                if (picked != null && mounted) setState(() => _skillIds = picked);
+              },
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: border),
                 ),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: border),
-                  padding: const EdgeInsets.symmetric(vertical: 11),
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_stories_rounded, size: 18, color: AppTheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Linked Skills',
+                        style: TextStyle(color: textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      _skillIds.isEmpty ? 'Optional' : '${_skillIds.length} selected',
+                      style: TextStyle(color: textSecondary, fontSize: 12),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: textSecondary),
+                  ],
                 ),
               ),
             ),
+            const SizedBox(height: 4),
             SwitchListTile(
               value: _isDefault,
               onChanged: (v) => setState(() => _isDefault = v),
               contentPadding: EdgeInsets.zero,
               activeTrackColor: AppTheme.primary,
-              title: Text('Use as my default editing style', style: TextStyle(color: textPrimary, fontSize: 13)),
+              title: Text('Use as default editing style', style: TextStyle(color: textPrimary, fontSize: 13)),
             ),
             if (learned != null && learned.isNotEmpty) ...[
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: surface,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Auto-Learned Style Memory',
-                      style: TextStyle(color: AppTheme.primary, fontSize: 11.5, fontWeight: FontWeight.bold),
+                    Row(
+                      children: [
+                        Icon(Icons.psychology_rounded, size: 15, color: AppTheme.primary),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Style Memory',
+                          style: TextStyle(color: textPrimary, fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Text(
                       learned,
-                      maxLines: 4,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: textSecondary, fontSize: 11),
+                      style: TextStyle(color: textSecondary, fontSize: 11.5),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
             ],
             if (_error != null) ...[
               Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12)),

@@ -28,7 +28,7 @@ class OfflineTranscriptionStatusWidget extends StatelessWidget {
             Icon(Icons.lock_outline_rounded, size: 12, color: Color(0xFF10B981)),
             SizedBox(width: 4),
             Text(
-              '100% On-Device Whisper',
+              '100% Private On-Device',
               style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF10B981)),
             ),
           ],
@@ -72,7 +72,7 @@ class OfflineTranscriptionStatusWidget extends StatelessWidget {
                 Text(
                   wordCount != null && wordCount! > 0
                       ? '$wordCount words aligned offline • Zero cloud audio leakage'
-                      : 'Whisper ONNX runtime • Word-level timestamps & acoustic vocal punch',
+                      : 'Private on-device speech engine • Accurate word-level timing',
                   style: TextStyle(
                     fontSize: 11,
                     color: isDark ? const Color(0xFFA1A1AA) : Theme.of(context).colorScheme.onSurfaceVariant,

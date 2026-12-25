@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'video_agent_settings_screen.dart';
@@ -50,7 +51,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       }
       setState(() => _controller = ctrl);
     } catch (e) {
-      if (mounted) setState(() => _loadError = 'Could not load video: $e');
+      if (mounted) setState(() => _loadError = 'Could not load video: ${errorText(e)}');
     }
   }
 
@@ -97,7 +98,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
             ),
             const SizedBox(height: 6),
             Text(
-              'Your previous scene source is reused from R2 for faster edits.',
+              'Your previous draft is reused for faster edits.',
               style: TextStyle(fontSize: 12.5, color: textSecondary),
             ),
             const SizedBox(height: 12),
@@ -151,7 +152,9 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Revision failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not start revision: ${errorText(e)}')),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -165,7 +168,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
         backgroundColor: const Color(0xFF121214),
         title: const Text('Delete rendered video?', style: TextStyle(color: Color(0xFFFAFAFA))),
         content: const Text(
-          'This removes the video and its saved source bundle from Cloudflare R2.',
+          'This permanently removes the video and its saved project files.',
           style: TextStyle(color: Color(0xFFA1A1AA)),
         ),
         actions: [
@@ -186,7 +189,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete video: ${errorText(e)}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -305,11 +308,15 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                       child: OutlinedButton.icon(
                         onPressed: _busy ? null : () => downloadVideoToGallery(context, widget.job),
                         icon: const Icon(Icons.download_rounded, size: 18),
-                        label: const Text('Download'),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Download', maxLines: 1, softWrap: false),
+                        ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.white,
                           side: const BorderSide(color: Colors.white24),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                       ),
@@ -319,11 +326,15 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                       child: ElevatedButton.icon(
                         onPressed: _busy ? null : () => openSocialPostWithVideo(context, widget.job),
                         icon: const Icon(Icons.send_rounded, size: 18),
-                        label: const Text('Post to Socials'),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Post to Socials', maxLines: 1, softWrap: false),
+                        ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF10B981),
                           foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                       ),
@@ -404,7 +415,7 @@ class _PausedOrFailedRecoveryBody extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                job.progressMessage ?? job.errorMessage ?? 'Render did not finish.',
+                errorText(job.progressMessage ?? job.errorMessage ?? 'Could not finish this video.'),
                 style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.4),
               ),
               if (job.hasSourceBundle) ...[
@@ -421,7 +432,7 @@ class _PausedOrFailedRecoveryBody extends StatelessWidget {
                       Icon(Icons.save_rounded, color: Color(0xFF34D399), size: 16),
                       SizedBox(width: 6),
                       Text(
-                        'Workspace checkpoint preserved on R2',
+                        'Progress saved — ready to continue',
                         style: TextStyle(color: Color(0xFF34D399), fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                     ],

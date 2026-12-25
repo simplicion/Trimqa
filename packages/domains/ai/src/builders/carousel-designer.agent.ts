@@ -30,13 +30,29 @@ const ROLE_ICON_MAP: Record<string, CarouselIconKey> = {
 /** Deterministic smart fallback when AI provider is temporarily unavailable. */
 export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): CarouselDesignSpec {
   const p = (req.prompt || "").toLowerCase();
-  let preset = CAROUSEL_DESIGN_PRESETS[0]; // obsidian_blue (never hardcoded green!)
+  const byPreset = (id: string) =>
+    CAROUSEL_DESIGN_PRESETS.find((x) => x.presetId === id) ?? CAROUSEL_DESIGN_PRESETS[0];
 
-  if (/cream|beige|warm|editorial|paper|ivory/.test(p)) preset = CAROUSEL_DESIGN_PRESETS[1];
-  else if (/light|white|bright|clean|minimal\s+white/.test(p)) preset = CAROUSEL_DESIGN_PRESETS[2];
-  else if (/sunset|orange|coral|bold|energy|fire|warm\s+dark/.test(p)) preset = CAROUSEL_DESIGN_PRESETS[3];
-  else if (/slate|magazine|quote|center|sky|blue\s+gray/.test(p)) preset = CAROUSEL_DESIGN_PRESETS[4];
-  else if (/emerald|green|mint/.test(p)) preset = CAROUSEL_DESIGN_PRESETS[5];
+  let preset = byPreset("obsidian_blue");
+  if (/white.*orange|orange.*white|studio\s+orange/.test(p)) preset = byPreset("clean_studio_orange");
+  else if (/cream|beige|warm|editorial|paper|ivory/.test(p)) preset = byPreset("editorial_cream");
+  else if (/swiss/.test(p)) preset = byPreset("swiss_bold");
+  else if (/browser|window|saas\s+frame/.test(p)) preset = byPreset("creator_browser");
+  else if (/cyber|midnight\s+neon/.test(p)) preset = byPreset("midnight_neon");
+  else if (/gold|executive/.test(p)) preset = byPreset("executive_gold");
+  else if (/sand|stone/.test(p)) preset = byPreset("minimal_sand");
+  else if (/mono|black\s+and\s+white|b&w/.test(p)) preset = byPreset("mono_stark");
+  else if (/lavender|lilac/.test(p)) preset = byPreset("pastel_lavender");
+  else if (/terminal|dev|code/.test(p)) preset = byPreset("amber_terminal");
+  else if (/coral/.test(p)) preset = byPreset("coral_punch");
+  else if (/cobalt|royal/.test(p)) preset = byPreset("royal_cobalt");
+  else if (/sage|journal/.test(p)) preset = byPreset("sage_journal");
+  else if (/crimson|magazine\s+issue/.test(p)) preset = byPreset("magazine_crimson");
+  else if (/aurora|violet/.test(p)) preset = byPreset("aurora_violet");
+  else if (/light|white|bright|clean|minimal\s+white/.test(p)) preset = byPreset("clean_light");
+  else if (/sunset|orange|bold|energy|fire|warm\s+dark/.test(p)) preset = byPreset("bold_sunset");
+  else if (/slate|magazine|quote|center|sky|blue\s+gray/.test(p)) preset = byPreset("slate_magazine");
+  else if (/emerald|green|mint/.test(p)) preset = byPreset("emerald_minimal");
 
   let accent = preset.palette.accent;
   if (/\bred\b|crimson|rose/.test(p)) accent = "#E11D48";
@@ -54,11 +70,18 @@ export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): Ca
     accent,
   });
 
-  const slideIcons: CarouselIconKey[] = (req.slides.length ? req.slides : Array.from({ length: 6 }, (_, i) => ({ index: i + 1, role: "value", headline: "", body: "" })))
+  const inputSlides = Array.isArray(req.slides) && req.slides.length
+    ? req.slides
+    : Array.from({ length: 6 }, (_, i) => ({ index: i + 1, role: "value", headline: "", body: "" }));
+  const slideIcons: CarouselIconKey[] = inputSlides
     .map((s) => ROLE_ICON_MAP[String(s.role || "").toLowerCase()] ?? "sparkles");
 
   const showIcons = !/no\s+icon|without\s+icon|text\s+only/.test(p);
-  const motif = /dot\s*grid|\bdots?\b/.test(p)
+  const motif = /paper|grain|texture/.test(p)
+    ? "paper_grain"
+    : /mesh|aurora/.test(p)
+    ? "mesh_gradient"
+    : /dot\s*grid|\bdots?\b/.test(p)
     ? "dots"
     : /\bgrid\b/.test(p)
     ? "grid"
@@ -72,7 +95,17 @@ export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): Ca
     ? "none"
     : preset.visualMotif;
 
-  const layoutStyle = /full\s+bleed|bold/.test(p)
+  const layoutStyle = /swiss/.test(p)
+    ? "swiss_editorial"
+    : /browser|window/.test(p)
+    ? "browser_frame"
+    : /stripe|sidebar/.test(p)
+    ? "sidebar_stripe"
+    : /pill/.test(p)
+    ? "minimal_pill"
+    : /compare|comparison|vs\b/.test(p)
+    ? "comparison_box"
+    : /full\s+bleed|bold/.test(p)
     ? "full_bleed"
     : /split/.test(p)
     ? "split_header"
@@ -82,9 +115,11 @@ export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): Ca
     ? "big_number"
     : preset.layoutStyle;
 
-  // Detect handle/name in prompt if user wrote "@handle"
+  // Detect handle/name in prompt if user wrote "@handle" or "by Name"
   const handleMatch = (req.prompt || "").match(/@([a-zA-Z0-9._]{2,30})/);
   const creatorHandle = handleMatch ? `@${handleMatch[1]}` : req.creatorHandle;
+  const brandMatch = (req.prompt || "").match(/(?:brand|by|name)\s*[:=-]\s*([a-zA-Z0-9 ._-]{2,40})/i);
+  const creatorName = brandMatch ? brandMatch[1].trim() : req.creatorName;
 
   return CarouselDesignSpecSchema.parse({
     ...preset,
@@ -93,7 +128,7 @@ export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): Ca
     layoutStyle,
     showIcons,
     slideIcons,
-    creatorName: req.creatorName || undefined,
+    creatorName: creatorName || undefined,
     creatorHandle: creatorHandle || undefined,
     rtl: req.rtl ?? false,
     userPrompt: req.prompt || undefined,
@@ -115,7 +150,7 @@ export async function designCarouselFromPrompt(params: {
 
   try {
     const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
-    const slidesPreview = request.slides
+    const slidesPreview = (Array.isArray(request.slides) ? request.slides : [])
       .slice(0, 10)
       .map((s) => `Slide ${s.index} (${s.role}): ${sanitizeInlineUntrusted(s.headline, 100)}`)
       .join("\n");

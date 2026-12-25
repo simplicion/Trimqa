@@ -7,7 +7,11 @@ import {
   detectLanguageFromInstruction,
   getProjectContentLanguages,
 } from "@workspace/ai";
-import { contrastRatioHex } from "@workspace/video-contracts";
+import {
+  CAROUSEL_DESIGN_PRESETS,
+  contrastRatioHex,
+} from "@workspace/video-contracts";
+import { prisma } from "@workspace/db";
 import { toCreativeBrand } from "@workspace/social-media";
 import { buildRepurposeSourceBrief } from "../../../../services/shared-content/repurpose.service";
 import { createCloudAiRouter } from "./cloud-ai.routes";
@@ -121,6 +125,104 @@ test("toCreativeBrand injects carousel language directive into promptContext", (
   } as any);
   assert.match(creative.promptContext, /Tenglish/);
   assert.equal(getProjectContentLanguages({ metadata: { contentLanguages: { video: { code: "mr", scriptMode: "native" } } } }).video.code, "mr");
+});
+
+test("CAROUSEL_DESIGN_PRESETS provides 20 curated presets and parses handle & brand from prompt", () => {
+  assert.equal(CAROUSEL_DESIGN_PRESETS.length, 20);
+  const ids = new Set(CAROUSEL_DESIGN_PRESETS.map((p) => p.presetId));
+  assert.equal(ids.size, 20);
+
+  const spec = buildDeterministicCarouselDesign({
+    prompt: "Cyberpunk synthwave editorial, brand: TrimqaStudio @saavi",
+  });
+  assert.equal(spec.creatorName, "TrimqaStudio");
+  assert.equal(spec.creatorHandle, "@saavi");
+  assert.ok(spec.designSummary && spec.designSummary.length > 0);
+});
+
+test("carousel-templates routes support live preview, save, list, and delete per user", async () => {
+  const savedRows: any[] = [];
+  const origSkill = (prisma as any).videoAgentSkill;
+  (prisma as any).videoAgentSkill = {
+    findMany: async ({ where }: any) => savedRows.filter((r) => r.userId === where.userId && r.category === where.category),
+    create: async ({ data }: any) => {
+      const row = { id: `tpl_${savedRows.length + 1}`, createdAt: new Date(), ...data };
+      savedRows.push(row);
+      return row;
+    },
+    findFirst: async ({ where }: any) =>
+      savedRows.find((r) => r.id === where.id && r.userId === where.userId && r.category === where.category) ?? null,
+    delete: async ({ where }: any) => {
+      const idx = savedRows.findIndex((r) => r.id === where.id);
+      if (idx >= 0) savedRows.splice(idx, 1);
+      return { id: where.id };
+    },
+  };
+
+  const router = createCloudAiRouter({
+    incrRate: async () => 1,
+    getSpend: async () => 0,
+    incrSpend: async () => 0,
+    checkBilling: async () => ({ status: "active", hasActiveSubscription: true }),
+    getSettings: async () => ({ aiProvider: "gemini" } as any),
+    runGenerate: async () => ({ text: "{}", provider: "gemini", model: "gemini-3.8-flash", attempts: [] }),
+  });
+
+  const app = express();
+  app.use(express.json({ limit: "1mb" }));
+  app.use((req, _res, next) => {
+    (req as any).user = { id: String(req.headers["x-test-user"] || "u_tpl"), email: "u@test.dev" };
+    next();
+  });
+  app.use("/ai", router);
+
+  const { server, baseUrl } = await startApp(app);
+  try {
+    const previewRes = await fetch(`${baseUrl}/ai/carousel-templates/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-test-user": "u_A" },
+      body: JSON.stringify({ prompt: "Warm cream swiss editorial @creator" }),
+    });
+    assert.equal(previewRes.status, 200);
+    const previewJson: any = await previewRes.json();
+    assert.ok(previewJson.designSpec?.layoutStyle);
+
+    const saveRes = await fetch(`${baseUrl}/ai/carousel-templates`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-test-user": "u_A" },
+      body: JSON.stringify({
+        name: "My Cream Swiss",
+        prompt: "Warm cream swiss editorial @creator",
+        designSpec: previewJson.designSpec,
+      }),
+    });
+    assert.equal(saveRes.status, 201);
+    const savedJson: any = await saveRes.json();
+    const tplId = savedJson.template.id;
+    assert.equal(savedJson.template.name, "My Cream Swiss");
+
+    const listA: any = await (await fetch(`${baseUrl}/ai/carousel-templates`, { headers: { "x-test-user": "u_A" } })).json();
+    assert.equal(listA.templates.length, 1);
+
+    // Cross-user isolation check
+    const delOther = await fetch(`${baseUrl}/ai/carousel-templates/${tplId}`, {
+      method: "DELETE",
+      headers: { "x-test-user": "u_B" },
+    });
+    assert.equal(delOther.status, 404);
+
+    const delOwn = await fetch(`${baseUrl}/ai/carousel-templates/${tplId}`, {
+      method: "DELETE",
+      headers: { "x-test-user": "u_A" },
+    });
+    assert.equal(delOwn.status, 200);
+    const listAfter: any = await (await fetch(`${baseUrl}/ai/carousel-templates`, { headers: { "x-test-user": "u_A" } })).json();
+    assert.equal(listAfter.templates.length, 0);
+  } finally {
+    (prisma as any).videoAgentSkill = origSkill;
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test("cloud-ai routes enforce 401 auth, 413 oversized body on /transform, and 429 rate-limit on /transform & /carousel-design", async () => {

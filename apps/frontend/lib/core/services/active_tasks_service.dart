@@ -86,7 +86,11 @@ class ActiveTasksNotifier extends StateNotifier<List<ActiveTaskItem>> {
         if (item.status == ActiveTaskStatus.completed) {
           showGlobalSuccess('${item.title} is ready');
         } else if (item.status == ActiveTaskStatus.failed) {
-          showGlobalError(item.errorMessage?.isNotEmpty == true ? '${item.title}: ${item.errorMessage}' : '${item.title} failed');
+          showGlobalError(
+            item.errorMessage?.isNotEmpty == true
+                ? '${item.title}: ${errorText(item.errorMessage!)}'
+                : '${item.title} failed',
+          );
         }
       }
     }
@@ -253,7 +257,7 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
             } else if (status == 'ready') {
               notifier.complete('shared:$id', stage: 'Ready to repurpose');
             } else if (status == 'failed') {
-              notifier.fail('shared:$id', raw['errorMessage']?.toString() ?? 'Analysis failed');
+              notifier.fail('shared:$id', errorText(raw['errorMessage']?.toString() ?? 'Analysis failed'));
             }
           }
         }
@@ -583,7 +587,7 @@ class ActiveTasksSheet extends ConsumerWidget {
                               const SizedBox(height: 4),
                               Text(
                                 t.status == ActiveTaskStatus.failed && t.errorMessage?.isNotEmpty == true
-                                    ? t.errorMessage!
+                                    ? errorText(t.errorMessage!)
                                     : t.stage,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
@@ -630,7 +634,7 @@ class ActiveTasksSheet extends ConsumerWidget {
                                                 notify: false,
                                               );
                                         } catch (e) {
-                                          if (context.mounted) showError(context, 'Retry failed: $e');
+                                          if (context.mounted) showError(context, 'Could not retry: ${errorText(e)}');
                                         }
                                       } else {
                                         Navigator.of(context).pop();

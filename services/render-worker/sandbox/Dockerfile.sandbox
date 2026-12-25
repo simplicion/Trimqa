@@ -44,11 +44,12 @@ RUN python3 -m venv /opt/whisper-venv \
     && chmod -R a+rX /opt/whisper-venv /opt/whisper-models
 
 # Install agent CLIs globally (each job mounts ONLY its owning user's isolated HOME)
-RUN npm install -g @anthropic-ai/claude-code \
+RUN npm install -g @anthropic-ai/claude-code devin \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin \
     && chmod 755 /usr/local/bin/agy \
     && claude --version \
-    && agy --version
+    && agy --version \
+    && devin --version
 
 # Install headless Motion Python stack (ManimCE + MoviePy v2 + NumPy/Pillow) & headless OpenGL/Cairo libs
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -102,14 +103,15 @@ RUN cd /opt/template-remotion \
 COPY tts-generate.sh /usr/local/bin/tts-generate
 COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
 COPY sfx-synth.mjs /usr/local/bin/sfx-synth
+COPY render-final.mjs /usr/local/bin/render-final
 COPY run-job.sh /usr/local/bin/run-job.sh
 COPY video-skills /opt/video-skills
 RUN mkdir -p /opt/video-tools \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/run-job.sh \
+    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
     && chmod -R a+rX /opt/video-skills /opt/video-tools
 
 USER renderuser

@@ -6,10 +6,12 @@ import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 
+type InteractiveProvider = 'ANTIGRAVITY' | 'CLAUDE_CODE' | 'DEVIN';
+
 interface LiveAuthHandle {
     sessionId: string;
     userId: string;
-    provider: 'ANTIGRAVITY' | 'CLAUDE_CODE';
+    provider: InteractiveProvider;
     homeDir: string;
     containerName: string;
     proc: ChildProcessWithoutNullStreams;
@@ -39,12 +41,15 @@ async function cleanupHandle(sessionId: string): Promise<void> {
     await fs.promises.rm(h.homeDir, { recursive: true, force: true }).catch(() => {});
 }
 
-// PTY bridge script for `claude setup-token` so stdin/stdout work headlessly without a terminal
-const CLAUDE_PTY_BRIDGE_PY = `
+// PTY bridge script for CLI token/auth flows so stdin/stdout work headlessly without a TTY
+function buildPtyBridgePy(cmdArgs: string[]): string {
+    const argvLiteral = JSON.stringify(cmdArgs);
+    return `
 import pty, os, select, sys, fcntl, termios, struct
+args = ${argvLiteral}
 pid, fd = pty.fork()
 if pid == 0:
-    os.execvp("claude", ["claude", "setup-token"])
+    os.execvp(args[0], args)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 1200, 0, 0))
 stdin_fd = sys.stdin.fileno()
 stdin_open = True
@@ -70,6 +75,10 @@ while True:
     if finished:
         sys.exit(os.waitstatus_to_exitcode(status))
 `;
+}
+
+const CLAUDE_PTY_BRIDGE_PY = buildPtyBridgePy(['claude', 'setup-token']);
+const DEVIN_PTY_BRIDGE_PY = buildPtyBridgePy(['devin', 'auth', 'login', '--force-manual-token-flow']);
 
 async function startInteractiveLoginSession(prisma: any, session: any): Promise<void> {
     const claimed = await prisma.userVideoAgentAuthSession.updateMany({
@@ -78,8 +87,13 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
     });
     if (claimed.count === 0) return;
 
-    const provider: 'ANTIGRAVITY' | 'CLAUDE_CODE' =
-        session.provider === 'CLAUDE_CODE' ? 'CLAUDE_CODE' : 'ANTIGRAVITY';
+    const rawProvider = String(session.provider || '');
+    const provider: InteractiveProvider =
+        rawProvider === 'CLAUDE_CODE'
+            ? 'CLAUDE_CODE'
+            : rawProvider === 'DEVIN'
+              ? 'DEVIN'
+              : 'ANTIGRAVITY';
     const homeDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `trimqa-auth-${session.id.slice(0, 8)}-`));
     const containerName = `trimqa-auth-${session.id.slice(0, 12)}`;
 
@@ -97,6 +111,7 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
         '--security-opt', 'no-new-privileges',
         '-v', `${homeDir}:/home/renderuser`,
         '-e', 'HOME=/home/renderuser',
+        '-e', 'XDG_DATA_HOME=/home/renderuser/.local/share',
     ];
 
     const proc =
@@ -110,13 +125,23 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
                   '-c',
                   CLAUDE_PTY_BRIDGE_PY,
               ])
-            : spawn('docker', [
-                  ...dockerBaseArgs,
-                  '--entrypoint', 'agy',
-                  SANDBOX_IMAGE,
-                  'login',
-                  '--no-browser',
-              ]);
+            : provider === 'DEVIN'
+              ? spawn('docker', [
+                    ...dockerBaseArgs,
+                    '-e', 'TERM=xterm',
+                    '--entrypoint', 'python3',
+                    SANDBOX_IMAGE,
+                    '-u',
+                    '-c',
+                    DEVIN_PTY_BRIDGE_PY,
+                ])
+              : spawn('docker', [
+                    ...dockerBaseArgs,
+                    '--entrypoint', 'agy',
+                    SANDBOX_IMAGE,
+                    'login',
+                    '--no-browser',
+                ]);
 
     const handle: LiveAuthHandle = {
         sessionId: session.id,
@@ -136,7 +161,9 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
     const urlPattern =
         provider === 'CLAUDE_CODE'
             ? /https:\/\/claude\.ai\/oauth\/authorize\?[^\s\x07\x1b]+/
-            : /https:\/\/accounts\.google\.com\/[^\s]+/;
+            : provider === 'DEVIN'
+              ? /https:\/\/[a-z0-9.-]*devin\.ai\/[^\s\x07\x1b]+/
+              : /https:\/\/accounts\.google\.com\/[^\s]+/;
 
     let urlPublished = false;
     const onChunk = async (chunk: Buffer) => {
@@ -163,12 +190,14 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
     // Fail fast if no URL appeared within 12s
     setTimeout(() => {
         if (!urlPublished) {
+            const label =
+                provider === 'CLAUDE_CODE' ? 'Claude' : provider === 'DEVIN' ? 'Devin' : 'Google';
             void prisma.userVideoAgentAuthSession
                 .updateMany({
                     where: { id: session.id, status: 'starting' },
                     data: {
                         status: 'failed',
-                        error: `Could not capture ${provider === 'CLAUDE_CODE' ? 'Claude' : 'Google'} sign-in URL: ${handle.logs.slice(-400)}`,
+                        error: `Could not capture ${label} sign-in link right now.`,
                     },
                 })
                 .catch(() => {});
@@ -248,10 +277,13 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
             throw new Error(`Sign-in did not succeed: ${handle.logs.slice(-500)}`);
         }
 
+        const cleanLogs = handle.logs.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
         const tokenMatch =
             provider === 'CLAUDE_CODE'
-                ? handle.logs.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').match(/sk-ant-oat[a-zA-Z0-9_-]{20,}/)
-                : null;
+                ? cleanLogs.match(/sk-ant-oat[a-zA-Z0-9_-]{20,}/)
+                : provider === 'DEVIN' && /^(cog_|apk_|dvn_)/i.test(authCode)
+                  ? [authCode]
+                  : null;
         const homeTarB64 = await packHomeTarB64(handle.homeDir);
         const bundlePayload: Record<string, unknown> = {
             homeTarB64,
@@ -263,7 +295,12 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
         const existingCount = await prisma.userVideoAgentAccount.count({
             where: { userId: session.userId, status: 'CONNECTED' },
         });
-        const defaultLabel = provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+        const defaultLabel =
+            provider === 'CLAUDE_CODE'
+                ? 'Claude Code'
+                : provider === 'DEVIN'
+                  ? 'Devin'
+                  : 'Google Antigravity';
 
         await prisma.userVideoAgentAccount.upsert({
             where: { userId_provider: { userId: session.userId, provider } },
@@ -317,7 +354,7 @@ export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {
             }
 
             const pending: any[] = await prisma.userVideoAgentAuthSession.findMany({
-                where: { provider: { in: ['ANTIGRAVITY', 'CLAUDE_CODE'] }, status: 'pending', expiresAt: { gt: new Date() } },
+                where: { provider: { in: ['ANTIGRAVITY', 'CLAUDE_CODE', 'DEVIN'] }, status: 'pending', expiresAt: { gt: new Date() } },
                 take: 4,
             });
             for (const s of pending) {
@@ -325,7 +362,7 @@ export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {
             }
 
             const submitting: any[] = await prisma.userVideoAgentAuthSession.findMany({
-                where: { provider: { in: ['ANTIGRAVITY', 'CLAUDE_CODE'] }, status: 'submitting_code', expiresAt: { gt: new Date() } },
+                where: { provider: { in: ['ANTIGRAVITY', 'CLAUDE_CODE', 'DEVIN'] }, status: 'submitting_code', expiresAt: { gt: new Date() } },
                 take: 4,
             });
             for (const s of submitting) {

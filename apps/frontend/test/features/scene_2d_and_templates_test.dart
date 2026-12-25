@@ -255,13 +255,22 @@ void main() {
     await settle(tester);
 
     expect(find.text('AI 2D Motion Studio'), findsOneWidget);
-    expect(find.text('Claude Code & Antigravity'), findsOneWidget);
+    expect(find.text('Claude Code, Antigravity & Devin'), findsOneWidget);
     await tester.tap(find.text('Or create AI video from prompt (no clip)'));
     await settle(tester);
 
     expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
     expect(find.text('Claude Code'), findsOneWidget);
     expect(find.text('Google Antigravity'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.text('Choose your 2D Video Engine').evaluate().isNotEmpty
+            ? find.byWidgetPredicate((w) => w.runtimeType.toString() == 'AgentProviderSheet')
+            : find.byType(Scaffold),
+        matching: find.text('Devin'),
+      ),
+      findsOneWidget,
+    );
 
     Navigator.of(tester.element(find.text('Choose your 2D Video Engine'))).pop();
     await settle(tester);

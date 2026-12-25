@@ -9,10 +9,11 @@ import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/content_calendar.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../projects/project_provider.dart';
+import 'calendar_detail_screen.dart';
 import 'planner_providers.dart';
 
-/// Planner tab: AI content calendars (web `/content-calendar`). Calendars for the active
-/// project are shown first; calendars not tied to a project follow.
+/// Calendar tab: loads the active content calendar directly with a dropdown selector
+/// bottom sheet to switch between project calendars or generate a new one.
 class PlannerScreen extends ConsumerStatefulWidget {
   const PlannerScreen({super.key});
 
@@ -21,178 +22,235 @@ class PlannerScreen extends ConsumerStatefulWidget {
 }
 
 class _PlannerScreenState extends ConsumerState<PlannerScreen> {
-  CalendarStatus? _status;
+  String? _selectedCalendarId;
+  String? _lastProjectId;
+
+  ContentCalendar _resolveSelected(List<ContentCalendar> calendars) {
+    if (_selectedCalendarId != null) {
+      final hit = calendars.where((c) => c.id == _selectedCalendarId).firstOrNull;
+      if (hit != null) return hit;
+    }
+    return calendars.where((c) => c.status == CalendarStatus.active).firstOrNull ?? calendars.first;
+  }
+
+  Future<void> _openCalendarPickerSheet(
+    BuildContext context,
+    List<ContentCalendar> calendars,
+    ContentCalendar active,
+  ) async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+        padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.of(ctx).padding.bottom + 20),
+        decoration: const BoxDecoration(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const AppSheetGrabHandle(),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(Icons.calendar_month_rounded, color: AppTheme.primary, size: 20),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Select Content Calendar',
+                    style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    context.push('/planner/new');
+                  },
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                  label: const Text('New'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: calendars.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (_, idx) {
+                  final c = calendars[idx];
+                  final isSelected = c.id == active.id;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => Navigator.pop(ctx, c.id),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppTheme.primary.withValues(alpha: 0.10)
+                            : AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isSelected ? AppTheme.primary : AppTheme.borderSubtle,
+                          width: isSelected ? 1.4 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  c.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${c.totalPieces} pieces · ${fmtDate(c.startDate)} – ${fmtDate(c.endDate)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          StatusChip(label: c.status.label, color: c.status.color),
+                          if (isSelected) ...[
+                            const SizedBox(width: 8),
+                            Icon(Icons.check_circle_rounded, color: AppTheme.primary, size: 18),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null && mounted && chosen != _selectedCalendarId) {
+      setState(() => _selectedCalendarId = chosen);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final calendars = ref.watch(calendarsProvider);
     final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+    if (projectId != _lastProjectId) {
+      _lastProjectId = projectId;
+      _selectedCalendarId = null;
+    }
     final activeJobId = projectId != null ? ref.watch(activeAutopilotJobProvider(projectId)) : null;
 
     return Scaffold(
       appBar: workspaceAppBar(context, ref),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'planner.new',
-        onPressed: () => context.push('/planner/new'),
-        icon: Icon(Icons.auto_awesome_rounded),
-        label: Text('Generate calendar'),
-      ),
-      body: Column(children: [
-        if (projectId != null && activeJobId != null)
-          _ActiveAutopilotBanner(projectId: projectId, jobId: activeJobId),
-        SizedBox(
-          height: 52,
-          child: ListView(scrollDirection: Axis.horizontal, padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), children: [
-            ChoiceChip(label: Text('All'), selected: _status == null, onSelected: (_) => setState(() => _status = null)),
-            for (final s in CalendarStatus.filters)
-              Padding(
-                padding: EdgeInsets.only(left: 8),
-                child: ChoiceChip(label: Text(s.label), selected: _status == s, onSelected: (_) => setState(() => _status = s)),
-              ),
-          ]),
-        ),
-        Expanded(
-          child: AsyncBody<List<ContentCalendar>>(
-            value: calendars,
-            skeleton: SkeletonType.projects,
-            onRetry: () => ref.invalidate(calendarsProvider),
-            builder: (all) {
-              final list = all.where((c) => _status == null || c.status == _status).toList();
-              if (list.isEmpty) {
-                return EmptyView(
-                  icon: Icons.calendar_month_rounded,
-                  title: all.isEmpty ? 'No content calendars yet' : 'No calendars with this status',
-                  message: 'Generate a month of platform-ready ideas from your brand in about a minute.',
-                  actionLabel: 'Generate calendar',
-                  onAction: () => context.push('/planner/new'),
-                );
-              }
-              final projectCalendars = list.where((c) => projectId == null || c.projectId == projectId).toList();
-              if (projectCalendars.isEmpty) {
-                return EmptyView(
-                  icon: Icons.calendar_month_rounded,
-                  title: 'No content calendars yet for this project',
-                  message: 'Generate a month of platform-ready ideas from your brand in about a minute.',
-                  actionLabel: 'Generate calendar',
-                  onAction: () => context.push('/planner/new'),
-                );
-              }
-              return RefreshIndicator(
-                onRefresh: () async => ref.invalidate(calendarsProvider),
-                child: ListView(
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 96),
+      body: Column(
+        children: [
+          if (projectId != null && activeJobId != null)
+            _ActiveAutopilotBanner(projectId: projectId, jobId: activeJobId),
+          Expanded(
+            child: AsyncBody<List<ContentCalendar>>(
+              value: calendars,
+              skeleton: SkeletonType.projects,
+              onRetry: () => ref.invalidate(calendarsProvider),
+              builder: (all) {
+                final projectCalendars =
+                    all.where((c) => projectId == null || c.projectId == projectId).toList();
+                if (projectCalendars.isEmpty) {
+                  return EmptyView(
+                    icon: Icons.calendar_month_rounded,
+                    title: 'No content calendars yet',
+                    message: 'Generate a month of platform-ready ideas from your brand in about a minute.',
+                    actionLabel: 'Generate calendar',
+                    onAction: () => context.push('/planner/new'),
+                  );
+                }
+
+                final selected = _resolveSelected(projectCalendars);
+                return Column(
                   children: [
-                    for (final c in projectCalendars) _CalendarCard(calendar: c),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ]),
-    );
-  }
-}
-
-class _CalendarCard extends StatelessWidget {
-  const _CalendarCard({required this.calendar});
-  final ContentCalendar calendar;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = calendar;
-    return Padding(
-      padding: EdgeInsets.only(bottom: 10),
-      child: SectionCard(
-        onTap: () => context.push('/planner/${c.id}'),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(c.displayName, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                  if (c.name.isNotEmpty && c.name != c.displayName)
                     Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Text(c.name, style: TextStyle(fontSize: 13, color: AppTheme.primary, fontWeight: FontWeight.w600)),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              key: const Key('calendar.selectorDropdown'),
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => _openCalendarPickerSheet(context, projectCalendars, selected),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.surface,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppTheme.borderSubtle),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.calendar_month_rounded, size: 17, color: AppTheme.primary),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        selected.displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                    if (projectCalendars.length > 1) ...[
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '${projectCalendars.length}',
+                                        style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                      ),
+                                    ],
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: AppTheme.textSecondary),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.filledTonal(
+                            tooltip: 'Generate calendar',
+                            onPressed: () => context.push('/planner/new'),
+                            style: IconButton.styleFrom(
+                              backgroundColor: AppTheme.surface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: BorderSide(color: AppTheme.borderSubtle),
+                              ),
+                            ),
+                            icon: Icon(Icons.auto_awesome_rounded, size: 19, color: AppTheme.primary),
+                          ),
+                        ],
+                      ),
                     ),
-                ],
-              ),
+                    Expanded(
+                      child: CalendarDetailScreen(
+                        calendarId: selected.id,
+                        embedded: true,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
-            StatusChip(label: c.status.label, color: c.status.color),
-          ]),
-          SizedBox(height: 4),
-          Text(
-            [
-              if (c.industry?.isNotEmpty ?? false) c.industry!,
-              if (c.calendarDuration != null) c.calendarDuration!,
-              if (c.frequency != null) c.frequency!,
-            ].join(' · '),
-            style: Theme.of(context).textTheme.bodyMedium,
           ),
-          SizedBox(height: 10),
-          Row(children: [
-            Icon(Icons.layers_rounded, size: 14, color: AppTheme.textSecondary),
-            SizedBox(width: 4),
-            Text('${c.totalPieces} pieces', style: Theme.of(context).textTheme.labelSmall),
-            SizedBox(width: 12),
-            Icon(Icons.event_rounded, size: 14, color: AppTheme.textSecondary),
-            SizedBox(width: 4),
-            Flexible(
-              child: Text('${fmtDate(c.startDate)} – ${fmtDate(c.endDate)}',
-                  style: Theme.of(context).textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(c.platforms.take(3).join(', '),
-                  style: Theme.of(context).textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end),
-            ),
-          ]),
-          if (c.status == CalendarStatus.failed) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppTheme.error.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.error.withValues(alpha: 0.35)),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline_rounded, size: 16, color: AppTheme.error),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      () {
-                        final rawErr = c.raw['errorMessage'];
-                        if (rawErr != null && rawErr.toString().trim().isNotEmpty) {
-                          return rawErr.toString().trim();
-                        }
-                        final meta = c.raw['metadata'];
-                        final auto = meta is Map ? meta['autopilot'] : null;
-                        final errObj = auto is Map ? auto['error'] : null;
-                        if (errObj is Map && errObj['message']?.toString().trim().isNotEmpty == true) {
-                          return errObj['message'].toString().trim();
-                        }
-                        if (errObj is String && errObj.trim().isNotEmpty) return errObj.trim();
-                        return 'Generation failed — tap Retry to start a fresh sprint.';
-                      }(),
-                      style: TextStyle(fontSize: 12, color: AppTheme.error),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => context.push('/planner/new'),
-                    child: const Text('Retry'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ]),
+        ],
       ),
     );
   }

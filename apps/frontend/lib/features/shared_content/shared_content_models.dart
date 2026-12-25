@@ -1,5 +1,23 @@
 import 'package:flutter/material.dart';
 
+class RenderedCarouselSlide {
+  const RenderedCarouselSlide({
+    required this.index,
+    required this.key,
+    required this.url,
+  });
+
+  final int index;
+  final String key;
+  final String url;
+
+  factory RenderedCarouselSlide.fromJson(Map<String, dynamic> j) => RenderedCarouselSlide(
+        index: (j['index'] as num?)?.toInt() ?? 1,
+        key: j['key']?.toString() ?? '',
+        url: j['url']?.toString() ?? '',
+      );
+}
+
 class SharedContentOutput {
   const SharedContentOutput({
     required this.id,
@@ -18,6 +36,17 @@ class SharedContentOutput {
   final Map<String, dynamic> payload;
   final String? linkedPostId;
   final DateTime? updatedAt;
+
+  List<RenderedCarouselSlide> get renderedSlides {
+    final raw = payload['renderedSlides'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => RenderedCarouselSlide.fromJson(Map<String, dynamic>.from(e)))
+        .where((s) => s.url.isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.index.compareTo(b.index));
+  }
 
   factory SharedContentOutput.fromJson(Map<String, dynamic> j) => SharedContentOutput(
         id: j['id']?.toString() ?? '',

@@ -497,16 +497,30 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: _testingKind || _carouselPlatforms.isEmpty ? null : () => _runTestDraft('carousel'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 44),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            ),
                             icon: const Icon(Icons.view_carousel_rounded, size: 16),
-                            label: const Text('Test Carousel'),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('Test Carousel', maxLines: 1, softWrap: false),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: _testingKind || _textPlatforms.isEmpty ? null : () => _runTestDraft('text'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 44),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            ),
                             icon: const Icon(Icons.article_rounded, size: 16),
-                            label: const Text('Test Text Post'),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('Test Text Post', maxLines: 1, softWrap: false),
+                            ),
                           ),
                         ),
                       ],

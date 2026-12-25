@@ -868,18 +868,18 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 if (v.isSimulated)
                   Padding(
                     padding: EdgeInsets.only(top: 6),
-                    child: Text('Sandbox publish: nothing was posted to the platform and there is no live link.',
+                    child: Text('Test mode: nothing was posted to the platform and there is no live link.',
                         style: TextStyle(color: AppTheme.warning, fontSize: 12)),
                   )
                 else if (v.errorMessage != null && v.isFailed)
                   Row(children: [
-                    Expanded(child: Text(v.errorMessage!, style: TextStyle(color: AppTheme.error))),
+                    Expanded(child: Text(errorText(v.errorMessage!), style: TextStyle(color: AppTheme.error))),
                     TextButton(onPressed: busy ? null : () => _retry(v.platform), child: Text('Retry')),
                   ])
                 else if (v.errorMessage != null)
                   Padding(
                     padding: EdgeInsets.only(top: 6),
-                    child: Text(v.errorMessage!, style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                    child: Text(errorText(v.errorMessage!), style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                   ),
                 if (v.publishedUrl != null && !v.isSimulated)
                   TextButton.icon(

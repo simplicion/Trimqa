@@ -187,7 +187,7 @@ class _AccountTile extends StatelessWidget {
                 ],
                 if (a.isSimulated) ...[
                   SizedBox(width: 6),
-                  StatusChip(label: 'SANDBOX', color: AppTheme.warning),
+                  StatusChip(label: 'TEST', color: AppTheme.warning),
                 ],
               ]),
               Text([a.platform.label, if (a.username != null) '@${a.username}'].join(' · '),

@@ -11,12 +11,23 @@ import {
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 
-export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY';
+export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY' | 'DEVIN';
 
-export const SUPPORTED_PROVIDERS: VideoAgentProvider[] = ['CLAUDE_CODE', 'ANTIGRAVITY'];
+export const SUPPORTED_PROVIDERS: VideoAgentProvider[] = ['CLAUDE_CODE', 'ANTIGRAVITY', 'DEVIN'];
 export const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const AUTH_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_ACTIVE_JOBS_PER_USER = 2;
+
+export function getProviderDisplayName(provider: VideoAgentProvider): string {
+    switch (provider) {
+        case 'CLAUDE_CODE':
+            return 'Claude Code';
+        case 'ANTIGRAVITY':
+            return 'Google Antigravity';
+        case 'DEVIN':
+            return 'Devin';
+    }
+}
 
 export class VideoAgentError extends Error {
     statusCode: number;
@@ -33,7 +44,8 @@ export function normalizeProvider(input: string): VideoAgentProvider {
     const upper = String(input || '').trim().toUpperCase().replace(/-/g, '_');
     if (upper === 'CLAUDE_CODE' || upper === 'CLAUDE') return 'CLAUDE_CODE';
     if (upper === 'ANTIGRAVITY' || upper === 'AGY') return 'ANTIGRAVITY';
-    throw new VideoAgentError(400, 'INVALID_PROVIDER', `Unsupported provider "${input}". Use CLAUDE_CODE or ANTIGRAVITY.`);
+    if (upper === 'DEVIN' || upper === 'COGNITION' || upper === 'DEVIN_CLI') return 'DEVIN';
+    throw new VideoAgentError(400, 'INVALID_PROVIDER', `Unsupported provider "${input}". Use CLAUDE_CODE, ANTIGRAVITY, or DEVIN.`);
 }
 
 export interface AccountUsageStats {
@@ -205,6 +217,15 @@ function buildAuthInstructions(provider: VideoAgentProvider, stateNonce: string)
             instructions: 'Sign in with your Claude account, then paste the authorization code shown after login to securely link it to your private render workspace.',
         };
     }
+    if (provider === 'DEVIN') {
+        const authUrl = baseRelay
+            ? `${baseRelay}/auth/devin?state=${encodeURIComponent(stateNonce)}`
+            : `https://app.devin.ai/cli-auth?state=${encodeURIComponent(stateNonce)}`;
+        return {
+            authUrl,
+            instructions: 'Sign in to your Devin account, then paste the token or authorization code shown after login.',
+        };
+    }
     const authUrl = baseRelay
         ? `${baseRelay}/auth/antigravity?state=${encodeURIComponent(stateNonce)}`
         : `https://antigravity.google/cli/auth?state=${encodeURIComponent(stateNonce)}`;
@@ -222,7 +243,7 @@ export async function startAgentAuthSession(params: {
     const stateNonce = crypto.randomBytes(24).toString('base64url');
     const expiresAt = new Date(Date.now() + AUTH_SESSION_TTL_MS);
 
-    if (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE') {
+    if (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE' || params.provider === 'DEVIN') {
         const session = await db.userVideoAgentAuthSession.create({
             data: {
                 userId: params.userId,
@@ -233,7 +254,7 @@ export async function startAgentAuthSession(params: {
             },
         });
 
-        const providerName = params.provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+        const providerName = getProviderDisplayName(params.provider);
         // Wait up to 14s for the live render-worker to spawn the CLI OAuth flow and store the real URL
         const deadline = Date.now() + 14_000;
         while (Date.now() < deadline) {
@@ -248,7 +269,9 @@ export async function startAgentAuthSession(params: {
                     instructions:
                         params.provider === 'CLAUDE_CODE'
                             ? 'Open the Claude sign-in link, authorize your Claude subscription, then copy the authorization code shown (code#state) and paste it below.'
-                            : 'Open the Google sign-in link, authorize Antigravity CLI, then copy the authorization code (or full callback URL) and paste it below.',
+                            : params.provider === 'DEVIN'
+                              ? 'Open the Devin sign-in link, authorize your Devin account, then copy the token shown and paste it below.'
+                              : 'Open the Google sign-in link, authorize Antigravity CLI, then copy the authorization code (or full callback URL) and paste it below.',
                     expiresAt: expiresAt.toISOString(),
                 };
             }
@@ -259,7 +282,7 @@ export async function startAgentAuthSession(params: {
         throw new VideoAgentError(
             503,
             'RENDER_WORKER_OFFLINE',
-            `Render worker did not respond in time to start ${providerName} sign-in. Please ensure render-worker is online.`
+            `Could not start ${providerName} sign-in right now. Please try again shortly.`
         );
     }
 
@@ -320,11 +343,12 @@ export async function completeAgentAuthSession(params: {
         throw new VideoAgentError(400, 'AUTH_CODE_REQUIRED', 'Please provide the authorization code or session bundle.');
     }
 
-    // For live CLI OAuth code exchange (Google Antigravity & Claude Code), hand encrypted code to worker
+    // For live CLI OAuth code exchange, hand encrypted code to worker
     if (
-        (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE') &&
+        (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE' || params.provider === 'DEVIN') &&
         code &&
         !code.startsWith('sk-ant-oat') &&
+        !/^(cog_|apk_|dvn_)/i.test(code) &&
         !params.sessionBundle
     ) {
         const { encrypted: codeEnc } = encryptCredentialBundle(
@@ -336,7 +360,7 @@ export async function completeAgentAuthSession(params: {
             data: { authCodeEnc: codeEnc, status: 'submitting_code', error: null },
         });
 
-        const providerName = params.provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+        const providerName = getProviderDisplayName(params.provider);
         const deadline = Date.now() + 25_000;
         while (Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 500));
@@ -352,7 +376,7 @@ export async function completeAgentAuthSession(params: {
                 throw new VideoAgentError(400, 'AUTH_EXCHANGE_FAILED', latest.error || `${providerName} sign-in code failed.`);
             }
         }
-        throw new VideoAgentError(504, 'AUTH_EXCHANGE_TIMEOUT', `Timed out waiting for render worker to exchange ${providerName} code.`);
+        throw new VideoAgentError(504, 'AUTH_EXCHANGE_TIMEOUT', `Sign-in for ${providerName} took too long. Please try again.`);
     }
 
     const bundlePayload: Record<string, unknown> = params.sessionBundle
@@ -621,20 +645,20 @@ export async function createRenderJob(params: {
         throw new VideoAgentError(
             409,
             'AGENT_NOT_CONNECTED',
-            'Please connect Claude Code or Google Antigravity before creating a 2D animation video.'
+            'Please connect Claude Code, Google Antigravity, or Devin before creating a 2D animation video.'
         );
     }
 
     const quotaState = getAccountQuotaStatus(account);
     if (quotaState.quotaExhausted) {
-        const providerName = account.provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+        const providerName = getProviderDisplayName(account.provider as VideoAgentProvider);
         const waitText = quotaState.quotaRemainingSeconds
             ? ` Resets in ${formatDurationWait(quotaState.quotaRemainingSeconds * 1000)}.`
             : '';
         throw new VideoAgentError(
             429,
             'AGENT_QUOTA_REACHED',
-            `${providerName} credits are exhausted for this linked account.${waitText} Connect a new account in 2D Video Engine Settings or try again once quota resets.`
+            `${providerName} credits are exhausted for this linked account.${waitText} Connect a new account in AI 2D Studio or try again once quota resets.`
         );
     }
 
@@ -680,7 +704,7 @@ export async function createRenderJob(params: {
                 : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 18) : []),
             status: 'QUEUED',
             progressPercent: 0,
-            progressMessage: 'Queued for your private render workspace...',
+            progressMessage: 'Queued to start...',
         },
     });
 
@@ -1094,7 +1118,7 @@ export async function notifyJobOutcome(job: {
                       .catch(() => null)
                 : null;
             const quota = account ? getAccountQuotaStatus({ quotaExhaustedAt: new Date(), quotaResetAt: account.quotaResetAt }) : null;
-            const provName = (account?.provider || job.provider) === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
+            const provName = getProviderDisplayName((account?.provider || job.provider) as VideoAgentProvider);
             const waitStr =
                 quota?.quotaRemainingSeconds && quota.quotaRemainingSeconds > 0
                     ? ` Resets in ${formatDurationWait(quota.quotaRemainingSeconds * 1000)}.`

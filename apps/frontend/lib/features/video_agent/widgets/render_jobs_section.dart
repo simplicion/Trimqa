@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
@@ -122,34 +121,28 @@ class _EngineCreditsStrip extends ConsumerWidget {
     final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
-    final agy = snapshot.accountFor(VideoAgentProvider.antigravity);
-    final claude = snapshot.accountFor(VideoAgentProvider.claudeCode);
+    const providers = [
+      VideoAgentProvider.antigravity,
+      VideoAgentProvider.claudeCode,
+      VideoAgentProvider.devin,
+    ];
 
     return Row(
       children: [
-        Expanded(
-          child: _CentralProviderCard(
-            label: 'Antigravity',
-            account: agy,
-            accent: AppTheme.primary,
-            surface: surface,
-            border: border,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
+        for (var i = 0; i < providers.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: _CentralProviderCard(
+              label: providers[i].shortLabel,
+              account: snapshot.accountFor(providers[i]),
+              accent: providers[i].accentColor,
+              surface: surface,
+              border: border,
+              textPrimary: textPrimary,
+              textSecondary: textSecondary,
+            ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _CentralProviderCard(
-            label: 'Claude',
-            account: claude,
-            accent: const Color(0xFFD97757),
-            surface: surface,
-            border: border,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-          ),
-        ),
+        ],
       ],
     );
   }
@@ -230,47 +223,34 @@ class _CentralProviderCard extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: statusColor),
             ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 30,
-              child: isConnected
-                  ? OutlinedButton(
-                      onPressed: () async {
-                        final ok = await confirm(
-                          context,
-                          title: 'Disconnect $label?',
-                          message: 'Stops future cloud renders using this account until reconnected.',
-                          action: 'Disconnect',
-                          destructive: true,
-                        );
-                        if (!ok) return;
-                        await ref.read(videoAgentApiProvider).disconnect(account.provider);
-                        ref.invalidate(videoAgentAccountsProvider);
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.error,
-                        side: BorderSide(color: AppTheme.error.withValues(alpha: 0.4)),
-                        padding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      child: const Text('Disconnect', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                    )
-                  : ElevatedButton(
-                      onPressed: () async {
-                        final ok = await AgentConnectFlowSheet.show(context, provider: account.provider);
-                        if (ok == true) ref.invalidate(videoAgentAccountsProvider);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      child: const Text('Connect', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+            if (!isConnected) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () async {
+                    final ok = await AgentConnectFlowSheet.show(context, provider: account.provider);
+                    if (ok == true) ref.invalidate(videoAgentAccountsProvider);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Connect',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                     ),
-            ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

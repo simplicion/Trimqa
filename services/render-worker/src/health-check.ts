@@ -17,6 +17,7 @@ export interface WorkerHealthSnapshot {
         chromium: boolean;
         claude: boolean;
         agy: boolean;
+        devin: boolean;
         piperTts: boolean;
         remotionTemplate: boolean;
         whisper: boolean;
@@ -67,6 +68,7 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         chromium: false,
         claude: false,
         agy: false,
+        devin: false,
         piperTts: false,
         remotionTemplate: false,
         whisper: false,
@@ -96,6 +98,7 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 'command -v chromium >/dev/null && echo chromium',
                 'command -v claude >/dev/null && echo claude',
                 'command -v agy >/dev/null && echo agy',
+                'command -v devin >/dev/null && echo devin',
                 'command -v tts-generate >/dev/null && echo piperTts',
                 'command -v whisper-transcribe >/dev/null && echo whisper',
                 'command -v manim >/dev/null && echo manim',
@@ -122,6 +125,7 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.chromium = lines.has('chromium');
             binaries.claude = lines.has('claude');
             binaries.agy = lines.has('agy');
+            binaries.devin = lines.has('devin');
             binaries.piperTts = lines.has('piperTts');
             binaries.whisper = lines.has('whisper');
             binaries.remotionTemplate = lines.has('remotion');
@@ -139,7 +143,7 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
 
             if (!binaries.ffmpeg || !binaries.ffprobe) issues.push('ffmpeg/ffprobe missing inside sandbox');
             if (!binaries.chromium) issues.push('chromium missing inside sandbox');
-            if (!binaries.claude && !binaries.agy) issues.push('Neither claude nor agy CLI is installed inside sandbox');
+            if (!binaries.claude && !binaries.agy && !binaries.devin) issues.push('Neither claude, agy, nor devin CLI is installed inside sandbox');
         }
     }
 

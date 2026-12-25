@@ -381,15 +381,23 @@ class _TriState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.only(top: 12),
-        child: Row(children: [
-          Expanded(child: Text(label, style: TextStyle(fontSize: 14))),
-          SegmentedButton<int>(
-            showSelectedIcon: false,
-            segments: const [ButtonSegment(value: 1, label: Text('Yes')), ButtonSegment(value: 0, label: Text('No')), ButtonSegment(value: -1, label: Text('Skip'))],
-            selected: {value == null ? -1 : value! ? 1 : 0},
-            onSelectionChanged: (s) => onChanged(s.first == -1 ? null : s.first == 1),
-          ),
-        ]),
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 6),
+            SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 1, label: Text('Yes', maxLines: 1, softWrap: false)),
+                ButtonSegment(value: 0, label: Text('No', maxLines: 1, softWrap: false)),
+                ButtonSegment(value: -1, label: Text('Skip', maxLines: 1, softWrap: false)),
+              ],
+              selected: {value == null ? -1 : value! ? 1 : 0},
+              onSelectionChanged: (s) => onChanged(s.first == -1 ? null : s.first == 1),
+            ),
+          ],
+        ),
       );
 }

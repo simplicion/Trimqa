@@ -26,22 +26,33 @@ import '../video_agent/widgets/calendar_ai_automation_sheet.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
 
 /// Calendar detail (web `content-calendar/[id]`):
-/// Interactive Date Grid (primary default view), stats, goals, pillars, pieces by week, and Master SOP production sheets.
+/// Interactive Date Grid view, stats, goals, pillars, and Master SOP production sheets.
 class CalendarDetailScreen extends ConsumerStatefulWidget {
-  const CalendarDetailScreen({super.key, required this.calendarId});
+  const CalendarDetailScreen({super.key, required this.calendarId, this.embedded = false});
   final String calendarId;
+  final bool embedded;
 
   @override
   ConsumerState<CalendarDetailScreen> createState() => _CalendarDetailScreenState();
 }
 
 class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
-  bool _isGridView = true;
   DateTime? _selectedDate;
   late DateTime _displayedMonth;
   bool _monthInitialized = false;
   bool _aiMultiSelectMode = false;
   final Set<String> _selectedPieceIds = {};
+
+  @override
+  void didUpdateWidget(covariant CalendarDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.calendarId != widget.calendarId) {
+      _monthInitialized = false;
+      _selectedDate = null;
+      _aiMultiSelectMode = false;
+      _selectedPieceIds.clear();
+    }
+  }
 
   void _toggleAiSelectMode() {
     setState(() {
@@ -388,7 +399,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                             ),
                             Text(
-                              item.lastError?.isNotEmpty == true ? item.lastError! : item.shortStatusLabel,
+                              item.lastError?.isNotEmpty == true ? errorText(item.lastError!) : item.shortStatusLabel,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 11.5, color: AppTheme.warning),
@@ -418,17 +429,6 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
         ),
       ),
     );
-  }
-
-  void _toggleSinglePiece(String pieceId) {
-    if (pieceId.isEmpty) return;
-    setState(() {
-      if (_selectedPieceIds.contains(pieceId)) {
-        _selectedPieceIds.remove(pieceId);
-      } else {
-        _selectedPieceIds.add(pieceId);
-      }
-    });
   }
 
   void _selectAllPieces(ContentCalendar c) {
@@ -507,78 +507,78 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
     final autoOverview = ref.watch(videoAgentCalendarAutomationsProvider(widget.calendarId)).valueOrNull;
     final automationByPieceId = autoOverview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(calendar?.displayName ?? 'Calendar'),
-        actions: [
-          if (calendar != null)
-            IconButton(
-              icon: const Icon(Icons.add_rounded),
-              tooltip: 'Add post / carousel / video',
-              onPressed: () => _openAddContentSheet(calendar, initialDate: _selectedDate),
-            ),
-          if (calendar != null && calendar.pieces.isNotEmpty)
-            IconButton(
-              icon: Icon(
-                _aiMultiSelectMode ? Icons.check_box_rounded : Icons.auto_awesome_rounded,
-                color: _aiMultiSelectMode ? AppTheme.accent : null,
-              ),
-              tooltip: _aiMultiSelectMode ? 'Done selecting dates' : 'AI Auto Post',
-              onPressed: _toggleAiSelectMode,
-            ),
-          IconButton(
-            icon: Icon(_isGridView ? Icons.view_agenda_outlined : Icons.calendar_month_rounded),
-            tooltip: _isGridView ? 'Switch to Week List' : 'Switch to Date Grid',
-            onPressed: () => setState(() => _isGridView = !_isGridView),
-          ),
-          if (cal.hasValue)
-            PopupMenuButton<String>(
-              color: AppTheme.surfaceElevated,
-              onSelected: (v) async {
-                final c = cal.value!;
-                if (v == 'extend') {
-                  context.push('/planner/new', extra: c);
-                } else if (v == 'delete') {
-                  if (!await confirm(context,
-                      title: 'Delete calendar?',
-                      message: 'All ${c.totalPieces} pieces are removed.',
-                      action: 'Delete',
-                      destructive: true)) {
-                    return;
-                  }
-                  if (!context.mounted) return;
-                  final ok = await guarded(context, () async {
-                    await ref.read(socialApiProvider).deleteCalendar(c.id);
-                    return true;
-                  });
-                  if (ok == true && context.mounted) {
-                    ref.invalidate(calendarsProvider);
-                    context.pop();
-                  }
+    Widget buildMenu(ContentCalendar c) => PopupMenuButton<String>(
+          color: AppTheme.surfaceElevated,
+          onSelected: (v) async {
+            if (v == 'extend') {
+              context.push('/planner/new', extra: c);
+            } else if (v == 'delete') {
+              if (!await confirm(context,
+                  title: 'Delete calendar?',
+                  message: 'All ${c.totalPieces} pieces are removed.',
+                  action: 'Delete',
+                  destructive: true)) {
+                return;
+              }
+              if (!mounted) return;
+              final ok = await guarded(this.context, () async {
+                await ref.read(socialApiProvider).deleteCalendar(c.id);
+                return true;
+              });
+              if (ok == true && mounted) {
+                ref.invalidate(calendarsProvider);
+                final go = GoRouter.of(this.context);
+                if (!widget.embedded && go.canPop()) {
+                  go.pop();
                 }
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(value: 'extend', child: Text('Extend for next period')),
-                PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: AppTheme.error))),
-              ],
-            ),
-        ],
-      ),
-      body: AsyncBody<ContentCalendar>(
-        value: cal,
-        skeleton: SkeletonType.calendar,
-        onRetry: () => ref.invalidate(calendarDetailProvider(widget.calendarId)),
-        builder: (c) => RefreshIndicator(
-          onRefresh: () async => ref.invalidate(calendarDetailProvider(widget.calendarId)),
-          child: ListView(padding: EdgeInsets.fromLTRB(16, 8, 16, 48), children: [
-            // Overview card
+              }
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'extend', child: Text('Extend for next period')),
+            PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: AppTheme.error))),
+          ],
+        );
+
+    final body = AsyncBody<ContentCalendar>(
+      value: cal,
+      skeleton: SkeletonType.calendar,
+      onRetry: () => ref.invalidate(calendarDetailProvider(widget.calendarId)),
+      builder: (c) => RefreshIndicator(
+        onRefresh: () async => ref.invalidate(calendarDetailProvider(widget.calendarId)),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(16, widget.embedded ? 4 : 8, 16, 48),
+          children: [
+            // Compact Overview card
             SectionCard(
+              padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(child: Text(c.displayName, style: Theme.of(context).textTheme.titleLarge)),
-                  StatusChip(label: c.status.label, color: c.status.color),
-                ]),
-                SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        c.displayName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    StatusChip(label: c.status.label, color: c.status.color),
+                    if (widget.embedded) ...[
+                      const SizedBox(width: 4),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                        tooltip: 'Add post / carousel / video',
+                        onPressed: () => _openAddContentSheet(c, initialDate: _selectedDate),
+                      ),
+                      buildMenu(c),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Wrap(spacing: 6, runSpacing: 6, children: [
                   if (c.calendarDuration != null)
                     StatusChip(label: c.calendarDuration!, color: AppTheme.textSecondary, icon: Icons.timelapse_rounded),
@@ -589,20 +589,21 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                   if (c.postsCount > 0) StatusChip(label: '${c.postsCount} posts', color: AppTheme.accentBlue),
                   if (c.carouselsCount > 0) StatusChip(label: '${c.carouselsCount} carousels', color: AppTheme.success),
                 ]),
-                if (c.engagementGoal?.isNotEmpty ?? false) ...[
-                  SizedBox(height: 10),
-                  Text('Goal: ${c.engagementGoal}', style: Theme.of(context).textTheme.bodyMedium),
-                ],
                 if (c.contentPillars.isNotEmpty) ...[
-                  SizedBox(height: 6),
-                  Text('Pillars: ${c.contentPillars.join(', ')}', style: Theme.of(context).textTheme.bodyMedium),
+                  const SizedBox(height: 8),
+                  Text(
+                    c.contentPillars.join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  ),
                 ],
               ]),
             ),
 
             if (c.pieces.isEmpty)
               Padding(
-                padding: EdgeInsets.only(top: 24),
+                padding: const EdgeInsets.only(top: 24),
                 child: EmptyView(
                   icon: Icons.event_available_rounded,
                   title: 'No items yet',
@@ -614,7 +615,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
 
             // AI Auto Post Multi-Date Toolbar
             if (c.pieces.isNotEmpty) ...[
-              SizedBox(height: 12),
+              const SizedBox(height: 10),
               _AiCalendarToolbar(
                 multiSelectMode: _aiMultiSelectMode,
                 selectedPieces: c.pieces.where((p) => _selectedPieceIds.contains(p.id)).toList(),
@@ -628,9 +629,9 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
               ),
             ],
 
-            // Date Grid View (Primary Default)
-            if (c.pieces.isNotEmpty && _isGridView) ...[
-              SizedBox(height: 12),
+            // Date Grid View (only view)
+            if (c.pieces.isNotEmpty) ...[
+              const SizedBox(height: 10),
               _CalendarDateGrid(
                 calendar: c,
                 displayedMonth: _displayedMonth,
@@ -646,26 +647,27 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                 onOpenMoreForDate: (d, _) => _showDateItemsSheet(d, c.pieces, autoOverview),
               ),
             ],
-
-            // Pieces list (by week) - shown only when switched to list view
-            if (c.pieces.isNotEmpty && !_isGridView) ...[
-              SizedBox(height: 16),
-              for (final week in c.piecesByWeek.entries) ...[
-                SectionHeader('Week ${week.key}'),
-                for (final p in week.value)
-                  _PieceTile(
-                    calendar: c,
-                    piece: p,
-                    aiSelectMode: _aiMultiSelectMode,
-                    selectedForAi: _selectedPieceIds.contains(p.id),
-                    automation: automationByPieceId[p.id],
-                    onToggleSelect: () => _toggleSinglePiece(p.id),
-                  ),
-              ],
-            ],
-          ]),
+          ],
         ),
       ),
+    );
+
+    if (widget.embedded) return body;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(calendar?.displayName ?? 'Calendar'),
+        actions: [
+          if (calendar != null)
+            IconButton(
+              icon: const Icon(Icons.add_rounded),
+              tooltip: 'Add post / carousel / video',
+              onPressed: () => _openAddContentSheet(calendar, initialDate: _selectedDate),
+            ),
+          if (cal.hasValue) buildMenu(cal.value!),
+        ],
+      ),
+      body: body,
     );
   }
 }
@@ -1212,16 +1214,13 @@ class _DayPieceCard extends StatelessWidget {
             ),
           ),
         ],
-        SizedBox(height: 10),
+        SizedBox(height: 12),
         Row(children: [
           Expanded(
-            flex: 2,
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                minimumSize: const Size(0, 36),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                minimumSize: const Size(0, 40),
               ),
               onPressed: () {
                 Navigator.pop(context);
@@ -1233,25 +1232,25 @@ class _DayPieceCard extends StatelessWidget {
                   builder: (_) => PieceSheet(calendar: calendar, piece: piece),
                 );
               },
-              icon: Icon(Icons.description_rounded, size: 13),
-              label: Text(
-                'Brief',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              icon: const Icon(Icons.description_rounded, size: 15),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'Brief',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
               ),
             ),
           ),
           if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
-            SizedBox(width: 6),
+            const SizedBox(width: 8),
             Expanded(
-              flex: 3,
               child: FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                  minimumSize: const Size(0, 36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  minimumSize: const Size(0, 40),
                   backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
                   foregroundColor: AppTheme.primary,
                 ),
@@ -1265,47 +1264,53 @@ class _DayPieceCard extends StatelessWidget {
                     },
                   );
                 },
-                icon: Icon(Icons.menu_book_rounded, size: 13),
-                label: Text(
-                  'Full script',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-            SizedBox(width: 6),
-            Expanded(
-              flex: 2,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                  minimumSize: const Size(0, 36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  backgroundColor: AppTheme.accent,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () {
-                  Navigator.pop(context);
-                  context.push('/camera', extra: {
-                    'hook': hook ?? piece.headline,
-                    'script': brief?.teleprompterText ?? piece.videoScriptOrHooks,
-                    'projectId': calendar.projectId,
-                    'pieceId': piece.id,
-                  });
-                },
-                icon: Icon(Icons.videocam_rounded, size: 13),
-                label: Text(
-                  'Shoot',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                icon: const Icon(Icons.menu_book_rounded, size: 15),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Full script',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
                 ),
               ),
             ),
           ],
         ]),
+        if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                minimumSize: const Size(0, 42),
+                backgroundColor: AppTheme.accent,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                Navigator.pop(context);
+                context.push('/camera', extra: {
+                  'hook': hook ?? piece.headline,
+                  'script': brief?.teleprompterText ?? piece.videoScriptOrHooks,
+                  'projectId': calendar.projectId,
+                  'pieceId': piece.id,
+                });
+              },
+              icon: const Icon(Icons.videocam_rounded, size: 17),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'Shoot with Camera',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ),
+        ],
       ]),
     );
   }
@@ -1362,7 +1367,7 @@ class _AiCalendarToolbar extends StatelessWidget {
             : 'Start: ${DateFormat('MMM d').format(selectedDates.first)} · End: ${DateFormat('MMM d').format(selectedDates.last)} (${selectedDates.length} dates, ${selectedPieces.length} items)';
 
     return SectionCard(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1371,10 +1376,10 @@ class _AiCalendarToolbar extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
-                  color: AppTheme.accent.withValues(alpha: 0.16),
+                  color: AppTheme.accent.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(Icons.auto_awesome_rounded, color: AppTheme.accent, size: 18),
+                child: Icon(Icons.auto_awesome_rounded, color: AppTheme.accent, size: 17),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1383,34 +1388,57 @@ class _AiCalendarToolbar extends StatelessWidget {
                   children: [
                     const Text(
                       'AI Auto Post',
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                     ),
+                    const SizedBox(height: 2),
                     Text(
                       multiSelectMode
                           ? dateSummaryLine
                           : active.isEmpty
-                              ? 'Select dates to automate Text, Carousel & Video creation and posting'
+                              ? 'Pick dates to automate creation & publishing'
                               : '${active.length} automated · $postedCount posted',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: AppTheme.textSecondary, fontSize: 11.5),
                     ),
                   ],
                 ),
               ),
-              if (!multiSelectMode && active.isNotEmpty && onOpenOverview != null)
-                TextButton(
-                  onPressed: onOpenOverview,
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  child: const Text('Overview'),
-                ),
-              TextButton(
-                onPressed: onToggleSelectMode,
-                child: Text(multiSelectMode ? 'Done' : 'Select Dates'),
-              ),
             ],
           ),
-          if (multiSelectMode) ...[
+          const SizedBox(height: 10),
+          if (!multiSelectMode)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (active.isNotEmpty && onOpenOverview != null)
+                  OutlinedButton.icon(
+                    onPressed: onOpenOverview,
+                    icon: const Icon(Icons.insights_rounded, size: 15),
+                    label: const Text('Overview', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    ),
+                  ),
+                ElevatedButton.icon(
+                  onPressed: onToggleSelectMode,
+                  icon: const Icon(Icons.date_range_rounded, size: 15),
+                  label: const Text('Select Dates', style: TextStyle(fontSize: 12)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  ),
+                ),
+              ],
+            )
+          else ...[
             if (selectedDates.isNotEmpty) ...[
-              const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
@@ -1422,7 +1450,7 @@ class _AiCalendarToolbar extends StatelessWidget {
                       return ActionChip(
                         avatar: const Icon(Icons.tune_rounded, size: 14),
                         label: Text(
-                          '${DateFormat('MMM d').format(d)} ($checkedOnDay/${dayPieces.length}) · More',
+                          '${DateFormat('MMM d').format(d)} ($checkedOnDay/${dayPieces.length})',
                           style: const TextStyle(fontSize: 11.5),
                         ),
                         onPressed: () => onInspectDateMore(d, dayPieces),
@@ -1430,8 +1458,8 @@ class _AiCalendarToolbar extends StatelessWidget {
                     }(),
                 ],
               ),
+              const SizedBox(height: 8),
             ],
-            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -1456,117 +1484,14 @@ class _AiCalendarToolbar extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                     ),
                   ),
+                TextButton(
+                  onPressed: onToggleSelectMode,
+                  child: const Text('Done'),
+                ),
               ],
             ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _PieceTile extends StatelessWidget {
-  const _PieceTile({
-    required this.calendar,
-    required this.piece,
-    this.aiSelectMode = false,
-    this.selectedForAi = false,
-    this.automation,
-    this.onToggleSelect,
-  });
-  final ContentCalendar calendar;
-  final CalendarPiece piece;
-  final bool aiSelectMode;
-  final bool selectedForAi;
-  final VideoCalendarAutomation? automation;
-  final VoidCallback? onToggleSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final brief = PieceBrief.parse(piece.videoScriptOrHooks);
-    final isCarousel = piece.contentType.toLowerCase().contains('carousel') ||
-        brief?.format?.toLowerCase().contains('carousel') == true;
-    final isVideo = !isCarousel &&
-        (piece.contentType.toLowerCase().contains('reel') ||
-            piece.contentType.toLowerCase().contains('video') ||
-            piece.contentType.toLowerCase().contains('short'));
-    final hasScript = !isCarousel && (isVideo || brief?.hasScript == true);
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: 8),
-      child: SectionCard(
-        padding: EdgeInsets.all(12),
-        onTap: aiSelectMode
-            ? onToggleSelect
-            : () => showModalBottomSheet<void>(
-                  context: context,
-                  useRootNavigator: true,
-                  isScrollControlled: true,
-                  backgroundColor: AppTheme.surface,
-                  builder: (_) => PieceSheet(calendar: calendar, piece: piece),
-                ),
-        child: Row(children: [
-          if (aiSelectMode) ...[
-            Checkbox(
-              value: selectedForAi,
-              onChanged: (_) => onToggleSelect?.call(),
-              activeColor: AppTheme.accent,
-            ),
-            const SizedBox(width: 4),
-          ],
-          Container(width: 4, height: 40, decoration: BoxDecoration(color: piece.status.color, borderRadius: BorderRadius.circular(2))),
-          SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(piece.headline.isEmpty ? '(no headline)' : piece.headline,
-                  maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600)),
-              SizedBox(height: 4),
-              Text(
-                [
-                  fmtDate(piece.dateScheduled),
-                  piece.platform,
-                  piece.contentType,
-                  if (hasScript && brief != null && brief.timedBeats.isNotEmpty) 'Script ${brief.spokenSeconds.toStringAsFixed(0)}s',
-                  if (piece.status != PieceStatus.unknown) piece.status.label,
-                ].where((s) => s.isNotEmpty).join(' · '),
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-              if (piece.trend != null || piece.criticSkipped || (automation != null && automation!.enabled && automation!.status != 'DISABLED')) ...[
-                SizedBox(height: 6),
-                Wrap(spacing: 6, runSpacing: 4, children: [
-                  if (automation != null && automation!.enabled && automation!.status != 'DISABLED')
-                    StatusChip(
-                      label: '${automation!.shortStatusLabel}'
-                          '${automation!.targetPlatforms.isNotEmpty ? ' · ${automation!.targetPlatforms.map((p) => p.toUpperCase()).join('/')}' : ''}',
-                      color: automation!.isQuotaPaused
-                          ? AppTheme.warning
-                          : automation!.isPosted || automation!.isScheduledPost
-                              ? AppTheme.success
-                              : AppTheme.accent,
-                      icon: Icons.auto_awesome_rounded,
-                    ),
-                  if (piece.trend != null)
-                    StatusChip(label: 'Trend-backed', color: AppTheme.accent, icon: Icons.local_fire_department_rounded),
-                  if (piece.criticSkipped)
-                    StatusChip(label: 'Not reviewed', color: AppTheme.warning, icon: Icons.rule_rounded),
-                ]),
-              ],
-            ]),
-          ),
-          if (hasScript) ...[
-            IconButton(
-              icon: Icon(Icons.menu_book_rounded, size: 18, color: AppTheme.accent),
-              tooltip: 'Full script',
-              onPressed: () => context.push(
-                '/planner/script?calendarId=${calendar.id}&pieceId=${piece.id}',
-                extra: {
-                  'piece': piece,
-                  'calendar': calendar,
-                },
-              ),
-            ),
-          ],
-        ]),
       ),
     );
   }
@@ -1922,61 +1847,80 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
           SizedBox(height: 12),
         ],
 
-        // Action Toolbar
+        // Action Toolbar (max 2 roomy buttons per row so labels never wrap or clip)
         Row(children: [
           Expanded(
             child: ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                minimumSize: const Size(0, 38),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                minimumSize: const Size(0, 42),
               ),
               onPressed: () {
                 Navigator.pop(context);
                 context.push('/posts/new?$pieceQuery', extra: prefill);
               },
-              icon: Icon(Icons.send_rounded, size: 14),
-              label: Text('To Post', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-            ),
-          ),
-          if (_isVideoPiece) ...[
-            SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                  minimumSize: const Size(0, 38),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'To Post',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
-                // The camera opens on top of this sheet and its takes are linked to the piece (listed under Clips).
-                onPressed: () => context.push('/camera', extra: {
-                  'hook': prefill['hook'] ?? p.headline,
-                  'script': _prompterScript,
-                  'projectId': projectId,
-                  'pieceId': p.id,
-                }),
-                icon: Icon(Icons.videocam_rounded, size: 14),
-                label: Text('Shoot', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ),
             ),
-          ],
-          SizedBox(width: 8),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                minimumSize: const Size(0, 38),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                minimumSize: const Size(0, 42),
               ),
               onPressed: _showPreview,
-              icon: Icon(Icons.remove_red_eye_rounded, size: 14),
-              label: Text('Preview', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              icon: const Icon(Icons.remove_red_eye_rounded, size: 16),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'Preview',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
             ),
           ),
         ]),
+        if (_isVideoPiece) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                minimumSize: const Size(0, 42),
+              ),
+              // The camera opens on top of this sheet and its takes are linked to the piece (listed under Clips).
+              onPressed: () => context.push('/camera', extra: {
+                'hook': prefill['hook'] ?? p.headline,
+                'script': _prompterScript,
+                'projectId': projectId,
+                'pieceId': p.id,
+              }),
+              icon: const Icon(Icons.videocam_rounded, size: 17),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'Shoot with Camera',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+          ),
+        ],
         if (!_isCarousel &&
             (p.contentType.toLowerCase().contains('video') ||
                 p.contentType.toLowerCase().contains('reel') ||
