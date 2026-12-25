@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../inbox/ai_inbox_settings_sheet.dart';
@@ -20,6 +21,22 @@ import 'accounts_tab.dart';
 
 final engagementRulesProvider = FutureProvider.autoDispose.family<List<EngagementRule>, String>((ref, projectId) {
   return ref.watch(socialApiProvider).listEngagementRules(projectId: projectId);
+});
+
+final optimisticEngagementRulesOverlayProvider = StateNotifierProvider.family<
+    OptimisticOverlayNotifier<EngagementRule>,
+    OptimisticOverlayState<EngagementRule>,
+    String>(
+  (ref, projectId) => OptimisticOverlayNotifier<EngagementRule>(idOf: (r) => r.id),
+);
+
+final optimisticEngagementRulesProvider = Provider.autoDispose
+    .family<AsyncValue<List<EngagementRule>>, String>((ref, projectId) {
+  final base = ref.watch(engagementRulesProvider(projectId));
+  final overlay = ref.watch(optimisticEngagementRulesOverlayProvider(projectId));
+  final notifier = ref.read(optimisticEngagementRulesOverlayProvider(projectId).notifier);
+  overlay;
+  return base.whenData((list) => notifier.merge(list));
 });
 
 final engagementRuleDetailProvider = FutureProvider.autoDispose.family<EngagementRule, String>((ref, ruleId) {
@@ -50,16 +67,25 @@ class EngagementTab extends ConsumerWidget {
       await showAiInboxSettings(context, projectId: project.id);
       return;
     }
-    final ok = await guarded(context, () async {
-      await ref.read(socialApiProvider).setAiInboxModeBulk(
-        turnOn ? 'qualify' : 'off',
-        projectId: project.id,
-      );
-      return true;
+    final boolKey = 'auto_dm:${project.id}';
+    await ref.read(inFlightActionsProvider.notifier).runExclusive('engagement:auto_dm:${project.id}', () async {
+      final epoch = ref.read(optimisticBoolMapProvider.notifier).setOptimistic(boolKey, turnOn);
+      try {
+        await ref.read(socialApiProvider).setAiInboxModeBulk(
+          turnOn ? 'qualify' : 'off',
+          projectId: project.id,
+        );
+        ref.invalidate(aiInboxSettingsProvider(project.id));
+        try {
+          await ref.read(aiInboxSettingsProvider(project.id).future);
+        } catch (_) {}
+        ref.read(optimisticBoolMapProvider.notifier).clearIfCurrent(boolKey, epoch);
+      } catch (e) {
+        ref.read(optimisticBoolMapProvider.notifier).setOptimistic(boolKey, !turnOn);
+        ref.read(optimisticBoolMapProvider.notifier).clearIfCurrent(boolKey, epoch + 1);
+        showGlobalError('Could not update Auto-DM: ${errorText(e)}');
+      }
     });
-    if (ok == true) {
-      ref.invalidate(aiInboxSettingsProvider(project.id));
-    }
   }
 
   void _openRuleFormSheet(BuildContext context, {EngagementRule? editing}) {
@@ -90,7 +116,7 @@ class EngagementTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final rulesAsync = ref.watch(engagementRulesProvider(project.id));
+    final rulesAsync = ref.watch(optimisticEngagementRulesProvider(project.id));
     final statsAsync = ref.watch(engagementStatsProvider(project.id));
     final aiDmAsync = ref.watch(aiInboxSettingsProvider(project.id));
     return Scaffold(
@@ -116,7 +142,7 @@ class EngagementTab extends ConsumerWidget {
             _buildTopActionStrip(
               context,
               ref,
-              automationCount: statsAsync.valueOrNull?.totalAutomations ?? rulesAsync.valueOrNull?.length ?? 0,
+              automationCount: rulesAsync.valueOrNull?.length ?? statsAsync.valueOrNull?.totalAutomations ?? 0,
               aiDmAsync: aiDmAsync,
             ),
             const SizedBox(height: 20),
@@ -171,7 +197,8 @@ class EngagementTab extends ConsumerWidget {
         .map((a) => a.platform.label)
         .toSet()
         .toList();
-    final isOn = activePlatforms.isNotEmpty;
+    final optimisticAutoDm = ref.watch(optimisticBoolMapProvider)['auto_dm:${project.id}'];
+    final isOn = optimisticAutoDm ?? activePlatforms.isNotEmpty;
 
     return SizedBox(
       height: 64,
@@ -390,10 +417,26 @@ class _RuleCard extends ConsumerWidget {
                   Switch.adaptive(
                     value: rule.isActive,
                     activeTrackColor: AppTheme.primary,
-                    onChanged: (_) async {
-                      await ref.read(socialApiProvider).toggleEngagementRule(rule.id);
-                      ref.invalidate(engagementRulesProvider(projectId));
-                      ref.invalidate(engagementStatsProvider(projectId));
+                    onChanged: (nextVal) async {
+                      await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                        'engagement:toggle:${rule.id}',
+                        () async {
+                          final overlay = ref.read(optimisticEngagementRulesOverlayProvider(projectId).notifier);
+                          final epoch = overlay.applyPatch(
+                            rule.id,
+                            rule.copyWith(status: nextVal ? 'active' : 'paused'),
+                          );
+                          try {
+                            await ref.read(socialApiProvider).toggleEngagementRule(rule.id);
+                            overlay.commitSuccess(rule.id, epoch);
+                            ref.invalidate(engagementRulesProvider(projectId));
+                            ref.invalidate(engagementStatsProvider(projectId));
+                          } catch (e) {
+                            overlay.rollback(rule.id, epoch);
+                            showGlobalError('Could not update automation: ${errorText(e)}');
+                          }
+                        },
+                      );
                     },
                   ),
                 ],
@@ -522,11 +565,23 @@ class _RuleCard extends ConsumerWidget {
                         message: 'This automation rule will be permanently deleted.',
                         action: 'Delete',
                       );
-                      if (ok) {
-                        await ref.read(socialApiProvider).deleteEngagementRule(rule.id);
-                        ref.invalidate(engagementRulesProvider(projectId));
-                        ref.invalidate(engagementStatsProvider(projectId));
-                      }
+                      if (!ok) return;
+                      await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                        'engagement:delete:${rule.id}',
+                        () async {
+                          final overlay = ref.read(optimisticEngagementRulesOverlayProvider(projectId).notifier);
+                          final epoch = overlay.markDeleted(rule.id);
+                          try {
+                            await ref.read(socialApiProvider).deleteEngagementRule(rule.id);
+                            overlay.commitSuccess(rule.id, epoch);
+                            ref.invalidate(engagementRulesProvider(projectId));
+                            ref.invalidate(engagementStatsProvider(projectId));
+                          } catch (e) {
+                            overlay.rollback(rule.id, epoch);
+                            showGlobalError('Could not delete automation: ${errorText(e)}');
+                          }
+                        },
+                      );
                     },
                   ),
                 ],
@@ -986,6 +1041,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
     if (!mounted) return;
     setState(() => _saving = false);
     if (rule != null) {
+      ref.read(optimisticEngagementRulesOverlayProvider(widget.projectId).notifier).applyUpsert(rule);
       showInfo(context, _isEditing ? 'Automation updated' : 'Automation created', color: AppTheme.success);
       ref.invalidate(engagementRulesProvider(widget.projectId));
       ref.invalidate(engagementStatsProvider(widget.projectId));

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -32,6 +33,8 @@ class RenderJobStatusCard extends ConsumerWidget {
     final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
+    final isResuming = ref.watch(isActionInFlightProvider(jobResumeActionKey(job.id)));
+    final isCancelling = ref.watch(isActionInFlightProvider(jobCancelActionKey(job.id)));
     final statusColor = job.isCompleted
         ? AppTheme.success
         : job.isFailed
@@ -143,12 +146,12 @@ class RenderJobStatusCard extends ConsumerWidget {
                 ),
                 if (onCancel != null)
                   TextButton(
-                    onPressed: onCancel,
+                    onPressed: isCancelling ? null : onCancel,
                     style: TextButton.styleFrom(
                       foregroundColor: textSecondary,
                       visualDensity: VisualDensity.compact,
                     ),
-                    child: const Text('Cancel', style: TextStyle(fontSize: 12)),
+                    child: Text(isCancelling ? 'Cancelling...' : 'Cancel', style: const TextStyle(fontSize: 12)),
                   ),
               ],
             ),
@@ -190,13 +193,21 @@ class RenderJobStatusCard extends ConsumerWidget {
                     ),
                   ),
                 ElevatedButton.icon(
-                  onPressed: () => resumeOrSwitchAccountForJob(context, ref, job),
-                  icon: Icon(
-                    job.isQuotaExhausted ? Icons.swap_horiz_rounded : Icons.play_arrow_rounded,
-                    size: 16,
-                  ),
+                  onPressed: isResuming ? null : () => resumeOrSwitchAccountForJob(context, ref, job),
+                  icon: isResuming
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : Icon(
+                          job.isQuotaExhausted ? Icons.swap_horiz_rounded : Icons.play_arrow_rounded,
+                          size: 16,
+                        ),
                   label: Text(
-                    job.isQuotaExhausted ? 'Switch ID & Continue' : 'Continue Video',
+                    isResuming
+                        ? 'Resuming...'
+                        : (job.isQuotaExhausted ? 'Switch ID & Continue' : 'Continue Video'),
                     maxLines: 1,
                     softWrap: false,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),

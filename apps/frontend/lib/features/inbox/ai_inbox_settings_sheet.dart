@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
@@ -71,33 +72,56 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
   }
 
   Future<void> _saveAutoDm(List<AiInboxAccount> accounts) async {
-    setState(() => _saving = true);
-    final api = ref.read(socialApiProvider);
-    final ok = await guarded(context, () async {
-      for (final p in _autoDmPlatforms) {
-        if (!accounts.any((a) => a.platform == p)) continue;
-        final shouldEnable = _masterEnabled && _selectedPlatforms.contains(p.id);
-        await api.setAiInboxModeBulk(
-          shouldEnable ? 'qualify' : 'off',
-          platform: p.id,
-          projectId: widget.projectId,
-        );
+    final actionKey = 'engagement:auto_dm_save:${widget.projectId ?? "all"}';
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(actionKey, () async {
+      final boolKey = widget.projectId != null ? 'auto_dm:${widget.projectId}' : null;
+      final desired = _masterEnabled && _selectedPlatforms.isNotEmpty;
+      final epoch = boolKey != null
+          ? ref.read(optimisticBoolMapProvider.notifier).setOptimistic(boolKey, desired)
+          : null;
+      setState(() => _saving = true);
+      final api = ref.read(socialApiProvider);
+      final ok = await guarded(context, () async {
+        for (final p in _autoDmPlatforms) {
+          if (!accounts.any((a) => a.platform == p)) continue;
+          final shouldEnable = _masterEnabled && _selectedPlatforms.contains(p.id);
+          await api.setAiInboxModeBulk(
+            shouldEnable ? 'qualify' : 'off',
+            platform: p.id,
+            projectId: widget.projectId,
+          );
+        }
+        return true;
+      });
+      if (!mounted) {
+        if (boolKey != null && epoch != null) {
+          ref.read(optimisticBoolMapProvider.notifier).clearIfCurrent(boolKey, epoch);
+        }
+        return;
       }
-      return true;
+      setState(() => _saving = false);
+      if (ok == true) {
+        ref.invalidate(aiInboxSettingsProvider(widget.projectId));
+        if (boolKey != null && epoch != null) {
+          Future<void>(() async {
+            try {
+              await ref.read(aiInboxSettingsProvider(widget.projectId).future);
+            } catch (_) {}
+            ref.read(optimisticBoolMapProvider.notifier).clearIfCurrent(boolKey, epoch);
+          });
+        }
+        showInfo(
+          context,
+          _masterEnabled
+              ? 'Auto-DM enabled for ${_selectedPlatforms.length} platform(s).'
+              : 'Auto-DM turned off.',
+          color: AppTheme.success,
+        );
+        Navigator.pop(context);
+      } else if (boolKey != null && epoch != null) {
+        ref.read(optimisticBoolMapProvider.notifier).clearIfCurrent(boolKey, epoch);
+      }
     });
-    if (!mounted) return;
-    setState(() => _saving = false);
-    if (ok == true) {
-      ref.invalidate(aiInboxSettingsProvider(widget.projectId));
-      showInfo(
-        context,
-        _masterEnabled
-            ? 'Auto-DM enabled for ${_selectedPlatforms.length} platform(s).'
-            : 'Auto-DM turned off.',
-        color: AppTheme.success,
-      );
-      Navigator.pop(context);
-    }
   }
 
   Future<void> _setMode(AiInboxAccount a, String mode) async {

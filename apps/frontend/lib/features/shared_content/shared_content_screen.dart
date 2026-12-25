@@ -13,6 +13,7 @@ import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/share/share_intake_service.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
@@ -466,13 +467,18 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
       destructive: true,
     );
     if (!ok || !mounted) return;
-    try {
-      await ref.read(apiClientProvider).delete('/api/v1/social-media/shared-content/${_item.id}');
-      widget.onChanged();
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) showError(context, 'Delete failed: $e');
-    }
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'shared:delete:${_item.id}',
+      () async {
+        try {
+          await ref.read(apiClientProvider).delete('/api/v1/social-media/shared-content/${_item.id}');
+          widget.onChanged();
+          if (mounted) Navigator.of(context).pop();
+        } catch (e) {
+          if (mounted) showError(context, 'Delete failed: $e');
+        }
+      },
+    );
   }
 
   Future<void> _repurpose(String targetFormat, {int? slideCount, String? angle}) async {
@@ -1423,25 +1429,37 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       key: const Key('shared.retry'),
-                      onPressed: _busy
+                      onPressed: _busy || ref.watch(isActionInFlightProvider('shared:retry:${_item.id}'))
                           ? null
                           : () async {
-                              setState(() {
-                                _busy = true;
-                                _busyLabel = 'Retrying analysis...';
-                              });
-                              try {
-                                await ref.read(apiClientProvider).post(
-                                  '/api/v1/social-media/shared-content/${_item.id}/retry',
-                                  body: {},
-                                );
-                                await _reloadItem();
-                              } catch (e) {
-                                if (!context.mounted) return;
-                                showError(context, 'Retry failed: $e');
-                              } finally {
-                                if (mounted) setState(() => _busy = false);
-                              }
+                              await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                                'shared:retry:${_item.id}',
+                                () async {
+                                  final prevItem = _item;
+                                  setState(() {
+                                    _item = _item.copyWith(
+                                      status: 'queued',
+                                      stage: 'Queued',
+                                      progress: 12,
+                                      clearError: true,
+                                    );
+                                  });
+                                  try {
+                                    await ref.read(apiClientProvider).post(
+                                      '/api/v1/social-media/shared-content/${_item.id}/retry',
+                                      body: {},
+                                    );
+                                    await _reloadItem();
+                                  } catch (e) {
+                                    if (mounted) {
+                                      setState(() => _item = prevItem);
+                                      showError(context, 'Retry failed: $e');
+                                    } else {
+                                      showGlobalError('Retry failed: ${errorText(e)}');
+                                    }
+                                  }
+                                },
+                              );
                             },
                       icon: const Icon(Icons.refresh_rounded, size: 16),
                       label: const Text('Retry Analysis'),

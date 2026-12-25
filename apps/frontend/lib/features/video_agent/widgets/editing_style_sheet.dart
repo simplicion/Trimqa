@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -37,7 +38,7 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
 
   @override
   Widget build(BuildContext context) {
-    final asyncStyles = ref.watch(videoAgentStylesProvider);
+    final asyncStyles = ref.watch(optimisticVideoStylesProvider);
     final isLight = AppTheme.isLightOf(context);
     final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
     final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
@@ -212,10 +213,25 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                                 IconButton(
                                   icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.error),
                                   tooltip: 'Delete style',
-                                  onPressed: () async {
-                                    await ref.read(videoAgentApiProvider).deleteStyle(s.id);
-                                    ref.invalidate(videoAgentStylesProvider);
-                                  },
+                                  onPressed: ref.watch(isActionInFlightProvider('video_style:delete:${s.id}'))
+                                      ? null
+                                      : () async {
+                                          await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                                            'video_style:delete:${s.id}',
+                                            () async {
+                                              final overlay = ref.read(optimisticVideoStylesOverlayProvider.notifier);
+                                              final epoch = overlay.markDeleted(s.id);
+                                              try {
+                                                await ref.read(videoAgentApiProvider).deleteStyle(s.id);
+                                                overlay.commitSuccess(s.id, epoch);
+                                                ref.invalidate(videoAgentStylesProvider);
+                                              } catch (e) {
+                                                overlay.rollback(s.id, epoch);
+                                                showGlobalError('Could not delete style: ${errorText(e)}');
+                                              }
+                                            },
+                                          );
+                                        },
                                 ),
                               ],
                             ),

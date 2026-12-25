@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/platform.dart';
@@ -64,37 +65,52 @@ class _AccountsTabState extends ConsumerState<AccountsTab> {
   }
 
   Future<void> _connect(SocialPlatform platform) async {
-    final uri = await guarded(context, () => ref.read(socialApiProvider).startAccountOAuth(platform, projectId: widget.project.id));
-    if (uri == null || !mounted) return;
-    if (uri.scheme == AppConfig.deepLinkScheme) {
-      ref.read(deepLinksProvider).routeFor(uri);
-      return;
-    }
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && mounted) {
-      showError(context, 'Could not open the browser for ${platform.label}.');
-    }
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'account:connect:${platform.id}',
+      () async {
+        final uri = await guarded(context, () => ref.read(socialApiProvider).startAccountOAuth(platform, projectId: widget.project.id));
+        if (uri == null || !mounted) return;
+        if (uri.scheme == AppConfig.deepLinkScheme) {
+          ref.read(deepLinksProvider).routeFor(uri);
+          return;
+        }
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && mounted) {
+          showError(context, 'Could not open the browser for ${platform.label}.');
+        }
+      },
+    );
   }
 
   Future<void> _setDefault(SocialAccount a) async {
-    final ok = await guarded(context, () async {
-      await ref.read(socialApiProvider).setDefaultAccount(a.id);
-      return true;
-    });
-    if (ok == true && mounted) {
-      showInfo(context, '${a.accountName} is now the default for ${a.platform.label}', color: AppTheme.success);
-      _refresh();
-    }
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'account:default:${a.id}',
+      () async {
+        final ok = await guarded(context, () async {
+          await ref.read(socialApiProvider).setDefaultAccount(a.id);
+          return true;
+        });
+        if (ok == true && mounted) {
+          showInfo(context, '${a.accountName} is now the default for ${a.platform.label}', color: AppTheme.success);
+          _refresh();
+        }
+      },
+    );
   }
 
   Future<void> _unlink(SocialAccount a) async {
     final yes = await confirm(context,
         title: 'Unlink ${a.accountName}?', message: 'Scheduled posts from this account will not publish for this project.', action: 'Unlink', destructive: true);
     if (!yes || !mounted) return;
-    final ok = await guarded(context, () async {
-      await ref.read(socialApiProvider).unlinkAccount(widget.project.id, a.id);
-      return true;
-    });
-    if (ok == true && mounted) _refresh();
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'account:unlink:${a.id}',
+      () async {
+        final ok = await guarded(context, () async {
+          await ref.read(socialApiProvider).unlinkAccount(widget.project.id, a.id);
+          return true;
+        });
+        if (ok == true && mounted) _refresh();
+      },
+    );
   }
 
   @override

@@ -298,6 +298,47 @@ class VideoRenderJob {
   bool get isQuotaExhausted => errorCode == 'AGENT_QUOTA_REACHED';
   bool get canContinue => isFailed || isCancelled;
 
+  VideoRenderJob copyWith({
+    VideoAgentProvider? provider,
+    String? prompt,
+    String? status,
+    int? progressPercent,
+    String? parentJobId,
+    String? progressMessage,
+    bool clearProgressMessage = false,
+    String? errorCode,
+    String? errorMessage,
+    bool clearError = false,
+    String? outputVideoUrl,
+    String? outputThumbnailUrl,
+    bool? hasSourceBundle,
+    int? durationMs,
+    int? computeDurationMs,
+    int? fileSizeBytes,
+    DateTime? queuedAt,
+    DateTime? completedAt,
+  }) {
+    return VideoRenderJob(
+      id: id,
+      provider: provider ?? this.provider,
+      prompt: prompt ?? this.prompt,
+      status: status ?? this.status,
+      progressPercent: progressPercent ?? this.progressPercent,
+      parentJobId: parentJobId ?? this.parentJobId,
+      progressMessage: clearProgressMessage ? null : (progressMessage ?? this.progressMessage),
+      errorCode: clearError ? null : (errorCode ?? this.errorCode),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      outputVideoUrl: outputVideoUrl ?? this.outputVideoUrl,
+      outputThumbnailUrl: outputThumbnailUrl ?? this.outputThumbnailUrl,
+      hasSourceBundle: hasSourceBundle ?? this.hasSourceBundle,
+      durationMs: durationMs ?? this.durationMs,
+      computeDurationMs: computeDurationMs ?? this.computeDurationMs,
+      fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
+      queuedAt: queuedAt ?? this.queuedAt,
+      completedAt: completedAt ?? this.completedAt,
+    );
+  }
+
   String get stageLabel {
     switch (status) {
       case 'QUEUED':
@@ -678,6 +719,51 @@ class VideoCalendarAutomation {
   bool get isReadyDelayedApproval => status == 'READY_DELAYED_APPROVAL';
   bool get isScheduledPost => status == 'READY_TO_POST' || status == 'POST_SCHEDULED' || status == 'VIDEO_READY';
   bool get isFailed => status == 'FAILED' || isQuotaPaused;
+
+  VideoCalendarAutomation copyWith({
+    bool? enabled,
+    String? status,
+    String? generationStatus,
+    String? publishingStatus,
+    String? lastError,
+    bool clearLastError = false,
+    DateTime? actualPublishedAt,
+  }) {
+    return VideoCalendarAutomation(
+      id: id,
+      calendarId: calendarId,
+      calendarPieceId: calendarPieceId,
+      projectId: projectId,
+      enabled: enabled ?? this.enabled,
+      contentType: contentType,
+      priorityOrder: priorityOrder,
+      provider: provider,
+      styleId: styleId,
+      skillIds: skillIds,
+      voiceMode: voiceMode,
+      voiceId: voiceId,
+      aspectRatio: aspectRatio,
+      durationSec: durationSec,
+      postingTime: postingTime,
+      timezone: timezone,
+      leadMinutes: leadMinutes,
+      targetPlatforms: targetPlatforms,
+      socialAccountIds: socialAccountIds,
+      delayedPolicy: delayedPolicy,
+      scheduledPostAt: scheduledPostAt,
+      intendedPostAt: intendedPostAt,
+      actualPublishedAt: actualPublishedAt ?? this.actualPublishedAt,
+      triggerAt: triggerAt,
+      status: status ?? this.status,
+      generationStatus: generationStatus ?? this.generationStatus,
+      publishingStatus: publishingStatus ?? this.publishingStatus,
+      generationRetryCount: generationRetryCount,
+      renderJobId: renderJobId,
+      socialPostId: socialPostId,
+      lastError: clearLastError ? null : (lastError ?? this.lastError),
+      updatedAt: updatedAt,
+    );
+  }
 
   String get contentLabel {
     switch (contentType) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -187,9 +188,14 @@ class _PostBodyState extends ConsumerState<_PostBody> {
   }
 
   Future<void> _run(String label, Future<void> Function() action) async {
+    if (_busy != null) return;
+    HapticFeedback.selectionClick();
     setState(() => _busy = label);
-    await guarded(context, action);
-    if (mounted) setState(() => _busy = null);
+    try {
+      await guarded(context, action);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
   }
 
   Future<void> _openCentralizedManualPublishSheet() async {

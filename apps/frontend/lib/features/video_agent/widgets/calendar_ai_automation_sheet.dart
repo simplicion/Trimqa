@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/content_calendar.dart';
 import '../models/video_agent_models.dart';
@@ -269,43 +270,50 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
       setState(() => _error = 'Select at least one compatible connected platform.');
       return;
     }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    final parsedMaxLen = int.tryParse(_maxTextLengthCtl.text.trim());
-    try {
-      await ref.read(videoAgentApiProvider).scheduleCalendarAi2dBatch(
-            calendarId: widget.calendarId,
-            calendarPieceIds: widget.pieces.map((p) => p.id).toList(),
-            provider: _hasVideo ? _provider : null,
-            styleId: _selectedStyle?.id,
-            skillIds: _skillIds.toList(),
-            voiceMode: _voiceMode,
-            voiceId: _voiceId,
-            aspectRatio: _aspectRatio,
-            durationSec: _durationSec,
-            postingTime: _postingTimeFormatted,
-            timezone: _timezone,
-            socialAccountIds: _selectedAccountIds.toList(),
-            productionConfig: {
-              if (_hasCarousel && _slideCount != null) 'slideCount': _slideCount,
-              if (_hasCarousel && _carouselNoteCtl.text.trim().isNotEmpty)
-                'designPrompt': _carouselNoteCtl.text.trim(),
-              if (_hasText) 'textTone': _textToneNote,
-              if (_hasText && parsedMaxLen != null && parsedMaxLen >= 40) 'maxTextLength': parsedMaxLen,
-            },
-            delayedPolicy: _delayedPolicy,
-          );
-      ref.invalidate(videoAgentCalendarAutomationsProvider(widget.calendarId));
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'calendar_auto:batch:${widget.calendarId}',
+      () async {
+        if (mounted) {
+          setState(() {
+            _saving = true;
+            _error = null;
+          });
+        }
+        final parsedMaxLen = int.tryParse(_maxTextLengthCtl.text.trim());
+        try {
+          await ref.read(videoAgentApiProvider).scheduleCalendarAi2dBatch(
+                calendarId: widget.calendarId,
+                calendarPieceIds: widget.pieces.map((p) => p.id).toList(),
+                provider: _hasVideo ? _provider : null,
+                styleId: _selectedStyle?.id,
+                skillIds: _skillIds.toList(),
+                voiceMode: _voiceMode,
+                voiceId: _voiceId,
+                aspectRatio: _aspectRatio,
+                durationSec: _durationSec,
+                postingTime: _postingTimeFormatted,
+                timezone: _timezone,
+                socialAccountIds: _selectedAccountIds.toList(),
+                productionConfig: {
+                  if (_hasCarousel && _slideCount != null) 'slideCount': _slideCount,
+                  if (_hasCarousel && _carouselNoteCtl.text.trim().isNotEmpty)
+                    'designPrompt': _carouselNoteCtl.text.trim(),
+                  if (_hasText) 'textTone': _textToneNote,
+                  if (_hasText && parsedMaxLen != null && parsedMaxLen >= 40) 'maxTextLength': parsedMaxLen,
+                },
+                delayedPolicy: _delayedPolicy,
+              );
+          ref.invalidate(videoAgentCalendarAutomationsProvider(widget.calendarId));
+          if (mounted) Navigator.of(context).pop(true);
+        } catch (e) {
+          if (mounted) {
+            setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+          }
+        } finally {
+          if (mounted) setState(() => _saving = false);
+        }
+      },
+    );
   }
 
   @override

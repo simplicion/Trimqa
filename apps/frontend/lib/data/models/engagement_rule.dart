@@ -74,6 +74,46 @@ class EngagementRule {
 
   bool get isActive => status == 'active';
 
+  EngagementRule copyWith({
+    String? name,
+    String? status,
+  }) =>
+      EngagementRule(
+        id: id,
+        userId: userId,
+        name: name ?? this.name,
+        projectId: projectId,
+        socialAccountId: socialAccountId,
+        postId: postId,
+        platformMediaId: platformMediaId,
+        platformMediaPermalink: platformMediaPermalink,
+        platformMediaThumbnail: platformMediaThumbnail,
+        status: status ?? this.status,
+        triggerType: triggerType,
+        triggerKeywords: triggerKeywords,
+        matchMode: matchMode,
+        actionAutoLike: actionAutoLike,
+        actionPublicReplies: actionPublicReplies,
+        actionSendDm: actionSendDm,
+        actionDmTemplate: actionDmTemplate,
+        actionDmDeliverableUrl: actionDmDeliverableUrl,
+        requireFollow: requireFollow,
+        actionDmBeforeFollowTemplate: actionDmBeforeFollowTemplate,
+        actionDmAfterFollowTemplate: actionDmAfterFollowTemplate,
+        actionEnableAiAgent: actionEnableAiAgent,
+        aiAgentGoal: aiAgentGoal,
+        aiAgentPromptOverride: aiAgentPromptOverride,
+        totalTriggered: totalTriggered,
+        totalDmsSent: totalDmsSent,
+        totalLiked: totalLiked,
+        totalCommentReplies: totalCommentReplies,
+        totalFollowVerified: totalFollowVerified,
+        targetPostTitle: targetPostTitle,
+        logs: logs,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+      );
+
       factory EngagementRule.fromJson(Json j) => EngagementRule(
         id: jStrOr(j['id'], ''),
         userId: jStrOr(j['userId'] ?? j['companyId'], ''),

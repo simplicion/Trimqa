@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -328,45 +329,50 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       setState(() => _error = 'Describe the animation you want to create.');
       return;
     }
-    setState(() {
-      _submitting = true;
-      _error = null;
-    });
-    try {
-      final job = await ref.read(videoAgentApiProvider).createJob(
-            prompt: prompt,
-            provider: _selectedProvider,
-            projectId: widget.projectId,
-            calendarPieceId: widget.calendarPieceId,
-            styleId: _selectedCustomStyle?.id,
-            skillIds: _selectedSkillIds.toList(),
-            sourceAssets: _attachments.toList(),
-            instructions: {
-              'aspectRatio': _aspectRatio,
-              'durationSec': _durationSec,
-              'style': _stylePreset,
-              'voiceMode': _voiceMode,
-              'voiceId': _voiceId,
-              'enhanceMedia': _enhanceMedia,
-              'denoiseVoice': _enhanceMedia,
-              'enhanceBeauty': _enhanceMedia,
-              'upscaleQuality': _upscaleQuality,
-              if (_voiceMode == 'ai_voice' &&
-                  _voiceId.startsWith('gemini_') &&
-                  _voiceStyleController.text.trim().isNotEmpty)
-                'voiceStyle': _voiceStyleController.text.trim(),
-            },
-          );
-      ref.invalidate(videoRenderJobsProvider);
+    await ref.read(inFlightActionsProvider.notifier).runExclusive('video_job:create', () async {
       if (mounted) {
-        setState(() => _activeJob = job);
-        _startPolling(job.id);
+        setState(() {
+          _submitting = true;
+          _error = null;
+        });
       }
-    } catch (e) {
-      setState(() => _error = errorText(e));
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
+      try {
+        final job = await ref.read(videoAgentApiProvider).createJob(
+              prompt: prompt,
+              provider: _selectedProvider,
+              projectId: widget.projectId,
+              calendarPieceId: widget.calendarPieceId,
+              styleId: _selectedCustomStyle?.id,
+              skillIds: _selectedSkillIds.toList(),
+              sourceAssets: _attachments.toList(),
+              instructions: {
+                'aspectRatio': _aspectRatio,
+                'durationSec': _durationSec,
+                'style': _stylePreset,
+                'voiceMode': _voiceMode,
+                'voiceId': _voiceId,
+                'enhanceMedia': _enhanceMedia,
+                'denoiseVoice': _enhanceMedia,
+                'enhanceBeauty': _enhanceMedia,
+                'upscaleQuality': _upscaleQuality,
+                if (_voiceMode == 'ai_voice' &&
+                    _voiceId.startsWith('gemini_') &&
+                    _voiceStyleController.text.trim().isNotEmpty)
+                  'voiceStyle': _voiceStyleController.text.trim(),
+              },
+            );
+        ref.read(optimisticVideoJobsOverlayProvider.notifier).applyUpsert(job);
+        ref.invalidate(videoRenderJobsProvider);
+        if (mounted) {
+          setState(() => _activeJob = job);
+          _startPolling(job.id);
+        }
+      } catch (e) {
+        if (mounted) setState(() => _error = errorText(e));
+      } finally {
+        if (mounted) setState(() => _submitting = false);
+      }
+    });
   }
 
   @override
@@ -1049,26 +1055,52 @@ class _SameScreenJobTracker extends ConsumerWidget {
               ],
               if (job.canContinue) ...[
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      final resumed = await resumeOrSwitchAccountForJob(context, ref, job);
-                      if (resumed != null) onJobUpdated(resumed);
-                    },
-                    icon: Icon(job.isQuotaExhausted ? Icons.swap_horiz_rounded : Icons.play_circle_filled_rounded),
-                    label: Text(
-                      job.isQuotaExhausted
-                          ? (job.hasSourceBundle ? 'Switch Account & Continue' : 'Switch Account & Retry')
-                          : (job.hasSourceBundle ? 'Continue From Checkpoint' : 'Retry Video'),
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.warning,
-                      foregroundColor: Colors.black,
-                    ),
-                  ),
+                Builder(
+                  builder: (_) {
+                    final isResuming = ref.watch(isActionInFlightProvider(jobResumeActionKey(job.id)));
+                    return SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: ElevatedButton.icon(
+                        onPressed: isResuming
+                            ? null
+                            : () async {
+                                final optimistic = job.copyWith(
+                                  status: 'QUEUED',
+                                  progressPercent: job.progressPercent < 5 ? 5 : job.progressPercent,
+                                  progressMessage: 'Resuming from checkpoint...',
+                                  clearError: true,
+                                );
+                                onJobUpdated(optimistic);
+                                final resumed = await resumeOrSwitchAccountForJob(context, ref, job);
+                                if (resumed != null) {
+                                  onJobUpdated(resumed);
+                                } else {
+                                  onJobUpdated(job);
+                                }
+                              },
+                        icon: isResuming
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                              )
+                            : Icon(job.isQuotaExhausted ? Icons.swap_horiz_rounded : Icons.play_circle_filled_rounded),
+                        label: Text(
+                          isResuming
+                              ? 'Resuming...'
+                              : job.isQuotaExhausted
+                                  ? (job.hasSourceBundle ? 'Switch Account & Continue' : 'Switch Account & Retry')
+                                  : (job.hasSourceBundle ? 'Continue From Checkpoint' : 'Retry Video'),
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.warning,
+                          foregroundColor: Colors.black,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
                   if (job.isCompleted && job.outputVideoUrl != null) ...[

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
@@ -98,23 +99,48 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
 
   Future<void> _bulkConvert({required bool convert}) async {
     if (_selectedIds.isEmpty || _converting) return;
-    setState(() => _converting = true);
-    try {
-      final ids = _selectedIds.toList();
-      await ref.read(socialApiProvider).setLeadsStatus(ids, status: convert ? 'converted' : 'new');
-      if (!mounted) return;
-      setState(() {
-        _selectedIds.clear();
-        _converting = false;
-      });
-      showSuccess(context, convert ? '${ids.length} marked as converted' : '${ids.length} moved back to leads');
-      await _load();
-    } catch (e) {
-      if (mounted) {
-        setState(() => _converting = false);
-        showError(context, e);
-      }
-    }
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'leads:convert:${widget.projectId ?? "all"}',
+      () async {
+        final ids = _selectedIds.toList();
+        final idSet = ids.toSet();
+        final prevLeads = _leads;
+        final prevSelected = Set<String>.from(_selectedIds);
+        setState(() {
+          _converting = true;
+          if (_statusTab != 'all') {
+            _leads = _leads.where((l) => !idSet.contains((l['id'] as String?) ?? '')).toList();
+          } else {
+            final nextStatus = convert ? 'converted' : 'new';
+            _leads = _leads
+                .map((l) => idSet.contains((l['id'] as String?) ?? '') ? {...l, 'status': nextStatus} : l)
+                .toList();
+          }
+          _selectedIds.clear();
+        });
+        showSuccess(context, convert ? '${ids.length} marked as converted' : '${ids.length} moved back to leads');
+        try {
+          await ref.read(socialApiProvider).setLeadsStatus(ids, status: convert ? 'converted' : 'new');
+          if (mounted) {
+            setState(() => _converting = false);
+            await _load();
+          }
+        } catch (e) {
+          if (mounted) {
+            setState(() {
+              _leads = prevLeads;
+              _selectedIds
+                ..clear()
+                ..addAll(prevSelected);
+              _converting = false;
+            });
+            showError(context, e);
+          } else {
+            showGlobalError('Could not update leads: ${errorText(e)}');
+          }
+        }
+      },
+    );
   }
 
   Future<void> _pickDateRange() async {

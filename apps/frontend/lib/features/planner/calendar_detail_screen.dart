@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
@@ -291,24 +292,8 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
     }
   }
 
-  Future<void> _showAutomationOverviewSheet(ContentCalendar c, CalendarAutomationOverview overview) async {
-    final active = overview.automations.where((a) => a.enabled && a.status != 'DISABLED').toList();
+  Future<void> _showAutomationOverviewSheet(ContentCalendar c, CalendarAutomationOverview initialOverview) async {
     final pieceById = {for (final p in c.pieces) p.id: p};
-    final dateSet = active
-        .map((a) => a.scheduledPostAt)
-        .whereType<DateTime>()
-        .map((d) => DateTime(d.year, d.month, d.day))
-        .toSet()
-        .toList()
-      ..sort();
-    final platforms = active.expand((a) => a.targetPlatforms).toSet().toList()..sort();
-
-    final completedCount = active.where((a) => a.generationStatus == 'Ready' || a.isScheduledPost || a.isPosted).length;
-    final processingCount = active.where((a) => a.isRendering || a.generationStatus == 'Validating').length;
-    final pendingCount = active.where((a) => a.status == 'SCHEDULED' || a.generationStatus == 'Pending' || a.generationStatus == 'Queued').length;
-    final scheduledPostsCount = active.where((a) => a.publishingStatus == 'Scheduled' || a.isScheduledPost).length;
-    final publishedCount = active.where((a) => a.isPosted || a.publishingStatus == 'Published').length;
-    final attentionItems = active.where((a) => a.isFailed || a.isDelayed || a.publishingStatus == 'Needs Attention').toList();
 
     await showModalBottomSheet<void>(
       context: context,
@@ -316,117 +301,178 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: AppTheme.surface,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.72,
-        maxChildSize: 0.92,
-        builder: (_, scroll) => ListView(
-          controller: scroll,
-          padding: EdgeInsets.fromLTRB(18, 14, 18, MediaQuery.of(ctx).padding.bottom + 24),
-          children: [
-            const AppSheetGrabHandle(),
-            const SizedBox(height: 12),
-            Row(
+      builder: (ctx) => Consumer(
+        builder: (_, sheetRef, _) {
+          final overview = sheetRef.watch(optimisticCalendarAutomationsProvider(c.id)).valueOrNull ?? initialOverview;
+          final active = overview.automations.where((a) => a.enabled && a.status != 'DISABLED').toList();
+          final dateSet = active
+              .map((a) => a.scheduledPostAt)
+              .whereType<DateTime>()
+              .map((d) => DateTime(d.year, d.month, d.day))
+              .toSet()
+              .toList()
+            ..sort();
+          final platforms = active.expand((a) => a.targetPlatforms).toSet().toList()..sort();
+
+          final completedCount = active.where((a) => a.generationStatus == 'Ready' || a.isScheduledPost || a.isPosted).length;
+          final processingCount = active.where((a) => a.isRendering || a.generationStatus == 'Validating').length;
+          final pendingCount = active.where((a) => a.status == 'SCHEDULED' || a.generationStatus == 'Pending' || a.generationStatus == 'Queued').length;
+          final scheduledPostsCount = active.where((a) => a.publishingStatus == 'Scheduled' || a.isScheduledPost).length;
+          final publishedCount = active.where((a) => a.isPosted || a.publishingStatus == 'Published').length;
+          final attentionItems = active.where((a) => a.isFailed || a.isDelayed || a.publishingStatus == 'Needs Attention').toList();
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.72,
+            maxChildSize: 0.92,
+            builder: (_, scroll) => ListView(
+              controller: scroll,
+              padding: EdgeInsets.fromLTRB(18, 14, 18, MediaQuery.of(ctx).padding.bottom + 24),
               children: [
-                Icon(Icons.auto_awesome_rounded, color: AppTheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${c.displayName} · AI Auto Post', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold)),
-                      Text(
-                        dateSet.isEmpty
-                            ? '${active.length} items queued'
-                            : '${DateFormat('MMM d').format(dateSet.first)} to ${DateFormat('MMM d').format(dateSet.last)} · ${dateSet.length} date(s)',
-                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                const AppSheetGrabHandle(),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, color: AppTheme.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${c.displayName} · AI Auto Post', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold)),
+                          Text(
+                            dateSet.isEmpty
+                                ? '${active.length} items queued'
+                                : '${DateFormat('MMM d').format(dateSet.first)} to ${DateFormat('MMM d').format(dateSet.last)} · ${dateSet.length} date(s)',
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          ),
+                        ],
                       ),
+                    ),
+                    IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
+                  ],
+                ),
+                if (platforms.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final plat in platforms)
+                        StatusChip(label: plat.toUpperCase(), color: AppTheme.accentBlue),
                     ],
                   ),
-                ),
-                IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
-              ],
-            ),
-            if (platforms.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final plat in platforms)
-                    StatusChip(label: plat.toUpperCase(), color: AppTheme.accentBlue),
                 ],
-              ),
-            ],
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                StatusChip(label: 'Total: ${active.length}', color: AppTheme.textSecondary),
-                StatusChip(label: 'Ready: $completedCount', color: AppTheme.success),
-                StatusChip(label: 'Pending: $pendingCount', color: AppTheme.accentBlue),
-                StatusChip(label: 'Processing: $processingCount', color: AppTheme.primary),
-                StatusChip(label: 'Scheduled Posts: $scheduledPostsCount', color: AppTheme.accent),
-                StatusChip(label: 'Published: $publishedCount', color: AppTheme.success),
-                if (attentionItems.isNotEmpty)
-                  StatusChip(label: 'Needs Attention: ${attentionItems.length}', color: AppTheme.warning),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    StatusChip(label: 'Total: ${active.length}', color: AppTheme.textSecondary),
+                    StatusChip(label: 'Ready: $completedCount', color: AppTheme.success),
+                    StatusChip(label: 'Pending: $pendingCount', color: AppTheme.accentBlue),
+                    StatusChip(label: 'Processing: $processingCount', color: AppTheme.primary),
+                    StatusChip(label: 'Scheduled Posts: $scheduledPostsCount', color: AppTheme.accent),
+                    StatusChip(label: 'Published: $publishedCount', color: AppTheme.success),
+                    if (attentionItems.isNotEmpty)
+                      StatusChip(label: 'Needs Attention: ${attentionItems.length}', color: AppTheme.warning),
+                  ],
+                ),
+                if (attentionItems.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text('Needs Attention (${attentionItems.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  const SizedBox(height: 8),
+                  for (final item in attentionItems)
+                    Builder(
+                      builder: (_) {
+                        final actionKey = 'calendar_auto:action:${item.id}';
+                        final busy = sheetRef.watch(isActionInFlightProvider(actionKey));
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceElevated,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      pieceById[item.calendarPieceId]?.headline ?? item.contentLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                    ),
+                                    Text(
+                                      item.lastError?.isNotEmpty == true ? errorText(item.lastError!) : item.shortStatusLabel,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11.5, color: AppTheme.warning),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () async {
+                                        await sheetRef.read(inFlightActionsProvider.notifier).runExclusive(
+                                          actionKey,
+                                          () async {
+                                            final overlay = sheetRef.read(
+                                              optimisticCalendarAutomationsOverlayProvider(c.id).notifier,
+                                            );
+                                            final isPublish = item.isReadyDelayedApproval;
+                                            final epoch = overlay.applyPatch(
+                                              item.id,
+                                              item.copyWith(
+                                                status: isPublish ? 'POSTED' : 'PRODUCING',
+                                                generationStatus: isPublish ? 'Ready' : 'Validating',
+                                                publishingStatus: isPublish ? 'Published' : 'Scheduled',
+                                                clearLastError: true,
+                                              ),
+                                            );
+                                            try {
+                                              final api = sheetRef.read(videoAgentApiProvider);
+                                              if (isPublish) {
+                                                await api.publishDelayedAutomation(item.id);
+                                              } else {
+                                                await api.triggerCalendarAutomationNow(item.id);
+                                              }
+                                              overlay.commitSuccess(item.id, epoch);
+                                              sheetRef.invalidate(videoAgentCalendarAutomationsProvider(c.id));
+                                            } catch (e) {
+                                              overlay.rollback(item.id, epoch);
+                                              showGlobalError(
+                                                isPublish
+                                                    ? 'Could not publish: ${errorText(e)}'
+                                                    : 'Retry failed: ${errorText(e)}',
+                                              );
+                                            }
+                                          },
+                                        );
+                                      },
+                                child: Text(
+                                  busy
+                                      ? 'Working...'
+                                      : (item.isReadyDelayedApproval ? 'Publish Now' : 'Retry'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                ],
               ],
             ),
-            if (attentionItems.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Text('Needs Attention (${attentionItems.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              const SizedBox(height: 8),
-              for (final item in attentionItems)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              pieceById[item.calendarPieceId]?.headline ?? item.contentLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                            ),
-                            Text(
-                              item.lastError?.isNotEmpty == true ? errorText(item.lastError!) : item.shortStatusLabel,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11.5, color: AppTheme.warning),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      TextButton(
-                        onPressed: () async {
-                          final api = ref.read(videoAgentApiProvider);
-                          if (item.isReadyDelayedApproval) {
-                            await api.publishDelayedAutomation(item.id);
-                          } else {
-                            await api.triggerCalendarAutomationNow(item.id);
-                          }
-                          ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        },
-                        child: Text(item.isReadyDelayedApproval ? 'Publish Now' : 'Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -504,7 +550,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
     if (calendar != null) {
       _initMonthFromCalendar(calendar);
     }
-    final autoOverview = ref.watch(videoAgentCalendarAutomationsProvider(widget.calendarId)).valueOrNull;
+    final autoOverview = ref.watch(optimisticCalendarAutomationsProvider(widget.calendarId)).valueOrNull;
     final automationByPieceId = autoOverview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
 
     Widget buildMenu(ContentCalendar c) => PopupMenuButton<String>(
@@ -521,17 +567,23 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                 return;
               }
               if (!mounted) return;
-              final ok = await guarded(this.context, () async {
-                await ref.read(socialApiProvider).deleteCalendar(c.id);
-                return true;
-              });
-              if (ok == true && mounted) {
-                ref.invalidate(calendarsProvider);
-                final go = GoRouter.of(this.context);
-                if (!widget.embedded && go.canPop()) {
-                  go.pop();
-                }
-              }
+              await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                'calendar:delete:${c.id}',
+                () async {
+                  ref.read(optimisticDeletedCalendarIdsProvider.notifier).update((s) => {...s, c.id});
+                  final go = GoRouter.of(this.context);
+                  if (!widget.embedded && go.canPop()) {
+                    go.pop();
+                  }
+                  try {
+                    await ref.read(socialApiProvider).deleteCalendar(c.id);
+                    ref.invalidate(calendarsProvider);
+                  } catch (e) {
+                    ref.read(optimisticDeletedCalendarIdsProvider.notifier).update((s) => {...s}..remove(c.id));
+                    showGlobalError('Could not delete calendar: ${errorText(e)}');
+                  }
+                },
+              );
             }
           },
           itemBuilder: (_) => [
@@ -978,7 +1030,7 @@ class DayScheduleSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final autoOverview = ref.watch(videoAgentCalendarAutomationsProvider(calendar.id)).valueOrNull;
+    final autoOverview = ref.watch(optimisticCalendarAutomationsProvider(calendar.id)).valueOrNull;
     final automationByPieceId = autoOverview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
 
     return DraggableScrollableSheet(
@@ -1562,12 +1614,31 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
   }
 
   Future<void> _setStatus(PieceStatus s) async {
-    final outcome = await guarded(
-        context, () => ref.read(socialApiProvider).updatePiece(widget.calendar.id, _currentPiece.id, {'status': s.id}));
-    if (outcome == null || !mounted) return;
-    setState(() => _status = s);
-    showMutation(context, outcome, 'Status updated');
-    ref.invalidate(calendarDetailProvider(widget.calendar.id));
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'calendar_piece:status:${_currentPiece.id}',
+      () async {
+        final prevStatus = _status;
+        if (mounted) setState(() => _status = s);
+        try {
+          final outcome = await ref.read(socialApiProvider).updatePiece(
+                widget.calendar.id,
+                _currentPiece.id,
+                {'status': s.id},
+              );
+          if (mounted) {
+            showMutation(context, outcome, 'Status updated');
+          }
+          ref.invalidate(calendarDetailProvider(widget.calendar.id));
+        } catch (e) {
+          if (mounted) {
+            setState(() => _status = prevStatus);
+            showError(context, e);
+          } else {
+            showGlobalError('Could not update status: ${errorText(e)}');
+          }
+        }
+      },
+    );
   }
 
   Future<void> _saveChanges() async {

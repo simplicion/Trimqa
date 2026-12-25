@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -184,7 +185,7 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final asyncCatalog = ref.watch(videoAgentSkillsProvider);
+    final asyncCatalog = ref.watch(optimisticVideoSkillsProvider);
     final isLight = AppTheme.isLightOf(context);
     final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
     final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
@@ -351,11 +352,28 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                                     secondary: s.isCustom
                                         ? IconButton(
                                             icon: Icon(Icons.delete_outline_rounded, color: AppTheme.error, size: 19),
-                                            onPressed: () async {
-                                              await ref.read(videoAgentApiProvider).deleteCustomSkill(s.id);
-                                              _selectedIds.remove(s.id);
-                                              ref.invalidate(videoAgentSkillsProvider);
-                                            },
+                                            onPressed: ref.watch(isActionInFlightProvider('video_skill:delete:${s.id}'))
+                                                ? null
+                                                : () async {
+                                                    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                                                      'video_skill:delete:${s.id}',
+                                                      () async {
+                                                        setState(() => _selectedIds.remove(s.id));
+                                                        ref.read(optimisticDeletedSkillIdsProvider.notifier).update(
+                                                              (prev) => {...prev, s.id},
+                                                            );
+                                                        try {
+                                                          await ref.read(videoAgentApiProvider).deleteCustomSkill(s.id);
+                                                          ref.invalidate(videoAgentSkillsProvider);
+                                                        } catch (e) {
+                                                          ref.read(optimisticDeletedSkillIdsProvider.notifier).update(
+                                                                (prev) => {...prev}..remove(s.id),
+                                                              );
+                                                          showGlobalError('Could not delete skill: ${errorText(e)}');
+                                                        }
+                                                      },
+                                                    );
+                                                  },
                                           )
                                         : null,
                                   ),

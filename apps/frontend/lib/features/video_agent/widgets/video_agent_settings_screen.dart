@@ -8,6 +8,7 @@ import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
 import 'editing_style_sheet.dart';
 import 'render_job_status_card.dart';
+import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
 
 /// AI 2D Studio detail screen:
@@ -26,7 +27,6 @@ class VideoAgentSettingsScreen extends ConsumerStatefulWidget {
 class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScreen> {
   bool _selectionMode = false;
   final Set<String> _selectedJobIds = {};
-  bool _deleting = false;
 
   String _formatSeconds(int sec) {
     if (sec <= 0) return '0s';
@@ -157,17 +157,8 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
       destructive: true,
     );
     if (!ok || !mounted) return;
-    setState(() => _deleting = true);
-    try {
-      await ref.read(videoAgentApiProvider).deleteJob(job.id);
-      ref.invalidate(videoRenderJobsProvider);
-      ref.invalidate(videoAgentAccountsProvider);
-      if (mounted) showSuccess(context, 'Render entry deleted');
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _deleting = false);
-    }
+    _selectedJobIds.remove(job.id);
+    await deleteVideoJobOptimistically(ref, job);
   }
 
   Future<void> _deleteSingleCheckpoint(VideoRenderJob job) async {
@@ -180,27 +171,17 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
       destructive: true,
     );
     if (!ok || !mounted) return;
-    setState(() => _deleting = true);
-    try {
-      await ref.read(videoAgentApiProvider).deleteCheckpoint(job.id);
-      ref.invalidate(videoRenderJobsProvider);
-      if (mounted) showSuccess(context, 'Checkpoint deleted');
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _deleting = false);
-    }
+    await deleteVideoCheckpointOptimistically(ref, job);
   }
 
   Future<void> _batchDelete(String target, List<VideoRenderJob> allJobs) async {
-    final eligibleIds = allJobs
+    final targets = allJobs
         .where((j) =>
             _selectedJobIds.contains(j.id) &&
             !j.isActive &&
             (target == 'history' || j.hasSourceBundle))
-        .map((j) => j.id)
         .toList();
-    if (eligibleIds.isEmpty) {
+    if (targets.isEmpty) {
       showInfo(
         context,
         target == 'checkpoints'
@@ -214,8 +195,8 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
     final ok = await confirm(
       context,
       title: isCheckpoints
-          ? 'Delete ${eligibleIds.length} checkpoint(s)?'
-          : 'Delete ${eligibleIds.length} history entry(s)?',
+          ? 'Delete ${targets.length} checkpoint(s)?'
+          : 'Delete ${targets.length} history entry(s)?',
       message: isCheckpoints
           ? 'Removes saved checkpoints from cloud storage. Active renders and shared assets are kept safe.'
           : 'Removes selected render records and unreferenced storage assets. Active renders and shared assets are kept safe.',
@@ -223,36 +204,17 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
       destructive: true,
     );
     if (!ok || !mounted) return;
-    setState(() => _deleting = true);
-    try {
-      final res = await ref.read(videoAgentApiProvider).batchDeleteJobs(
-            jobIds: eligibleIds,
-            target: target,
-          );
-      final deleted = (res['deletedIds'] as List?)?.length ?? 0;
-      ref.invalidate(videoRenderJobsProvider);
-      ref.invalidate(videoAgentAccountsProvider);
-      if (mounted) {
-        setState(() {
-          _selectionMode = false;
-          _selectedJobIds.clear();
-        });
-        showSuccess(
-          context,
-          isCheckpoints ? 'Deleted $deleted checkpoint(s)' : 'Deleted $deleted render entry(s)',
-        );
-      }
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _deleting = false);
-    }
+    setState(() {
+      _selectionMode = false;
+      _selectedJobIds.clear();
+    });
+    await batchDeleteVideoJobsOptimistically(ref, targets: targets, target: target);
   }
 
   @override
   Widget build(BuildContext context) {
     final asyncSnap = ref.watch(videoAgentAccountsProvider);
-    final allJobs = ref.watch(videoRenderJobsProvider).valueOrNull ?? const <VideoRenderJob>[];
+    final allJobs = ref.watch(optimisticVideoRenderJobsProvider).valueOrNull ?? const <VideoRenderJob>[];
     final jobs = widget.focusProvider != null
         ? allJobs.where((j) => j.provider == widget.focusProvider).toList()
         : allJobs;
@@ -451,12 +413,10 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                     ),
                     if (selectableJobs.isNotEmpty)
                       TextButton(
-                        onPressed: _deleting
-                            ? null
-                            : () => setState(() {
-                                  _selectionMode = !_selectionMode;
-                                  if (!_selectionMode) _selectedJobIds.clear();
-                                }),
+                        onPressed: () => setState(() {
+                          _selectionMode = !_selectionMode;
+                          if (!_selectionMode) _selectedJobIds.clear();
+                        }),
                         child: Text(_selectionMode ? 'Cancel' : 'Select'),
                       ),
                   ],
@@ -491,12 +451,12 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                       ),
                       if (_selectedJobIds.isNotEmpty) ...[
                         OutlinedButton.icon(
-                          onPressed: _deleting ? null : () => _batchDelete('checkpoints', jobs),
+                          onPressed: () => _batchDelete('checkpoints', jobs),
                           icon: const Icon(Icons.layers_clear_rounded, size: 16),
                           label: Text('Delete Checkpoints (${_selectedJobIds.length})'),
                         ),
                         ElevatedButton.icon(
-                          onPressed: _deleting ? null : () => _batchDelete('history', jobs),
+                          onPressed: () => _batchDelete('history', jobs),
                           icon: const Icon(Icons.delete_outline_rounded, size: 16),
                           label: Text('Delete Selected (${_selectedJobIds.length})'),
                           style: ElevatedButton.styleFrom(
@@ -541,12 +501,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                             children: [
                               RenderJobStatusCard(
                                 job: job,
-                                onCancel: job.isActive
-                                    ? () async {
-                                        await ref.read(videoAgentApiProvider).cancelJob(job.id);
-                                        ref.invalidate(videoRenderJobsProvider);
-                                      }
-                                    : null,
+                                onCancel: job.isActive ? () => cancelVideoJobOptimistically(ref, job) : null,
                                 onRevise: job.isCompleted
                                     ? () => VideoRenderPlayerScreen.open(context, job)
                                     : null,

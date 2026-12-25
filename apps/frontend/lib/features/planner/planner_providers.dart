@@ -15,22 +15,26 @@ final projectCalendarsProvider = FutureProvider.autoDispose.family<List<ContentC
 final calendarsProvider = FutureProvider.autoDispose<List<ContentCalendar>>((ref) async {
   ref.watch(currentUserIdProvider);
   final activeProject = ref.watch(activeProjectProvider).valueOrNull;
+  final deletedIds = ref.watch(optimisticDeletedCalendarIdsProvider);
   final localAll = ref.watch(localCalendarsProvider).values.where(
-        (c) => activeProject == null || c.projectId == activeProject.id,
+        (c) => (activeProject == null || c.projectId == activeProject.id) && !deletedIds.contains(c.id),
       );
   if (activeProject != null) {
     if (localAll.isEmpty) {
-      return ref.watch(socialApiProvider).listCalendars(projectId: activeProject.id);
+      final remote = await ref.watch(socialApiProvider).listCalendars(projectId: activeProject.id);
+      return remote.where((c) => !deletedIds.contains(c.id)).toList();
     }
     try {
       final remote = await ref.watch(socialApiProvider).listCalendars(projectId: activeProject.id);
-      return [...localAll, ...remote];
+      return [...localAll, ...remote].where((c) => !deletedIds.contains(c.id)).toList();
     } catch (_) {
       return localAll.toList();
     }
   }
   return localAll.toList();
 });
+
+final optimisticDeletedCalendarIdsProvider = StateProvider<Set<String>>((ref) => const <String>{});
 
 final calendarDetailProvider = FutureProvider.autoDispose.family<ContentCalendar, String>((ref, id) async {
   final local = ref.watch(localCalendarsProvider)[id];

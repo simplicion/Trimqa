@@ -9,6 +9,7 @@ import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
 import 'render_job_status_card.dart';
 import 'video_agent_settings_screen.dart';
+import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
 
 /// Shows centralized Antigravity & Claude connection management + live progress cards on Studio.
@@ -45,7 +46,7 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
   @override
   Widget build(BuildContext context) {
     final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
-    final asyncJobs = ref.watch(videoRenderJobsProvider);
+    final asyncJobs = ref.watch(optimisticVideoRenderJobsProvider);
     final jobs = asyncJobs.valueOrNull ?? const <VideoRenderJob>[];
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -88,12 +89,7 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
           for (final job in visible) ...[
             RenderJobStatusCard(
               job: job,
-              onCancel: job.isActive
-                  ? () async {
-                      await ref.read(videoAgentApiProvider).cancelJob(job.id);
-                      ref.invalidate(videoRenderJobsProvider);
-                    }
-                  : null,
+              onCancel: job.isActive ? () => cancelVideoJobOptimistically(ref, job) : null,
               onRevise: job.isCompleted
                   ? () => VideoRenderPlayerScreen.open(context, job)
                   : null,

@@ -111,6 +111,38 @@ class SharedContentItem {
   bool get isProcessing =>
       status == 'queued' || status == 'extracting' || status == 'analyzing';
 
+  SharedContentItem copyWith({
+    String? status,
+    String? stage,
+    int? progress,
+    String? errorMessage,
+    bool clearError = false,
+  }) =>
+      SharedContentItem(
+        id: id,
+        projectId: projectId,
+        sourcePlatform: sourcePlatform,
+        sourceFormat: sourceFormat,
+        status: status ?? this.status,
+        stage: stage ?? this.stage,
+        progress: progress ?? this.progress,
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonicalUrl,
+        rawSharedText: rawSharedText,
+        authorHandle: authorHandle,
+        title: title,
+        thumbnailUrl: thumbnailUrl,
+        durationSec: durationSec,
+        transcript: transcript,
+        slideTexts: slideTexts,
+        extractedFrameCount: extractedFrameCount,
+        analysis: analysis,
+        visionModeUsed: visionModeUsed,
+        errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+        outputs: outputs,
+        createdAt: createdAt,
+      );
+
   SharedContentOutput? latestOutput(String type) {
     for (final o in outputs) {
       if (o.outputType == type && o.status == 'ready') return o;
