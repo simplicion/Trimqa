@@ -36,12 +36,13 @@ class OfflineTranscriptionStatusWidget extends StatelessWidget {
       );
     }
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
+        color: isDark ? const Color(0xFF18181B) : Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.3)),
+        border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.35)),
       ),
       child: Row(
         children: [
@@ -59,16 +60,23 @@ class OfflineTranscriptionStatusWidget extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
+                Text(
                   'Local Speech Intelligence Active',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   wordCount != null && wordCount! > 0
                       ? '$wordCount words aligned offline • Zero cloud audio leakage'
                       : 'Whisper ONNX runtime • Word-level timestamps & acoustic vocal punch',
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade400),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isDark ? const Color(0xFFA1A1AA) : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),

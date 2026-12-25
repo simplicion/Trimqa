@@ -94,6 +94,14 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final sheetBg = isDark ? const Color(0xFF121214) : theme.colorScheme.surface;
+    final fieldFill = isDark ? const Color(0xFF18181B) : theme.colorScheme.surfaceContainerHighest;
+    final borderCol = isDark ? const Color(0xFF27272A) : theme.colorScheme.outlineVariant;
+    final fg = theme.colorScheme.onSurface;
+    final muted = isDark ? const Color(0xFFA1A1AA) : theme.colorScheme.onSurfaceVariant;
+
     return Container(
       padding: EdgeInsets.only(
         left: 20,
@@ -101,9 +109,10 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
         top: 20,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: sheetBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: borderCol)),
       ),
       child: SingleChildScrollView(
         child: Column(
@@ -112,15 +121,15 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
           children: [
             Row(
               children: [
-                const Icon(Icons.auto_awesome_motion_rounded, color: Color(0xFF38BDF8), size: 24),
+                Icon(Icons.auto_awesome_motion_rounded, color: theme.colorScheme.primary, size: 24),
                 const SizedBox(width: 10),
-                const Text(
+                Text(
                   'HyperFrames Motion Graphics',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: fg),
                 ),
                 const Spacer(),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Colors.grey),
+                  icon: Icon(Icons.close_rounded, color: muted),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
@@ -128,7 +137,7 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
             const SizedBox(height: 6),
             Text(
               'High-production kinetic cards. Choose a template or customize below:',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+              style: TextStyle(fontSize: 12, color: muted),
             ),
             const SizedBox(height: 16),
             // Template selector chips
@@ -154,10 +163,10 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
                       width: 130,
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: isSelected ? color.withValues(alpha: 0.18) : const Color(0xFF1E293B),
+                        color: isSelected ? color.withValues(alpha: 0.18) : fieldFill,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: isSelected ? color : Colors.white12,
+                          color: isSelected ? color : borderCol,
                           width: isSelected ? 2 : 1,
                         ),
                       ),
@@ -168,13 +177,13 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
                           const Spacer(),
                           Text(
                             t['name'] as String,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: fg),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
                             t['id'] == 'metric-counter' ? 'Big Metric' : 'Kinetic Card',
-                            style: TextStyle(fontSize: 10, color: Colors.grey.shade400),
+                            style: TextStyle(fontSize: 10, color: muted),
                           ),
                         ],
                       ),
@@ -188,50 +197,54 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
             if (_selectedTemplate == 'metric-counter') ...[
               TextField(
                 controller: _metricValueController,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                style: TextStyle(color: fg, fontWeight: FontWeight.bold),
                 decoration: InputDecoration(
                   labelText: 'Metric Number / Spoken Value',
-                  labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                  labelStyle: TextStyle(color: muted, fontSize: 12),
                   filled: true,
-                  fillColor: const Color(0xFF1E293B),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  fillColor: fieldFill,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
                 ),
               ),
               const SizedBox(height: 10),
             ],
             TextField(
               controller: _titleController,
-              style: const TextStyle(color: Colors.white),
+              style: TextStyle(color: fg),
               decoration: InputDecoration(
                 labelText: 'Headline / Statement',
-                labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                labelStyle: TextStyle(color: muted, fontSize: 12),
                 filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                fillColor: fieldFill,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _subtitleController,
-              style: const TextStyle(color: Colors.white),
+              style: TextStyle(color: fg),
               decoration: InputDecoration(
                 labelText: 'Subtitle / Context Detail',
-                labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                labelStyle: TextStyle(color: muted, fontSize: 12),
                 filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                fillColor: fieldFill,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _tagController,
-              style: const TextStyle(color: Colors.white),
+              style: TextStyle(color: fg),
               decoration: InputDecoration(
                 labelText: 'Pill Tag (e.g. KEY INSIGHT, STEP 1)',
-                labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                labelStyle: TextStyle(color: muted, fontSize: 12),
                 filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                fillColor: fieldFill,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderCol)),
               ),
             ),
             const SizedBox(height: 20),
@@ -243,8 +256,8 @@ class _MotionGraphicsSheetState extends State<MotionGraphicsSheet> {
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Insert Motion Graphic at Playhead', style: TextStyle(fontWeight: FontWeight.bold)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
+                  backgroundColor: theme.colorScheme.primary,
+                  foregroundColor: theme.colorScheme.onPrimary,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
