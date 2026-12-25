@@ -633,21 +633,163 @@ export async function handleCalendarVideoOutcome(job: {
         .catch(() => {});
 
     await sendPushToUser({
-        companyId: auto.companyId,
         userId: auto.userId,
         title: shouldPublishImmediately ? 'AI 2D Video Uploaded!' : 'AI 2D Video Scheduled!',
         body: `"${title}" ready with captions for ${platforms.join(', ')}.`,
         data: { type: 'video_render_completed', jobId: job.id, postId: post.id },
     }).catch(() => {});
 
+    if (shouldPublishImmediately) {
+        await db.calendarContentPiece
+            ?.update({
+                where: { id: auto.calendarPieceId },
+                data: { status: 'published' },
+            })
+            .catch(() => {});
+    }
+
     return { automationId: auto.id, postId: post.id };
+}
+
+/**
+ * Reconciles `READY_TO_POST` calendar automations once SocialPublishScheduler
+ * finishes publishing (or fails) the linked SocialPost at the scheduled postingTime.
+ */
+export async function reconcileReadyToPostAutomations(deps?: {
+    db?: any;
+    pushFn?: typeof sendPushToUser;
+}): Promise<{ reconciledPosted: number; reconciledFailed: number }> {
+    const db = deps?.db || (prisma as any);
+    const push = deps?.pushFn || sendPushToUser;
+
+    const pending: any[] = await db.videoCalendarAutomation
+        .findMany({
+            where: {
+                enabled: true,
+                status: { in: ['READY_TO_POST', 'POST_SCHEDULED'] },
+                socialPostId: { not: null },
+            },
+            orderBy: { scheduledPostAt: 'asc' },
+            take: 25,
+        })
+        .catch(() => []);
+
+    if (pending.length === 0) {
+        return { reconciledPosted: 0, reconciledFailed: 0 };
+    }
+
+    const postIds = Array.from(new Set(pending.map((a) => String(a.socialPostId || '')).filter(Boolean)));
+    const posts: any[] = await db.socialPost
+        .findMany({
+            where: { id: { in: postIds } },
+            select: { id: true, status: true, title: true },
+        })
+        .catch(() => []);
+    const postById = new Map(posts.map((p) => [String(p.id), p]));
+
+    let reconciledPosted = 0;
+    let reconciledFailed = 0;
+
+    for (const auto of pending) {
+        const post = postById.get(String(auto.socialPostId || ''));
+        if (!post) continue;
+
+        const postStatus = String(post.status || '').toLowerCase();
+        const postTitle = String(post.title || 'Scheduled AI 2D Video').slice(0, 120);
+        const platforms = Array.isArray(auto.targetPlatforms) ? auto.targetPlatforms : [];
+
+        if (postStatus === 'published' || postStatus === 'partially_published') {
+            await db.videoCalendarAutomation.update({
+                where: { id: auto.id },
+                data: {
+                    status: 'POSTED',
+                    lastError:
+                        postStatus === 'partially_published'
+                            ? 'Partially published across selected channels'
+                            : null,
+                },
+            });
+            await db.calendarContentPiece
+                ?.update({
+                    where: { id: auto.calendarPieceId },
+                    data: { status: 'published' },
+                })
+                .catch(() => {});
+
+            await db.notification
+                ?.create({
+                    data: {
+                        userId: auto.userId,
+                        type: 'auto_post_published',
+                        title: `AI 2D Video Auto-Posted (${platforms.join(', ') || 'Socials'})`,
+                        message: `"${postTitle}" has finished publishing at your scheduled calendar time.`,
+                        link: `/posts/${post.id}`,
+                    },
+                })
+                .catch(() => {});
+
+            await push({
+                userId: auto.userId,
+                title: 'AI 2D Video Auto-Posted!',
+                body: `"${postTitle}" is now live on ${platforms.join(', ') || 'your channels'}.`,
+                data: {
+                    type: 'auto_post_published',
+                    postId: String(post.id),
+                    ...(auto.renderJobId ? { jobId: String(auto.renderJobId) } : {}),
+                },
+            }).catch(() => {});
+
+            reconciledPosted += 1;
+        } else if (postStatus === 'failed') {
+            const latestAttempt = await db.socialPublishAttempt
+                ?.findFirst({
+                    where: { postId: post.id, status: 'failed' },
+                    orderBy: { createdAt: 'desc' },
+                    select: { errorMessage: true },
+                })
+                .catch(() => null);
+            const errMsg = String(latestAttempt?.errorMessage || 'Social auto-publish failed');
+
+            await db.videoCalendarAutomation.update({
+                where: { id: auto.id },
+                data: { status: 'FAILED', lastError: errMsg },
+            });
+
+            await db.notification
+                ?.create({
+                    data: {
+                        userId: auto.userId,
+                        type: 'auto_post_failed',
+                        title: 'AI 2D Scheduled Post Failed',
+                        message: `"${postTitle}": ${errMsg}`,
+                        link: `/posts/${post.id}`,
+                    },
+                })
+                .catch(() => {});
+
+            await push({
+                userId: auto.userId,
+                title: 'AI 2D Scheduled Post Failed',
+                body: `"${postTitle}": ${errMsg}`,
+                data: {
+                    type: 'auto_post_failed',
+                    postId: String(post.id),
+                    ...(auto.renderJobId ? { jobId: String(auto.renderJobId) } : {}),
+                },
+            }).catch(() => {});
+
+            reconciledFailed += 1;
+        }
+    }
+
+    return { reconciledPosted, reconciledFailed };
 }
 
 export class VideoAgentCalendarScheduler {
     private static timer: NodeJS.Timeout | null = null;
     private static running = false;
 
-    static async tick(): Promise<{ triggered: number }> {
+    static async tick(): Promise<{ triggered: number; reconciledPosted: number; reconciledFailed: number }> {
         const db = prisma as any;
         const now = new Date();
         const due: any[] = await db.videoCalendarAutomation
@@ -664,7 +806,17 @@ export class VideoAgentCalendarScheduler {
             const job = await executeAutomationItem(item.id).catch(() => null);
             if (job) triggered += 1;
         }
-        return { triggered };
+
+        const reconciled = await reconcileReadyToPostAutomations({ db }).catch(() => ({
+            reconciledPosted: 0,
+            reconciledFailed: 0,
+        }));
+
+        return {
+            triggered,
+            reconciledPosted: reconciled.reconciledPosted,
+            reconciledFailed: reconciled.reconciledFailed,
+        };
     }
 
     static start(intervalMs = 30_000) {
@@ -674,8 +826,10 @@ export class VideoAgentCalendarScheduler {
             this.running = true;
             try {
                 const res = await this.tick();
-                if (res.triggered > 0) {
-                    console.log(`[VideoAgentCalendarScheduler] triggered=${res.triggered} AI 2D renders`);
+                if (res.triggered > 0 || res.reconciledPosted > 0 || res.reconciledFailed > 0) {
+                    console.log(
+                        `[VideoAgentCalendarScheduler] triggered=${res.triggered} reconciledPosted=${res.reconciledPosted} reconciledFailed=${res.reconciledFailed}`
+                    );
                 }
             } catch (err: any) {
                 console.warn('[VideoAgentCalendarScheduler] tick error:', err?.message || err);

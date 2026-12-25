@@ -22,6 +22,17 @@ try {
   redisClient.on('error', () => {
     // Non-blocking: callers fall back to memory when redis.status !== 'ready'.
   });
+
+  const isTestRun =
+    process.env.NODE_ENV === 'test' ||
+    process.execArgv.includes('--test') ||
+    process.argv.some((arg) => arg === '--test' || /\.test\.[cm]?[jt]s$/i.test(arg));
+
+  if (!isTestRun) {
+    void redisClient.connect().catch(() => {
+      // Non-blocking warm connect so status transitions to 'ready' immediately when Redis is up.
+    });
+  }
 } catch {
   redisClient = null;
 }

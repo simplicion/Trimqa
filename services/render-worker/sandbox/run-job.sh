@@ -68,10 +68,10 @@ Requirements:
 6. ATTACHED FOOTAGE & MEMORY SAFETY:
    - For user-attached videos in /workspace/assets/, first pre-normalize to clean 30fps CFR MP4 in /workspace/project/public/ via `ffmpeg -y -i <src> -r 30 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k <dest>.mp4` and reference with Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
    - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
-5. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
-6. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx (and copy any needed assets into public/ so staticFile() works) and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p --concurrency=2` synchronously (do NOT spawn background render polling loops so you preserve user quota) and verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
-7. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.
-8. Keep preview QA compact (check 2-3 key frames or 1 contact sheet before final render, max 1 polish pass).
+7. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
+8. If the project is a Remotion template (remotion.config.ts is already preconfigured for /usr/bin/chromium, jpeg frames, and no webpack cache), update src/Composition.tsx / src/Root.tsx (and copy any needed assets into public/ so staticFile() works) and run `npx remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p --concurrency=2` synchronously (do NOT spawn background render polling loops so you preserve user quota) and verify /workspace/out/final.mp4 with ffprobe so both video and audio streams and expected duration are valid.
+9. Extract a clean poster thumbnail to /workspace/out/thumb.jpg using ffmpeg.
+10. Keep preview QA compact (check 2-3 key frames or 1 contact sheet before final render, max 1 polish pass).
 EOF
 
 AGENT_EXIT=0

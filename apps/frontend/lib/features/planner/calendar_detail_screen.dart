@@ -23,6 +23,7 @@ import 'raw_footage_upload.dart';
 import '../video_agent/models/video_agent_models.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/calendar_ai_automation_sheet.dart';
+import '../video_agent/widgets/edit_destination_sheet.dart';
 
 /// Calendar detail (web `content-calendar/[id]`):
 /// Interactive Date Grid (primary default view), stats, goals, pillars, pieces by week, and Master SOP production sheets.
@@ -1514,8 +1515,15 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                 builder: (ctx) => SafeArea(
                   child: Wrap(children: [
                     ListTile(
+                      leading: Icon(Icons.auto_awesome_motion_rounded, color: AppTheme.accent),
+                      title: Text('Build AI 2D Video from Script (Cloud CLI)'),
+                      subtitle: Text('Claude Code or Google Antigravity renders the 2D animation on server'),
+                      onTap: () => Navigator.pop(ctx, 'ai_2d'),
+                    ),
+                    ListTile(
                       leading: Icon(Icons.video_library_rounded, color: AppTheme.primary),
                       title: Text('Pick Raw Footage from Gallery'),
+                      subtitle: Text('Choose Timeline Editor or Cloud AI 2D Enhancement'),
                       onTap: () => Navigator.pop(ctx, 'gallery'),
                     ),
                     ListTile(
@@ -1533,7 +1541,21 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                 ),
               );
 
-              if (choice == 'camera' && context.mounted) {
+              if (choice == 'ai_2d' && context.mounted) {
+                final scriptSeed = _prompterScript.trim().isNotEmpty
+                    ? _prompterScript.trim()
+                    : p.adCopyFull.trim();
+                await open2dAnimationFlow(
+                  context,
+                  ref,
+                  projectId: projectId,
+                  calendarPieceId: p.id,
+                  initialPrompt:
+                      'Create a high-retention 2D animated video for "${p.headline}".'
+                      '${scriptSeed.isNotEmpty ? '\n\nScript:\n$scriptSeed' : ''}',
+                  initialDurationSec: _brief?.durationSec ?? 60,
+                );
+              } else if (choice == 'camera' && context.mounted) {
                 context.push('/camera', extra: {
                   'hook': prefill['hook'] ?? p.headline,
                   'script': _prompterScript,
@@ -1546,13 +1568,21 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               } else if (choice == 'gallery') {
                 final vid = await picker.pickVideo(source: ImageSource.gallery);
                 if (vid != null && context.mounted) {
-                  context.push('/studio/session', extra: {
-                    'sourcePath': vid.path,
-                    'projectId': projectId,
-                    'pieceId': p.id,
-                    'hook': prefill['hook'] ?? p.headline,
-                    'script': _prompterScript,
-                  });
+                  await showEditDestinationSheet(
+                    context,
+                    ref,
+                    localVideoPath: vid.path,
+                    projectId: projectId,
+                    pieceId: p.id,
+                    initialDurationSec: _brief?.durationSec ?? 60,
+                    onOpenTimelineEditor: () => context.push('/studio/session', extra: {
+                      'sourcePath': vid.path,
+                      'projectId': projectId,
+                      'pieceId': p.id,
+                      'hook': prefill['hook'] ?? p.headline,
+                      'script': _prompterScript,
+                    }),
+                  );
                 }
               }
             },

@@ -61,3 +61,116 @@ test('extracts calendar script beats and fallback social caption & title cleanly
     assert.ok(copy.caption.includes('#growthmarketing'));
     assert.ok(copy.caption.includes('#performancemarketing'));
 });
+
+test('reconciles READY_TO_POST calendar automations when SocialPost transitions to published or failed', async () => {
+    const { reconcileReadyToPostAutomations } = await import('./video-agent-calendar.service');
+
+    const automations = new Map<string, any>([
+        [
+            'auto-pub',
+            {
+                id: 'auto-pub',
+                userId: 'u_creator',
+                calendarPieceId: 'piece-1',
+                renderJobId: 'job-1',
+                socialPostId: 'post-1',
+                enabled: true,
+                status: 'READY_TO_POST',
+                targetPlatforms: ['instagram', 'youtube'],
+                lastError: null,
+            },
+        ],
+        [
+            'auto-fail',
+            {
+                id: 'auto-fail',
+                userId: 'u_creator',
+                calendarPieceId: 'piece-2',
+                renderJobId: 'job-2',
+                socialPostId: 'post-2',
+                enabled: true,
+                status: 'READY_TO_POST',
+                targetPlatforms: ['linkedin'],
+                lastError: null,
+            },
+        ],
+        [
+            'auto-pending',
+            {
+                id: 'auto-pending',
+                userId: 'u_creator',
+                calendarPieceId: 'piece-3',
+                renderJobId: 'job-3',
+                socialPostId: 'post-3',
+                enabled: true,
+                status: 'READY_TO_POST',
+                targetPlatforms: ['facebook'],
+                lastError: null,
+            },
+        ],
+    ]);
+
+    const pieces = new Map<string, any>([
+        ['piece-1', { id: 'piece-1', status: 'ready' }],
+        ['piece-2', { id: 'piece-2', status: 'ready' }],
+        ['piece-3', { id: 'piece-3', status: 'ready' }],
+    ]);
+    const notifications: any[] = [];
+    const pushes: any[] = [];
+
+    const fakeDb = {
+        videoCalendarAutomation: {
+            findMany: async () => [...automations.values()],
+            update: async ({ where, data }: any) => {
+                const row = automations.get(where.id);
+                Object.assign(row, data);
+                return row;
+            },
+        },
+        socialPost: {
+            findMany: async () => [
+                { id: 'post-1', status: 'published', title: 'Hook Launch Video' },
+                { id: 'post-2', status: 'failed', title: 'LinkedIn Deep Dive' },
+                { id: 'post-3', status: 'approved', title: 'Still Waiting Until 18:00' },
+            ],
+        },
+        socialPublishAttempt: {
+            findFirst: async ({ where }: any) =>
+                where.postId === 'post-2' ? { errorMessage: 'OAuth token revoked on LinkedIn' } : null,
+        },
+        calendarContentPiece: {
+            update: async ({ where, data }: any) => {
+                const p = pieces.get(where.id);
+                Object.assign(p, data);
+                return p;
+            },
+        },
+        notification: {
+            create: async ({ data }: any) => {
+                notifications.push(data);
+                return data;
+            },
+        },
+    };
+
+    const result = await reconcileReadyToPostAutomations({
+        db: fakeDb,
+        pushFn: async (opts: any) => {
+            pushes.push(opts);
+            return { sent: 1, failed: 0, targetDevices: 1 };
+        },
+    });
+
+    assert.equal(result.reconciledPosted, 1);
+    assert.equal(result.reconciledFailed, 1);
+    assert.equal(automations.get('auto-pub').status, 'POSTED');
+    assert.equal(automations.get('auto-pub').lastError, null);
+    assert.equal(pieces.get('piece-1').status, 'published');
+    assert.equal(automations.get('auto-fail').status, 'FAILED');
+    assert.equal(automations.get('auto-fail').lastError, 'OAuth token revoked on LinkedIn');
+    assert.equal(automations.get('auto-pending').status, 'READY_TO_POST');
+    assert.equal(notifications.length, 2);
+    assert.equal(pushes.length, 2);
+    assert.equal(pushes[0].data.type, 'auto_post_published');
+    assert.equal(pushes[1].data.type, 'auto_post_failed');
+});

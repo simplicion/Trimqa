@@ -71,7 +71,7 @@ const memory = new Map<string, Map<string, DeviceRecord>>();
 const registryKey = (userId: string) => `desktop:devices:v2:${userId}`;
 
 async function withRegistry<T>(redisOp: () => Promise<T>, memoryOp: () => T): Promise<T> {
-  if (redis) {
+  if (redis && redis.status === 'ready') {
     try {
       return await redisOp();
     } catch (err) {
