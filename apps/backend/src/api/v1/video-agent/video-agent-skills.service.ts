@@ -1,7 +1,12 @@
 import { prisma } from '@workspace/db';
 import { VideoAgentError } from './video-agent.service';
 import { assertSafeSkillInstructions } from './video-agent-guard';
-import { BUILT_IN_VIDEO_SKILLS, BuiltInVideoSkill } from './video-agent-skills-catalog';
+import {
+    BUILT_IN_VIDEO_SKILLS,
+    BuiltInVideoSkill,
+    ResolvedSkillPayload,
+    resolveBuiltInSkillsForJob,
+} from './video-agent-skills-catalog';
 
 export interface PublicVideoSkill {
     id: string;
@@ -207,6 +212,7 @@ export async function deleteCustomVideoSkill(params: {
 /**
  * Resolves the exact skill bundle injected into a render job's sandbox:
  * - Always includes all 5 Base Building-Block skills.
+ * - Automatically attaches `3d-pbr-cinematic-engine` when a prompt or style targets 3D objects/scenes.
  * - Adds any built-in or owning-user custom skills explicitly selected by the user.
  * - Never leaks another user's custom skills.
  */
@@ -214,40 +220,15 @@ export async function resolveSkillsForJob(params: {
     userId: string;
     companyId: string;
     skillIds?: string[];
-}): Promise<Array<{ slug: string; name: string; category: string; isBase: boolean; instructionsMd: string }>> {
-    const baseSkills = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase).map((s) => ({
-        slug: s.slug,
-        name: s.name,
-        category: s.category,
-        isBase: true,
-        instructionsMd: s.instructionsMd,
-    }));
-
-    const seen = new Set(baseSkills.map((s) => s.slug));
-    const resolved = [...baseSkills];
-    const ids = Array.isArray(params.skillIds) ? params.skillIds.map(String).filter(Boolean) : [];
-    if (ids.length === 0) return resolved;
-
-    const builtInMap = new Map(BUILT_IN_VIDEO_SKILLS.map((s) => [`builtin:${s.slug}`, s]));
-    const customIds: string[] = [];
-
-    for (const id of ids) {
-        const bi = builtInMap.get(id) || BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === id);
-        if (bi) {
-            if (!seen.has(bi.slug)) {
-                seen.add(bi.slug);
-                resolved.push({
-                    slug: bi.slug,
-                    name: bi.name,
-                    category: bi.category,
-                    isBase: bi.isBase,
-                    instructionsMd: bi.instructionsMd,
-                });
-            }
-        } else {
-            customIds.push(id);
-        }
-    }
+    prompt?: string;
+    stylePreset?: string;
+}): Promise<ResolvedSkillPayload[]> {
+    const { resolved, customIds } = resolveBuiltInSkillsForJob({
+        skillIds: params.skillIds,
+        prompt: params.prompt,
+        stylePreset: params.stylePreset,
+    });
+    const seen = new Set(resolved.map((s) => s.slug));
 
     if (customIds.length > 0) {
         const db = prisma as any;

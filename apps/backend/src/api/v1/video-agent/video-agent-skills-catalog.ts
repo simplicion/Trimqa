@@ -100,6 +100,7 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         instructionsMd: [
             '# 3D Studio Engine (Three.js + PBR + Shaders)',
             'Whenever creating any 3D object or 3D scene in `/workspace/project/src`, use `three` + `/workspace/project/src/lib/threeStage.ts` driven deterministically by Remotion `useCurrentFrame() / fps` (with `Config.setChromiumOpenGlRenderer("swangle")` in `remotion.config.ts`).',
+            '**CRITICAL REACT LIFECYCLE RULE FOR WEBGL:** Initialize `createStudioStage(canvas, width, height, ...)` INSIDE `React.useLayoutEffect` (NOT `useEffect`) BEFORE your frame-update `useLayoutEffect`, OR draw the initial frame immediately inside the init `useLayoutEffect`. If init sits in `useEffect` and draw sits in `useLayoutEffect`, `remotion still` captures an empty black canvas on single-frame renders!',
             '',
             '## Default 8-Layer 3D Craft Stack (Apply Automatically Unless User Overrides)',
             '1. **Procedural Modeling:** Compose multi-part `LatheGeometry`, beveled `ExtrudeGeometry`, `TubeGeometry`, and custom `BufferGeometry` assemblies — never bare single-primitive spheres or boxes.',
@@ -130,9 +131,9 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         tags: ['2d', 'animation', 'remotion', 'easing'],
         instructionsMd: [
             '# 2D Animation Master Workflow',
-            '- Pick ONE route per video: explainer/motion graphics (Remotion/HTML), silent story (Canvas+FFmpeg), or talking character (lip-sync).',
+            '- Pick ONE clean visual route per video: explainer/motion graphics (Remotion/HTML), silent story (Canvas+FFmpeg), or talking character (lip-sync).',
             '- Apply anticipation, ease-out starts, ease-in stops, arcs, and overlapping action.',
-            '- Keep visual identity (palette, typography, character design) consistent across every scene.',
+            '- Maintain studio restraint: 2-3 coherent colors max, crisp typography hierarchy, generous open breathing room, zero AI slop gradients or visual clutter.',
         ].join('\n'),
     },
     {
@@ -452,3 +453,65 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         ].join('\n'),
     },
 ];
+
+const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object)\b/i;
+
+export interface ResolvedSkillPayload {
+    slug: string;
+    name: string;
+    category: string;
+    isBase: boolean;
+    instructionsMd: string;
+}
+
+/**
+ * Pure built-in skill resolver: always includes all 5 Base Building-Block skills,
+ * automatically attaches `3d-pbr-cinematic-engine` when the prompt/style mentions 3D,
+ * and returns unresolved custom skill IDs for DB lookup.
+ */
+export function resolveBuiltInSkillsForJob(params: {
+    skillIds?: string[];
+    prompt?: string;
+    stylePreset?: string;
+}): { resolved: ResolvedSkillPayload[]; customIds: string[] } {
+    const resolved: ResolvedSkillPayload[] = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase).map((s) => ({
+        slug: s.slug,
+        name: s.name,
+        category: s.category,
+        isBase: true,
+        instructionsMd: s.instructionsMd,
+    }));
+
+    const seen = new Set(resolved.map((s) => s.slug));
+    const ids = Array.isArray(params.skillIds) ? params.skillIds.map(String).filter(Boolean) : [];
+    if (
+        (params.stylePreset === '3d_studio' || AUTO_3D_HINT_RE.test(String(params.prompt || ''))) &&
+        !ids.includes('builtin:3d-pbr-cinematic-engine') &&
+        !ids.includes('3d-pbr-cinematic-engine')
+    ) {
+        ids.push('builtin:3d-pbr-cinematic-engine');
+    }
+
+    const builtInMap = new Map(BUILT_IN_VIDEO_SKILLS.map((s) => [`builtin:${s.slug}`, s]));
+    const customIds: string[] = [];
+
+    for (const id of ids) {
+        const bi = builtInMap.get(id) || BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === id);
+        if (bi) {
+            if (!seen.has(bi.slug)) {
+                seen.add(bi.slug);
+                resolved.push({
+                    slug: bi.slug,
+                    name: bi.name,
+                    category: bi.category,
+                    isBase: bi.isBase,
+                    instructionsMd: bi.instructionsMd,
+                });
+            }
+        } else {
+            customIds.push(id);
+        }
+    }
+
+    return { resolved, customIds };
+}

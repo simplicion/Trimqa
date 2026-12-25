@@ -75,6 +75,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   bool _appliedDefaultStyle = false;
   String _voiceMode = 'ai_voice';
   String _voiceId = 'ryan';
+  final _voiceStyleController = TextEditingController();
   Set<String> _selectedSkillIds = {};
   final List<UploadedVideoAsset> _attachments = [];
   bool _uploading = false;
@@ -178,6 +179,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   void dispose() {
     _pollTimer?.cancel();
     _promptController.dispose();
+    _voiceStyleController.dispose();
     super.dispose();
   }
 
@@ -300,6 +302,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               'style': _stylePreset,
               'voiceMode': _voiceMode,
               'voiceId': _voiceId,
+              if (_voiceMode == 'ai_voice' &&
+                  _voiceId.startsWith('gemini_') &&
+                  _voiceStyleController.text.trim().isNotEmpty)
+                'voiceStyle': _voiceStyleController.text.trim(),
             },
           );
       ref.invalidate(videoRenderJobsProvider);
@@ -520,6 +526,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         }),
                         ...[
                           ('kinetic_explainer', 'Kinetic Explainer'),
+                          ('3d_studio', '3D Studio (PBR)'),
                           ('data_story', 'Animated Charts'),
                           ('saas_demo', 'SaaS Product'),
                           ('minimal_editorial', 'Editorial'),
@@ -531,6 +538,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                             onSelected: (_) => setState(() {
                               _selectedCustomStyle = null;
                               _stylePreset = entry.$1;
+                              if (entry.$1 == '3d_studio') {
+                                _selectedSkillIds = {..._selectedSkillIds, 'builtin:3d-pbr-cinematic-engine'};
+                              }
                             }),
                             selectedColor: const Color(0xFF0EA5E9),
                             backgroundColor: const Color(0xFF1E293B),
@@ -650,6 +660,23 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 ],
               ],
             ),
+            if (_voiceMode == 'ai_voice' && _voiceId.startsWith('gemini_')) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _voiceStyleController,
+                style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                decoration: InputDecoration(
+                  labelText: 'Gemini Voice Delivery / Mood (optional)',
+                  hintText: 'e.g. calm confident narrator, warm founder, punchy energetic hook',
+                  hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 11.5),
+                  labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
+                  filled: true,
+                  fillColor: const Color(0xFF1E293B),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,

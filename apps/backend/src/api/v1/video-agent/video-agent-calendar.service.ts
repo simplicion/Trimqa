@@ -325,13 +325,13 @@ export async function executeAutomationItem(automationId: string) {
             Array.isArray(auto.skillIds) && auto.skillIds.length > 0
                 ? auto.skillIds.map(String)
                 : (editingStyle?.defaultSkillIds || []);
+        const prompt = buildCalendarPieceRenderPrompt(piece, auto.durationSec);
         const resolvedSkills = await resolveSkillsForJob({
             userId: auto.userId,
             companyId: auto.companyId,
             skillIds: effectiveSkillIds,
+            prompt,
         });
-
-        const prompt = buildCalendarPieceRenderPrompt(piece, auto.durationSec);
         const job = await createRenderJob({
             userId: auto.userId,
             companyId: auto.companyId,

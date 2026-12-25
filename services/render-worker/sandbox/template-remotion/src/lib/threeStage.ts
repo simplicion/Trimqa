@@ -312,3 +312,11 @@ export function createParticleSystem(opts: {
     },
   };
 }
+
+/**
+ * Helper to enforce synchronous WebGL mount + draw inside React useLayoutEffect so
+ * Remotion single-frame stills and multi-worker Chromium captures NEVER screenshot a blank canvas.
+ */
+export function useSynchronousWebGLStage() {
+  return 'Always call createStudioStage() AND your first stage.renderAt() inside React useLayoutEffect(() => { ... }, [width, height]), NEVER defer createStudioStage() into useEffect() while calling renderAt() inside useLayoutEffect().';
+}

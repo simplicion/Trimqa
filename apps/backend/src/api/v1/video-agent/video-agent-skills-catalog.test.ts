@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BUILT_IN_VIDEO_SKILLS } from './video-agent-skills-catalog';
+import { BUILT_IN_VIDEO_SKILLS, resolveBuiltInSkillsForJob } from './video-agent-skills-catalog';
 
 test('built-in skills catalog has unique slugs and valid markdown instructions', () => {
     const slugs = new Set<string>();
@@ -35,4 +35,9 @@ test('includes exactly 5 base building-block skills and covers both source proje
     assert.match(threeD.instructionsMd, /Particle System/);
     assert.match(threeD.instructionsMd, /Bloom/);
     assert.match(threeD.instructionsMd, /Simplicity Override/);
+    assert.match(threeD.instructionsMd, /useLayoutEffect/);
+
+    const autoResolved = resolveBuiltInSkillsForJob({ prompt: 'Create a 3D spinning titanium object' });
+    assert.ok(autoResolved.resolved.some((s) => s.slug === '3d-pbr-cinematic-engine'));
+    assert.equal(autoResolved.resolved.filter((s) => s.isBase).length, 5);
 });
