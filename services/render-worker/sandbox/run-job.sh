@@ -15,9 +15,10 @@ mkdir -p "${OUT_DIR:-/workspace/out}"
 # Seed starter Remotion + Three.js template if this is a fresh job (do not overwrite revision source)
 if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
   cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/remotion.config.ts /opt/template-remotion/src /workspace/project/
-elif [ -d /opt/template-remotion/src/lib ] && [ ! -e /workspace/project/src/lib/threeStage.ts ]; then
+elif [ -d /opt/template-remotion/src/lib ]; then
   mkdir -p /workspace/project/src/lib
-  cp -rn /opt/template-remotion/src/lib/threeStage.ts /workspace/project/src/lib/threeStage.ts
+  cp -f /opt/template-remotion/src/lib/threeStage.ts /workspace/project/src/lib/threeStage.ts
+  cp -f /opt/template-remotion/src/lib/rapierRig.ts /workspace/project/src/lib/rapierRig.ts
 fi
 # Ensure headless WebGL works cleanly even on older resumed workspaces
 if [ -f /opt/template-remotion/remotion.config.ts ] && [ ! -f /workspace/project/remotion.config.ts ]; then
