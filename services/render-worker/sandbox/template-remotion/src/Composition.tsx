@@ -1,11 +1,11 @@
 import React from 'react';
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 
-export interface MainCompositionProps {
+export type MainCompositionProps = {
   title: string;
   subtitle: string;
   accentColor: string;
-}
+};
 
 export const MainComposition: React.FC<MainCompositionProps> = ({
   title,
