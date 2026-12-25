@@ -133,7 +133,9 @@ class SessionController extends AsyncNotifier<Session?> {
     if (current == null) return;
     try {
       final ent = await _repo.checkDedicatedBilling();
-      state = AsyncData(current.copyWith(entitlement: ent));
+      if (ent != null) {
+        state = AsyncData(current.copyWith(entitlement: ent));
+      }
     } catch (e) {
       debugPrint('[refreshEntitlement] notice: $e');
     }

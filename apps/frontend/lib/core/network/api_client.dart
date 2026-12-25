@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -255,9 +256,35 @@ class ApiClient {
 
   // ── interceptor ────────────────────────────────────────────────────────────
 
+  /// Returns `true` if [token] is a JWT whose `exp` is already past or within 2 minutes.
+  /// Non-JWT test tokens or tokens without an `exp` claim return `false` so nothing is
+  /// altered needlessly.
+  bool _isJwtExpiringSoon(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (decoded is! Map) return false;
+      final exp = decoded['exp'];
+      if (exp is! num) return false;
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      return exp.toInt() <= nowSec + 120;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
     if (options.extra['auth'] != false) {
-      final token = await _tokens.accessToken;
+      var token = await _tokens.accessToken;
+      final isAuthEndpoint = options.path.contains('/api/auth/');
+      if (!isAuthEndpoint && token != null && token.isNotEmpty && _isJwtExpiringSoon(token)) {
+        final outcome = await _refreshAccessToken();
+        if (outcome case _Refreshed(:final token_)) {
+          token = token_;
+        }
+      }
       if (token != null && token.isNotEmpty) options.headers['Authorization'] = 'Bearer $token';
     }
     if (options.extra['device'] == true) {
@@ -284,9 +311,11 @@ class ApiClient {
     final opts = err.requestOptions;
     final path = opts.path;
     final isBilling = path.contains('/billing') || path.contains('/billing/status') || path.contains('/billing/checkout');
+    final isMeCheck = path.contains('/auth/me');
     final canRefresh = status == 401 && opts.extra['auth'] != false && opts.extra['retried'] != true;
     if (!canRefresh) {
-      if (status == 401 && opts.extra['auth'] != false && opts.extra['retried'] == true && !isBilling) {
+      if (status == 401 && opts.extra['auth'] != false && opts.extra['retried'] == true && !isBilling && isMeCheck) {
+        await _tokens.clearSession();
         onSessionExpired?.call();
       }
       return handler.next(err);
@@ -317,7 +346,10 @@ class ApiClient {
       final retried = await dio.fetch<Object?>(opts);
       return handler.resolve(retried);
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401 && !isBilling) onSessionExpired?.call();
+      if (e.response?.statusCode == 401 && !isBilling && isMeCheck) {
+        await _tokens.clearSession();
+        onSessionExpired?.call();
+      }
       return handler.next(e);
     }
   }
@@ -341,20 +373,31 @@ class ApiClient {
       final res = await _refreshDio.post<Object?>(
         '/api/auth/refresh',
         data: {'refreshToken': refreshToken},
+        options: Options(extra: {'auth': false}),
       );
       final data = res.data;
       final token = data is Map ? (data['token'] ?? data['accessToken']) as String? : null;
       if (token == null || token.isEmpty) {
-        await _tokens.clearSession();
-        return const _RefreshRejected();
+        return _RefreshNetworkFailure(
+          DioException(
+            requestOptions: res.requestOptions,
+            response: res,
+            type: DioExceptionType.badResponse,
+            message: 'Refresh response did not include an access token',
+          ),
+        );
       }
       // Servers with sliding rotation return a fresh refresh token; older ones do not.
-      final rotated = data is Map ? data['refreshToken'] as String? : null;
+      final rotated = data is Map ? (data['refreshToken'] ?? data['refresh_token']) as String? : null;
       await _tokens.saveSession(accessToken: token, refreshToken: (rotated?.isNotEmpty ?? false) ? rotated : null);
       return _Refreshed(token);
     } on DioException catch (e) {
       final status = e.response?.statusCode;
-      if (status == 401 || status == 403) {
+      final body = e.response?.data;
+      final code = body is Map ? body['code']?.toString() : null;
+      final explicitSessionInvalid =
+          (status == 401 || status == 403) && code != 'IDENTITY_UNAVAILABLE' && code != 'AUTH_STORAGE_UNAVAILABLE';
+      if (explicitSessionInvalid) {
         await _tokens.clearSession();
         return const _RefreshRejected();
       }

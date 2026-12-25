@@ -209,3 +209,75 @@ test('createCheckout converts >= 28 days automatically to $20 monthly plan', asy
         dbStub.restore();
     }
 });
+
+test('getBillingStatus marks crossed expiry as EXPIRED in DB and locks access cleanly', async () => {
+    const dbStub = stubUserDb();
+    dbStub.userRecord.subscriptionStatus = 'active';
+    dbStub.userRecord.billingMetadata = {
+        creatorPass: {
+            type: 'recharge',
+            days: 3,
+            status: 'ACTIVE',
+            startsAt: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+            expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+    };
+
+    try {
+        const st = await SocialBillingService.getBillingStatus('user_1');
+        assert.equal(st.canAccess, false);
+        assert.equal(st.lockReason, 'subscriptionExpired');
+        assert.equal(dbStub.userRecord.subscriptionStatus, 'expired');
+        assert.equal(dbStub.userRecord.billingMetadata.creatorPass.status, 'EXPIRED');
+    } finally {
+        dbStub.restore();
+    }
+});
+
+test('handleWebhook is idempotent by sessionId/eventId and enforces ownership in verifyCheckoutSession', async () => {
+    const dbStub = stubUserDb();
+    const origWebhookSecret = process.env['180_WEBHOOK_SECRET'];
+    const origFetch = globalThis.fetch;
+    process.env['180_WEBHOOK_SECRET'] = 'wh_idem_secret';
+
+    const eventPayload = {
+        type: 'payment.succeeded',
+        data: {
+            id: 'cs_wh_idem_1',
+            amount: 20,
+            metadata: { userId: 'user_1', type: 'monthly' },
+        },
+    };
+    const rawBuf = Buffer.from(JSON.stringify(eventPayload), 'utf8');
+    const sig = crypto.createHmac('sha256', 'wh_idem_secret').update(rawBuf).digest('hex');
+
+    try {
+        await SocialBillingService.handleWebhook(rawBuf, { 'x-180-signature': sig });
+        const firstExpiry = dbStub.userRecord.billingMetadata.creatorPass.expiresAt;
+
+        // Re-delivering the exact same webhook must NOT double-credit days
+        await SocialBillingService.handleWebhook(rawBuf, { 'x-180-signature': sig });
+        assert.equal(dbStub.userRecord.billingMetadata.creatorPass.expiresAt, firstExpiry);
+
+        // Cross-user checkout session ownership check rejects mismatched session metadata with 403
+        globalThis.fetch = (async () =>
+            new Response(
+                JSON.stringify({
+                    success: true,
+                    status: 'CAPTURED',
+                    isPaid: true,
+                    metadata: { userId: 'different_user_2', userEmail: 'other@example.com', type: 'monthly' },
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            )) as any;
+
+        await assert.rejects(
+            () => SocialBillingService.verifyCheckoutSession('cs_other_user', 'user_1', 'u@example.com'),
+            (err: any) => err?.statusCode === 403 && err?.code === 'SESSION_OWNERSHIP_MISMATCH'
+        );
+    } finally {
+        globalThis.fetch = origFetch;
+        process.env['180_WEBHOOK_SECRET'] = origWebhookSecret;
+        dbStub.restore();
+    }
+});

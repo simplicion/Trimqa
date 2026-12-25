@@ -45,10 +45,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         try {
           final sso = OneEightySsoService();
           final data = await sso.handleCallbackUri(cb.uri);
-          final accessToken = data['access_token'] as String;
-          final refreshToken = data['refresh_token'] as String?;
-          await ref.read(tokenStoreProvider).saveSession(accessToken: accessToken, refreshToken: refreshToken);
-          await ref.read(sessionProvider.notifier).retryRestore();
+          await _persistSsoAndRestore(data);
         } catch (e) {
           if (mounted) setState(() => _error = errorText(e));
         } finally {
@@ -73,6 +70,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
+  /// Persists SSO tokens and upgrades short-lived upstream SSO tokens via `/api/auth/sso-exchange`
+  /// when a durable Trimqa refreshToken is missing, preventing future automatic logouts.
+  Future<void> _persistSsoAndRestore(Map<String, dynamic> data) async {
+    var accessToken = (data['access_token'] ?? data['accessToken'] ?? data['token'] ?? data['id_token']) as String?;
+    var refreshToken = (data['refresh_token'] ?? data['refreshToken']) as String?;
+    if (accessToken == null || accessToken.isEmpty) return;
+
+    if (refreshToken == null || refreshToken.isEmpty) {
+      try {
+        final exchanged = await ref.read(apiClientProvider).post(
+          '/api/auth/sso-exchange',
+          auth: false,
+          body: {'token': accessToken},
+        );
+        final nextAccess = (exchanged['token'] ?? exchanged['accessToken'] ?? exchanged['access_token']) as String?;
+        final nextRefresh = (exchanged['refreshToken'] ?? exchanged['refresh_token']) as String?;
+        if (nextAccess != null && nextAccess.isNotEmpty) {
+          accessToken = nextAccess;
+        }
+        if (nextRefresh != null && nextRefresh.isNotEmpty) {
+          refreshToken = nextRefresh;
+        }
+      } catch (_) {}
+    }
+
+    await ref.read(tokenStoreProvider).saveSession(
+          accessToken: accessToken!,
+          refreshToken: refreshToken,
+        );
+    await ref.read(sessionProvider.notifier).retryRestore();
+  }
+
   Future<void> _loginWith180Identity({bool fullScreen = true}) async {
     setState(() {
       _busy = true;
@@ -86,12 +115,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         fullScreen: fullScreen,
       );
       if (data != null && (data['access_token'] != null || data['id_token'] != null)) {
-        final accessToken = (data['access_token'] ?? data['id_token']) as String;
-        final refreshToken = (data['refresh_token'] ?? data['refreshToken']) as String?;
-        await ref.read(tokenStoreProvider).saveSession(accessToken: accessToken, refreshToken: refreshToken);
-        await ref.read(sessionProvider.notifier).retryRestore();
+        await _persistSsoAndRestore(data);
         var session = ref.read(sessionProvider).valueOrNull;
         if (session == null && mounted) {
+          final accessToken = (data['access_token'] ?? data['id_token']) as String;
+          final refreshToken = (data['refresh_token'] ?? data['refreshToken']) as String?;
           final idToken = data['id_token'] as String?;
           if (idToken != null && idToken.isNotEmpty && idToken != accessToken) {
             await ref.read(tokenStoreProvider).saveSession(accessToken: idToken, refreshToken: refreshToken);

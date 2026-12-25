@@ -146,6 +146,24 @@ export class SocialBillingService {
                     },
                 };
             }
+
+            // Persist expired status cleanly once when a previously active pass crosses its expiry boundary.
+            if (user?.id && (pass.status !== 'EXPIRED' || user?.subscriptionStatus !== 'expired')) {
+                const expiredPass = {
+                    ...pass,
+                    status: 'EXPIRED',
+                    expiredAt: pass.expiredAt || new Date(now).toISOString(),
+                };
+                try {
+                    await (prisma as any).user.update({
+                        where: { id: user.id },
+                        data: {
+                            billingMetadata: { ...metadata, creatorPass: expiredPass },
+                            subscriptionStatus: 'expired',
+                        },
+                    });
+                } catch (_) {}
+            }
         }
 
         const expiredDateStr = pass?.expiresAt ? new Date(pass.expiresAt).toISOString() : null;
@@ -395,9 +413,15 @@ export class SocialBillingService {
 
     static async verifyCheckoutSession(sessionId: string, userId: string, userEmail?: string) {
         const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
+        const clientId = process.env['180_CLIENT_ID'] || process.env.ONE_EIGHTY_CLIENT_ID;
+        const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.ONE_EIGHTY_CLIENT_SECRET;
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (clientId) headers['x-client-id'] = clientId;
+        if (clientSecret) headers['x-client-secret'] = clientSecret;
+
         const statusRes = await fetch(`${identityServer}/api/v1/checkout/sessions/${encodeURIComponent(sessionId)}/status`, {
             method: 'GET',
-            headers: { 'Accept': 'application/json' },
+            headers,
         });
         if (!statusRes.ok) {
             throw new Error(`180 Pay session status check failed (HTTP ${statusRes.status})`);
@@ -405,18 +429,47 @@ export class SocialBillingService {
         const data: any = await statusRes.json();
         const state = String(data.status || data.paymentStatus || '').toLowerCase();
         const isSettled = this.isRemoteSessionPaid(data);
+        const callerUser = await this.resolveUser(userId, userEmail);
+        const callerMeta = parseBillingMetadata(callerUser?.billingMetadata);
+        const meta = data.metadata || {};
+
+        if (meta.userId && callerUser?.id) {
+            const knownCallerIds = new Set(
+                [callerUser.id, callerUser.ssoId, userId].filter(Boolean).map((v) => String(v).trim())
+            );
+            const targetMetaId = String(meta.userId).trim();
+            const emailMatches = Boolean(
+                meta.userEmail &&
+                callerUser.email &&
+                String(meta.userEmail).trim().toLowerCase() === String(callerUser.email).trim().toLowerCase()
+            );
+            if (!knownCallerIds.has(targetMetaId) && !emailMatches) {
+                throw Object.assign(new Error('Checkout session belongs to a different account.'), {
+                    statusCode: 403,
+                    code: 'SESSION_OWNERSHIP_MISMATCH',
+                });
+            }
+        }
+
+        if (!isSettled && ['failed', 'expired', 'cancelled', 'canceled'].includes(state)) {
+            if (callerUser?.id && Array.isArray(callerMeta.pendingCheckoutSessions)) {
+                const pruned = callerMeta.pendingCheckoutSessions.filter((s: any) => s?.sessionId !== sessionId);
+                if (pruned.length !== callerMeta.pendingCheckoutSessions.length) {
+                    try {
+                        await (prisma as any).user.update({
+                            where: { id: callerUser.id },
+                            data: { billingMetadata: { ...callerMeta, pendingCheckoutSessions: pruned } },
+                        });
+                    } catch (_) {}
+                }
+            }
+        }
 
         let pass: any = null;
         if (isSettled) {
-            const meta = data.metadata || {};
-            let storedPending: any = null;
-            try {
-                const user = await this.resolveUser(meta.userId || userId, meta.userEmail || userEmail);
-                const curMeta = parseBillingMetadata(user?.billingMetadata);
-                if (Array.isArray(curMeta.pendingCheckoutSessions)) {
-                    storedPending = curMeta.pendingCheckoutSessions.find((s: any) => s?.sessionId === sessionId);
-                }
-            } catch (_) {}
+            const storedPending = Array.isArray(callerMeta.pendingCheckoutSessions)
+                ? callerMeta.pendingCheckoutSessions.find((s: any) => s?.sessionId === sessionId)
+                : null;
 
             const resolvedType = (meta.type || storedPending?.type) === 'recharge' ? 'recharge' : 'monthly';
             const resolvedDays = meta.days
@@ -444,6 +497,12 @@ export class SocialBillingService {
             process.env.ONE_EIGHTY_WEBHOOK_SECRET ||
             process.env['180_CLIENT_SECRET'] ||
             process.env.ONE_EIGHTY_CLIENT_SECRET;
+
+        if (process.env.NODE_ENV === 'production' && !secret) {
+            const err: any = new Error('Webhook signing secret is not configured in production.');
+            err.statusCode = 401;
+            throw err;
+        }
 
         const signatureHeader =
             headers?.['x-180-signature'] || headers?.['X-180-Signature'];
@@ -476,6 +535,38 @@ export class SocialBillingService {
             : rawOrParsedBody;
 
         const eventType = String(payload?.type || payload?.event || '').toLowerCase();
+        const obj = payload?.data?.object || payload?.data || payload;
+        const meta = obj?.metadata || payload?.metadata || {};
+        const targetUserId = meta.userId || obj?.userId || payload?.userId;
+        const targetEmail = meta.userEmail || obj?.customerEmail || payload?.email;
+
+        if (['subscription.cancelled', 'subscription.canceled', 'subscription.expired', 'charge.refunded'].includes(eventType)) {
+            if (targetUserId || targetEmail) {
+                const user = await this.resolveUser(targetUserId, targetEmail);
+                const curMeta = parseBillingMetadata(user?.billingMetadata);
+                if (user?.id && curMeta.creatorPass) {
+                    const immediateExpire = eventType === 'subscription.expired' || eventType === 'charge.refunded';
+                    await (prisma as any).user.update({
+                        where: { id: user.id },
+                        data: {
+                            billingMetadata: {
+                                ...curMeta,
+                                creatorPass: {
+                                    ...curMeta.creatorPass,
+                                    status: immediateExpire ? 'EXPIRED' : 'CANCELLED',
+                                    cancelAtPeriodEnd: true,
+                                    autoRenew: false,
+                                    ...(immediateExpire ? { expiresAt: new Date().toISOString() } : {}),
+                                },
+                            },
+                            subscriptionStatus: immediateExpire ? 'expired' : 'cancelled',
+                        },
+                    });
+                }
+            }
+            return { received: true, status: 'processed', eventType };
+        }
+
         const isIgnorableEvent =
             eventType &&
             !['payment.succeeded', 'checkout.session.completed', 'subscription.activated', 'invoice.paid', 'monthly', 'recharge'].includes(eventType);
@@ -484,16 +575,16 @@ export class SocialBillingService {
             return { received: true, status: 'ignored', eventType };
         }
 
-        const obj = payload?.data?.object || payload?.data || payload;
-        const meta = obj?.metadata || payload?.metadata || {};
-        const targetUserId = meta.userId || obj?.userId || payload?.userId;
-        const targetEmail = meta.userEmail || obj?.customerEmail || payload?.email;
+        const idempotentSessionId =
+            String(obj?.sessionId || obj?.checkoutSessionId || obj?.id || payload?.sessionId || payload?.id || '').trim() ||
+            undefined;
 
         if (targetUserId || targetEmail) {
             await this.activatePass(targetUserId || String(targetEmail), {
                 type: (meta.type || payload?.type) === 'recharge' ? 'recharge' : 'monthly',
                 days: meta.days || payload?.days ? parseInt(String(meta.days || payload?.days), 10) : undefined,
                 amount: obj?.amount || payload?.amount ? Number(obj?.amount || payload?.amount) : undefined,
+                sessionId: idempotentSessionId,
                 userEmail: targetEmail,
             });
         }

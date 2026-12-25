@@ -166,8 +166,8 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
         if (decoded.sid && tokenUserId && !(await isSessionActive(String(tokenUserId), String(decoded.sid)))) {
             return res.status(401).json({
                 success: false,
-                code: 'SESSION_REPLACED',
-                error: 'You signed in on another session. Only one active session is allowed per account.',
+                code: 'SESSION_REVOKED',
+                error: 'Session was signed out. Please log in again.',
             });
         }
 

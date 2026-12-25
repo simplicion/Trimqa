@@ -165,4 +165,54 @@ void main() {
     await settle(tester);
     expect(b.requests.where((r) => r.method == 'POST' && r.path == '$sm/billing/cancel'), hasLength(1));
   });
+
+  appTest('transient 503 on billing status refresh does NOT falsely lock an active paid session', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'hasActiveSubscription': true,
+        'hasActivePass': false,
+        'passDaysRemaining': 28,
+      });
+    final h = await pumpApp(tester, b);
+    expect(h.container.read(sessionProvider).value!.entitlement.hasSocial, isTrue);
+
+    b.json('GET', '$sm/billing/status', {'error': 'Service unavailable'}, status: 503);
+    await drive(tester, h.container.read(sessionProvider.notifier).refreshEntitlement());
+    await settle(tester);
+
+    expect(h.container.read(sessionProvider).value!.entitlement.hasSocial, isTrue);
+    expect(find.byType(FeatureLockView), findsNothing);
+  });
+
+  appTest('transient 503 on token refresh keeps session signed in without logging out', (tester) async {
+    final b = seededBackend();
+    final h = await pumpApp(tester, b);
+    expect(h.container.read(sessionProvider).value, isNotNull);
+
+    // Simulating a transient 503 on refresh must keep session alive instead of calling logout
+    b.json('POST', '/api/auth/refresh', {'code': 'IDENTITY_UNAVAILABLE'}, status: 503);
+    b.json('GET', '$sm/projects', {'error': 'expired'}, status: 401);
+    expect(await driveError(tester, h.container.read(socialApiProvider).listProjects()), isA<ApiException>());
+    await settle(tester);
+
+    expect(h.container.read(sessionProvider).value, isNotNull);
+  });
+
+  appTest('valid refresh token recovers seamlessly from 401 without logging out', (tester) async {
+    final b = seededBackend();
+    final h = await pumpApp(tester, b);
+    expect(h.container.read(sessionProvider).value, isNotNull);
+
+    // Simulate expired access token on the next request while refresh succeeds
+    b.validAccessToken = 'access-refreshed-2';
+    final projects = await drive(tester, h.container.read(socialApiProvider).listProjects());
+    await settle(tester);
+
+    expect(projects, isNotEmpty);
+    expect(h.container.read(sessionProvider).value, isNotNull);
+    expect(b.calls('POST', '/api/auth/refresh'), hasLength(1));
+  });
 }

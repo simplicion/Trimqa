@@ -16,6 +16,7 @@ import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 
 import { protect, AuthenticatedRequest } from './middleware/auth';
+import { requireActiveSubscriptionOrPass } from './middleware/creator-access-guard';
 import authRoutes from './routes/auth.routes';
 import filesRoutes from './routes/files.routes';
 import { isR2Configured, uploadBufferToR2 } from './services/storage/r2-storage';
@@ -256,9 +257,9 @@ app.use('/v1/social-media', protect, socialMediaRoutes);
 app.use('/social-media', protect, socialMediaRoutes);
 
 // ─── Media Editor & Studio Engine (Transcriptions, Captions, AI Director) ─────
-app.use('/api/v1/media-editor', protect, mediaEditorRoutes);
-app.use('/v1/media-editor', protect, mediaEditorRoutes);
-app.use('/media-editor', protect, mediaEditorRoutes);
+app.use('/api/v1/media-editor', protect, requireActiveSubscriptionOrPass, mediaEditorRoutes);
+app.use('/v1/media-editor', protect, requireActiveSubscriptionOrPass, mediaEditorRoutes);
+app.use('/media-editor', protect, requireActiveSubscriptionOrPass, mediaEditorRoutes);
 
 // ─── Creator Feature Flags & Billing Compatibility ────────────────────────────
 app.get('/api/feature-flags', (req: Request, res: Response) => {
@@ -292,8 +293,8 @@ app.use('/api/desktop', protect, desktopRoutes);
 app.use('/desktop', protect, desktopRoutes);
 
 // ─── Isolated 2D Animation Video Agent (Claude Code / Google Antigravity) ─────
-app.use('/api/v1/video-agent', protect, videoAgentRoutes);
-app.use('/v1/video-agent', protect, videoAgentRoutes);
+app.use('/api/v1/video-agent', protect, requireActiveSubscriptionOrPass, videoAgentRoutes);
+app.use('/v1/video-agent', protect, requireActiveSubscriptionOrPass, videoAgentRoutes);
 app.use('/internal/video-agent', videoAgentInternalRouter);
 
 // ─── Error Handling ───────────────────────────────────────────────────────────

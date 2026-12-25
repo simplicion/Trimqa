@@ -308,7 +308,13 @@ router.get('/sessions/:sessionId/status', protect, async (req: Request, res: Res
         return res.json({ success: true, ...result });
     } catch (error: any) {
         console.error('[SocialBillingRoutes] Session status check error:', error);
-        return res.status(502).json({ success: false, error: 'SESSION_STATUS_FAILED', message: error.message });
+        const status = Number(error?.statusCode);
+        const httpStatus = Number.isInteger(status) && status >= 400 && status < 600 ? status : 502;
+        return res.status(httpStatus).json({
+            success: false,
+            error: error?.code || 'SESSION_STATUS_FAILED',
+            message: error.message,
+        });
     }
 });
 

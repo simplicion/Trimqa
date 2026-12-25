@@ -123,7 +123,9 @@ class AuthRepository {
     }
   }
 
-  Future<Entitlement> checkDedicatedBilling() async {
+  /// Checks dedicated billing status; returns `null` on transient network/5xx blips
+  /// so active paid users are never falsely locked out when offline or fluctuating.
+  Future<Entitlement?> checkDedicatedBilling() async {
     try {
       final billingJson = await _api.get('/api/v1/social-media/billing/status');
       final creatorBilling = CreatorBillingStatus.fromJson(billingJson);
@@ -144,13 +146,13 @@ class AuthRepository {
           message: creatorBilling.message ?? 'Your creator pass or subscription has expired. Subscribe or recharge to unlock full access.',
         );
       }
-    } catch (e) {
-      return Entitlement(
-        lockReason: LockReason.subscriptionExpired,
-        isPaidPlan: false,
-        enabledApps: const [],
-        message: 'Your subscription or daily pass has expired.',
-      );
+    } on ApiException catch (e) {
+      if (e.isAccessLock) {
+        return Entitlement(lockReason: _lockFor(e), message: e.message);
+      }
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -192,7 +194,26 @@ class AuthRepository {
         );
       }
     } catch (_) {
-      // Fallback to legacy workspace billing checks if dedicated billing route not reached
+      final embeddedBilling = jMapOrNull(me['billingStatus']);
+      if (embeddedBilling != null) {
+        final creatorBilling = CreatorBillingStatus.fromJson(embeddedBilling);
+        if (creatorBilling.canAccess) {
+          return Entitlement(
+            lockReason: null,
+            isPaidPlan: creatorBilling.hasActiveSubscription || creatorBilling.hasActivePass,
+            enabledApps: const [AppConfig.socialAppId],
+            creatorBilling: creatorBilling,
+            message: creatorBilling.message,
+          );
+        }
+        return Entitlement(
+          lockReason: LockReason.subscriptionExpired,
+          isPaidPlan: false,
+          enabledApps: const [],
+          creatorBilling: creatorBilling,
+          message: creatorBilling.message ?? 'Your creator pass or subscription has expired.',
+        );
+      }
     }
 
     const app = AppConfig.socialAppId;

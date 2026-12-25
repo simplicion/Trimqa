@@ -7,7 +7,7 @@ import { prisma } from '@workspace/db';
 import authRoutes from '../../../routes/auth.routes';
 import { protect } from '../../../middleware/auth';
 import desktopRoutes from '../desktop/desktop.routes';
-import { __clearActiveSessionsForTest, setActiveSession } from '../../../services/session/active-session.service';
+import { __clearActiveSessionsForTest, clearActiveSession, setActiveSession } from '../../../services/session/active-session.service';
 import inboxRoutes from './inbox/social-inbox.routes';
 import {
     AiReplyAllService,
@@ -582,7 +582,7 @@ test('V3: PlatformVideosService aggregates Home platform summaries & video hub c
     }
 });
 
-test('V4: Single active session per User ID rejects superseded JWT with 401 SESSION_REPLACED', async () => {
+test('V4: Multi-session login keeps active devices signed in and explicit logout revokes only that session', async () => {
     __clearActiveSessionsForTest();
     const origUser = (prisma as any).user;
     (prisma as any).user = {
@@ -602,16 +602,25 @@ test('V4: Single active session per User ID rejects superseded JWT with 401 SESS
             const res1 = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
             assert.equal(res1.status, 200);
 
-            // New login supersedes sid_1 with sid_2
+            // Second login adds sid_2 without auto-logging out sid_1
             await setActiveSession('u_single_1', 'sid_2');
 
-            const resOld = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
-            assert.equal(resOld.status, 401);
-            const oldBody: any = await resOld.json();
-            assert.equal(oldBody.code, 'SESSION_REPLACED');
+            const resOldStillValid = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
+            assert.equal(resOldStillValid.status, 200);
 
             const resNew = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token2}` } });
             assert.equal(resNew.status, 200);
+
+            // Explicit sign-out of sid_1 revokes sid_1 with SESSION_REVOKED while sid_2 stays active
+            await clearActiveSession('u_single_1', 'sid_1');
+
+            const resRevoked = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
+            assert.equal(resRevoked.status, 401);
+            const revokedBody: any = await resRevoked.json();
+            assert.equal(revokedBody.code, 'SESSION_REVOKED');
+
+            const resNewStillOk = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token2}` } });
+            assert.equal(resNewStillOk.status, 200);
         });
     } finally {
         (prisma as any).user = origUser;

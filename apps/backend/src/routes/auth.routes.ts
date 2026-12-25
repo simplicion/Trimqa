@@ -26,8 +26,8 @@ function getJwtRefreshSecret(): string {
     return '180_social_studio_refresh_secret_dev';
 }
 
-async function mintTokens(user: any) {
-    const sid = createSessionId();
+async function mintTokens(user: any, existingSid?: string) {
+    const sid = existingSid && existingSid.trim().length > 0 ? existingSid.trim() : createSessionId();
     const uid = String(user.id);
     await setActiveSession(uid, sid);
 
@@ -40,10 +40,10 @@ async function mintTokens(user: any) {
         sid,
     };
 
-    const accessToken = jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
-    const refreshToken = jwt.sign({ id: uid, tokenType: 'refresh', sid }, getJwtRefreshSecret(), { expiresIn: '30d' });
+    const accessToken = jwt.sign(payload, getJwtSecret(), { expiresIn: '30d' });
+    const refreshToken = jwt.sign({ id: uid, tokenType: 'refresh', sid }, getJwtRefreshSecret(), { expiresIn: '365d' });
 
-    return { accessToken, refreshToken, expiresIn: 7 * 24 * 3600 };
+    return { accessToken, refreshToken, expiresIn: 30 * 24 * 3600 };
 }
 
 // POST /api/auth/login
@@ -282,6 +282,18 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
         }
     }
 
+    if (!data.user && accessToken) {
+        const claims: any = jwt.decode(accessToken);
+        if (claims && (claims.id || claims.sub || claims.userId || claims.email)) {
+            data.user = {
+                id: claims.id || claims.sub || claims.userId,
+                email: claims.email,
+                name: claims.name || claims.displayName,
+                avatarUrl: claims.avatarUrl || claims.picture,
+            };
+        }
+    }
+
     if (data.user) {
         try {
             const uId = data.user.id || data.user.sub;
@@ -506,8 +518,8 @@ router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
 // POST /api/auth/refresh
 router.post('/refresh', async (req: Request, res: Response) => {
     try {
-        const { refreshToken } = req.body;
-        if (!refreshToken) {
+        const refreshToken = req.body?.refreshToken || req.body?.refresh_token;
+        if (!refreshToken || typeof refreshToken !== 'string') {
             return res.status(400).json({ success: false, error: 'refreshToken is required' });
         }
 
@@ -596,7 +608,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
         }
 
         if (decoded?.sid && decoded?.id && !(await isSessionActive(String(decoded.id), String(decoded.sid)))) {
-            return res.status(401).json({ success: false, code: 'SESSION_REPLACED', error: 'Session replaced by a newer login.' });
+            return res.status(401).json({ success: false, code: 'SESSION_REVOKED', error: 'Session was signed out.' });
         }
 
         const canonical = await resolveCanonicalUser({
@@ -611,7 +623,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
             email: decoded.email,
             name: decoded.name,
         });
-        const tokens = await mintTokens(publicUser);
+        const tokens = await mintTokens(publicUser, decoded?.sid ? String(decoded.sid) : undefined);
 
         return res.json({
             token: tokens.accessToken,

@@ -8,6 +8,7 @@ import '../../core/payment/pay_bottom_sheet.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../../data/models/creator_billing.dart';
 import '../auth/auth_provider.dart';
 import '../auth/auth_repository.dart';
 
@@ -210,9 +211,10 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
       _isLoadingCheckout = true;
     });
 
+    CreatorCheckoutResult? checkout;
     try {
       final api = ref.read(socialApiProvider);
-      final checkout = await api.createBillingCheckout(
+      checkout = await api.createBillingCheckout(
         type: type,
         days: days,
         returnUrl: AppConfig.oauthRedirectUri,
@@ -229,44 +231,55 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
         returnUrl: AppConfig.oauthRedirectUri,
       );
 
-      // Verify 180 Pay session settlement (with brief retry for async payment capture)
+      // Verify 180 Pay session settlement server-side (even if user dismissed WebView
+      // slightly early right after paying, polling confirms real settlement cleanly).
       final sid = checkout.sessionId;
       var verifiedPaid = paid;
       if (sid != null && sid.isNotEmpty) {
-        for (var attempt = 0; attempt < 2; attempt++) {
+        const pollDelaysMs = [0, 1000, 1500, 2000, 2500];
+        for (var attempt = 0; attempt < pollDelaysMs.length; attempt++) {
+          if (pollDelaysMs[attempt] > 0) {
+            await Future<void>.delayed(Duration(milliseconds: pollDelaysMs[attempt]));
+          }
           try {
             final res = await api.verifyBillingSession(sid);
             if (res['settled'] == true) {
               verifiedPaid = true;
               break;
             }
+            final st = (res['status']?.toString() ?? '').toLowerCase();
+            if (st == 'failed' || st == 'expired' || st == 'cancelled' || st == 'canceled') {
+              verifiedPaid = false;
+              break;
+            }
           } catch (_) {}
-          if (attempt == 0) {
-            await Future<void>.delayed(const Duration(milliseconds: 1200));
-          }
         }
       }
 
       if (verifiedPaid) {
         if (mounted) {
-          showSuccess(context, 'Payment successful. Creator access unlocked.');
+          showSuccess(context, 'Payment confirmed. Creator access unlocked.');
+        }
+      } else if (paid && sid != null && sid.isNotEmpty) {
+        if (mounted) {
+          showInfo(context, 'Payment submitted. Verification is still syncing — pull down in a moment if needed.', color: AppTheme.primary);
         }
       }
       await ref.read(sessionProvider.notifier).refreshEntitlement();
     } catch (e) {
-      // Graceful fallback to external application browser if in-app bottom sheet fails
+      // Only fall back to external browser if creating checkout succeeded or wasn't opened in-app yet
       try {
-        final api = ref.read(socialApiProvider);
-        final checkout = await api.createBillingCheckout(
-          type: type,
-          days: days,
-          returnUrl: AppConfig.oauthRedirectUri,
-        );
-        final uri = Uri.parse(checkout.checkoutUrl);
+        final fallbackCheckout = checkout ??
+            await ref.read(socialApiProvider).createBillingCheckout(
+              type: type,
+              days: days,
+              returnUrl: AppConfig.oauthRedirectUri,
+            );
+        final uri = Uri.parse(fallbackCheckout.checkoutUrl);
         if (await canLaunchUrl(uri)) {
           await launchUrl(uri, mode: LaunchMode.externalApplication);
           if (mounted) {
-            showInfo(context, 'Payment page opened. Pull down to refresh after completing payment.', color: AppTheme.primary);
+            showInfo(context, 'Payment page opened. Return to the app to verify automatically.', color: AppTheme.primary);
           }
         }
       } catch (fallbackErr) {
