@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/media/gallery_saver.dart';
+import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
@@ -89,24 +90,37 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
         .firstOrNull;
     final waitLabel = activeAccount?.quotaResetLabel;
 
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
     final chosen = await showModalBottomSheet<VideoAgentProvider?>(
       context: context,
-      backgroundColor: const Color(0xFF0F172A),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: bg,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        side: BorderSide(color: border),
+      ),
       builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+        padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).padding.bottom + 28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(Icons.bolt_rounded, color: Color(0xFFF59E0B)),
+                Icon(Icons.bolt_rounded, color: AppTheme.warning),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
                     'Continue From Checkpoint',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                   ),
                 ),
               ],
@@ -117,7 +131,7 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
                   ? 'Your ${activeAccount?.provider.displayName ?? "AI"} credits are exhausted${waitLabel != null ? " (resets in $waitLabel)" : ""}. '
                       '${job.hasSourceBundle ? "Your workspace checkpoint is safely saved — connect another ID or switch engines to resume without starting over." : "Connect another account to continue this video."}'
                   : 'Resume this video from its saved R2 checkpoint using ${activeAccount.provider.displayName}.',
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade300, height: 1.4),
+              style: TextStyle(fontSize: 13, color: textSecondary, height: 1.4),
             ),
             const SizedBox(height: 16),
             if (!needsSwitch)
@@ -128,8 +142,8 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text('Continue with ${activeAccount.provider.displayName}'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF10B981),
-                    foregroundColor: Colors.black,
+                    backgroundColor: AppTheme.success,
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 13),
                   ),
                 ),
@@ -143,7 +157,7 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
                   icon: const Icon(Icons.swap_horiz_rounded),
                   label: Text('Switch to ${otherAvailable.provider.displayName} & Continue'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
+                    backgroundColor: AppTheme.primary,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 13),
                   ),
@@ -166,8 +180,8 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
                   icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
                   label: Text('Sign in new ${prov.displayName} ID & Continue'),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white24),
+                    foregroundColor: textPrimary,
+                    side: BorderSide(color: border),
                     padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
                 ),

@@ -7,7 +7,7 @@ import multer from 'multer';
 import { prisma } from '@workspace/db';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { redis } from '../../../config/redis';
-import { getR2PublicUrl, isR2Configured, streamFileToR2 } from '../../../services/storage/r2-storage';
+import { createR2PresignedPutUrl, getR2PublicUrl, isR2Configured, streamFileToR2 } from '../../../services/storage/r2-storage';
 import { isVaultConfigured } from './video-agent-vault';
 import {
     ATTACHMENT_LIMITS,
@@ -428,6 +428,47 @@ router.get('/upload-limits', (_req: AuthenticatedRequest, res: Response) => {
         },
         voices: VOICE_CATALOG.map((v) => ({ id: v.id, label: v.label, engine: v.engine })),
     });
+});
+
+router.post('/uploads/presign', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        if (!isR2Configured()) {
+            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'Cloudflare R2 storage is not configured.');
+        }
+        const filename = String(req.body?.filename || '').trim();
+        const mimeType = String(req.body?.mimeType || 'application/octet-stream').trim();
+        const sizeBytes = Number(req.body?.sizeBytes || 0);
+
+        const { category, safeFilename } = classifyAndValidateUpload({
+            filename,
+            mimeType,
+            sizeBytes,
+        });
+
+        const uploadId = crypto.randomUUID();
+        const r2Key = `video-agent-uploads/${userId}/${uploadId}/${safeFilename}`;
+        const presigned = createR2PresignedPutUrl(r2Key, 1800);
+
+        return res.status(201).json({
+            success: true,
+            method: 'PUT',
+            uploadUrl: presigned.uploadUrl,
+            headers: {
+                'Content-Type': mimeType || 'application/octet-stream',
+            },
+            asset: {
+                key: presigned.key,
+                url: presigned.publicUrl,
+                category,
+                filename: safeFilename,
+                mimeType: mimeType || 'application/octet-stream',
+                sizeBytes,
+            },
+        });
+    } catch (err) {
+        return handleError(res, err);
+    }
 });
 
 router.post('/uploads', upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {

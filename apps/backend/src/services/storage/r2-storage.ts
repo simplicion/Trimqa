@@ -3,6 +3,7 @@
  * Uses @aws-sdk/client-s3 and @aws-sdk/lib-storage (no external @workspace/integrations dependency).
  * Missing credentials fail loudly with StorageNotConfiguredError (503 STORAGE_UNAVAILABLE).
  */
+import crypto from 'crypto';
 import fs from 'fs';
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
@@ -106,6 +107,78 @@ export async function streamFileToR2(filePath: string, key: string, contentType:
         partSize: 8 * 1024 * 1024,
     }).done();
     return getR2PublicUrl(normalized);
+}
+
+function encodeS3UriPath(value: string): string {
+    return value
+        .split('/')
+        .map((seg) => encodeURIComponent(seg).replace(/[!*'()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
+        .join('/');
+}
+
+function hmacSha256(key: Buffer | string, data: string): Buffer {
+    return crypto.createHmac('sha256', key).update(data, 'utf8').digest();
+}
+
+/**
+ * Generates an AWS Signature V4 presigned PUT URL directly targeting Cloudflare R2.
+ * Allows up to 300 MB video uploads directly to R2 without hitting Cloudflare CDN's 100 MB API proxy cap.
+ */
+export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uploadUrl: string; publicUrl: string; key: string } {
+    const cfg = readR2Config();
+    if (!cfg) throw new StorageNotConfiguredError();
+
+    const normalized = cleanKey(key);
+    const endpointUrl = new URL(cfg.endpoint.replace(/\/+$/, ''));
+    const host = endpointUrl.host;
+    const basePath = endpointUrl.pathname.replace(/\/+$/, '');
+    const canonicalUri = `${basePath}/${encodeS3UriPath(cfg.bucket)}/${encodeS3UriPath(normalized)}`;
+
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, ''); // YYYYMMDDTHHMMSSZ
+    const dateStamp = amzDate.slice(0, 8);
+    const region = 'auto';
+    const service = 's3';
+    const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+    const clampedExpires = Math.max(60, Math.min(3600, Math.round(expiresInSec)));
+
+    const queryPairs: Array<[string, string]> = [
+        ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+        ['X-Amz-Credential', `${cfg.accessKeyId}/${credentialScope}`],
+        ['X-Amz-Date', amzDate],
+        ['X-Amz-Expires', String(clampedExpires)],
+        ['X-Amz-SignedHeaders', 'host'],
+    ];
+    queryPairs.sort((a, b) => a[0].localeCompare(b[0]));
+    const canonicalQuery = queryPairs
+        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+        .join('&');
+
+    const canonicalHeaders = `host:${host}\n`;
+    const canonicalRequest = [
+        'PUT',
+        canonicalUri,
+        canonicalQuery,
+        canonicalHeaders,
+        'host',
+        'UNSIGNED-PAYLOAD',
+    ].join('\n');
+
+    const stringToSign = [
+        'AWS4-HMAC-SHA256',
+        amzDate,
+        credentialScope,
+        crypto.createHash('sha256').update(canonicalRequest, 'utf8').digest('hex'),
+    ].join('\n');
+
+    const kDate = hmacSha256(`AWS4${cfg.secretAccessKey}`, dateStamp);
+    const kRegion = hmacSha256(kDate, region);
+    const kService = hmacSha256(kRegion, service);
+    const kSigning = hmacSha256(kService, 'aws4_request');
+    const signature = crypto.createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex');
+
+    const uploadUrl = `${endpointUrl.origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+    return { uploadUrl, publicUrl: getR2PublicUrl(normalized), key: normalized };
 }
 
 export async function deleteObjectFromR2(urlOrKey: string): Promise<void> {

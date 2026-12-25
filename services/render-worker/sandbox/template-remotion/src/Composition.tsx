@@ -22,8 +22,8 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: '#020617',
-        color: '#F8FAFC',
+        backgroundColor: '#FFFFFF',
+        color: '#18181B',
         justifyContent: 'center',
         alignItems: 'center',
         padding: 80,
@@ -53,7 +53,7 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
           style={{
             fontSize: 36,
             fontWeight: 500,
-            color: '#94A3B8',
+            color: '#52525B',
             opacity: subtitleOpacity,
             maxWidth: 820,
             lineHeight: 1.35,

@@ -12,7 +12,6 @@ import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
-import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
 import '../video_agent/widgets/render_jobs_section.dart';
 import 'studio_drafts_service.dart';
@@ -71,15 +70,6 @@ class StudioScreen extends ConsumerWidget {
                   ),
                 ),
               ]),
-              SizedBox(height: 10),
-              _Action(
-                icon: Icons.auto_awesome_motion_rounded,
-                label: 'AI 2D Video',
-                hint: 'Cloud-rendered 2D motion (Claude Code / Antigravity)',
-                onTap: () {
-                  open2dAnimationFlow(context, ref, projectId: projectId);
-                },
-              ),
               const RenderJobsSection(),
 
               // Saved Video Drafts

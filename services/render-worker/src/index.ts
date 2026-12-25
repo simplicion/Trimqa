@@ -1,3 +1,4 @@
+import { execFile } from 'child_process';
 import Redis from 'ioredis';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 import { SandboxRenderError, runIsolatedRenderJob } from './sandbox-runner';
@@ -242,8 +243,53 @@ async function processJob(job: any): Promise<void> {
     }
 }
 
+async function recoverOrphanedJobs(): Promise<void> {
+    try {
+        const runningNames = await new Promise<Set<string>>((resolve) => {
+            execFile('docker', ['ps', '--format', '{{.Names}}'], { timeout: 5000 }, (err, stdout) => {
+                if (err) {
+                    resolve(new Set());
+                    return;
+                }
+                const set = new Set(
+                    String(stdout || '')
+                        .split(/\r?\n/)
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                );
+                resolve(set);
+            });
+        });
+
+        const stuck = await prisma.videoRenderJob.findMany({
+            where: {
+                status: { in: ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
+            },
+            select: { id: true, status: true, startedAt: true },
+        });
+        for (const j of stuck) {
+            const cname = `trimqa-render-${String(j.id).slice(0, 12)}`;
+            if (runningNames.has(cname)) continue;
+            await prisma.videoRenderJob.update({
+                where: { id: j.id },
+                data: {
+                    status: 'FAILED',
+                    errorCode: 'WORKER_INTERRUPTED',
+                    errorMessage: 'Render stopped after a server restart or timeout. Tap Retry or Continue to run again.',
+                    progressMessage: 'Render interrupted. Tap Continue to resume.',
+                    completedAt: new Date(),
+                },
+            });
+            console.warn(`[render-worker] Recovered orphaned active job ${j.id} (${j.status})`);
+        }
+    } catch (err: any) {
+        console.warn('[render-worker] Orphan recovery check skipped:', err?.message || err);
+    }
+}
+
 async function main() {
     console.log(`[render-worker] Starting (maxConcurrency=${MAX_CONCURRENCY})...`);
+    await recoverOrphanedJobs();
     const redisUrl = process.env.REDIS_URL;
     let redisSub: Redis | null = null;
     if (redisUrl && !redisUrl.includes('127.0.0.1') && !redisUrl.includes('localhost')) {

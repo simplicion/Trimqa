@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
 
-/// Displays live progress, checkpoint resume, or completed R2 playback actions for a 2D render job.
+/// Displays live progress with exact percentage, checkpoint resume, or completed R2 playback actions.
 class RenderJobStatusCard extends ConsumerWidget {
   const RenderJobStatusCard({
     super.key,
@@ -20,18 +21,26 @@ class RenderJobStatusCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final isLight = AppTheme.isLightOf(context);
+    final surface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
     final statusColor = job.isCompleted
-        ? const Color(0xFF10B981)
+        ? AppTheme.success
         : job.isFailed
-            ? const Color(0xFFEF4444)
-            : const Color(0xFF38BDF8);
+            ? (job.isQuotaExhausted ? AppTheme.warning : AppTheme.error)
+            : AppTheme.primary;
+
+    final pct = job.progressPercent.clamp(0, 100);
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
+        color: surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: statusColor.withValues(alpha: 0.45)),
+        border: Border.all(color: job.isActive ? statusColor.withValues(alpha: 0.5) : border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -45,7 +54,7 @@ class RenderJobStatusCard extends ConsumerWidget {
                         ? Icons.error_outline_rounded
                         : Icons.hourglass_top_rounded,
                 color: statusColor,
-                size: 20,
+                size: 19,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -54,9 +63,23 @@ class RenderJobStatusCard extends ConsumerWidget {
                   style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
               ),
+              if (job.isActive) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$pct%',
+                    style: TextStyle(color: statusColor, fontSize: 11.5, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
               Text(
                 job.provider.displayName,
-                style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
+                style: TextStyle(color: textSecondary, fontSize: 11),
               ),
             ],
           ),
@@ -65,34 +88,41 @@ class RenderJobStatusCard extends ConsumerWidget {
             job.prompt,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white, fontSize: 13),
+            style: TextStyle(color: textPrimary, fontSize: 13),
           ),
           if (job.isActive) ...[
             const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: job.progressPercent > 0 ? job.progressPercent / 100.0 : null,
-                backgroundColor: Colors.white12,
+                value: pct > 0 ? pct / 100.0 : null,
+                backgroundColor: border,
                 color: statusColor,
-                minHeight: 5,
+                minHeight: 6,
               ),
             ),
-            if (job.progressMessage != null) ...[
-              const SizedBox(height: 6),
-              Text(job.progressMessage!, style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-            ],
-            if (onCancel != null) ...[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: onCancel,
-                  style: TextButton.styleFrom(foregroundColor: Colors.grey.shade400),
-                  child: const Text('Cancel'),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    job.progressMessage ?? 'Working in private cloud workspace...',
+                    style: TextStyle(color: textSecondary, fontSize: 11.5),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-            ],
+                if (onCancel != null)
+                  TextButton(
+                    onPressed: onCancel,
+                    style: TextButton.styleFrom(
+                      foregroundColor: textSecondary,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Cancel', style: TextStyle(fontSize: 12)),
+                  ),
+              ],
+            ),
           ],
           if (job.isFailed && job.errorMessage != null) ...[
             const SizedBox(height: 8),
@@ -100,8 +130,10 @@ class RenderJobStatusCard extends ConsumerWidget {
               job.isQuotaExhausted
                   ? (job.progressMessage ?? 'AI credits exhausted. Switch account or wait until quota refreshes.')
                   : job.errorMessage!,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: job.isQuotaExhausted ? const Color(0xFFFBBF24) : const Color(0xFFF87171),
+                color: job.isQuotaExhausted ? AppTheme.warning : AppTheme.error,
                 fontSize: 12,
               ),
             ),
@@ -115,12 +147,12 @@ class RenderJobStatusCard extends ConsumerWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     margin: const EdgeInsets.only(right: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                      color: AppTheme.success.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(999),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Checkpoint Saved',
-                      style: TextStyle(color: Color(0xFF34D399), fontSize: 10.5, fontWeight: FontWeight.w600),
+                      style: TextStyle(color: AppTheme.success, fontSize: 10.5, fontWeight: FontWeight.w600),
                     ),
                   ),
                 const Spacer(),
@@ -135,8 +167,8 @@ class RenderJobStatusCard extends ConsumerWidget {
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: job.isQuotaExhausted ? const Color(0xFFF59E0B) : const Color(0xFF2563EB),
-                    foregroundColor: job.isQuotaExhausted ? Colors.black : Colors.white,
+                    backgroundColor: job.isQuotaExhausted ? AppTheme.warning : AppTheme.primary,
+                    foregroundColor: Colors.white,
                     visualDensity: VisualDensity.compact,
                   ),
                 ),
@@ -157,8 +189,8 @@ class RenderJobStatusCard extends ConsumerWidget {
                     icon: const Icon(Icons.play_arrow_rounded),
                     label: const Text('Watch Video'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF10B981),
-                      foregroundColor: Colors.black,
+                      backgroundColor: AppTheme.success,
+                      foregroundColor: Colors.white,
                     ),
                   ),
                 ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 
@@ -15,8 +16,11 @@ class AgentConnectFlowSheet extends ConsumerStatefulWidget {
   static Future<bool?> show(BuildContext context, {required VideoAgentProvider provider}) {
     return showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (_) => AgentConnectFlowSheet(provider: provider),
     );
   }
@@ -119,71 +123,125 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
     final isClaude = widget.provider == VideoAgentProvider.claudeCode;
-    final accent = isClaude ? const Color(0xFFD97757) : const Color(0xFF38BDF8);
+    final accent = isClaude ? const Color(0xFFD97757) : AppTheme.primary;
+
+    InputDecoration fieldDeco(String hint) => InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(color: textSecondary, fontSize: 13),
+          filled: true,
+          fillColor: surface,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: accent, width: 1.5)),
+        );
 
     return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
-        top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+        top: 14,
+        bottom: MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 24,
       ),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: border)),
       ),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 14),
             Row(
               children: [
-                Icon(isClaude ? Icons.terminal_rounded : Icons.rocket_launch_rounded, color: accent),
+                Icon(isClaude ? Icons.terminal_rounded : Icons.rocket_launch_rounded, color: accent, size: 22),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'Connect ${widget.provider.displayName}',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Colors.white54),
+                  icon: Icon(Icons.close_rounded, color: textSecondary),
                   onPressed: () => Navigator.of(context).pop(false),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Account Sign-In')),
-                ButtonSegment(value: true, label: Text('API Key (BYOK)')),
-              ],
-              selected: {_useApiKey},
-              onSelectionChanged: (s) => setState(() {
-                _useApiKey = s.first;
-                _error = null;
-              }),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _labelController,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: 'Account email or label (optional)',
-                labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
-                filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: border),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _ModeTabButton(
+                      label: 'Account Sign-In',
+                      selected: !_useApiKey,
+                      accent: accent,
+                      textSecondary: textSecondary,
+                      onTap: () => setState(() {
+                        _useApiKey = false;
+                        _error = null;
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: _ModeTabButton(
+                      label: 'API Key (BYOK)',
+                      selected: _useApiKey,
+                      accent: accent,
+                      textSecondary: textSecondary,
+                      onTap: () => setState(() {
+                        _useApiKey = true;
+                        _error = null;
+                      }),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+            Text(
+              'Account Email or Label (optional)',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _labelController,
+              style: TextStyle(color: textPrimary, fontSize: 14),
+              decoration: fieldDeco('e.g. you@gmail.com or Work ID'),
+            ),
+            const SizedBox(height: 14),
             if (!_useApiKey) ...[
               Text(
                 _session?.instructions ??
-                    '1. Tap "Open Sign-In" to authenticate in your browser.\n2. Copy the authorization code and paste it below.',
-                style: TextStyle(fontSize: 13, color: Colors.grey.shade300, height: 1.4),
+                    '1. Tap "Open Sign-In" to sign in securely.\n2. Copy the authorization code and paste it below.',
+                style: TextStyle(fontSize: 13, color: textSecondary, height: 1.45),
               ),
               const SizedBox(height: 14),
               SizedBox(
@@ -191,8 +249,12 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                 height: 46,
                 child: OutlinedButton.icon(
                   onPressed: _busy ? null : _startOAuth,
-                  icon: const Icon(Icons.open_in_new_rounded),
-                  label: Text(_session == null ? 'Open Sign-In' : 'Reopen Sign-In Page'),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: Text(
+                    _session == null ? 'Open Sign-In' : 'Reopen Sign-In Page',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: accent,
                     side: BorderSide(color: accent),
@@ -202,17 +264,16 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
               ),
               if (_session != null) ...[
                 const SizedBox(height: 14),
+                Text(
+                  isClaude ? 'Authorization Code (or setup-token)' : 'Authorization Code (or callback URL)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+                ),
+                const SizedBox(height: 6),
                 TextField(
                   controller: _codeController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    labelText: isClaude ? 'Authorization Code (or setup-token)' : 'Authorization Code (or callback URL)',
-                    hintText: isClaude ? 'e.g. abc123#state or sk-ant-oat01-...' : 'e.g. 4/0A... or full redirect URL',
-                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
-                    labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
-                    filled: true,
-                    fillColor: const Color(0xFF1E293B),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  style: TextStyle(color: textPrimary, fontSize: 14),
+                  decoration: fieldDeco(
+                    isClaude ? 'e.g. abc123#state or sk-ant-oat01-...' : 'e.g. 4/0A... or full redirect URL',
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -223,27 +284,30 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                     onPressed: _busy ? null : _completeOAuth,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: accent,
-                      foregroundColor: Colors.black,
+                      foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                     child: _busy
-                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
                         : const Text('Verify & Link Privately', style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ),
               ],
             ] else ...[
+              Text(
+                isClaude ? 'Anthropic API Key' : 'Gemini / Antigravity API Key',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+              ),
+              const SizedBox(height: 6),
               TextField(
                 controller: _apiKeyController,
                 obscureText: true,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: isClaude ? 'Anthropic API Key' : 'Gemini / Antigravity API Key',
-                  labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 12),
-                  filled: true,
-                  fillColor: const Color(0xFF1E293B),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                ),
+                style: TextStyle(color: textPrimary, fontSize: 14),
+                decoration: fieldDeco(isClaude ? 'sk-ant-...' : 'AIza...'),
               ),
               const SizedBox(height: 14),
               SizedBox(
@@ -253,20 +317,66 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                   onPressed: _busy ? null : _submitApiKey,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: accent,
-                    foregroundColor: Colors.black,
+                    foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   child: _busy
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
                       : const Text('Save Encrypted API Key', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
             ],
             if (_error != null) ...[
               const SizedBox(height: 12),
-              Text(_error!, style: const TextStyle(color: Color(0xFFF87171), fontSize: 12)),
+              Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12)),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ModeTabButton extends StatelessWidget {
+  const _ModeTabButton({
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.textSecondary,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Color accent;
+  final Color textSecondary;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? Colors.white : textSecondary,
+          ),
         ),
       ),
     );

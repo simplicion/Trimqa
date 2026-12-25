@@ -9,6 +9,7 @@ import {
     validateStyleReferenceAssets,
 } from './video-agent-guard';
 import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
+import { createR2PresignedPutUrl } from '../../../services/storage/r2-storage';
 
 test('allows legitimate 2D video creation and revision prompts', () => {
     assert.equal(
@@ -177,4 +178,24 @@ test('validates unlimited personal editing style reference assets with strict us
             }),
         { code: 'STYLE_REFERENCE_OWNERSHIP_DENIED' }
     );
+});
+
+test('allows 110 MB to 300 MB video upload classification and generates valid S3/R2 SigV4 presigned PUT URL', () => {
+    const classified = classifyAndValidateUpload({
+        filename: 'founder_shoot.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: 110 * 1024 * 1024,
+    });
+    assert.equal(classified.category, 'video');
+
+    process.env.R2_ENDPOINT = 'https://acct123.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY = 'test-access-key';
+    process.env.R2_SECRET_KEY = 'test-secret-key';
+    process.env.R2_BUCKET_NAME = 'trimqa-media';
+
+    const presigned = createR2PresignedPutUrl('video-agent-uploads/u_1/job_1/founder_shoot.mp4', 900);
+    assert.ok(presigned.uploadUrl.startsWith('https://acct123.r2.cloudflarestorage.com/trimqa-media/'));
+    assert.ok(presigned.uploadUrl.includes('X-Amz-Algorithm=AWS4-HMAC-SHA256'));
+    assert.ok(presigned.uploadUrl.includes('X-Amz-Signature='));
+    assert.equal(presigned.key, 'video-agent-uploads/u_1/job_1/founder_shoot.mp4');
 });

@@ -25,6 +25,9 @@ import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
 import '../shared_content/shared_content_screen.dart';
 import '../trend_lab/trend_lab_sheet.dart';
+import '../video_agent/models/video_agent_models.dart';
+import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/agent_connect_flow_sheet.dart';
 import '../video_agent/widgets/video_agent_settings_screen.dart';
 import 'home_upcoming_calendar.dart';
 
@@ -465,53 +468,12 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                       },
                     ),
 
-                    Material(
-                      key: const Key('profile.videoAgentTile'),
-                      color: Colors.transparent,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 2,
-                        ),
-                        leading: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: AppDecorations.iconBadge(
-                            AppTheme.primary,
-                            radius: 10,
-                          ),
-                          child: Icon(
-                            Icons.auto_awesome_motion_rounded,
-                            color: AppTheme.primary,
-                            size: 20,
-                          ),
-                        ),
-                        title: Text(
-                          '2D Video Engine',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14,
-                            color: sheetText,
-                          ),
-                        ),
-                        subtitle: Text(
-                          'Manage Claude Code & Google Antigravity',
-                          style: TextStyle(fontSize: 11.5, color: sheetSub),
-                        ),
-                        trailing: Icon(
-                          Icons.chevron_right_rounded,
-                          size: 20,
-                          color: sheetSub,
-                        ),
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const VideoAgentSettingsScreen(),
-                            ),
-                          );
-                        },
-                      ),
+                    _VideoConnectionMenuTile(
+                      sheetContext: sheetContext,
+                      sheetText: sheetText,
+                      sheetSub: sheetSub,
+                      sheetBorder: sheetBorder,
+                      sheetChipBg: sheetChipBg,
                     ),
 
                     if (project != null) ...[
@@ -1813,3 +1775,194 @@ class _WorkspaceTile extends StatelessWidget {
     ),
   );
 }
+
+class _VideoConnectionMenuTile extends ConsumerStatefulWidget {
+  const _VideoConnectionMenuTile({
+    required this.sheetContext,
+    required this.sheetText,
+    required this.sheetSub,
+    required this.sheetBorder,
+    required this.sheetChipBg,
+  });
+
+  final BuildContext sheetContext;
+  final Color sheetText;
+  final Color sheetSub;
+  final Color sheetBorder;
+  final Color sheetChipBg;
+
+  @override
+  ConsumerState<_VideoConnectionMenuTile> createState() => _VideoConnectionMenuTileState();
+}
+
+class _VideoConnectionMenuTileState extends ConsumerState<_VideoConnectionMenuTile> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+    final agy = accountsSnap?.accountFor(VideoAgentProvider.antigravity);
+    final claude = accountsSnap?.accountFor(VideoAgentProvider.claudeCode);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Material(
+          key: const Key('profile.videoAgentTile'),
+          color: Colors.transparent,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            leading: Container(
+              width: 38,
+              height: 38,
+              decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
+              child: Icon(Icons.auto_awesome_motion_rounded, color: AppTheme.primary, size: 20),
+            ),
+            title: Text(
+              '2D Video Connection',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: widget.sheetText),
+            ),
+            subtitle: Text(
+              'Claude Code & Google Antigravity',
+              style: TextStyle(fontSize: 11.5, color: widget.sheetSub),
+            ),
+            trailing: Icon(
+              _expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+              size: 22,
+              color: widget.sheetSub,
+            ),
+            onTap: () => setState(() => _expanded = !_expanded),
+          ),
+        ),
+        if (_expanded)
+          Container(
+            margin: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: widget.sheetChipBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: widget.sheetBorder),
+            ),
+            child: Column(
+              children: [
+                _ProviderQuickConnectRow(
+                  label: 'Google Antigravity',
+                  connected: agy?.connected == true,
+                  detail: agy?.connected == true ? (agy?.accountLabel ?? 'Connected') : 'Sign in with Google',
+                  accent: AppTheme.primary,
+                  icon: Icons.rocket_launch_rounded,
+                  textColor: widget.sheetText,
+                  subColor: widget.sheetSub,
+                  onTap: () async {
+                    final linked = await AgentConnectFlowSheet.show(
+                      context,
+                      provider: VideoAgentProvider.antigravity,
+                    );
+                    if (linked == true) ref.invalidate(videoAgentAccountsProvider);
+                  },
+                ),
+                Divider(color: widget.sheetBorder, height: 14),
+                _ProviderQuickConnectRow(
+                  label: 'Claude Code',
+                  connected: claude?.connected == true,
+                  detail: claude?.connected == true ? (claude?.accountLabel ?? 'Connected') : 'Sign in with Claude',
+                  accent: const Color(0xFFD97757),
+                  icon: Icons.terminal_rounded,
+                  textColor: widget.sheetText,
+                  subColor: widget.sheetSub,
+                  onTap: () async {
+                    final linked = await AgentConnectFlowSheet.show(
+                      context,
+                      provider: VideoAgentProvider.claudeCode,
+                    );
+                    if (linked == true) ref.invalidate(videoAgentAccountsProvider);
+                  },
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(widget.sheetContext).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
+                      );
+                    },
+                    icon: Icon(Icons.bar_chart_rounded, size: 17, color: AppTheme.primary),
+                    label: Text(
+                      'Credits, Usage & Render History',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.primary),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ProviderQuickConnectRow extends StatelessWidget {
+  const _ProviderQuickConnectRow({
+    required this.label,
+    required this.connected,
+    required this.detail,
+    required this.accent,
+    required this.icon,
+    required this.textColor,
+    required this.subColor,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool connected;
+  final String detail;
+  final Color accent;
+  final IconData icon;
+  final Color textColor;
+  final Color subColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Row(
+          children: [
+            Icon(icon, color: accent, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: textColor)),
+                  Text(detail, style: TextStyle(fontSize: 11.5, color: subColor), maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: (connected ? AppTheme.success : accent).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                connected ? 'Switch / Linked' : 'Sign In',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: connected ? AppTheme.success : accent,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+

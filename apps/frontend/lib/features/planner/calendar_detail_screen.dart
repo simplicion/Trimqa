@@ -495,23 +495,25 @@ class _CalendarDateGrid extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: isAiMultiSelected
                       ? AppTheme.accent.withValues(alpha: 0.28)
-                      : isSelected
-                          ? AppTheme.primary.withValues(alpha: 0.25)
-                          : hasPieces
-                              ? AppTheme.primary.withValues(alpha: 0.10)
-                              : AppTheme.surfaceElevated.withValues(alpha: 0.35),
+                      : hasAiAutomation
+                          ? aiHighlightColor.withValues(alpha: 0.22)
+                          : isSelected
+                              ? AppTheme.primary.withValues(alpha: 0.25)
+                              : hasPieces
+                                  ? AppTheme.primary.withValues(alpha: 0.10)
+                                  : AppTheme.surfaceElevated.withValues(alpha: 0.35),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: isAiMultiSelected
                         ? AppTheme.accent
-                        : isSelected
-                            ? AppTheme.primary
-                            : hasAiAutomation
-                                ? aiHighlightColor.withValues(alpha: 0.8)
+                        : hasAiAutomation
+                            ? aiHighlightColor
+                            : isSelected
+                                ? AppTheme.primary
                                 : hasPieces
                                     ? AppTheme.primary.withValues(alpha: 0.45)
                                     : AppTheme.border.withValues(alpha: 0.3),
-                    width: (isAiMultiSelected || isSelected) ? 1.8 : 1,
+                    width: (isAiMultiSelected || isSelected || hasAiAutomation) ? 1.8 : 1,
                   ),
                 ),
                 padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
@@ -525,13 +527,16 @@ class _CalendarDateGrid extends StatelessWidget {
                           '$day',
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: hasPieces ? FontWeight.bold : FontWeight.normal,
+                            fontWeight: (hasPieces || hasAiAutomation) ? FontWeight.bold : FontWeight.normal,
                             color: hasPieces ? AppTheme.textPrimary : AppTheme.textSecondary.withValues(alpha: 0.7),
                           ),
                         ),
                         if (isAiMultiSelected) ...[
                           SizedBox(width: 2),
                           Icon(Icons.check_circle_rounded, size: 11, color: AppTheme.accent),
+                        ] else if (hasAiAutomation) ...[
+                          SizedBox(width: 2),
+                          Icon(Icons.auto_awesome_rounded, size: 11, color: aiHighlightColor),
                         ],
                       ],
                     ),
@@ -587,6 +592,14 @@ class _CalendarDateGrid extends StatelessWidget {
             _legendDot(AppTheme.accent, 'Reel / Video'),
             _legendDot(AppTheme.success, 'Carousel'),
             _legendDot(AppTheme.accentBlue, 'Post'),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.auto_awesome_rounded, size: 11, color: AppTheme.success),
+                SizedBox(width: 3),
+                Text('AI Auto-Pilot', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+              ],
+            ),
             Text('• Tap scheduled date to view & produce',
                 style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontStyle: FontStyle.italic)),
           ],
@@ -606,7 +619,7 @@ class _CalendarDateGrid extends StatelessWidget {
 }
 
 /// Day schedule bottom sheet when a user taps a date cell in the date grid.
-class DayScheduleSheet extends StatelessWidget {
+class DayScheduleSheet extends ConsumerWidget {
   const DayScheduleSheet({
     super.key,
     required this.calendar,
@@ -619,11 +632,14 @@ class DayScheduleSheet extends StatelessWidget {
   final List<CalendarPiece> pieces;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final autoOverview = ref.watch(videoAgentCalendarAutomationsProvider(calendar.id)).valueOrNull;
+    final automationByPieceId = autoOverview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
+
     return DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.65,
-      maxChildSize: 0.90,
+      initialChildSize: 0.72,
+      maxChildSize: 0.92,
       builder: (_, scroll) => ListView(
         controller: scroll,
         padding: EdgeInsets.fromLTRB(16, 16, 16, 32),
@@ -660,7 +676,12 @@ class DayScheduleSheet extends StatelessWidget {
           ),
           SizedBox(height: 16),
           for (final p in pieces) ...[
-            _DayPieceCard(calendar: calendar, piece: p),
+            _DayPieceCard(
+              calendar: calendar,
+              piece: p,
+              automation: automationByPieceId[p.id],
+              autoOverview: autoOverview,
+            ),
             SizedBox(height: 10),
           ],
         ],
@@ -670,9 +691,16 @@ class DayScheduleSheet extends StatelessWidget {
 }
 
 class _DayPieceCard extends StatelessWidget {
-  const _DayPieceCard({required this.calendar, required this.piece});
+  const _DayPieceCard({
+    required this.calendar,
+    required this.piece,
+    this.automation,
+    this.autoOverview,
+  });
   final ContentCalendar calendar;
   final CalendarPiece piece;
+  final VideoCalendarAutomation? automation;
+  final CalendarAutomationOverview? autoOverview;
 
   @override
   Widget build(BuildContext context) {
@@ -730,6 +758,75 @@ class _DayPieceCard extends StatelessWidget {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
+        if (automation != null && automation!.enabled && automation!.status != 'DISABLED') ...[
+          SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: (automation!.isQuotaPaused
+                      ? AppTheme.warning
+                      : (automation!.isPosted || automation!.isScheduledPost)
+                          ? AppTheme.success
+                          : AppTheme.primary)
+                  .withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: (automation!.isQuotaPaused
+                        ? AppTheme.warning
+                        : (automation!.isPosted || automation!.isScheduledPost)
+                            ? AppTheme.success
+                            : AppTheme.primary)
+                    .withValues(alpha: 0.45),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 16,
+                  color: automation!.isQuotaPaused
+                      ? AppTheme.warning
+                      : (automation!.isPosted || automation!.isScheduledPost)
+                          ? AppTheme.success
+                          : AppTheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'AI 2D Auto-Pilot: ${automation!.shortStatusLabel}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      if (automation!.targetPlatforms.isNotEmpty)
+                        Text(
+                          'Auto-post: ${automation!.targetPlatforms.map((e) => e.toUpperCase()).join(' · ')}',
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                        ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: () {
+                    CalendarAiAutomationSheet.show(
+                      context,
+                      calendarId: calendar.id,
+                      pieces: [piece],
+                      overview: autoOverview,
+                    );
+                  },
+                  child: const Text('Edit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (hook?.isNotEmpty == true) ...[
           SizedBox(height: 6),
           Container(

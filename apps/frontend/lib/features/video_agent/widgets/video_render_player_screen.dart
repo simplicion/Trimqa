@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'video_agent_settings_screen.dart';
@@ -61,43 +62,57 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
 
   Future<void> _revise() async {
     final ctrl = TextEditingController();
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
     final instructions = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0F172A),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      useSafeArea: true,
+      backgroundColor: bg,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        side: BorderSide(color: border),
+      ),
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(
           left: 20,
           right: 20,
           top: 20,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).padding.bottom + 24,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Revise with AI',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
             ),
             const SizedBox(height: 6),
             Text(
               'Your previous scene source is reused from R2 for faster edits.',
-              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade400),
+              style: TextStyle(fontSize: 12.5, color: textSecondary),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
               maxLines: 3,
               autofocus: true,
-              style: const TextStyle(color: Colors.white),
+              style: TextStyle(color: textPrimary),
               decoration: InputDecoration(
-                hintText: 'e.g. Make the title 25% larger and switch accent color to emerald...',
-                hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+                hintText: 'e.g. Make the title 25% larger and use warm orange highlight...',
+                hintStyle: TextStyle(color: textSecondary, fontSize: 13),
                 filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                fillColor: surface,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
               ),
             ),
             const SizedBox(height: 14),
@@ -109,7 +124,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                 icon: const Icon(Icons.auto_fix_high_rounded),
                 label: const Text('Queue Revision Render', style: TextStyle(fontWeight: FontWeight.bold)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
+                  backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
                 ),
               ),
@@ -147,17 +162,17 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
     final confirmDelete = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0F172A),
-        title: const Text('Delete rendered video?', style: TextStyle(color: Colors.white)),
+        backgroundColor: const Color(0xFF121214),
+        title: const Text('Delete rendered video?', style: TextStyle(color: Color(0xFFFAFAFA))),
         content: const Text(
           'This removes the video and its saved source bundle from Cloudflare R2.',
-          style: TextStyle(color: Colors.white70),
+          style: TextStyle(color: Color(0xFFA1A1AA)),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(foregroundColor: const Color(0xFFF87171)),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.error),
             child: const Text('Delete'),
           ),
         ],
@@ -185,7 +200,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: const Color(0xFF09090B),
         foregroundColor: Colors.white,
         title: Text(widget.job.provider.displayName),
         actions: [
@@ -273,7 +288,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-            color: const Color(0xFF0F172A),
+            color: const Color(0xFF09090B),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -363,7 +378,7 @@ class _PausedOrFailedRecoveryBody extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
-            color: const Color(0xFF0F172A),
+            color: const Color(0xFF121214),
             borderRadius: BorderRadius.circular(20),
             border: Border.all(color: accent.withValues(alpha: 0.5)),
           ),

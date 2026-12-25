@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../data/models/content_calendar.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
@@ -9,8 +10,8 @@ import 'editing_style_sheet.dart';
 import 'skills_picker_sheet.dart';
 
 /// Multi-date bottom sheet for scheduling AI 2D Video Auto-Pilot across selected
-/// Content Calendar pieces: chooses Engine, Editing Style, Skills, Posting Time,
-/// Creation Lead Time (default 30 min prior), and Connected Social Platforms.
+/// Content Calendar dates: Engine, Editing Style dropdown, Editing Skills dropdown,
+/// Trigger Time dropdown, and Connected Social Platforms.
 class CalendarAiAutomationSheet extends ConsumerStatefulWidget {
   const CalendarAiAutomationSheet({
     super.key,
@@ -31,9 +32,11 @@ class CalendarAiAutomationSheet extends ConsumerStatefulWidget {
   }) {
     return showModalBottomSheet<bool>(
       context: context,
-      isScrollControlled: true,
       useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (_) => CalendarAiAutomationSheet(
         calendarId: calendarId,
         pieces: pieces,
@@ -50,7 +53,10 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
   VideoAgentProvider? _provider;
   VideoAgentEditingStyle? _selectedStyle;
   bool _appliedDefaults = false;
-  Set<String> _skillIds = {};
+  Set<String> _skillIds = {
+    'builtin:reel-caption-sync-engine',
+    'builtin:2d-animation',
+  };
   String _aspectRatio = '9:16';
   int _durationSec = 60;
   String _voiceMode = 'ai_voice';
@@ -95,6 +101,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
     VideoAgentAccountsSnapshot? accountsSnap,
     List<VideoAgentEditingStyle> styles,
   ) {
+    final visibleStyles = styles.where((s) => !s.name.toLowerCase().contains('dark cyan')).toList();
     if (!_tzInitialized && overview != null) {
       _tzInitialized = true;
       _timezone = overview.defaultTimezone.isNotEmpty ? overview.defaultTimezone : 'UTC';
@@ -115,19 +122,21 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
         _durationSec = firstExisting.durationSec;
         _voiceMode = firstExisting.voiceMode;
         _voiceId = firstExisting.voiceId;
-        _skillIds = {...firstExisting.skillIds};
+        if (firstExisting.skillIds.isNotEmpty) {
+          _skillIds = {...firstExisting.skillIds};
+        }
         if (firstExisting.provider != null) _provider = firstExisting.provider;
         if (firstExisting.styleId != null) {
-          _selectedStyle = styles.where((s) => s.id == firstExisting.styleId).firstOrNull;
+          _selectedStyle = visibleStyles.where((s) => s.id == firstExisting.styleId).firstOrNull;
         }
       }
     }
 
-    if (!_appliedDefaults) {
+    if (!_appliedDefaults && accountsSnap != null) {
       _appliedDefaults = true;
-      _provider ??= accountsSnap?.defaultProvider;
-      if (_selectedStyle == null && styles.isNotEmpty) {
-        final def = styles.where((s) => s.isDefault).firstOrNull;
+      _provider ??= accountsSnap.defaultProvider;
+      if (_selectedStyle == null && visibleStyles.isNotEmpty) {
+        final def = visibleStyles.where((s) => s.isDefault).firstOrNull;
         if (def != null) _applyCustomStyle(def, notify: false);
       }
     }
@@ -160,7 +169,11 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
     void assign() {
       _selectedStyle = style;
       if (style.defaultSkillIds.isNotEmpty) {
-        _skillIds = {...style.defaultSkillIds};
+        _skillIds = {
+          'builtin:reel-caption-sync-engine',
+          'builtin:2d-animation',
+          ...style.defaultSkillIds,
+        };
       }
       if (style.preferredAspectRatio != null && style.preferredAspectRatio!.isNotEmpty) {
         _aspectRatio = style.preferredAspectRatio!;
@@ -230,15 +243,34 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
   Widget build(BuildContext context) {
     final overview =
         ref.watch(videoAgentCalendarAutomationsProvider(widget.calendarId)).valueOrNull ?? widget.initialOverview;
-    final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+    final accountsAsync = ref.watch(videoAgentAccountsProvider);
+    final accountsSnap = accountsAsync.valueOrNull;
     final styles = ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
+    final visibleStyles = styles.where((s) => !s.name.toLowerCase().contains('dark cyan')).toList();
 
-    if (overview != null && (!_tzInitialized || !_accountsInitialized || !_appliedDefaults)) {
+    if (overview != null && (!_tzInitialized || !_accountsInitialized || (!_appliedDefaults && accountsSnap != null))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         setState(() => _initFromExistingAndAccounts(overview, accountsSnap, styles));
       });
     }
+
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
+    InputDecoration fieldDeco(String label) => InputDecoration(
+          labelText: label,
+          labelStyle: TextStyle(color: textSecondary, fontSize: 11.5),
+          filled: true,
+          fillColor: surface,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+        );
 
     final connectedAccounts = overview?.connectedAccounts ?? const <ConnectedSocialChannel>[];
     final hasConnectedEngine = accountsSnap?.hasConnectedAgent ?? false;
@@ -249,384 +281,382 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
       ..._commonTimezones,
     }.toList();
 
+    final currentStyleVal = _selectedStyle != null && visibleStyles.any((s) => s.id == _selectedStyle!.id)
+        ? 'custom:${_selectedStyle!.id}'
+        : 'default:white_orange';
+
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.9),
+      height: MediaQuery.of(context).size.height * 0.85,
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
-        top: 18,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        top: 14,
+        bottom: MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 16,
       ),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: border)),
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.auto_awesome_rounded, color: Color(0xFF38BDF8)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Set 2D Video Automation (${widget.pieces.length} ${widget.pieces.length == 1 ? 'date' : 'dates'})',
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Colors.white54),
-                  onPressed: () => Navigator.of(context).pop(false),
-                ),
-              ],
+      child: Column(
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
             ),
-            const SizedBox(height: 6),
-            Text(
-              'AI fetches each date\'s script automatically before posting, renders the 2D video via your CLI account, writes optimized captions/titles, and auto-publishes.',
-              style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 36,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: widget.pieces.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (_, idx) {
-                  final p = widget.pieces[idx];
-                  final ds = p.dateScheduled;
-                  final dateTag = ds != null ? '${ds.day}/${ds.month}' : p.platform;
-                  return Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E293B),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: Text(
-                      '$dateTag · ${p.headline.isEmpty ? p.platform : p.headline}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
-                    ),
-                  );
-                },
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Icon(Icons.auto_awesome_rounded, color: AppTheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Set 2D Video Automation (${widget.pieces.length} ${widget.pieces.length == 1 ? 'date' : 'dates'})',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: textPrimary),
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-
-            // 1. AI Engine selector / connection prompt
-            const Text('1. AI Engine (Isolated CLI Account)',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-            const SizedBox(height: 8),
-            if (!hasConnectedEngine)
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.link_off_rounded, color: Color(0xFFF59E0B), size: 20),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Text(
-                        'Connect Google Antigravity or Claude Code first to run AI renders.',
-                        style: TextStyle(color: Colors.white70, fontSize: 12),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () async {
-                        final ok = await AgentProviderSheet.show(context);
-                        if (ok == true && mounted) {
-                          ref.invalidate(videoAgentAccountsProvider);
-                        }
-                      },
-                      child: const Text('Connect', style: TextStyle(color: Color(0xFF38BDF8))),
-                    ),
-                  ],
-                ),
-              )
-            else ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: (accountsSnap?.accounts ?? const <VideoAgentAccount>[])
-                    .where((a) => a.connected)
-                    .map((acc) {
-                  final selected = (_provider ?? accountsSnap?.defaultProvider) == acc.provider;
-                  return ChoiceChip(
-                    avatar: Icon(
-                      acc.provider == VideoAgentProvider.claudeCode
-                          ? Icons.terminal_rounded
-                          : Icons.auto_awesome_rounded,
-                      size: 16,
-                      color: selected ? Colors.black : const Color(0xFF38BDF8),
-                    ),
-                    label: Text(acc.provider.displayName),
-                    selected: selected,
-                    onSelected: (_) => setState(() => _provider = acc.provider),
-                    selectedColor: const Color(0xFF38BDF8),
-                    backgroundColor: const Color(0xFF1E293B),
-                    labelStyle: TextStyle(
-                      color: selected ? Colors.black : Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12,
-                    ),
-                  );
-                }).toList(),
+              IconButton(
+                icon: Icon(Icons.close_rounded, color: textSecondary),
+                onPressed: () => Navigator.of(context).pop(false),
               ),
-              if (selectedAccount?.isQuotaActivelyExhausted == true) ...[
-                const SizedBox(height: 6),
-                Text(
-                  'Warning: Selected account quota is exhausted (${selectedAccount!.quotaResetLabel ?? 'cooldown active'}). You can still schedule now and switch ID before/during render.',
-                  style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 11.5),
-                ),
-              ],
             ],
-            const SizedBox(height: 16),
-
-            // 2. Editing Style & Skills
-            Row(
-              children: [
-                const Expanded(
-                  child: Text('2. Editing Style & Skills',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                ),
-                TextButton.icon(
-                  onPressed: () async {
-                    final picked = await EditingStylesManagerSheet.show(
-                      context,
-                      selectedStyleId: _selectedStyle?.id,
-                    );
-                    ref.invalidate(videoAgentStylesProvider);
-                    if (picked != null && mounted) _applyCustomStyle(picked);
-                  },
-                  icon: const Icon(Icons.palette_outlined, size: 15, color: Color(0xFF38BDF8)),
-                  label: const Text('My Styles', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12)),
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ChoiceChip(
-                  label: const Text('Smart Default Style'),
-                  selected: _selectedStyle == null,
-                  onSelected: (_) => setState(() => _selectedStyle = null),
-                  selectedColor: const Color(0xFF0EA5E9),
-                  backgroundColor: const Color(0xFF1E293B),
-                  labelStyle: TextStyle(
-                    color: _selectedStyle == null ? Colors.black : Colors.white70,
-                    fontSize: 12,
-                  ),
-                ),
-                ...styles.map((s) {
-                  final selected = _selectedStyle?.id == s.id;
-                  return ChoiceChip(
-                    avatar: Icon(
-                      s.referenceAssets.isNotEmpty ? Icons.video_library_rounded : Icons.style_rounded,
-                      size: 14,
-                      color: selected ? Colors.black : const Color(0xFF34D399),
-                    ),
-                    label: Text(s.name),
-                    selected: selected,
-                    onSelected: (_) => _applyCustomStyle(s),
-                    selectedColor: const Color(0xFF10B981),
-                    backgroundColor: const Color(0xFF1E293B),
-                    labelStyle: TextStyle(
-                      color: selected ? Colors.black : Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12,
-                    ),
-                  );
-                }),
-              ],
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await SkillsPickerSheet.show(context, initialSelectedIds: _skillIds);
-                  if (picked != null && mounted) setState(() => _skillIds = picked);
-                },
-                icon: const Icon(Icons.auto_stories_rounded, size: 17, color: Color(0xFF38BDF8)),
-                label: Text(
-                  _skillIds.isEmpty
-                      ? 'Skills: 6 base building blocks active'
-                      : 'Skills: ${_skillIds.length} extra + 6 base',
-                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFF38BDF8)),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            // 3. Video Format & Voiceover
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _aspectRatio,
-                    dropdownColor: const Color(0xFF1E293B),
-                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                    decoration: InputDecoration(
-                      labelText: 'Aspect Ratio',
-                      labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                      filled: true,
-                      fillColor: const Color(0xFF1E293B),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: '9:16', child: Text('9:16 (Reels/Shorts)')),
-                      DropdownMenuItem(value: '16:9', child: Text('16:9 (YouTube)')),
-                      DropdownMenuItem(value: '1:1', child: Text('1:1 (Square)')),
+          ),
+          const SizedBox(height: 6),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final p in widget.pieces.take(8))
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: border),
+                          ),
+                          child: Text(
+                            p.dateScheduled != null
+                                ? '${p.dateScheduled!.day}/${p.dateScheduled!.month}'
+                                : p.platform,
+                            style: TextStyle(color: textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      if (widget.pieces.length > 8)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: border),
+                          ),
+                          child: Text('+${widget.pieces.length - 8} more', style: TextStyle(color: textSecondary, fontSize: 11.5)),
+                        ),
                     ],
-                    onChanged: (v) => setState(() => _aspectRatio = v ?? '9:16'),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: DropdownButtonFormField<int>(
-                    initialValue: [15, 30, 45, 60, 90, 120, 180, 300].contains(_durationSec) ? _durationSec : 60,
-                    dropdownColor: const Color(0xFF1E293B),
-                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                    decoration: InputDecoration(
-                      labelText: 'Target Length',
-                      labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                      filled: true,
-                      fillColor: const Color(0xFF1E293B),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 15, child: Text('15s')),
-                      DropdownMenuItem(value: 30, child: Text('30s')),
-                      DropdownMenuItem(value: 45, child: Text('45s')),
-                      DropdownMenuItem(value: 60, child: Text('60s (1 min)')),
-                      DropdownMenuItem(value: 90, child: Text('90s')),
-                      DropdownMenuItem(value: 120, child: Text('2 min')),
-                      DropdownMenuItem(value: 180, child: Text('3 min')),
-                      DropdownMenuItem(value: 300, child: Text('5 min (max)')),
-                    ],
-                    onChanged: (v) => setState(() => _durationSec = v ?? 60),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: ['ai_voice', 'original_audio', 'silent'].contains(_voiceMode) ? _voiceMode : 'ai_voice',
-                    dropdownColor: const Color(0xFF1E293B),
-                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                    decoration: InputDecoration(
-                      labelText: 'Voice Mode',
-                      labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                      filled: true,
-                      fillColor: const Color(0xFF1E293B),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'ai_voice', child: Text('AI Voiceover')),
-                      DropdownMenuItem(value: 'original_audio', child: Text('Original Audio')),
-                      DropdownMenuItem(value: 'silent', child: Text('No Voiceover')),
-                    ],
-                    onChanged: (v) => setState(() => _voiceMode = v ?? 'ai_voice'),
-                  ),
-                ),
-                if (_voiceMode == 'ai_voice') ...[
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
-                      isExpanded: true,
-                      dropdownColor: const Color(0xFF1E293B),
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                      decoration: InputDecoration(
-                        labelText: 'Voice Speaker',
-                        labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                        filled: true,
-                        fillColor: const Color(0xFF1E293B),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                      ),
-                      items: kVideoAgentVoices
-                          .map((v) => DropdownMenuItem(
-                                value: v.id,
-                                child: Text(v.label, overflow: TextOverflow.ellipsis),
-                              ))
-                          .toList(),
-                      onChanged: (v) => setState(() => _voiceId = v ?? 'ryan'),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 16),
+                  const SizedBox(height: 16),
 
-            // 4. Posting Time & Lead Trigger Window
-            const Text('3. Posting Time & AI Creation Trigger',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: _pickPostingTime,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+                  // 1. AI Engine selector / connection prompt
+                  Text('1. AI Engine', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  if (accountsAsync.isLoading && accountsSnap == null)
+                    LinearProgressIndicator(minHeight: 3, backgroundColor: border, color: AppTheme.primary)
+                  else if (!hasConnectedEngine)
+                    Container(
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1E293B),
+                        color: surface,
                         borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.warning.withValues(alpha: 0.5)),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.schedule_rounded, size: 18, color: Color(0xFF38BDF8)),
-                          const SizedBox(width: 8),
+                          Icon(Icons.link_off_rounded, color: AppTheme.warning, size: 20),
+                          const SizedBox(width: 10),
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            child: Text(
+                              'Connect Google Antigravity or Claude Code first.',
+                              style: TextStyle(color: textSecondary, fontSize: 12),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              final ok = await AgentProviderSheet.show(context);
+                              if (ok == true && mounted) {
+                                ref.invalidate(videoAgentAccountsProvider);
+                              }
+                            },
+                            child: const Text('Connect'),
+                          ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: (accountsSnap?.accounts ?? const <VideoAgentAccount>[])
+                          .where((a) => a.connected)
+                          .map((acc) {
+                        final selected = (_provider ?? accountsSnap?.defaultProvider) == acc.provider;
+                        return ChoiceChip(
+                          avatar: Icon(
+                            acc.provider == VideoAgentProvider.claudeCode
+                                ? Icons.terminal_rounded
+                                : Icons.auto_awesome_rounded,
+                            size: 16,
+                            color: selected ? Colors.white : AppTheme.primary,
+                          ),
+                          label: Text(acc.provider.displayName),
+                          selected: selected,
+                          onSelected: (_) => setState(() => _provider = acc.provider),
+                          selectedColor: AppTheme.primary,
+                          backgroundColor: surface,
+                          side: BorderSide(color: selected ? AppTheme.primary : border),
+                          labelStyle: TextStyle(
+                            color: selected ? Colors.white : textPrimary,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    if (selectedAccount?.isQuotaActivelyExhausted == true) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Selected engine quota exhausted (${selectedAccount!.quotaResetLabel ?? 'cooldown active'}). Schedule now or switch ID in Settings.',
+                        style: TextStyle(color: AppTheme.warning, fontSize: 11.5),
+                      ),
+                    ],
+                  ],
+                  const SizedBox(height: 16),
+
+                  // 2. Editing Style Dropdown & Skills Dropdown side-by-side
+                  Text('2. Style & Skills', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: currentStyleVal,
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 12.5),
+                          decoration: fieldDeco('Editing Style'),
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'default:white_orange',
+                              child: Text('White & Orange (Default)', overflow: TextOverflow.ellipsis),
+                            ),
+                            for (final s in visibleStyles)
+                              DropdownMenuItem(
+                                value: 'custom:${s.id}',
+                                child: Text(s.name, overflow: TextOverflow.ellipsis),
+                              ),
+                            const DropdownMenuItem(
+                              value: '__manage__',
+                              child: Text('+ Manage Styles...', style: TextStyle(fontWeight: FontWeight.w600)),
+                            ),
+                          ],
+                          onChanged: (val) async {
+                            if (val == null) return;
+                            if (val == '__manage__') {
+                              final picked = await EditingStylesManagerSheet.show(
+                                context,
+                                selectedStyleId: _selectedStyle?.id,
+                              );
+                              ref.invalidate(videoAgentStylesProvider);
+                              if (picked != null && mounted) _applyCustomStyle(picked);
+                            } else if (val == 'default:white_orange') {
+                              setState(() => _selectedStyle = null);
+                            } else if (val.startsWith('custom:')) {
+                              final id = val.substring(7);
+                              final match = visibleStyles.where((s) => s.id == id).firstOrNull;
+                              if (match != null) _applyCustomStyle(match);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () async {
+                            final picked = await SkillsPickerSheet.show(context, initialSelectedIds: _skillIds);
+                            if (picked != null && mounted) setState(() => _skillIds = picked);
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: InputDecorator(
+                            decoration: fieldDeco('Editing Skills').copyWith(
+                              suffixIcon: Icon(Icons.arrow_drop_down_rounded, color: textSecondary),
+                            ),
+                            child: Text(
+                              '6 Base + ${_skillIds.length}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: textPrimary, fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 3. Video Format & Voiceover
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _aspectRatio,
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 12.5),
+                          decoration: fieldDeco('Aspect Ratio'),
+                          items: const [
+                            DropdownMenuItem(value: '9:16', child: Text('9:16 (Reels/Shorts)')),
+                            DropdownMenuItem(value: '16:9', child: Text('16:9 (YouTube)')),
+                            DropdownMenuItem(value: '1:1', child: Text('1:1 (Square)')),
+                          ],
+                          onChanged: (v) => setState(() => _aspectRatio = v ?? '9:16'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: [15, 30, 45, 60, 90, 120, 180, 300].contains(_durationSec) ? _durationSec : 60,
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 12.5),
+                          decoration: fieldDeco('Target Length'),
+                          items: const [
+                            DropdownMenuItem(value: 15, child: Text('15s')),
+                            DropdownMenuItem(value: 30, child: Text('30s')),
+                            DropdownMenuItem(value: 45, child: Text('45s')),
+                            DropdownMenuItem(value: 60, child: Text('60s (1 min)')),
+                            DropdownMenuItem(value: 90, child: Text('90s')),
+                            DropdownMenuItem(value: 120, child: Text('2 min')),
+                            DropdownMenuItem(value: 180, child: Text('3 min')),
+                            DropdownMenuItem(value: 300, child: Text('5 min (max)')),
+                          ],
+                          onChanged: (v) => setState(() => _durationSec = v ?? 60),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: ['ai_voice', 'original_audio', 'silent'].contains(_voiceMode) ? _voiceMode : 'ai_voice',
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 12.5),
+                          decoration: fieldDeco('Voice Mode'),
+                          items: const [
+                            DropdownMenuItem(value: 'ai_voice', child: Text('AI Voiceover')),
+                            DropdownMenuItem(value: 'original_audio', child: Text('Original Audio')),
+                            DropdownMenuItem(value: 'silent', child: Text('No Voiceover')),
+                          ],
+                          onChanged: (v) => setState(() => _voiceMode = v ?? 'ai_voice'),
+                        ),
+                      ),
+                      if (_voiceMode == 'ai_voice') ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
+                            isExpanded: true,
+                            dropdownColor: surface,
+                            style: TextStyle(color: textPrimary, fontSize: 12.5),
+                            decoration: fieldDeco('Voice Speaker'),
+                            items: kVideoAgentVoices
+                                .map((v) => DropdownMenuItem(
+                                      value: v.id,
+                                      child: Text(v.label, overflow: TextOverflow.ellipsis),
+                                    ))
+                                .toList(),
+                            onChanged: (v) => setState(() => _voiceId = v ?? 'ryan'),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 4. Posting Time & Lead Trigger Window (Single Dropdown!)
+                  Text('3. Posting Time & AI Trigger',
+                      style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: _pickPostingTime,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                            decoration: BoxDecoration(
+                              color: surface,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: border),
+                            ),
+                            child: Row(
                               children: [
-                                Text('Posting Time', style: TextStyle(color: Colors.grey.shade400, fontSize: 11)),
-                                Text(
-                                  _postingTimeFormatted,
-                                  style: const TextStyle(
-                                      color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
+                                Icon(Icons.schedule_rounded, size: 18, color: AppTheme.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Posting Time', style: TextStyle(color: textSecondary, fontSize: 10.5)),
+                                      Text(
+                                        _postingTimeFormatted,
+                                        style: TextStyle(color: textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _leadOptions.contains(_leadMinutes) ? _leadMinutes : 30,
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 12.5),
+                          decoration: fieldDeco('Create Video Before'),
+                          items: _leadOptions
+                              .map((m) => DropdownMenuItem(
+                                    value: m,
+                                    child: Text(m == 30 ? '30m (Default)' : '${m}m before'),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _leadMinutes = v);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
                     initialValue: _timezone,
                     isExpanded: true,
-                    dropdownColor: const Color(0xFF1E293B),
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                    decoration: InputDecoration(
-                      labelText: 'Timezone',
-                      labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                      filled: true,
-                      fillColor: const Color(0xFF1E293B),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                    ),
+                    dropdownColor: surface,
+                    style: TextStyle(color: textPrimary, fontSize: 12.5),
+                    decoration: fieldDeco('Timezone'),
                     items: tzOptions
                         .map((tz) => DropdownMenuItem(value: tz, child: Text(tz, overflow: TextOverflow.ellipsis)))
                         .toList(),
@@ -634,144 +664,129 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                       if (v != null) setState(() => _timezone = v);
                     },
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text('Start Creating Video Before Posting:',
-                style: TextStyle(color: Colors.grey.shade300, fontSize: 12)),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              children: _leadOptions.map((m) {
-                final selected = _leadMinutes == m;
-                return ChoiceChip(
-                  label: Text(m == 30 ? '30m (Default)' : '${m}m before'),
-                  selected: selected,
-                  onSelected: (_) => setState(() => _leadMinutes = m),
-                  selectedColor: const Color(0xFF38BDF8),
-                  backgroundColor: const Color(0xFF1E293B),
-                  labelStyle: TextStyle(color: selected ? Colors.black : Colors.white70, fontSize: 12),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0C4A6E).withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.35)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.bolt_rounded, color: Color(0xFF38BDF8), size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'AI triggers at $_triggerTimePreview ($_timezone), saves each finished MP4, writes optimized titles/captions, and schedules auto-post for $_postingTimeFormatted.',
-                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.bolt_rounded, color: AppTheme.primary, size: 17),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'AI triggers at $_triggerTimePreview ($_timezone) -> auto-posts $_postingTimeFormatted',
+                            style: TextStyle(color: textPrimary, fontSize: 11.5, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(height: 16),
+
+                  // 5. Connected Social Platforms
+                  Text('4. Auto-Publish Target Platforms',
+                      style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 6),
+                  if (connectedAccounts.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: border),
+                      ),
+                      child: Text(
+                        'No active social accounts connected on this project yet.',
+                        style: TextStyle(color: textSecondary, fontSize: 12),
+                      ),
+                    )
+                  else
+                    Material(
+                      color: surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: border),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: connectedAccounts.map((acc) {
+                          final checked = _selectedAccountIds.contains(acc.id);
+                          return CheckboxListTile(
+                            value: checked,
+                            onChanged: (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selectedAccountIds.add(acc.id);
+                                } else {
+                                  _selectedAccountIds.remove(acc.id);
+                                }
+                              });
+                            },
+                            dense: true,
+                            activeColor: AppTheme.primary,
+                            checkColor: Colors.white,
+                            title: Row(
+                              children: [
+                                Text(
+                                  acc.platformTitle,
+                                  style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    acc.username != null && acc.username!.isNotEmpty
+                                        ? '@${acc.username}'
+                                        : acc.accountName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: textSecondary, fontSize: 12),
+                                  ),
+                                ),
+                                if (acc.reauthRequired)
+                                  Text('Re-auth', style: TextStyle(color: AppTheme.warning, fontSize: 11)),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12)),
+                  ],
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-
-            // 5. Connected Social Platforms
-            const Text('4. Auto-Publish Target Platforms',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-            const SizedBox(height: 6),
-            if (connectedAccounts.isEmpty)
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text(
-                  'No active social accounts connected on this project yet. Connect Instagram, YouTube, Facebook, or LinkedIn under Project -> Accounts.',
-                  style: TextStyle(color: Colors.white60, fontSize: 12),
-                ),
-              )
-            else
-              Material(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(12),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: connectedAccounts.map((acc) {
-                    final checked = _selectedAccountIds.contains(acc.id);
-                    return CheckboxListTile(
-                      value: checked,
-                      onChanged: (v) {
-                        setState(() {
-                          if (v == true) {
-                            _selectedAccountIds.add(acc.id);
-                          } else {
-                            _selectedAccountIds.remove(acc.id);
-                          }
-                        });
-                      },
-                      dense: true,
-                      activeColor: const Color(0xFF38BDF8),
-                      checkColor: Colors.black,
-                      title: Row(
-                        children: [
-                          Text(
-                            acc.platformTitle,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              acc.username != null && acc.username!.isNotEmpty
-                                  ? '@${acc.username}'
-                                  : acc.accountName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
-                            ),
-                          ),
-                          if (acc.reauthRequired)
-                            const Text('Re-auth', style: TextStyle(color: Color(0xFFF59E0B), fontSize: 11)),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Text(_error!, style: const TextStyle(color: Color(0xFFF87171), fontSize: 12)),
-            ],
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: (_saving || !hasConnectedEngine) ? null : _saveAutomation,
-                icon: _saving
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                      )
-                    : const Icon(Icons.rocket_launch_rounded, size: 18),
-                label: Text(_saving
-                    ? 'Scheduling AI Auto-Pilot...'
-                    : 'Enable AI 2D Auto-Pilot (${widget.pieces.length} ${widget.pieces.length == 1 ? 'Date' : 'Dates'})'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF38BDF8),
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: (_saving || !hasConnectedEngine) ? null : _saveAutomation,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.rocket_launch_rounded, size: 18),
+              label: Text(_saving
+                  ? 'Scheduling AI Auto-Pilot...'
+                  : 'Enable AI 2D Auto-Pilot (${widget.pieces.length} ${widget.pieces.length == 1 ? 'Date' : 'Dates'})'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

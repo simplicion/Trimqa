@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'skills_picker_sheet.dart';
@@ -17,8 +18,11 @@ class EditingStylesManagerSheet extends ConsumerStatefulWidget {
   static Future<VideoAgentEditingStyle?> show(BuildContext context, {String? selectedStyleId}) {
     return showModalBottomSheet<VideoAgentEditingStyle>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (_) => EditingStylesManagerSheet(selectedStyleId: selectedStyleId),
     );
   }
@@ -33,36 +37,51 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
   @override
   Widget build(BuildContext context) {
     final asyncStyles = ref.watch(videoAgentStylesProvider);
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.84,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      height: MediaQuery.of(context).size.height * 0.85,
+      padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(context).padding.bottom + 18),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
-              const Icon(Icons.palette_rounded, color: Color(0xFF38BDF8)),
+              Icon(Icons.palette_rounded, color: AppTheme.primary),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'My Editing Styles & References',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.close_rounded, color: Colors.white54),
+                icon: Icon(Icons.close_rounded, color: textSecondary),
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],
           ),
           Text(
-            'Create unlimited custom styles with prompt guidelines & reference MP4 videos. AI learns your style as you render.',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+            'Create unlimited custom styles with prompt guidelines & reference MP4 videos.',
+            style: TextStyle(fontSize: 12, color: textSecondary),
           ),
           const SizedBox(height: 12),
           Row(
@@ -70,15 +89,16 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
               Expanded(
                 child: TextField(
                   onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: TextStyle(color: textPrimary, fontSize: 13),
                   decoration: InputDecoration(
                     hintText: 'Search my styles...',
-                    hintStyle: TextStyle(color: Colors.grey.shade500),
-                    prefixIcon: const Icon(Icons.search_rounded, color: Colors.white54, size: 19),
+                    hintStyle: TextStyle(color: textSecondary),
+                    prefixIcon: Icon(Icons.search_rounded, color: textSecondary, size: 19),
                     filled: true,
-                    fillColor: const Color(0xFF1E293B),
+                    fillColor: surface,
                     contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
                   ),
                 ),
               ),
@@ -93,7 +113,7 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('New Style'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
+                  backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 ),
@@ -105,7 +125,7 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
             child: asyncStyles.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => Center(
-                child: Text('Could not load editing styles: $err', style: const TextStyle(color: Colors.white70)),
+                child: Text('Could not load editing styles: $err', style: TextStyle(color: textSecondary)),
               ),
               data: (styles) {
                 final filtered = _search.isEmpty
@@ -123,17 +143,17 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.auto_awesome_rounded, color: Color(0xFF38BDF8), size: 36),
+                          Icon(Icons.auto_awesome_rounded, color: AppTheme.primary, size: 36),
                           const SizedBox(height: 10),
-                          const Text(
+                          Text(
                             'No custom editing styles yet',
-                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                            style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 15),
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Tap "New Style" to upload reference MP4 videos and save your exact editing instructions.',
+                            'Tap "New Style" to upload reference MP4 videos and save your editing instructions.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: Colors.grey.shade400, fontSize: 12.5),
+                            style: TextStyle(color: textSecondary, fontSize: 12.5),
                           ),
                         ],
                       ),
@@ -153,10 +173,10 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1E293B),
+                          color: surface,
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: isSelected ? const Color(0xFF38BDF8) : Colors.white10,
+                            color: isSelected ? AppTheme.primary : border,
                             width: isSelected ? 1.5 : 1,
                           ),
                         ),
@@ -168,20 +188,20 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                                 Expanded(
                                   child: Text(
                                     s.name,
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14.5),
+                                    style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5),
                                   ),
                                 ),
                                 if (s.isDefault)
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                                      color: AppTheme.success.withValues(alpha: 0.16),
                                       borderRadius: BorderRadius.circular(999),
                                     ),
-                                    child: const Text('Default', style: TextStyle(color: Color(0xFF34D399), fontSize: 10.5)),
+                                    child: Text('Default', style: TextStyle(color: AppTheme.success, fontSize: 10.5)),
                                   ),
                                 IconButton(
-                                  icon: const Icon(Icons.edit_outlined, size: 18, color: Colors.white70),
+                                  icon: Icon(Icons.edit_outlined, size: 18, color: textSecondary),
                                   tooltip: 'Edit style',
                                   onPressed: () async {
                                     final updated = await EditingStyleEditorSheet.show(context, existing: s);
@@ -189,7 +209,7 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                                   },
                                 ),
                                 IconButton(
-                                  icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFF87171)),
+                                  icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.error),
                                   tooltip: 'Delete style',
                                   onPressed: () async {
                                     await ref.read(videoAgentApiProvider).deleteStyle(s.id);
@@ -202,7 +222,7 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                               s.guidelinesPrompt,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: Colors.grey.shade300, fontSize: 12),
+                              style: TextStyle(color: textSecondary, fontSize: 12),
                             ),
                             const SizedBox(height: 8),
                             Wrap(
@@ -212,16 +232,18 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                                 _MiniBadge(
                                   icon: Icons.video_library_rounded,
                                   label: '${s.referenceAssets.length} ref files',
+                                  color: textSecondary,
                                 ),
                                 _MiniBadge(
                                   icon: Icons.repeat_rounded,
                                   label: '${s.usageCount} uses',
+                                  color: textSecondary,
                                 ),
                                 if (s.learnedNotesMd != null && s.learnedNotesMd!.isNotEmpty)
-                                  const _MiniBadge(
+                                  _MiniBadge(
                                     icon: Icons.psychology_rounded,
                                     label: 'Memory learned',
-                                    color: Color(0xFF38BDF8),
+                                    color: AppTheme.primary,
                                   ),
                               ],
                             ),
@@ -241,20 +263,19 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
 }
 
 class _MiniBadge extends StatelessWidget {
-  const _MiniBadge({required this.icon, required this.label, this.color});
+  const _MiniBadge({required this.icon, required this.label, required this.color});
   final IconData icon;
   final String label;
-  final Color? color;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? Colors.grey.shade400;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 13, color: c),
+        Icon(icon, size: 13, color: color),
         const SizedBox(width: 4),
-        Text(label, style: TextStyle(color: c, fontSize: 11)),
+        Text(label, style: TextStyle(color: color, fontSize: 11)),
       ],
     );
   }
@@ -268,8 +289,11 @@ class EditingStyleEditorSheet extends ConsumerStatefulWidget {
   static Future<VideoAgentEditingStyle?> show(BuildContext context, {VideoAgentEditingStyle? existing}) {
     return showModalBottomSheet<VideoAgentEditingStyle>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (_) => EditingStyleEditorSheet(existing: existing),
     );
   }
@@ -387,65 +411,84 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
   @override
   Widget build(BuildContext context) {
     final learned = widget.existing?.learnedNotesMd;
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
     return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.88),
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
-        top: 18,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 24,
       ),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F172A),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: border)),
       ),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 12),
             Row(
               children: [
-                const Icon(Icons.auto_fix_high_rounded, color: Color(0xFF38BDF8)),
+                Icon(Icons.auto_fix_high_rounded, color: AppTheme.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     widget.existing == null ? 'Create Editing Style' : 'Edit Style Profile',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Colors.white54),
+                  icon: Icon(Icons.close_rounded, color: textSecondary),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
+            Text('Style Name', style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
             TextField(
               controller: _nameCtl,
-              style: const TextStyle(color: Colors.white),
+              style: TextStyle(color: textPrimary),
               decoration: InputDecoration(
-                labelText: 'Style Name',
-                hintText: 'e.g. Dark Neon Fast Reels / My YouTube Explainer',
-                hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
-                labelStyle: TextStyle(color: Colors.grey.shade400),
+                hintText: 'e.g. Clean White & Orange Studio / Fast Reels',
+                hintStyle: TextStyle(color: textSecondary, fontSize: 12.5),
                 filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                fillColor: surface,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
               ),
             ),
             const SizedBox(height: 12),
+            Text('Editing Guidelines & Rules', style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
             TextField(
               controller: _guidelinesCtl,
               maxLines: 4,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: TextStyle(color: textPrimary, fontSize: 13),
               decoration: InputDecoration(
-                labelText: 'Editing Guidelines & Rules',
                 hintText: 'Describe typography, hex colors, caption placement, cut speed, SVG motion overlays, audio feel...',
-                hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
-                labelStyle: TextStyle(color: Colors.grey.shade400),
+                hintStyle: TextStyle(color: textSecondary, fontSize: 12),
                 filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                fillColor: surface,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
               ),
             ),
             const SizedBox(height: 12),
@@ -455,15 +498,15 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                 onPressed: _uploading || _saving ? null : _pickReferences,
                 icon: _uploading
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.video_library_rounded, size: 18, color: Color(0xFF10B981)),
+                    : Icon(Icons.video_library_rounded, size: 18, color: AppTheme.success),
                 label: Text(
                   _uploading
                       ? 'Uploading reference media...'
                       : 'Attach Reference MP4 Videos / Images (${_refs.length}/6)',
-                  style: const TextStyle(color: Colors.white),
+                  style: TextStyle(color: textPrimary),
                 ),
                 style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFF10B981)),
+                  side: BorderSide(color: AppTheme.success),
                   padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
               ),
@@ -477,10 +520,10 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                   return InputChip(
                     label: Text(
                       '${e.value.category.toUpperCase()}: ${e.value.filename}',
-                      style: const TextStyle(fontSize: 11, color: Colors.white),
+                      style: TextStyle(fontSize: 11, color: textPrimary),
                     ),
-                    backgroundColor: const Color(0xFF1E293B),
-                    deleteIconColor: Colors.white70,
+                    backgroundColor: surface,
+                    deleteIconColor: textSecondary,
                     onDeleted: () => setState(() => _refs.removeAt(e.key)),
                   );
                 }).toList(),
@@ -494,15 +537,15 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                   final picked = await SkillsPickerSheet.show(context, initialSelectedIds: _skillIds);
                   if (picked != null && mounted) setState(() => _skillIds = picked);
                 },
-                icon: const Icon(Icons.auto_stories_rounded, size: 18, color: Color(0xFF38BDF8)),
+                icon: Icon(Icons.auto_stories_rounded, size: 18, color: AppTheme.primary),
                 label: Text(
                   _skillIds.isEmpty
                       ? 'Default Skills for This Style (Optional)'
                       : '${_skillIds.length} Skills Linked to Style',
-                  style: const TextStyle(color: Colors.white),
+                  style: TextStyle(color: textPrimary),
                 ),
                 style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFF38BDF8)),
+                  side: BorderSide(color: border),
                   padding: const EdgeInsets.symmetric(vertical: 11),
                 ),
               ),
@@ -511,31 +554,31 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
               value: _isDefault,
               onChanged: (v) => setState(() => _isDefault = v),
               contentPadding: EdgeInsets.zero,
-              activeTrackColor: const Color(0xFF2563EB),
-              title: const Text('Use as my default editing style', style: TextStyle(color: Colors.white, fontSize: 13)),
+              activeTrackColor: AppTheme.primary,
+              title: Text('Use as my default editing style', style: TextStyle(color: textPrimary, fontSize: 13)),
             ),
             if (learned != null && learned.isNotEmpty) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
+                  color: surface,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.3)),
+                  border: Border.all(color: border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'Auto-Learned Style Memory',
-                      style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: AppTheme.primary, fontSize: 11.5, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       learned,
                       maxLines: 4,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Colors.grey.shade300, fontSize: 11),
+                      style: TextStyle(color: textSecondary, fontSize: 11),
                     ),
                   ],
                 ),
@@ -543,7 +586,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
               const SizedBox(height: 10),
             ],
             if (_error != null) ...[
-              Text(_error!, style: const TextStyle(color: Color(0xFFF87171), fontSize: 12)),
+              Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12)),
               const SizedBox(height: 8),
             ],
             SizedBox(
@@ -554,7 +597,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                 icon: const Icon(Icons.save_rounded),
                 label: Text(_saving ? 'Saving Style...' : 'Save Editing Style'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
+                  backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
                 ),
               ),

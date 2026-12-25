@@ -63,24 +63,95 @@ export class SandboxRenderError extends Error {
     }
 }
 
+function parseStageFromLogs(
+    chunk: string,
+    lastPct: number
+): { status: string; percent: number; message: string } | null {
+    // Remotion frame counter: e.g. "Rendered 450/1800" or "450/1800 frames" or "Rendered 450 of 1800"
+    const frameMatch = chunk.match(/(?:Rendered|Frames?)\s+(\d+)\s*(?:\/|of)\s*(\d+)/i);
+    if (frameMatch) {
+        const done = Number(frameMatch[1]);
+        const total = Number(frameMatch[2]);
+        if (total > 0 && done >= 0 && done <= total) {
+            const pct = Math.min(82, Math.max(46, 46 + Math.round((done / total) * 36)));
+            const ratioPct = Math.round((done / total) * 100);
+            return {
+                status: 'RENDERING',
+                percent: Math.max(lastPct, pct),
+                message: `Rendering video frames: ${done}/${total} (${ratioPct}%)`,
+            };
+        }
+    }
+    if (/Encoding audio|loudnorm|ffmpeg.*final\.mp4/i.test(chunk)) {
+        return { status: 'RENDERING', percent: Math.max(lastPct, 83), message: 'Mastering audio (-14 LUFS) & encoding MP4...' };
+    }
+    if (/Bundling/i.test(chunk)) {
+        return { status: 'RENDERING', percent: Math.max(lastPct, 44), message: 'Bundling composition for 30fps render...' };
+    }
+    if (/whisper-transcribe/i.test(chunk)) {
+        return { status: 'GENERATING_SCENES', percent: Math.max(lastPct, 34), message: 'Syncing word-level Whisper captions...' };
+    }
+    if (/tts-generate/i.test(chunk)) {
+        return { status: 'GENERATING_SCENES', percent: Math.max(lastPct, 28), message: 'Synthesizing voiceover track...' };
+    }
+    return null;
+}
+
 function runDockerContainer(
     args: string[],
     timeoutMs: number,
     containerName: string,
-    isCancelled?: () => Promise<boolean>
+    outDir: string,
+    isCancelled?: () => Promise<boolean>,
+    onLiveProgress?: (status: string, percent: number, message: string) => Promise<void>
 ): Promise<{ code: number; logs: string; cancelled: boolean }> {
     return new Promise((resolve) => {
         const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
         let logs = '';
         let cancelled = false;
+        let lastSentPct = 15;
+        let lastSentMsg = '';
+        let lastSentAt = 0;
+
+        const reportProgress = (status: string, percent: number, message: string) => {
+            if (!onLiveProgress) return;
+            const now = Date.now();
+            const clampedPct = Math.min(84, Math.max(lastSentPct, Math.round(percent)));
+            if (clampedPct === lastSentPct && message === lastSentMsg) return;
+            if (clampedPct - lastSentPct < 2 && now - lastSentAt < 3500 && message === lastSentMsg) return;
+            lastSentPct = clampedPct;
+            lastSentMsg = message;
+            lastSentAt = now;
+            void onLiveProgress(status, clampedPct, message).catch(() => {});
+        };
+
         const append = (chunk: Buffer) => {
-            logs += chunk.toString('utf8');
+            const text = chunk.toString('utf8');
+            logs += text;
             if (logs.length > 16_000) {
                 logs = logs.slice(-16_000);
+            }
+            const parsed = parseStageFromLogs(text, lastSentPct);
+            if (parsed) {
+                reportProgress(parsed.status, parsed.percent, parsed.message);
             }
         };
         proc.stdout.on('data', append);
         proc.stderr.on('data', append);
+
+        const progressFile = path.join(outDir, 'progress.json');
+        const progressPoll = setInterval(() => {
+            fs.promises
+                .readFile(progressFile, 'utf8')
+                .then((raw) => {
+                    const obj = JSON.parse(raw);
+                    if (typeof obj?.percent === 'number' && typeof obj?.message === 'string') {
+                        const st = typeof obj?.status === 'string' && obj.status ? obj.status : 'GENERATING_SCENES';
+                        reportProgress(st, obj.percent, obj.message);
+                    }
+                })
+                .catch(() => {});
+        }, 2500);
 
         const cancelPoll = isCancelled
             ? setInterval(() => {
@@ -107,16 +178,20 @@ function runDockerContainer(
             } catch {
                 // ignore
             }
+            clearInterval(progressPoll);
+            if (cancelPoll) clearInterval(cancelPoll);
             resolve({ code: 124, logs: `${logs}\n[timeout] Render exceeded ${timeoutMs}ms limit.`, cancelled: false });
         }, timeoutMs);
 
         proc.on('close', (code) => {
             clearTimeout(timer);
+            clearInterval(progressPoll);
             if (cancelPoll) clearInterval(cancelPoll);
             resolve({ code: code ?? 1, logs, cancelled });
         });
         proc.on('error', (err) => {
             clearTimeout(timer);
+            clearInterval(progressPoll);
             if (cancelPoll) clearInterval(cancelPoll);
             resolve({ code: 1, logs: `${logs}\n[spawn-error] ${err.message}`, cancelled });
         });
@@ -457,7 +532,14 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }
         dockerArgs.push(SANDBOX_IMAGE);
 
-        const result = await runDockerContainer(dockerArgs, adaptiveTimeoutMs, containerName, input.isCancelled);
+        const result = await runDockerContainer(
+            dockerArgs,
+            adaptiveTimeoutMs,
+            containerName,
+            outDir,
+            input.isCancelled,
+            input.onProgress
+        );
 
         // Persist refreshed OAuth session back to the owning user's vault if changed
         const refreshedBundle = await credMaterial.captureUpdatedBundle(homeDir, bundle).catch(() => null);

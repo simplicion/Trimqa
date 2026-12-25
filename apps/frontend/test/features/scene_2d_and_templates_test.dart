@@ -252,8 +252,14 @@ void main() {
     await pumpApp(tester, seededBackend(), location: '/studio');
     await settle(tester);
 
-    expect(find.text('AI 2D Video'), findsOneWidget);
-    await tester.tap(find.text('AI 2D Video'));
+    expect(find.text('AI 2D Video'), findsNothing);
+    expect(find.text('Edit a video'), findsOneWidget);
+    await tester.tap(find.text('Edit a video'));
+    await settle(tester);
+
+    expect(find.text('AI 2D Motion Studio'), findsOneWidget);
+    expect(find.text('Claude Code & Antigravity'), findsOneWidget);
+    await tester.tap(find.text('Or create AI video from prompt (no clip)'));
     await settle(tester);
 
     expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
@@ -263,7 +269,7 @@ void main() {
     Navigator.of(tester.element(find.text('Choose your 2D Video Engine'))).pop();
     await settle(tester);
 
-    showAi2dCreatorSheet(tester.element(find.text('AI 2D Video')));
+    showAi2dCreatorSheet(tester.element(find.text('Edit a video')));
     await settle(tester);
 
     expect(find.text('Pro Templates (20)'), findsOneWidget);

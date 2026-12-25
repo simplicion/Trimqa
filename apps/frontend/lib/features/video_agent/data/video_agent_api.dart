@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../../core/network/api_client.dart';
 import '../models/video_agent_models.dart';
@@ -117,12 +120,68 @@ class VideoAgentApi {
     required String filename,
     void Function(int sent, int total)? onProgress,
   }) async {
+    final mediaType = _mediaTypeFor(filename);
+    final mimeStr = mediaType?.toString() ?? 'application/octet-stream';
+
+    int sizeBytes = fileBytes?.length ?? 0;
+    if (sizeBytes <= 0 && !kIsWeb && filePath.isNotEmpty) {
+      sizeBytes = await File(filePath).length();
+    }
+
+    // Direct-to-R2 Presigned PUT bypasses Cloudflare's 100 MB proxy cap so up to 300 MB videos upload cleanly.
+    if (sizeBytes > 0) {
+      try {
+        final presign = await _client.post(
+          '$_base/uploads/presign',
+          body: {
+            'filename': filename,
+            'mimeType': mimeStr,
+            'sizeBytes': sizeBytes,
+          },
+        );
+        final uploadUrl = presign['uploadUrl']?.toString() ?? '';
+        final rawAsset = presign['asset'];
+        if (uploadUrl.isNotEmpty && rawAsset is Map) {
+          final headers = <String, dynamic>{
+            'Content-Type': mimeStr,
+            'Content-Length': sizeBytes,
+          };
+          final rawHeaders = presign['headers'];
+          if (rawHeaders is Map) {
+            for (final entry in rawHeaders.entries) {
+              headers[entry.key.toString()] = entry.value;
+            }
+          }
+          final directDio = Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 30),
+              sendTimeout: const Duration(minutes: 20),
+              receiveTimeout: const Duration(minutes: 5),
+            ),
+          );
+          final Object payload = (!kIsWeb && filePath.isNotEmpty)
+              ? File(filePath).openRead()
+              : (fileBytes ?? const <int>[]);
+          await directDio.put<void>(
+            uploadUrl,
+            data: payload,
+            options: Options(headers: headers),
+            onSendProgress: onProgress,
+          );
+          return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(rawAsset));
+        }
+      } catch (e) {
+        // Only fall back to backend multipart when file fits safely under Cloudflare's 95 MB proxy cap.
+        if (sizeBytes > 95 * 1024 * 1024) rethrow;
+      }
+    }
+
     final json = await _client.upload(
       '$_base/uploads',
       filePath: filePath,
       fileBytes: fileBytes,
       filename: filename,
-      contentType: _mediaTypeFor(filename),
+      contentType: mediaType,
       onProgress: onProgress,
       timeout: const Duration(minutes: 10),
     );

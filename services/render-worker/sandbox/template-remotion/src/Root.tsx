@@ -14,7 +14,7 @@ export const RemotionRoot: React.FC = () => {
       defaultProps={{
         title: 'Trimqa 2D Studio',
         subtitle: 'Generated on your isolated cloud workspace',
-        accentColor: '#38BDF8',
+        accentColor: '#EA580C',
       } satisfies MainCompositionProps}
     />
   );

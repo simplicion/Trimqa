@@ -8,7 +8,9 @@ import 'package:social_studio_mobile/features/video_agent/models/video_agent_mod
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/calendar_ai_automation_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/editing_style_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
 
@@ -501,6 +503,115 @@ void main() {
       expect(kAllowedVideoVoiceIds.contains('ryan'), isTrue);
       expect(kAllowedVideoVoiceIds.contains('rohan'), isTrue);
       expect(kVideoAgentVoices.where((v) => v.isGemini).length, 6);
+    });
+
+    testWidgets('Create2dVideoSheet uses White & Orange default style and pre-selected skills dropdown', (tester) async {
+      final mockAccounts = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            accountLabel: 'creator@gmail.com',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => mockAccounts),
+            videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[]),
+            videoAgentSkillsProvider.overrideWith(
+              (ref) async => const VideoSkillsCatalog(categories: [], skills: []),
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Create2dVideoSheet(snapshot: mockAccounts),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI 2D Motion Studio'), findsOneWidget);
+      expect(find.text('White & Orange (Default)'), findsOneWidget);
+      expect(find.text('6 Base + 2'), findsOneWidget);
+      expect(find.textContaining('Dark Cyan'), findsNothing);
+    });
+
+    testWidgets('RenderJobsSection shows compact Antigravity & Claude progress bars and hides failed/cancelled cards',
+        (tester) async {
+      final mockAccounts = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.claudeCode,
+            connected: false,
+            status: 'DISCONNECTED',
+            isDefault: false,
+          ),
+        ],
+      );
+
+      final jobs = [
+        const VideoRenderJob(
+          id: 'job_active',
+          provider: VideoAgentProvider.antigravity,
+          prompt: 'Active render job prompt',
+          status: 'RENDERING',
+          progressPercent: 64,
+          progressMessage: 'Rendering video frames: 576/900 (64%)',
+        ),
+        const VideoRenderJob(
+          id: 'job_failed',
+          provider: VideoAgentProvider.antigravity,
+          prompt: 'Old failed render should stay hidden',
+          status: 'FAILED',
+          progressPercent: 35,
+          errorMessage: 'Failed earlier',
+        ),
+        const VideoRenderJob(
+          id: 'job_cancelled',
+          provider: VideoAgentProvider.antigravity,
+          prompt: 'Old cancelled render should stay hidden',
+          status: 'CANCELLED',
+          progressPercent: 0,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => mockAccounts),
+            videoRenderJobsProvider.overrideWith((ref) async => jobs),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Antigravity'), findsOneWidget);
+      expect(find.text('Claude'), findsOneWidget);
+      expect(find.text('64%'), findsOneWidget);
+      expect(find.text('Active render job prompt'), findsOneWidget);
+      expect(find.text('Old failed render should stay hidden'), findsNothing);
+      expect(find.text('Old cancelled render should stay hidden'), findsNothing);
     });
   });
 }
