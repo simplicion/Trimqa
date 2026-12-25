@@ -69,7 +69,7 @@ export async function listCalendarAi2dAutomations(params: {
     const db = prisma as any;
     const calendar = await db.contentCalendar.findFirst({
         where: { id: params.calendarId, companyId: params.companyId },
-        select: { id: true, projectId: true, timezone: true, name: true },
+        select: { id: true, projectId: true, metadata: true, name: true },
     });
     if (!calendar) {
         throw new VideoAgentError(404, 'CALENDAR_NOT_FOUND', 'Content calendar not found.');
@@ -100,7 +100,7 @@ export async function listCalendarAi2dAutomations(params: {
     return {
         calendarId: calendar.id,
         projectId: calendar.projectId || null,
-        defaultTimezone: (calendar as any).metadata?.timezone || calendar.timezone || 'UTC',
+        defaultTimezone: (calendar as any).metadata?.timezone || 'UTC',
         automations: automations.map(toPublicAutomation),
         connectedAccounts: accounts,
     };
