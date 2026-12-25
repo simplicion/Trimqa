@@ -7,7 +7,7 @@ import multer from 'multer';
 import { prisma } from '@workspace/db';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { redis } from '../../../config/redis';
-import { createR2PresignedPutUrl, getR2PublicUrl, isR2Configured, streamFileToR2 } from '../../../services/storage/r2-storage';
+import { createR2PresignedPutUrl, getR2ObjectStream, getR2PublicUrl, isR2Configured, streamFileToR2 } from '../../../services/storage/r2-storage';
 import { isVaultConfigured } from './video-agent-vault';
 import {
     ATTACHMENT_LIMITS,
@@ -629,6 +629,50 @@ router.get('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
         const userId = requireUser(req);
         const job = await getUserRenderJob({ userId, jobId: String(req.params.id) });
         return res.json({ success: true, job });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.get('/jobs/:id/media', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const job = await getUserRenderJob({ userId, jobId: String(req.params.id) });
+        const db = prisma as any;
+        const row = await db.videoRenderJob.findFirst({
+            where: { id: job.id, userId },
+            select: { outputVideoKey: true },
+        });
+        if (!row?.outputVideoKey || !isR2Configured()) {
+            throw new VideoAgentError(404, 'VIDEO_NOT_READY', 'Rendered video file is not available yet.');
+        }
+
+        const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+        const obj = await getR2ObjectStream(String(row.outputVideoKey), rangeHeader);
+        if (!obj?.Body) {
+            throw new VideoAgentError(404, 'VIDEO_NOT_FOUND', 'Rendered video object was not found in storage.');
+        }
+
+        res.setHeader('Content-Type', obj.ContentType || 'video/mp4');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        res.setHeader('Content-Disposition', `inline; filename="trimqa_2d_${job.id.slice(0, 8)}.mp4"`);
+        if (obj.ContentLength !== undefined) {
+            res.setHeader('Content-Length', String(obj.ContentLength));
+        }
+        if (obj.ContentRange) {
+            res.setHeader('Content-Range', obj.ContentRange);
+            res.status(206);
+        } else {
+            res.status(200);
+        }
+
+        const bodyStream = obj.Body as NodeJS.ReadableStream;
+        bodyStream.on('error', () => {
+            if (!res.headersSent) res.status(502).end();
+            else res.destroy();
+        });
+        bodyStream.pipe(res);
     } catch (err) {
         return handleError(res, err);
     }

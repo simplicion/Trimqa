@@ -5,7 +5,7 @@
  */
 import crypto from 'crypto';
 import fs from 'fs';
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 
 export class StorageNotConfiguredError extends Error {
@@ -202,4 +202,16 @@ export async function deleteObjectFromR2(urlOrKey: string): Promise<void> {
     const normalized = cleanKey(key);
     if (!normalized) return;
     await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: normalized }));
+}
+
+export async function getR2ObjectStream(key: string, rangeHeader?: string) {
+    const { client, bucket } = getR2Client();
+    const normalized = cleanKey(key);
+    return client.send(
+        new GetObjectCommand({
+            Bucket: bucket,
+            Key: normalized,
+            ...(rangeHeader ? { Range: rangeHeader } : {}),
+        })
+    );
 }

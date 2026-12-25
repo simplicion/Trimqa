@@ -217,11 +217,7 @@ class RenderJobStatusCard extends ConsumerWidget {
               children: [
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => VideoRenderPlayerScreen(job: job)),
-                      );
-                    },
+                    onPressed: () => VideoRenderPlayerScreen.open(context, job),
                     icon: const Icon(Icons.play_arrow_rounded),
                     label: const FittedBox(
                       fit: BoxFit.scaleDown,

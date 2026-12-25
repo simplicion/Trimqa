@@ -548,9 +548,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                                       }
                                     : null,
                                 onRevise: job.isCompleted
-                                    ? () => Navigator.of(context).push(
-                                          MaterialPageRoute(builder: (_) => VideoRenderPlayerScreen(job: job)),
-                                        )
+                                    ? () => VideoRenderPlayerScreen.open(context, job)
                                     : null,
                                 onDeleteHistory: !job.isActive ? () => _deleteSingleJob(job) : null,
                                 onDeleteCheckpoint:

@@ -95,9 +95,7 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
                     }
                   : null,
               onRevise: job.isCompleted
-                  ? () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => VideoRenderPlayerScreen(job: job)),
-                      )
+                  ? () => VideoRenderPlayerScreen.open(context, job)
                   : null,
             ),
             const SizedBox(height: 10),

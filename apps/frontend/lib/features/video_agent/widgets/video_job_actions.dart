@@ -1,43 +1,120 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/media/gallery_saver.dart';
+import '../../../core/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
 
-/// Downloads a rendered R2 MP4 and saves it into the device gallery via [GallerySaver].
-Future<void> downloadVideoToGallery(BuildContext context, VideoRenderJob job) async {
+/// Downloads a rendered MP4 (trying direct CDN first, then falling back to the authenticated
+/// backend stream endpoint if CDN is blocked/throttled by the mobile carrier) and saves it into
+/// the device gallery via [GallerySaver].
+Future<bool> downloadVideoToGallery(
+  BuildContext context,
+  VideoRenderJob job, {
+  WidgetRef? ref,
+  void Function(double fraction)? onProgress,
+}) async {
   final url = job.outputVideoUrl;
-  if (url == null || url.isEmpty) return;
+  final hasFallback = job.id.isNotEmpty;
+  if ((url == null || url.isEmpty) && !hasFallback) return false;
 
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger?.showSnackBar(const SnackBar(content: Text('Downloading video to device...')));
 
+  File? tempFile;
   try {
     final dir = await getTemporaryDirectory();
-    final fileName = 'trimqa_2d_${job.id.substring(0, 8)}.mp4';
+    final shortId = job.id.length >= 8 ? job.id.substring(0, 8) : job.id;
+    final fileName = 'trimqa_2d_${shortId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
     final savePath = '${dir.path}/$fileName';
-    await Dio().download(url, savePath);
+    tempFile = File(savePath);
+
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(minutes: 10),
+        followRedirects: true,
+      ),
+    );
+
+    bool downloaded = false;
+    Object? lastErr;
+
+    if (url != null && url.isNotEmpty) {
+      try {
+        await dio.download(
+          url,
+          savePath,
+          onReceiveProgress: (received, total) {
+            if (total > 0) onProgress?.call((received / total).clamp(0.0, 1.0));
+          },
+        );
+        if (await tempFile.exists() && await tempFile.length() > 1024) {
+          downloaded = true;
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+
+    if (!downloaded && hasFallback) {
+      final token = ref != null
+          ? await ref.read(tokenStoreProvider).accessToken
+          : null;
+      final proxyUrl = '${AppConfig.apiBaseUrl}/api/v1/video-agent/jobs/${job.id}/media';
+      await dio.download(
+        proxyUrl,
+        savePath,
+        options: Options(
+          headers: {
+            if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+        ),
+        onReceiveProgress: (received, total) {
+          if (total > 0) onProgress?.call((received / total).clamp(0.0, 1.0));
+        },
+      );
+      if (await tempFile.exists() && await tempFile.length() > 1024) {
+        downloaded = true;
+      }
+    }
+
+    if (!downloaded) {
+      throw lastErr ?? Exception('Video file download returned empty data.');
+    }
+
     final ok = await GallerySaver.saveVideo(savePath, name: fileName);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text(ok ? 'Saved to your phone gallery!' : 'Downloaded to device storage.'),
+          content: Text(ok ? 'Saved to your phone gallery (Movies/Trimqa)!' : 'Saved to device storage.'),
         ),
       );
     }
+    return ok;
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text('Could not download video: ${errorText(e)}')),
       );
     }
+    return false;
+  } finally {
+    try {
+      if (tempFile != null && await tempFile.exists()) {
+        await tempFile.delete();
+      }
+    } catch (_) {}
   }
 }
 

@@ -1071,15 +1071,13 @@ class _SameScreenJobTracker extends ConsumerWidget {
                   ),
                 ),
               ],
-              if (job.isCompleted && job.outputVideoUrl != null) ...[
+                  if (job.isCompleted && job.outputVideoUrl != null) ...[
                 const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
                   height: 46,
                   child: ElevatedButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => VideoRenderPlayerScreen(job: job)),
-                    ),
+                    onPressed: () => VideoRenderPlayerScreen.open(context, job),
                     icon: const Icon(Icons.play_arrow_rounded),
                     label: const Text('Watch Video Now', style: TextStyle(fontWeight: FontWeight.bold)),
                     style: ElevatedButton.styleFrom(
@@ -1093,7 +1091,7 @@ class _SameScreenJobTracker extends ConsumerWidget {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => downloadVideoToGallery(context, job),
+                        onPressed: () => downloadVideoToGallery(context, job, ref: ref),
                         icon: const Icon(Icons.download_rounded, size: 17),
                         label: const FittedBox(
                           fit: BoxFit.scaleDown,

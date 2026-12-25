@@ -14,6 +14,7 @@ import 'package:social_studio_mobile/features/video_agent/widgets/editing_style_
 import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/video_render_player_screen.dart';
 
 void main() {
   group('VideoAgentModels', () {
@@ -681,6 +682,34 @@ void main() {
       );
       expect(job.isActive, isTrue);
       expect(job.stageLabel, 'Pending');
+    });
+
+    testWidgets('VideoRenderPlayerScreen shows full-screen layout with Download, Post, Revise AI and Share controls',
+        (tester) async {
+      const job = VideoRenderJob(
+        id: 'job_done_1',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Test full-screen video player layout and controls',
+        status: 'COMPLETED',
+        progressPercent: 100,
+        outputVideoUrl: 'https://cdn.example.com/final.mp4',
+      );
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: VideoRenderPlayerScreen(job: job),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('player.fitToggle')), findsOneWidget);
+      expect(find.byKey(const Key('player.downloadBtn')), findsOneWidget);
+      expect(find.text('Post'), findsOneWidget);
+      expect(find.text('Revise AI'), findsOneWidget);
+      expect(find.byIcon(Icons.share_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
     });
   });
 }

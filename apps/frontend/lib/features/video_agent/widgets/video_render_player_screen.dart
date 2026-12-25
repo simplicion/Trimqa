@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../core/config/app_config.dart';
+import '../../../core/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -10,12 +15,20 @@ import '../providers/video_agent_providers.dart';
 import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
 
-/// In-app R2 MP4 player with Share, Download, Post to Socials, Revise with AI,
-/// Delete, and Checkpoint Recovery / Resume when paused by quota or error.
+/// Full-screen in-app MP4 player with CDN + authenticated API streaming fallback,
+/// back-and-forth scrubbing (-10s / Seek Slider / +10s), speed/mute/fit controls,
+/// gallery download with progress, Share, Post to Socials, Revise with AI, and Delete.
 class VideoRenderPlayerScreen extends ConsumerStatefulWidget {
   const VideoRenderPlayerScreen({super.key, required this.job});
 
   final VideoRenderJob job;
+
+  /// Pushes the player on the root navigator so bottom tabs never obscure full-screen playback.
+  static Future<T?> open<T>(BuildContext context, VideoRenderJob job) {
+    return Navigator.of(context, rootNavigator: true).push<T>(
+      MaterialPageRoute<T>(builder: (_) => VideoRenderPlayerScreen(job: job)),
+    );
+  }
 
   @override
   ConsumerState<VideoRenderPlayerScreen> createState() => _VideoRenderPlayerScreenState();
@@ -25,6 +38,14 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
   VideoPlayerController? _controller;
   String? _loadError;
   bool _busy = false;
+  bool _downloading = false;
+  double _downloadProgress = 0.0;
+  bool _showChrome = true;
+  bool _fillScreen = false;
+  bool _muted = false;
+  double _playbackSpeed = 1.0;
+  double? _scrubValueMs;
+  Timer? _hideTimer;
 
   @override
   void initState() {
@@ -34,31 +55,166 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
     }
   }
 
+  void _onControllerTick() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   Future<void> _initPlayer() async {
+    setState(() => _loadError = null);
     final url = widget.job.outputVideoUrl;
-    if (url == null || url.isEmpty) {
-      setState(() => _loadError = 'No video URL available.');
+    final token = await ref.read(tokenStoreProvider).accessToken;
+    final proxyUrl = '${AppConfig.apiBaseUrl}/api/v1/video-agent/jobs/${widget.job.id}/media';
+
+    final candidates = <({String uri, Map<String, String> headers})>[
+      if (url != null && url.isNotEmpty) (uri: url, headers: const <String, String>{}),
+      if (widget.job.id.isNotEmpty)
+        (
+          uri: proxyUrl,
+          headers: <String, String>{
+            if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+        ),
+    ];
+
+    if (candidates.isEmpty) {
+      if (mounted) setState(() => _loadError = 'No video URL available.');
       return;
     }
-    try {
-      final ctrl = VideoPlayerController.networkUrl(Uri.parse(url));
-      await ctrl.initialize();
-      await ctrl.setLooping(true);
-      await ctrl.play();
-      if (!mounted) {
-        await ctrl.dispose();
+
+    Object? lastErr;
+    for (final c in candidates) {
+      VideoPlayerController? ctrl;
+      try {
+        ctrl = VideoPlayerController.networkUrl(Uri.parse(c.uri), httpHeaders: c.headers);
+        await ctrl.initialize().timeout(const Duration(seconds: 12));
+        await ctrl.setLooping(true);
+        await ctrl.setPlaybackSpeed(_playbackSpeed);
+        await ctrl.setVolume(_muted ? 0.0 : 1.0);
+        await ctrl.play();
+        if (!mounted) {
+          await ctrl.dispose();
+          return;
+        }
+        ctrl.addListener(_onControllerTick);
+        setState(() {
+          _controller = ctrl;
+          _loadError = null;
+        });
+        _scheduleAutoHide();
         return;
+      } catch (e) {
+        lastErr = e;
+        try {
+          await ctrl?.dispose();
+        } catch (_) {}
       }
-      setState(() => _controller = ctrl);
-    } catch (e) {
-      if (mounted) setState(() => _loadError = 'Could not load video: ${errorText(e)}');
     }
+
+    if (mounted) {
+      setState(() => _loadError = 'Could not load video: ${errorText(lastErr ?? 'Network error')}');
+    }
+  }
+
+  void _scheduleAutoHide() {
+    _hideTimer?.cancel();
+    if (_controller?.value.isPlaying == true) {
+      _hideTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted && _controller?.value.isPlaying == true && _scrubValueMs == null) {
+          setState(() => _showChrome = false);
+        }
+      });
+    }
+  }
+
+  void _toggleChrome() {
+    setState(() => _showChrome = !_showChrome);
+    if (_showChrome) _scheduleAutoHide();
+  }
+
+  void _togglePlayPause() {
+    final ctrl = _controller;
+    if (ctrl == null || !ctrl.value.isInitialized) return;
+    setState(() {
+      if (ctrl.value.isPlaying) {
+        ctrl.pause();
+        _showChrome = true;
+        _hideTimer?.cancel();
+      } else {
+        ctrl.play();
+        _scheduleAutoHide();
+      }
+    });
+  }
+
+  Future<void> _seekRelative(Duration delta) async {
+    final ctrl = _controller;
+    if (ctrl == null || !ctrl.value.isInitialized) return;
+    final dur = ctrl.value.duration;
+    final pos = ctrl.value.position + delta;
+    final clamped = pos < Duration.zero ? Duration.zero : (pos > dur ? dur : pos);
+    await ctrl.seekTo(clamped);
+    _scheduleAutoHide();
+  }
+
+  Future<void> _toggleMute() async {
+    final ctrl = _controller;
+    setState(() => _muted = !_muted);
+    if (ctrl != null && ctrl.value.isInitialized) {
+      await ctrl.setVolume(_muted ? 0.0 : 1.0);
+    }
+    _scheduleAutoHide();
+  }
+
+  Future<void> _cycleSpeed() async {
+    const speeds = [1.0, 1.25, 1.5, 2.0, 0.5];
+    final nextIdx = (speeds.indexOf(_playbackSpeed) + 1) % speeds.length;
+    final nextSpeed = speeds[nextIdx];
+    setState(() => _playbackSpeed = nextSpeed);
+    if (_controller != null && _controller!.value.isInitialized) {
+      await _controller!.setPlaybackSpeed(nextSpeed);
+    }
+    _scheduleAutoHide();
+  }
+
+  String _formatDuration(Duration d) {
+    final totalSecs = d.inSeconds.clamp(0, 86400);
+    final mins = (totalSecs ~/ 60).toString().padLeft(2, '0');
+    final secs = (totalSecs % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
   }
 
   @override
   void dispose() {
+    _hideTimer?.cancel();
+    _controller?.removeListener(_onControllerTick);
     _controller?.dispose();
     super.dispose();
+  }
+
+  Future<void> _download() async {
+    if (_downloading || _busy) return;
+    setState(() {
+      _downloading = true;
+      _downloadProgress = 0.0;
+    });
+    try {
+      await downloadVideoToGallery(
+        context,
+        widget.job,
+        ref: ref,
+        onProgress: (p) {
+          if (mounted) setState(() => _downloadProgress = p);
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloading = false;
+          _downloadProgress = 0.0;
+        });
+      }
+    }
   }
 
   Future<void> _revise() async {
@@ -199,167 +355,392 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
   @override
   Widget build(BuildContext context) {
     final ctrl = _controller;
+    final initialized = ctrl != null && ctrl.value.isInitialized;
+    final duration = initialized ? ctrl.value.duration : Duration.zero;
+    final position = initialized ? ctrl.value.position : Duration.zero;
+    final totalMs = duration.inMilliseconds > 0 ? duration.inMilliseconds.toDouble() : 1.0;
+    final currentMs = (_scrubValueMs ?? position.inMilliseconds.toDouble()).clamp(0.0, totalMs);
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF09090B),
-        foregroundColor: Colors.white,
-        title: Text(widget.job.provider.displayName),
-        actions: [
-          if (widget.job.outputVideoUrl != null)
-            IconButton(
-              icon: const Icon(Icons.share_rounded),
-              tooltip: 'Share video link',
-              onPressed: () => SharePlus.instance.share(
-                ShareParams(text: widget.job.outputVideoUrl!),
-              ),
-            ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
-            tooltip: 'Delete video',
-            onPressed: _busy ? null : _delete,
-          ),
-        ],
-      ),
-      body: !widget.job.isCompleted
-          ? _PausedOrFailedRecoveryBody(
-              job: widget.job,
-              busy: _busy,
-              onResume: () async {
-                final nav = Navigator.of(context);
-                setState(() => _busy = true);
-                try {
-                  final resumed = await resumeOrSwitchAccountForJob(context, ref, widget.job);
-                  if (resumed != null && nav.mounted) nav.pop();
-                } finally {
-                  if (mounted) setState(() => _busy = false);
-                }
-              },
-              onOpenSettings: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
-              ),
-            )
-          : Column(
-        children: [
-          Expanded(
-            child: Center(
-              child: _loadError != null
-                  ? Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(_loadError!, style: const TextStyle(color: Color(0xFFF87171))),
-                    )
-                  : ctrl == null || !ctrl.value.isInitialized
-                      ? const CircularProgressIndicator(color: Color(0xFF38BDF8))
-                      : GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              ctrl.value.isPlaying ? ctrl.pause() : ctrl.play();
-                            });
-                          },
-                          child: AspectRatio(
-                            aspectRatio: ctrl.value.aspectRatio,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                VideoPlayer(ctrl),
-                                if (!ctrl.value.isPlaying)
-                                  Container(
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: const BoxDecoration(
-                                      color: Colors.black54,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 40),
-                                  ),
-                              ],
-                            ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: !widget.job.isCompleted
+            ? SafeArea(
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
+                        Expanded(
+                          child: Text(
+                            widget.job.provider.displayName,
+                            style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
                           ),
                         ),
-            ),
-          ),
-          if (ctrl != null && ctrl.value.isInitialized)
-            VideoProgressIndicator(
-              ctrl,
-              allowScrubbing: true,
-              colors: const VideoProgressColors(
-                playedColor: Color(0xFF38BDF8),
-                bufferedColor: Colors.white24,
-                backgroundColor: Colors.white10,
-              ),
-            ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-            color: const Color(0xFF09090B),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.job.prompt,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _busy ? null : () => downloadVideoToGallery(context, widget.job),
-                        icon: const Icon(Icons.download_rounded, size: 18),
-                        label: const FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('Download', maxLines: 1, softWrap: false),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
+                          onPressed: _busy ? null : _delete,
                         ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white24),
-                          minimumSize: const Size(0, 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
                     Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: _busy ? null : () => openSocialPostWithVideo(context, widget.job),
-                        icon: const Icon(Icons.send_rounded, size: 18),
-                        label: const FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('Post to Socials', maxLines: 1, softWrap: false),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF10B981),
-                          foregroundColor: Colors.black,
-                          minimumSize: const Size(0, 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      child: _PausedOrFailedRecoveryBody(
+                        job: widget.job,
+                        busy: _busy,
+                        onResume: () async {
+                          final nav = Navigator.of(context);
+                          setState(() => _busy = true);
+                          try {
+                            final resumed = await resumeOrSwitchAccountForJob(context, ref, widget.job);
+                            if (resumed != null && nav.mounted) nav.pop();
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
+                          }
+                        },
+                        onOpenSettings: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton.icon(
-                    onPressed: _busy ? null : _revise,
-                    icon: const Icon(Icons.auto_fix_high_rounded),
-                    label: Text(_busy ? 'Working...' : 'Revise with AI'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              )
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  // ── Full-screen video stage ──────────────────────────────────
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _toggleChrome,
+                    child: Center(
+                      child: _loadError != null
+                          ? Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _loadError!,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: Color(0xFFF87171), fontSize: 13.5),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  OutlinedButton.icon(
+                                    onPressed: _initPlayer,
+                                    icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+                                    label: const Text('Retry Video', style: TextStyle(color: Colors.white)),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : !initialized
+                              ? CircularProgressIndicator(color: AppTheme.primary)
+                              : SizedBox.expand(
+                                  child: FittedBox(
+                                    fit: _fillScreen ? BoxFit.cover : BoxFit.contain,
+                                    clipBehavior: Clip.hardEdge,
+                                    child: SizedBox(
+                                      width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                                      height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                                      child: VideoPlayer(ctrl),
+                                    ),
+                                  ),
+                                ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-        ],
+
+                  // ── Center quick transport overlay (-10s · Play/Pause · +10s) ──
+                  if (_showChrome && initialized)
+                    IgnorePointer(
+                      ignoring: !_showChrome,
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                key: const Key('player.rewind10'),
+                                tooltip: 'Back 10s',
+                                icon: const Icon(Icons.replay_10_rounded, color: Colors.white, size: 30),
+                                onPressed: () => _seekRelative(const Duration(seconds: -10)),
+                              ),
+                              const SizedBox(width: 8),
+                              IconButton(
+                                key: const Key('player.playPause'),
+                                tooltip: ctrl.value.isPlaying ? 'Pause' : 'Play',
+                                icon: Icon(
+                                  ctrl.value.isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
+                                  color: Colors.white,
+                                  size: 52,
+                                ),
+                                onPressed: _togglePlayPause,
+                              ),
+                              const SizedBox(width: 8),
+                              IconButton(
+                                key: const Key('player.forward10'),
+                                tooltip: 'Forward 10s',
+                                icon: const Icon(Icons.forward_10_rounded, color: Colors.white, size: 30),
+                                onPressed: () => _seekRelative(const Duration(seconds: 10)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // ── Top translucent header bar ─────────────────────────────────
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: AnimatedOpacity(
+                      opacity: _showChrome ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      child: IgnorePointer(
+                        ignoring: !_showChrome,
+                        child: Container(
+                          padding: EdgeInsets.fromLTRB(8, MediaQuery.of(context).padding.top + 4, 8, 12),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.black87, Colors.transparent],
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                                onPressed: () => Navigator.of(context).pop(),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  widget.job.provider.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                              IconButton(
+                                key: const Key('player.fitToggle'),
+                                tooltip: _fillScreen ? 'Fit video' : 'Fill screen',
+                                icon: Icon(
+                                  _fillScreen ? Icons.fit_screen_rounded : Icons.fullscreen_rounded,
+                                  color: Colors.white,
+                                ),
+                                onPressed: () => setState(() => _fillScreen = !_fillScreen),
+                              ),
+                              if (widget.job.outputVideoUrl != null)
+                                IconButton(
+                                  icon: const Icon(Icons.share_rounded, color: Colors.white),
+                                  tooltip: 'Share video link',
+                                  onPressed: () => SharePlus.instance.share(
+                                    ShareParams(text: widget.job.outputVideoUrl!),
+                                  ),
+                                ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
+                                tooltip: 'Delete video',
+                                onPressed: _busy ? null : _delete,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // ── Bottom seek scrubber + playback bar + action controls ───────
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: AnimatedOpacity(
+                      opacity: _showChrome ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      child: IgnorePointer(
+                        ignoring: !_showChrome,
+                        child: Container(
+                          padding: EdgeInsets.fromLTRB(14, 18, 14, MediaQuery.of(context).padding.bottom + 14),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.bottomCenter,
+                              end: Alignment.topCenter,
+                              colors: [Colors.black, Color(0xCC09090B), Colors.transparent],
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (initialized) ...[
+                                Row(
+                                  children: [
+                                    Text(
+                                      _formatDuration(Duration(milliseconds: currentMs.round())),
+                                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                    ),
+                                    Expanded(
+                                      child: SliderTheme(
+                                        data: SliderTheme.of(context).copyWith(
+                                          trackHeight: 3.5,
+                                          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                                          overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                                          activeTrackColor: AppTheme.primary,
+                                          inactiveTrackColor: Colors.white24,
+                                          thumbColor: Colors.white,
+                                        ),
+                                        child: Slider(
+                                          key: const Key('player.seekSlider'),
+                                          min: 0.0,
+                                          max: totalMs,
+                                          value: currentMs,
+                                          onChangeStart: (v) {
+                                            _hideTimer?.cancel();
+                                            setState(() => _scrubValueMs = v);
+                                          },
+                                          onChanged: (v) => setState(() => _scrubValueMs = v),
+                                          onChangeEnd: (v) async {
+                                            await ctrl.seekTo(Duration(milliseconds: v.round()));
+                                            if (mounted) {
+                                              setState(() => _scrubValueMs = null);
+                                              _scheduleAutoHide();
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      _formatDuration(duration),
+                                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    InkWell(
+                                      onTap: _cycleSpeed,
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white12,
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          '${_playbackSpeed}x',
+                                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                      icon: Icon(
+                                        _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                                      onPressed: _toggleMute,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              Text(
+                                widget.job.prompt,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      key: const Key('player.downloadBtn'),
+                                      onPressed: (_busy || _downloading) ? null : _download,
+                                      icon: _downloading
+                                          ? const SizedBox(
+                                              width: 15,
+                                              height: 15,
+                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                            )
+                                          : const Icon(Icons.download_rounded, size: 17),
+                                      label: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          _downloading
+                                              ? (_downloadProgress > 0
+                                                  ? '${(_downloadProgress * 100).round()}%'
+                                                  : 'Saving...')
+                                              : 'Download',
+                                          maxLines: 1,
+                                          softWrap: false,
+                                        ),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: Colors.white,
+                                        side: const BorderSide(color: Colors.white30),
+                                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                                        minimumSize: const Size(0, 42),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: _busy ? null : () => openSocialPostWithVideo(context, widget.job),
+                                      icon: const Icon(Icons.send_rounded, size: 16),
+                                      label: const FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text('Post', maxLines: 1, softWrap: false),
+                                      ),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppTheme.success,
+                                        foregroundColor: Colors.black,
+                                        minimumSize: const Size(0, 42),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: _busy ? null : _revise,
+                                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                                      label: const FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text('Revise AI', maxLines: 1, softWrap: false),
+                                      ),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppTheme.primary,
+                                        foregroundColor: Colors.white,
+                                        minimumSize: const Size(0, 42),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
   }
