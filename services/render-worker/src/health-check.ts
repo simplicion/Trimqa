@@ -19,6 +19,9 @@ export interface WorkerHealthSnapshot {
         agy: boolean;
         piperTts: boolean;
         remotionTemplate: boolean;
+        whisper: boolean;
+        threeJs: boolean;
+        geminiTts: boolean;
     };
     resources: {
         cpuCount: number;
@@ -56,6 +59,9 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         agy: false,
         piperTts: false,
         remotionTemplate: false,
+        whisper: false,
+        threeJs: false,
+        geminiTts: Boolean((process.env.GEMINI_API_KEY || '').trim()),
     };
 
     if (dockerReady) {
@@ -71,7 +77,9 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 'command -v claude >/dev/null && echo claude',
                 'command -v agy >/dev/null && echo agy',
                 'command -v tts-generate >/dev/null && echo piperTts',
+                'command -v whisper-transcribe >/dev/null && echo whisper',
                 '[ -d /opt/template-remotion/node_modules ] && echo remotion',
+                '[ -d /opt/template-remotion/node_modules/three ] && echo threeJs',
             ].join('; ');
             const binProbe = await runQuick(
                 'docker',
@@ -85,7 +93,9 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.claude = lines.has('claude');
             binaries.agy = lines.has('agy');
             binaries.piperTts = lines.has('piperTts');
+            binaries.whisper = lines.has('whisper');
             binaries.remotionTemplate = lines.has('remotion');
+            binaries.threeJs = lines.has('threeJs');
 
             if (!binaries.ffmpeg || !binaries.ffprobe) issues.push('ffmpeg/ffprobe missing inside sandbox');
             if (!binaries.chromium) issues.push('chromium missing inside sandbox');

@@ -550,7 +550,8 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                   const SizedBox(width: 10),
                   Expanded(
                     child: DropdownButtonFormField<String>(
-                      initialValue: ['ryan', 'amy', 'lessac', 'rohan'].contains(_voiceId) ? _voiceId : 'ryan',
+                      initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
+                      isExpanded: true,
                       dropdownColor: const Color(0xFF1E293B),
                       style: const TextStyle(color: Colors.white, fontSize: 12.5),
                       decoration: InputDecoration(
@@ -560,12 +561,12 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                         fillColor: const Color(0xFF1E293B),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                       ),
-                      items: const [
-                        DropdownMenuItem(value: 'ryan', child: Text('Ryan (Clear US)')),
-                        DropdownMenuItem(value: 'amy', child: Text('Amy (Warm US)')),
-                        DropdownMenuItem(value: 'lessac', child: Text('Lessac (Studio)')),
-                        DropdownMenuItem(value: 'rohan', child: Text('Rohan (Indian EN)')),
-                      ],
+                      items: kVideoAgentVoices
+                          .map((v) => DropdownMenuItem(
+                                value: v.id,
+                                child: Text(v.label, overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
                       onChanged: (v) => setState(() => _voiceId = v ?? 'ryan'),
                     ),
                   ),

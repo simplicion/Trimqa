@@ -1,3 +1,25 @@
+class VideoAgentVoiceOption {
+  const VideoAgentVoiceOption({required this.id, required this.label, required this.isGemini});
+  final String id;
+  final String label;
+  final bool isGemini;
+}
+
+const kVideoAgentVoices = <VideoAgentVoiceOption>[
+  VideoAgentVoiceOption(id: 'gemini_kore', label: 'Gemini · Kore (Confident)', isGemini: true),
+  VideoAgentVoiceOption(id: 'gemini_puck', label: 'Gemini · Puck (Upbeat)', isGemini: true),
+  VideoAgentVoiceOption(id: 'gemini_charon', label: 'Gemini · Charon (Deep Studio)', isGemini: true),
+  VideoAgentVoiceOption(id: 'gemini_aoede', label: 'Gemini · Aoede (Storyteller)', isGemini: true),
+  VideoAgentVoiceOption(id: 'gemini_fenrir', label: 'Gemini · Fenrir (High Energy)', isGemini: true),
+  VideoAgentVoiceOption(id: 'gemini_sulafat', label: 'Gemini · Sulafat (Warm)', isGemini: true),
+  VideoAgentVoiceOption(id: 'ryan', label: 'Ryan (Local Fast Male)', isGemini: false),
+  VideoAgentVoiceOption(id: 'amy', label: 'Amy (Local Fast Female)', isGemini: false),
+  VideoAgentVoiceOption(id: 'lessac', label: 'Lessac (Local Narration)', isGemini: false),
+  VideoAgentVoiceOption(id: 'rohan', label: 'Rohan (Local Hindi / IN)', isGemini: false),
+];
+
+final kAllowedVideoVoiceIds = {for (final v in kVideoAgentVoices) v.id};
+
 enum VideoAgentProvider {
   claudeCode('CLAUDE_CODE', 'Claude Code', 'Sign in with your Anthropic / Claude account'),
   antigravity('ANTIGRAVITY', 'Google Antigravity', 'Sign in with your Google account');

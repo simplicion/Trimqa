@@ -9,7 +9,12 @@ import { AuthenticatedRequest } from '../../../middleware/auth';
 import { redis } from '../../../config/redis';
 import { getR2PublicUrl, isR2Configured, streamFileToR2 } from '../../../services/storage/r2-storage';
 import { isVaultConfigured } from './video-agent-vault';
-import { ATTACHMENT_LIMITS, classifyAndValidateUpload } from './video-agent-guard';
+import {
+    ATTACHMENT_LIMITS,
+    ALLOWED_VOICE_IDS,
+    VOICE_CATALOG,
+    classifyAndValidateUpload,
+} from './video-agent-guard';
 import {
     VideoAgentError,
     cancelUserRenderJob,
@@ -432,12 +437,7 @@ router.get('/upload-limits', (_req: AuthenticatedRequest, res: Response) => {
             image: { maxFiles: ATTACHMENT_LIMITS.image.maxFiles, maxMb: 2 },
             audio: { maxFiles: ATTACHMENT_LIMITS.audio.maxFiles, maxMb: 10 },
         },
-        voices: [
-            { id: 'ryan', label: 'Ryan (Natural Male)' },
-            { id: 'amy', label: 'Amy (Crisp Female)' },
-            { id: 'lessac', label: 'Lessac (Studio Narrator)' },
-            { id: 'rohan', label: 'Rohan (Hindi / Hinglish)' },
-        ],
+        voices: VOICE_CATALOG.map((v) => ({ id: v.id, label: v.label, engine: v.engine })),
     });
 });
 

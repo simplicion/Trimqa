@@ -1,4 +1,4 @@
-# Pre-warmed ephemeral sandbox image for isolated 2D animation video rendering.
+# Pre-warmed ephemeral sandbox image for isolated 2D/3D animation video rendering.
 # Zero Trimqa DB, JWT, Redis, or R2 secrets are ever passed into this container.
 FROM node:20-bookworm-slim
 
@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gzip \
     curl \
     python3 \
+    python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
 ENV CHROME_PATH=/usr/bin/chromium
@@ -34,6 +35,14 @@ RUN mkdir -p /opt/piper /opt/piper-voices \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx.json -o /opt/piper-voices/hi_IN-rohan-medium.onnx.json \
     && chmod -R a+rX /opt/piper /opt/piper-voices
 
+# Install faster-whisper in isolated venv & bake offline CTranslate2 base INT8 model
+ENV WHISPER_MODELS_DIR=/opt/whisper-models
+RUN python3 -m venv /opt/whisper-venv \
+    && /opt/whisper-venv/bin/pip install --no-cache-dir faster-whisper \
+    && mkdir -p /opt/whisper-models \
+    && /opt/whisper-venv/bin/python3 -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8', download_root='/opt/whisper-models')" \
+    && chmod -R a+rX /opt/whisper-venv /opt/whisper-models
+
 # Install agent CLIs globally (each job mounts ONLY its owning user's isolated HOME)
 RUN npm install -g @anthropic-ai/claude-code \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin \
@@ -48,14 +57,18 @@ RUN userdel -r node 2>/dev/null || true \
     && mkdir -p /workspace/project /workspace/out /opt/template-remotion \
     && chown -R renderuser:renderuser /workspace /home/renderuser /opt/template-remotion
 
-# Pre-warmed starter Remotion template so jobs skip npm install at runtime
+# Pre-warmed starter Remotion + Three.js template so jobs skip npm install at runtime
 COPY template-remotion /opt/template-remotion
-RUN cd /opt/template-remotion && npm install --no-audit --no-fund && chown -R renderuser:renderuser /opt/template-remotion
+RUN cd /opt/template-remotion \
+    && npm install --no-audit --no-fund \
+    && npm run typecheck \
+    && chown -R renderuser:renderuser /opt/template-remotion
 
 COPY tts-generate.sh /usr/local/bin/tts-generate
+COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
 COPY run-job.sh /usr/local/bin/run-job.sh
-RUN sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/run-job.sh \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/run-job.sh
+RUN sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/run-job.sh \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/run-job.sh
 
 USER renderuser
 WORKDIR /workspace/project

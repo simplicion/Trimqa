@@ -9,6 +9,25 @@ export class VideoAgentGuardError extends Error {
     }
 }
 
+export const PIPER_VOICES = [
+    { id: 'ryan', label: 'Ryan (Fast US Male)', engine: 'piper' },
+    { id: 'amy', label: 'Amy (Fast US Female)', engine: 'piper' },
+    { id: 'lessac', label: 'Lessac (Clean Narration)', engine: 'piper' },
+    { id: 'rohan', label: 'Rohan (Hindi / Indian EN)', engine: 'piper' },
+] as const;
+
+export const GEMINI_VOICES = [
+    { id: 'gemini_kore', label: 'Gemini · Kore (Confident Studio)', engine: 'gemini' },
+    { id: 'gemini_puck', label: 'Gemini · Puck (Upbeat Creator)', engine: 'gemini' },
+    { id: 'gemini_charon', label: 'Gemini · Charon (Deep Informative)', engine: 'gemini' },
+    { id: 'gemini_aoede', label: 'Gemini · Aoede (Warm Storytelling)', engine: 'gemini' },
+    { id: 'gemini_fenrir', label: 'Gemini · Fenrir (High-Energy Hook)', engine: 'gemini' },
+    { id: 'gemini_sulafat', label: 'Gemini · Sulafat (Friendly Explainer)', engine: 'gemini' },
+] as const;
+
+export const VOICE_CATALOG = [...GEMINI_VOICES, ...PIPER_VOICES] as const;
+export const ALLOWED_VOICE_IDS: ReadonlySet<string> = new Set(VOICE_CATALOG.map((v) => v.id));
+
 export const VIDEO_DURATION_MIN_SEC = 5;
 export const VIDEO_DURATION_MAX_SEC = 300; // Up to 5 minutes
 
@@ -133,11 +152,18 @@ export function validateJobInstructionsAndAssets(params: {
     }
     raw.voiceMode = voiceMode;
 
-    const voiceId = String(raw.voiceId || 'ryan').toLowerCase();
-    if (!['ryan', 'amy', 'lessac', 'rohan'].includes(voiceId)) {
-        throw new VideoAgentGuardError(400, 'INVALID_VOICE_ID', 'voiceId must be ryan, amy, lessac, or rohan.');
+    const voiceId = String(raw.voiceId || 'ryan').toLowerCase().trim();
+    if (!ALLOWED_VOICE_IDS.has(voiceId)) {
+        throw new VideoAgentGuardError(
+            400,
+            'INVALID_VOICE_ID',
+            `voiceId must be one of: ${Array.from(ALLOWED_VOICE_IDS).join(', ')}.`
+        );
     }
     raw.voiceId = voiceId;
+    if (raw.voiceStyle !== undefined) {
+        raw.voiceStyle = String(raw.voiceStyle || '').trim().slice(0, 120);
+    }
 
     const expectedPrefix = `video-agent-uploads/${params.companyId}/${params.userId}/`;
     const validated = validateAttachmentList({

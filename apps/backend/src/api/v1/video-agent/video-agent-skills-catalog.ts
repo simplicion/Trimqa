@@ -1,7 +1,7 @@
 export interface BuiltInVideoSkill {
     slug: string;
     name: string;
-    category: 'base' | '2d_animation' | 'reel_engine' | 'scripting' | 'audio_voice' | 'visuals_seo';
+    category: 'base' | '2d_animation' | '3d_cgi' | 'reel_engine' | 'scripting' | 'audio_voice' | 'visuals_seo';
     source: 'core_base' | 'video_editing' | 'rahul_vidat';
     isBase: boolean;
     description: string;
@@ -43,17 +43,18 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
     },
     {
         slug: 'base-safe-zones-type',
-        name: 'Typography, Safe Zones & Aspect',
+        name: 'Typography, Safe Zones & Restrained Palette',
         category: 'base',
         source: 'core_base',
         isBase: true,
-        description: 'Lock 9:16/16:9/1:1 canvas, 30fps, high-contrast fonts, and mobile UI safe margins.',
-        tags: ['base', 'typography', 'layout', 'safe-zone'],
+        description: 'Lock 9:16/16:9/1:1 canvas, 30fps, clean whitespace, and a strict 2-3 color anti-AI-slop design system.',
+        tags: ['base', 'typography', 'layout', 'safe-zone', 'palette', 'minimalism'],
         instructionsMd: [
-            '# Typography, Safe Zones & Aspect (BASE)',
+            '# Typography, Safe Zones & Restrained Color Discipline (BASE)',
             '- Lock canvas strictly: `1080x1920` (9:16 Reels/Shorts), `1920x1080` (16:9 YouTube), or `1080x1080` (1:1), 30fps.',
             '- On 9:16 keep headlines and key visuals away from top 140px and bottom 280px (platform overlays).',
-            '- Keep on-screen text short (3-8 words per card), high contrast, and on screen long enough to read comfortably.',
+            '- **Anti-AI-Slop Palette Discipline (Strict Max 2-3 Colors):** Pick ONE neutral backdrop (obsidian `#0B0F17` or architectural off-white `#F5F6F8`), ONE quiet secondary surface, and strictly ONE deliberate accent color. NEVER clutter scenes with rainbow gradients, multiple competing neons, or purple-cyan-pink AI clichés.',
+            '- Keep `>= 35%` clean open space around hero focal elements and keep on-screen text short (3-8 words per card).',
         ].join('\n'),
     },
     {
@@ -84,6 +85,37 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Generate preview stills across key beats to catch clipped text, overlap, or empty frames.',
             '- Output `/workspace/out/final.mp4` as H.264 (`yuv420p`), 30fps, AAC audio if present, `-movflags +faststart`.',
             '- Run `ffprobe` to verify valid streams and expected duration; self-heal and retry up to 2 times on failure.',
+        ].join('\n'),
+    },
+
+    // ── 3D OBJECTS, PBR & SHADERS (Three.js headless WebGL) ──────────────────
+    {
+        slug: '3d-pbr-cinematic-engine',
+        name: '3D Objects, PBR, Shaders & Bloom',
+        category: '3d_cgi',
+        source: 'video_editing',
+        isBase: false,
+        description: 'Detailed Three.js 3D pipeline: procedural geometry, PBR materials, instancing, shadows, water shader, emissive lights, particles & restrained bloom.',
+        tags: ['3d', 'threejs', 'pbr', 'shaders', 'bloom', 'particles', 'shadows', 'instancing'],
+        instructionsMd: [
+            '# 3D Studio Engine (Three.js + PBR + Shaders)',
+            'Whenever creating any 3D object or 3D scene in `/workspace/project/src`, use `three` + `/workspace/project/src/lib/threeStage.ts` driven deterministically by Remotion `useCurrentFrame() / fps` (with `Config.setChromiumOpenGlRenderer("swangle")` in `remotion.config.ts`).',
+            '',
+            '## Default 8-Layer 3D Craft Stack (Apply Automatically Unless User Overrides)',
+            '1. **Procedural Modeling:** Compose multi-part `LatheGeometry`, beveled `ExtrudeGeometry`, `TubeGeometry`, and custom `BufferGeometry` assemblies — never bare single-primitive spheres or boxes.',
+            '2. **PBR Materials:** Use `MeshStandardMaterial` / `MeshPhysicalMaterial` (`metalness`, `roughness`, `clearcoat`, procedural micro-detail textures) lit with `PMREMGenerator` + `RoomEnvironment` IBL so surfaces feel physical.',
+            '3. **Instancing:** Use `THREE.InstancedMesh` with deterministic seeded transforms for repeating ribs, architectural pillars, slats, or geometric arrays.',
+            '4. **Shadow Mapping:** Enable `PCFSoftShadowMap` (`castShadow = true`, `receiveShadow = true`) with tightly fitted directional shadow camera frustums so objects sit grounded with soft contact shadows.',
+            '5. **Water / Liquid / Surface Shader:** Use custom GLSL `ShaderMaterial` (`createWaterPlane` or Fresnel ripple shader) when scenes feature reflective bases, water planes, glass horizons, or fluid waves.',
+            '6. **Emissive Lighting:** Place focused, subtle `emissive` accents + bounded `PointLight` bounce to carve rim light across nearby PBR bevels without over-brightening.',
+            '7. **Particle System:** Drive deterministic GPU `THREE.Points` motes smoothly by `timeSec` (`frame / fps`) at low opacity (`0.25-0.45`) for atmospheric depth.',
+            '8. **Restrained Bloom Post-Processing:** Use `EffectComposer` + `RenderPass` + `UnrealBloomPass` (`threshold: 0.88`, `strength: 0.28`, `radius: 0.35`) + `OutputPass` (`ACESFilmicToneMapping`) so ONLY genuine emissive highlights glow cleanly.',
+            '',
+            '## Color Discipline & Clarity (Never AI-Cluttered)',
+            '- Restrict 3D materials to a calm studio palette of **2-3 tones maximum** (e.g., matte basalt `#141820`, brushed titanium/ceramic `#DCE3EE`, plus ONE single key accent). Avoid gaudy rainbow lighting or visual clutter.',
+            '',
+            '## Explicit User Simplicity Override',
+            '- If the user prompt or editing style explicitly requests **simple / flat / minimal 3D** or excludes specific passes (e.g. "keep 3D simple", "no water shader", "skip particles", "no bloom", "clay matte look"), obey that instruction and toggle off those passes (e.g. `enableBloom: false`, skip water/particles) while keeping clean geometry, shadows, and lighting.',
         ].join('\n'),
     },
 
@@ -207,16 +239,17 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
     },
     {
         slug: 'reel-kinetic-captions',
-        name: 'Kinetic ASS / Word Captions',
+        name: 'Whisper Word-Level Kinetic Captions',
         category: 'reel_engine',
         source: 'rahul_vidat',
         isBase: false,
-        description: 'High-contrast word-by-word kinetic captions positioned cleanly inside mobile safe zones.',
-        tags: ['captions', 'subtitles', 'ass', 'kinetic'],
+        description: 'Sample-accurate word timestamps via faster-whisper synced to clean, uncluttered mobile-safe captions.',
+        tags: ['whisper', 'captions', 'subtitles', 'ass', 'kinetic'],
         instructionsMd: [
-            '# Kinetic ASS / Word Captions',
-            '- Render bold, legible captions (3-5 words per chunk) with active-word accent highlight.',
-            '- Keep vertical bottom margin generous (`margin_v >= 160` on 1080x1920) so UI icons never cover text.',
+            '# Whisper Word-Level Kinetic Captions',
+            '- Always run `/usr/local/bin/whisper-transcribe --audio <vo_wav_or_source_mp4> --out /workspace/project/captions.json` to get millisecond `words: [{ word, start, end }]` timestamps.',
+            '- Render crisp, uncluttered captions (3-4 words per chunk) highlighting only the active spoken word using the scene single accent color.',
+            '- Keep bottom margin cleanly above mobile chrome (`bottom >= 200px` on 1080x1920).',
         ].join('\n'),
     },
     {

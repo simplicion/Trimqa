@@ -168,8 +168,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               .contains(style.preferredVoiceMode)) {
         _voiceMode = style.preferredVoiceMode!;
       }
-      if (style.preferredVoiceId != null &&
-          const {'ryan', 'amy', 'lessac', 'rohan'}.contains(style.preferredVoiceId)) {
+      if (style.preferredVoiceId != null && kAllowedVideoVoiceIds.contains(style.preferredVoiceId)) {
         _voiceId = style.preferredVoiceId!;
       }
     });
@@ -626,7 +625,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: DropdownButtonFormField<String>(
-                      initialValue: _voiceId,
+                      initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
+                      isExpanded: true,
                       dropdownColor: const Color(0xFF1E293B),
                       style: const TextStyle(color: Colors.white, fontSize: 13),
                       decoration: InputDecoration(
@@ -636,12 +636,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         fillColor: const Color(0xFF1E293B),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                       ),
-                      items: const [
-                        DropdownMenuItem(value: 'ryan', child: Text('Ryan (Male)')),
-                        DropdownMenuItem(value: 'amy', child: Text('Amy (Female)')),
-                        DropdownMenuItem(value: 'lessac', child: Text('Lessac (Studio)')),
-                        DropdownMenuItem(value: 'rohan', child: Text('Rohan (Hindi)')),
-                      ],
+                      items: kVideoAgentVoices
+                          .map((v) => DropdownMenuItem(
+                                value: v.id,
+                                child: Text(v.label, overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
                       onChanged: (v) {
                         if (v != null) setState(() => _voiceId = v);
                       },

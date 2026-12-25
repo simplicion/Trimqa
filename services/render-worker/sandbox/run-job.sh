@@ -12,9 +12,16 @@ set -euo pipefail
 #   /home/renderuser = decrypted per-user CLI credential home (ONLY for this userId)
 
 mkdir -p "${OUT_DIR:-/workspace/out}"
-# Seed starter Remotion template if this is a fresh job (do not overwrite revision source)
+# Seed starter Remotion + Three.js template if this is a fresh job (do not overwrite revision source)
 if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
   cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/remotion.config.ts /opt/template-remotion/src /workspace/project/
+elif [ -d /opt/template-remotion/src/lib ] && [ ! -e /workspace/project/src/lib/threeStage.ts ]; then
+  mkdir -p /workspace/project/src/lib
+  cp -rn /opt/template-remotion/src/lib/threeStage.ts /workspace/project/src/lib/threeStage.ts
+fi
+# Ensure headless WebGL works cleanly even on older resumed workspaces
+if [ -f /opt/template-remotion/remotion.config.ts ] && [ ! -f /workspace/project/remotion.config.ts ]; then
+  cp -n /opt/template-remotion/remotion.config.ts /workspace/project/remotion.config.ts
 fi
 # Link pre-warmed node_modules so Remotion runs without network install
 if [ -d /opt/template-remotion/node_modules ] && [ ! -e /workspace/project/node_modules ]; then
@@ -36,25 +43,29 @@ cd /workspace/project
 
 PROMPT_FILE="/workspace/agent_prompt.txt"
 cat <<'EOF' > "$PROMPT_FILE"
-You are building a high-craft 2D motion-graphics video inside /workspace/project.
+You are building a studio-grade 2D/3D motion-graphics video inside /workspace/project.
 Read /workspace/REQUEST.json for the user's prompt, aspect ratio, duration target (up to 300s / 5 min), voice settings, brand colors, and instructions.
 If /workspace/assets/MANIFEST.json exists, inspect the user-attached videos, images, and audio files in /workspace/assets/ and weave them cleanly into the edit/composition.
 
 Requirements:
 1. FIRST read /workspace/skills/INDEX.md and every skill file listed there (base building blocks + user-selected skills), and apply them throughout your video.
-2. PERSONAL EDITING STYLE & REFERENCE MATCHING:
+2. DESIGN DISCIPLINE (ANTI-AI-SLOP RESTRAINT):
+   - Always make scenes look studio-crafted, clean, clear, and uncluttered (`>= 35%` open whitespace).
+   - Restrict palette to 2-3 cohesive colors (deep neutral backdrop + subtle surface + ONE single deliberate accent color), NEVER neon rainbow clutter.
+   - If the `3d-pbr-cinematic-engine` skill is active OR the prompt asks for 3D objects/scenes, use Three.js (`three` + `./lib/threeStage`) with procedural modeling, PBR materials + studio IBL, `InstancedMesh`, `PCFSoftShadowMap` shadows, GLSL water/reflective shader, focused emissive light accents, deterministic particles, and restrained `UnrealBloomPass` bloom (`threshold >= 0.88`). If the user prompt explicitly says "keep it simple" or excludes any pass (e.g. no water shader / no bloom / no particles), honor their request cleanly and disable only those passes.
+3. PERSONAL EDITING STYLE & REFERENCE MATCHING:
    - If /workspace/style/STYLE.md exists, read it FIRST alongside any reference MP4 contact sheets (`/workspace/style/references/ref_*_sheet.jpg`), ffprobe metadata (`ref_*_probe.json`), and reference images/audio.
    - Replicate the exact signature style described and shown (color palette hexes, font pairings, caption cadence & highlight pill style, cut pacing, transition speed, and visual motion tokens).
    - ALWAYS write a concise <= 25-line reusable design summary of your color palette, typography, caption geometry, motion curves, and audio mix into /workspace/out/style_notes.md before finishing so future renders automatically remember your user's editing signature like a persistent PC workspace.
-3. CHECKPOINT / RESUME RULE:
+4. CHECKPOINT / RESUME RULE:
    - If `isResume` is true in /workspace/REQUEST.json, /workspace/project ALREADY holds files from an earlier interrupted run (scripts, audio/vo.wav, scenes, or renders). Inspect what already exists first, REUSE all valid completed scenes and audio, and only finish what remains so you save tokens and render time.
-3. VOICE & AUDIO (CRITICAL):
-   - Check `instructions.voiceMode` in /workspace/REQUEST.json (`ai_voice`, `original_audio`, `custom_audio`, or `silent`).
-   - If `original_audio` or `custom_audio` (e.g. a user talking-head video or uploaded voice track in /workspace/assets/): DO NOT overwrite the creator's spoken audio with synthetic TTS. Preserve their original speech cleanly, extract a clean audio stem / word timestamps if helpful (e.g. speech segments with ffmpeg silencedetect / whisper-like energy alignment), layer subtle ducked background pulse (-22 LUFS) + transition SFX (-16 LUFS), and normalize the final mix to -14 LUFS.
-   - If `ai_voice` (default) and no spoken user narration was attached, write a crisp spoken narration script matching the target duration and synthesize real speech using the preinstalled neural TTS tool:
-     `tts-generate --voice <ryan|amy|lessac|rohan> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav`
-     (or per-scene WAV clips concatenated/aligned cleanly to exact beat timestamps, plus subtle ducked BGM and whoosh/pop/ding SFX normalized to -14 LUFS via ffmpeg).
-4. ATTACHED FOOTAGE & MEMORY SAFETY:
+5. VOICE, GEMINI TTS & WHISPER CAPTIONS (CRITICAL):
+   - Check `instructions.voiceMode` in /workspace/REQUEST.json (`ai_voice`, `original_audio`, `custom_audio`, or `silent`) and `instructions.voiceId` / `instructions.voiceStyle`.
+   - If `original_audio` or `custom_audio`: DO NOT overwrite the user's audio with TTS. Run `/usr/local/bin/whisper-transcribe --audio <file> --out /workspace/project/captions.json` to get exact word-level millisecond timestamps (`words: [{ word, start, end }]`), layer subtle ducked background pulse (-22 LUFS) + transition SFX (-16 LUFS), and normalize the final mix to -14 LUFS.
+   - If `ai_voice` (default) and no spoken user narration was attached: write a crisp spoken narration script matching the target duration and synthesize speech via:
+     `tts-generate --voice <gemini_kore|gemini_puck|gemini_charon|gemini_aoede|gemini_fenrir|gemini_sulafat|ryan|amy|lessac|rohan> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav` (add `--style "<mood>"` when Gemini voice is chosen).
+     Then run `/usr/local/bin/whisper-transcribe --audio /workspace/project/vo.wav --out /workspace/project/captions.json` so kinetic word captions stay 100% synced to the exact spoken words.
+6. ATTACHED FOOTAGE & MEMORY SAFETY:
    - For user-attached videos in /workspace/assets/, first pre-normalize to clean 30fps CFR MP4 in /workspace/project/public/ via `ffmpeg -y -i <src> -r 30 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k <dest>.mp4` and reference with Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
    - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
 5. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).

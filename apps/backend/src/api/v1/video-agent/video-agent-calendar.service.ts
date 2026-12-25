@@ -1,6 +1,7 @@
 import { prisma } from '@workspace/db';
 import { sendPushToUser } from '../../../services/push/fcm.service';
 import {
+    ALLOWED_VOICE_IDS,
     VideoAgentError,
     VideoAgentProvider,
     createRenderJob,
@@ -204,9 +205,8 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
     const voiceMode = ['ai_voice', 'original_audio', 'custom_audio', 'silent'].includes(String(params.voiceMode || 'ai_voice'))
         ? String(params.voiceMode)
         : 'ai_voice';
-    const voiceId = ['ryan', 'amy', 'lessac', 'rohan'].includes(String(params.voiceId || 'ryan'))
-        ? String(params.voiceId)
-        : 'ryan';
+    const rawVoice = String(params.voiceId || 'ryan').toLowerCase().trim();
+    const voiceId = ALLOWED_VOICE_IDS.has(rawVoice) ? rawVoice : 'ryan';
 
     const saved: any[] = [];
     for (const piece of pieces) {

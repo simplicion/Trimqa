@@ -490,6 +490,18 @@ void main() {
       expect(find.text('LinkedIn'), findsOneWidget);
       expect(find.text('Enable AI 2D Auto-Pilot (2 Dates)'), findsOneWidget);
     });
+
+    test('exposes both Gemini Studio and local Piper voices in kVideoAgentVoices', () {
+      expect(kAllowedVideoVoiceIds.contains('gemini_kore'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('gemini_puck'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('gemini_charon'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('gemini_aoede'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('gemini_fenrir'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('gemini_sulafat'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('ryan'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('rohan'), isTrue);
+      expect(kVideoAgentVoices.where((v) => v.isGemini).length, 6);
+    });
   });
 }
 

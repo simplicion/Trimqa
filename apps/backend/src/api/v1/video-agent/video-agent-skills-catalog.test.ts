@@ -24,4 +24,15 @@ test('includes exactly 5 base building-block skills and covers both source proje
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === '2d-animation'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'mma-animation'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'arch-diagram'));
+    const threeD = BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === '3d-pbr-cinematic-engine');
+    assert.ok(threeD && threeD.category === '3d_cgi');
+    assert.match(threeD.instructionsMd, /Procedural Modeling/);
+    assert.match(threeD.instructionsMd, /PBR Materials/);
+    assert.match(threeD.instructionsMd, /Instancing/);
+    assert.match(threeD.instructionsMd, /Shadow Mapping/);
+    assert.match(threeD.instructionsMd, /Water/);
+    assert.match(threeD.instructionsMd, /Emissive Lighting/);
+    assert.match(threeD.instructionsMd, /Particle System/);
+    assert.match(threeD.instructionsMd, /Bloom/);
+    assert.match(threeD.instructionsMd, /Simplicity Override/);
 });

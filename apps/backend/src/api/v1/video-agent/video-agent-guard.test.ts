@@ -48,6 +48,19 @@ test('validates duration up to 5 minutes (300s) and voice configuration', () => 
     assert.equal(originalVoice.instructions.voiceMode, 'original_audio');
     assert.equal(originalVoice.instructions.durationSec, 65);
 
+    const geminiVoice = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        companyId: 'c1',
+        instructions: {
+            durationSec: 45,
+            voiceMode: 'ai_voice',
+            voiceId: 'gemini_kore',
+            voiceStyle: 'calm, warm, confident',
+        },
+    });
+    assert.equal(geminiVoice.instructions.voiceId, 'gemini_kore');
+    assert.equal(geminiVoice.instructions.voiceStyle, 'calm, warm, confident');
+
     assert.throws(
         () => validateJobInstructionsAndAssets({ userId: 'u1', companyId: 'c1', instructions: { durationSec: 301 } }),
         { code: 'INVALID_DURATION' }

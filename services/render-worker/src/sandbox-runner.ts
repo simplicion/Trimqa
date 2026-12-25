@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { AgentProviderId } from './adapters/types';
@@ -124,8 +125,112 @@ function runDockerContainer(
     });
 }
 
+    const allowedGeminiVoices = new Set(['Kore', 'Puck', 'Charon', 'Aoede', 'Fenrir', 'Sulafat']);
+
+function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Promise<void> } | null> {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) return Promise.resolve(null);
+
+    let callCount = 0;
+    const maxCalls = 30;
+    const server = http.createServer(async (req, res) => {
+        if (req.method !== 'POST' || req.url !== '/tts') {
+            res.writeHead(404);
+            res.end('Not found');
+            return;
+        }
+        if (callCount >= maxCalls) {
+            res.writeHead(429);
+            res.end('TTS per-job quota exceeded');
+            return;
+        }
+        callCount += 1;
+
+        try {
+            const chunks: Buffer[] = [];
+            for await (const ch of req) {
+                chunks.push(Buffer.from(ch));
+                if (Buffer.concat(chunks).length > 32_768) {
+                    res.writeHead(413);
+                    res.end('Payload too large');
+                    return;
+                }
+            }
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const text = String(parsed.text || '').trim().slice(0, 4500);
+            const rawVoice = String(parsed.voice || 'Kore').trim();
+            const voice = allowedGeminiVoices.has(rawVoice) ? rawVoice : 'Kore';
+            const style = String(parsed.style || '').trim().slice(0, 120);
+            if (!text) {
+                res.writeHead(400);
+                res.end('Missing text');
+                return;
+            }
+
+            const contentItem: Record<string, unknown> = { type: 'text', text };
+            if (style) {
+                contentItem.annotations = [{ type: 'speech_metadata', style }];
+            }
+
+            const apiRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+                method: 'POST',
+                headers: {
+                    'x-goog-api-key': apiKey,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    model: 'gemini-3.8-flash-tts',
+                    input: [{ type: 'user_input', content: [contentItem] }],
+                    response_format: { type: 'audio' },
+                    generation_config: { speech_config: [{ voice }] },
+                    store: false,
+                }),
+            });
+
+            if (!apiRes.ok) {
+                const errTxt = await apiRes.text().catch(() => '');
+                res.writeHead(apiRes.status);
+                res.end(errTxt.slice(0, 400));
+                return;
+            }
+
+            const json: any = await apiRes.json();
+            const audioBlock = (json?.steps || [])
+                .flatMap((s: any) => s?.content || [])
+                .find((c: any) => c?.type === 'audio' && c?.data);
+
+            if (!audioBlock?.data) {
+                res.writeHead(502);
+                res.end('No audio returned by Gemini TTS');
+                return;
+            }
+            const wavBuf = Buffer.from(audioBlock.data, 'base64');
+            res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': String(wavBuf.length) });
+            res.end(wavBuf);
+        } catch (err: any) {
+            res.writeHead(500);
+            res.end(String(err?.message || 'TTS proxy error').slice(0, 300));
+        }
+    });
+
+    return new Promise((resolve) => {
+        server.on('error', () => resolve(null));
+        server.listen(socketPath, () => {
+            fs.promises.chmod(socketPath, 0o600).catch(() => {});
+            resolve({
+                close: () =>
+                    new Promise<void>((done) => {
+                        server.close(() => {
+                            fs.promises.rm(socketPath, { force: true }).finally(done);
+                        });
+                    }),
+            });
+        });
+    });
+}
+
 /**
- * Executes a single 2D video render job inside a strictly isolated ephemeral container.
+ * Executes a single 2D/3D video render job inside a strictly isolated ephemeral container.
  * - Verifies userId/companyId ownership before decrypting credentials.
  * - Never passes DB, Redis, JWT, or R2 secrets into the container.
  * - Always deletes temporary workspace and decrypted home directory in `finally`.
@@ -146,12 +251,14 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
     const projectDir = path.join(workspaceDir, 'project');
     const outDir = path.join(workspaceDir, 'out');
     const homeDir = path.join(baseDir, 'home');
+    let ttsProxy: { close: () => Promise<void> } | null = null;
 
     try {
         await input.onProgress('PREPARING_SANDBOX', 10, 'Preparing your private render workspace...');
         await fs.promises.mkdir(projectDir, { recursive: true, mode: 0o700 });
         await fs.promises.mkdir(outDir, { recursive: true, mode: 0o700 });
         await fs.promises.mkdir(homeDir, { recursive: true, mode: 0o700 });
+        ttsProxy = await startHostGeminiTtsProxy(path.join(workspaceDir, '.tts.sock'));
 
         // Decrypt ONLY this user's credentials (AAD-bound to companyId:userId:provider)
         const aad = { companyId: job.companyId, userId: job.userId, provider: job.provider };
@@ -435,6 +542,9 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             learnedStyleNotes,
         };
     } finally {
+        if (ttsProxy) {
+            await ttsProxy.close().catch(() => {});
+        }
         // Always wipe temporary workspace and decrypted credentials immediately
         await fs.promises.rm(baseDir, { recursive: true, force: true }).catch(() => {});
     }
