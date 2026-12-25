@@ -1,8 +1,10 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
+import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:pro_video_editor/pro_video_editor.dart';
 
 import '../../core/native_engine/caption_v2.dart';
 import '../../core/native_engine/edit_ir.dart';
@@ -566,4 +568,120 @@ class CaptionV2Painter extends CustomPainter {
 
   @override
   bool shouldRepaint(CaptionV2Painter old) => old.tMs != tMs || !identical(old.caption, caption) || old.renderer != renderer;
+}
+
+CaptionSpecV2 _resolveCaptionSpec(EditIrCaption caption) {
+  final parsed = CaptionSpecV2.parse(caption.style['styleV2']) ?? CaptionSpecV2.parse(caption.style);
+  if (parsed != null) return parsed;
+  final sizePx = (caption.style['fontSizePx'] as num?)?.toDouble() ?? 58.0;
+  final font = (caption.style['fontFamily'] as String?) ?? 'Inter';
+  final weight = (caption.style['fontWeight'] as num?)?.toInt() ?? 700;
+  final y = (caption.style['positionY'] as num?)?.toDouble() ?? 0.68;
+  final x = (caption.style['positionX'] as num?)?.toDouble() ?? 0.5;
+  final textHex = _parseHexInt(caption.style['textColor'] as String?) ?? 0xFFFFFFFF;
+  final strokeHex = _parseHexInt(caption.style['strokeColor'] as String?) ?? 0xFF000000;
+  final strokeW = (caption.style['strokeWidthPx'] as num?)?.toDouble() ?? 0.0;
+  return CaptionSpecV2(
+    fonts: {'latin': font},
+    weight: weight,
+    sizePx: sizePx,
+    fillColor: textHex,
+    strokes: strokeW > 0 ? [V2Stroke(strokeHex, strokeW)] : const [],
+    x: x,
+    y: y,
+    textCase: caption.style['uppercase'] == true ? 'upper' : 'none',
+  );
+}
+
+int? _parseHexInt(String? hex) {
+  if (hex == null || !hex.startsWith('#')) return null;
+  final clean = hex.replaceFirst('#', '');
+  if (clean.length == 6) return int.tryParse('FF$clean', radix: 16);
+  if (clean.length == 8) return int.tryParse('${clean.substring(6)}${clean.substring(0, 6)}', radix: 16);
+  return null;
+}
+
+/// Preview widget for a single animated caption (used by CaptionGallery and Studio live overlay).
+Widget captionPreviewLayer({
+  Key? key,
+  required EditIrCaption caption,
+  required int t,
+  required int canvasWidth,
+  Object? controller,
+  VoidCallback? onTap,
+}) {
+  final spec = _resolveCaptionSpec(caption);
+  final child = CustomPaint(
+    key: key,
+    size: Size.infinite,
+    painter: CaptionV2Painter(
+      renderer: CaptionV2Renderer(fontFor: googleCaptionFont, canvasWidth: canvasWidth),
+      caption: caption,
+      spec: spec,
+      tMs: t.toDouble(),
+    ),
+  );
+  if (onTap == null) return IgnorePointer(child: child);
+  return GestureDetector(behavior: HitTestBehavior.translucent, onTap: onTap, child: child);
+}
+
+/// Rasterizes all active [captions] into timed [ImageLayer] frame sequences so `pro_video_editor`
+/// burns Trimqa's 52 animated Caption V2 styles cleanly across Android, iOS, and macOS.
+Future<List<ImageLayer>> rasterizeCaptionsForProVideoEditor({
+  required List<EditIrCaption> captions,
+  required Size canvasSize,
+  int frameStepMs = 100,
+}) async {
+  if (captions.isEmpty) return const [];
+  final out = <ImageLayer>[];
+  final renderer = CaptionV2Renderer(
+    fontFor: googleCaptionFont,
+    canvasWidth: canvasSize.width.round().clamp(320, 4096),
+  );
+  final safeStep = frameStepMs.clamp(50, 250);
+
+  Future<Uint8List> drawFrame(EditIrCaption cap, CaptionSpecV2 spec, double tMs) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Offset.zero & canvasSize);
+    renderer.draw(canvas, canvasSize, cap, spec, tMs);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(canvasSize.width.round(), canvasSize.height.round());
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+    return bytes!.buffer.asUint8List();
+  }
+
+  for (final cap in captions) {
+    if (cap.endMs <= cap.startMs || cap.text.trim().isEmpty) continue;
+    final spec = _resolveCaptionSpec(cap);
+    final dur = cap.endMs - cap.startMs;
+    final hasWordAnim = cap.words.isNotEmpty || spec.activeWord.type != 'none' || spec.wordEnter.type != 'none';
+    if (!hasWordAnim || dur <= safeStep) {
+      final png = await drawFrame(cap, spec, (cap.startMs + dur * 0.5));
+      out.add(ImageLayer(
+        image: EditorLayerImage.memory(png),
+        startTime: Duration(milliseconds: cap.startMs),
+        endTime: Duration(milliseconds: cap.endMs),
+      ));
+      continue;
+    }
+    final frames = <ImageLayerFrame>[];
+    for (var ms = cap.startMs; ms < cap.endMs; ms += safeStep) {
+      final segEnd = (ms + safeStep).clamp(ms + 1, cap.endMs);
+      final png = await drawFrame(cap, spec, ms.toDouble());
+      frames.add(ImageLayerFrame(
+        image: EditorLayerImage.memory(png),
+        duration: Duration(milliseconds: segEnd - ms),
+      ));
+    }
+    if (frames.isNotEmpty) {
+      out.add(ImageLayer.sequence(
+        frames: frames,
+        startTime: Duration(milliseconds: cap.startMs),
+        endTime: Duration(milliseconds: cap.endMs),
+      ));
+    }
+  }
+  return out;
 }

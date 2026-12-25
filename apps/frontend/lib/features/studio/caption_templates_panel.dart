@@ -16,7 +16,6 @@ import 'remote_caption_catalog_service.dart';
 import 'safe_zone_guide.dart';
 import 'studio_controller.dart';
 import 'studio_feature_flags.dart';
-import 'timeline_ops.dart';
 
 /// The template panel opened from the Captions tool: the live gallery (one tap applies a template to [captionIds],
 /// all speech captions when null), then Customize (editable fields only) and Reset to template.
@@ -247,7 +246,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
     widget.controller.setSelectedCaptionTemplate(t.id);
     if (_scope.isEmpty) return;
     widget.onEdit(
-      (ir) => TimelineOps.applyCaptionTemplate(ir, t.id, captionIds: widget.captionIds, languageCode: _language),
+      (ir) => CaptionTemplateApply.applyTemplate(ir, t.id, captionIds: widget.captionIds, languageCode: _language),
       done: '${t.name} applied to $_scopeLabel',
     );
   }
@@ -259,7 +258,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
       return;
     }
     widget.onEdit(
-      (ir) => TimelineOps.resetCaptionsToTemplate(ir, captionIds: widget.captionIds),
+      (ir) => CaptionTemplateApply.reset(ir, captionIds: widget.captionIds),
       done: 'Captions reset to the template',
     );
   }
@@ -316,7 +315,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
                             return;
                           }
                           widget.onEdit(
-                            (ir) => TimelineOps.customizeCaptions(
+                            (ir) => CaptionTemplateApply.customize(
                               ir,
                               o,
                               captionIds: widget.captionIds,

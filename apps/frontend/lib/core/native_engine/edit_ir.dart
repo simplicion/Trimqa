@@ -27,10 +27,14 @@ class MobileEditIr {
     this.itemMeta = const {},
     this.faceBoxes = const [],
     this.scenes2d = const [],
+    this.proEngine,
   });
 
   /// Free-hand composable 2D motion graphics scenes synchronized to timeline ms.
   final List<Scene2D> scenes2d;
+
+  /// Hardware Pro Video Editor state driven by AI Director (`proEffect`, `proTransition`, `proChromaKey`, etc.).
+  final Map<String, dynamic>? proEngine;
 
   /// Optional face track on the OUTPUT timeline (`faceBoxes`, captions v2): box centre and size as canvas fractions.
   /// v2 captions with `layout.faceAvoid` move off these boxes (both renderers). Omitted from JSON when empty.
@@ -87,6 +91,7 @@ class MobileEditIr {
         itemMeta: itemMeta,
         faceBoxes: faceBoxes,
         scenes2d: scenes2d,
+        proEngine: proEngine,
       );
 
   /// Copy with some parts replaced; every other field (including ones added later) is kept.
@@ -105,6 +110,7 @@ class MobileEditIr {
     Map<String, EditIrItemMeta>? itemMeta,
     List<FaceSample>? faceBoxes,
     List<Scene2D>? scenes2d,
+    Map<String, dynamic>? proEngine,
   }) =>
       MobileEditIr(
         projectId: projectId,
@@ -121,6 +127,7 @@ class MobileEditIr {
         itemMeta: itemMeta ?? this.itemMeta,
         faceBoxes: faceBoxes ?? this.faceBoxes,
         scenes2d: scenes2d ?? this.scenes2d,
+        proEngine: proEngine ?? this.proEngine,
       );
 
   factory MobileEditIr.fromMap(Map<String, dynamic> map) => MobileEditIr.fromJson(map);
@@ -144,6 +151,7 @@ class MobileEditIr {
       effects: _list(json, 'effects', EditIrEffect.fromJson),
       faceBoxes: _list(json, 'faceBoxes', FaceSample.fromMap),
       scenes2d: _list(json, 'scenes2d', Scene2D.fromJson),
+      proEngine: (json['proEngine'] as Map?)?.cast<String, dynamic>(),
       itemMeta: {
         for (final e in ((json['itemMeta'] as Map?) ?? const {}).entries)
           if (e.value is Map) '${e.key}': EditIrItemMeta.fromJson((e.value as Map).cast<String, dynamic>()),
@@ -180,6 +188,7 @@ class MobileEditIr {
         if (effects.isNotEmpty) 'effects': effects.map((e) => e.toJson()).toList(),
         if (faceBoxes.isNotEmpty) 'faceBoxes': faceBoxes.map((f) => f.toJson()).toList(),
         if (scenes2d.isNotEmpty) 'scenes2d': scenes2d.map((s) => s.toJson()).toList(),
+        if (proEngine != null && proEngine!.isNotEmpty) 'proEngine': proEngine,
         if (_liveItemMeta.isNotEmpty) 'itemMeta': {for (final e in _liveItemMeta.entries) e.key: e.value.toJson()},
       };
 

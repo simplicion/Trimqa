@@ -2,7 +2,96 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../../core/native_engine/edit_ir.dart';
-import 'timeline_ops.dart';
+
+/// Logical track categories exposed by [MobileEditIr].
+enum TrackKind {
+  video,
+  voice,
+  voiceover,
+  music,
+  captions,
+  broll,
+  sfx,
+  effect,
+  zoom,
+  text,
+}
+
+/// Lightweight summary of a timed item on [MobileEditIr].
+class TimelineItem {
+  const TimelineItem({
+    required this.kind,
+    required this.id,
+    required this.startMs,
+    required this.endMs,
+  });
+
+  final TrackKind kind;
+  final String id;
+  final int startMs;
+  final int endMs;
+}
+
+List<TimelineItem> _collectTimelineItems(MobileEditIr ir) {
+  return [
+    for (final c in ir.clips)
+      TimelineItem(
+        kind: TrackKind.video,
+        id: c.id,
+        startMs: c.timelineStartMs,
+        endMs: c.timelineEndMs,
+      ),
+    for (final v in ir.audio.voiceovers)
+      TimelineItem(
+        kind: TrackKind.voiceover,
+        id: v.id,
+        startMs: v.timelineStartMs,
+        endMs: v.timelineEndMs,
+      ),
+    for (final m in ir.audio.music)
+      TimelineItem(
+        kind: TrackKind.music,
+        id: m.id,
+        startMs: m.timelineStartMs,
+        endMs: m.timelineEndMs,
+      ),
+    for (final s in ir.audio.sfx)
+      TimelineItem(
+        kind: TrackKind.sfx,
+        id: s.id,
+        startMs: s.timelineStartMs,
+        endMs: s.timelineStartMs + (s.durationMs ?? 800),
+      ),
+    for (final c in ir.captions)
+      TimelineItem(
+        kind: c.kind == 'text' ? TrackKind.text : TrackKind.captions,
+        id: c.id,
+        startMs: c.startMs,
+        endMs: c.endMs,
+      ),
+    for (final o in ir.overlays)
+      TimelineItem(
+        kind: TrackKind.broll,
+        id: o.id,
+        startMs: o.timelineStartMs,
+        endMs: o.timelineEndMs,
+      ),
+    for (final e in ir.effects)
+      TimelineItem(
+        kind: TrackKind.effect,
+        id: e.id,
+        startMs: e.startMs,
+        endMs: e.endMs,
+      ),
+    for (final z in ir.zooms)
+      TimelineItem(
+        kind: TrackKind.zoom,
+        id: z.id,
+        startMs: z.startMs,
+        endMs: z.endMs,
+      ),
+  ];
+}
 
 /// Tracks the user can lock so the AI Director must leave them alone (wire names of
 /// `constraints.lockedTracks` in the `/ai-direct` request).
@@ -117,8 +206,8 @@ class EditLocks {
       }
       final beforeIds = _itemsOver(before, timelineRangesFor(before, [r]));
       final afterIds = _itemsOver(after, timelineRangesFor(after, [r]));
-      final removed = beforeIds.difference(TimelineOps.items(after).map((i) => '${i.kind.name}:${i.id}').toSet());
-      final added = afterIds.difference(TimelineOps.items(before).map((i) => '${i.kind.name}:${i.id}').toSet());
+      final removed = beforeIds.difference(_collectTimelineItems(after).map((i) => '${i.kind.name}:${i.id}').toSet());
+      final added = afterIds.difference(_collectTimelineItems(before).map((i) => '${i.kind.name}:${i.id}').toSet());
       if (removed.isNotEmpty) out.add('Removed ${removed.length} item(s) inside the locked range ($label)');
       if (added.isNotEmpty) out.add('Added ${added.length} item(s) inside the locked range ($label)');
     }
@@ -197,7 +286,7 @@ class EditLocks {
   }
 
   static Set<String> _itemsOver(MobileEditIr ir, List<(int, int)> ranges) => {
-        for (final it in TimelineOps.items(ir))
+        for (final it in _collectTimelineItems(ir))
           if (it.kind != TrackKind.video && it.kind != TrackKind.voice && ranges.any((r) => it.startMs < r.$2 && r.$1 < it.endMs))
             '${it.kind.name}:${it.id}',
       };

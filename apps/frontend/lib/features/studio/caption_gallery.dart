@@ -7,8 +7,8 @@ import '../../core/native_engine/edit_ir.dart';
 import '../../core/theme/app_theme.dart';
 import 'caption_catalog.dart';
 import 'caption_template_apply.dart';
+import 'caption_v2_painter.dart';
 import 'studio_controller.dart';
-import 'studio_session_screen.dart' show captionPreviewLayer;
 import 'video_thumbnails.dart';
 
 /// Length of the looping preview: the first 3 s of the user's clip.

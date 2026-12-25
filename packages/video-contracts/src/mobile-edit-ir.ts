@@ -14,6 +14,7 @@ function v2Extras(style: { styleV2?: unknown; presetLabel?: string; preset?: str
 }
 import { ShotLogSchema } from "./shot-log";
 import { Scene2DSchema } from "./scene2d.schema";
+import { ProEngineConfigSchema } from "./pro-engine.schema";
 import { z } from "zod";
 import {
   EditIR, VideoClip, CaptionSegment, VIDEO_EFFECT_TYPES,
@@ -439,6 +440,8 @@ export const MobileEditIRSchema = z.object({
     .optional(),
   /** Free-hand composable 2D motion graphic scenes synchronized to timeline ms. */
   scenes2d: z.array(Scene2DSchema).max(60).optional(),
+  /** Structured Pro Video Editor engine configuration driven by AI Director. */
+  proEngine: ProEngineConfigSchema.optional(),
 });
 
 export type MobileEditIR = z.infer<typeof MobileEditIRSchema>;
@@ -1135,6 +1138,7 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
             .map((s) => ({ ...s, startMs: clampT(s.startMs), endMs: Math.min(durationMs, Math.max(clampT(s.startMs) + 100, clampT(s.endMs))) })),
         }
       : {}),
+    ...(editIR.tracks.proEngine ? { proEngine: editIR.tracks.proEngine } : {}),
   };
   return { editIR: MobileEditIRSchema.parse(mobile), warnings: Array.from(new Set(warnings)) };
 }
@@ -1367,6 +1371,7 @@ export function editIRFromMobile(m: MobileEditIR, title = "Mobile project"): Edi
           : []),
       ],
       ...(m.scenes2d?.length ? { scenes2d: m.scenes2d } : {}),
+      ...(m.proEngine ? { proEngine: m.proEngine } : {}),
     },
   };
 }

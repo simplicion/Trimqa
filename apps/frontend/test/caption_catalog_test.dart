@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/features/studio/caption_catalog.dart';
-import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
+import 'package:social_studio_mobile/features/studio/caption_template_apply.dart';
 
 /// Captions v2: the phone's catalog is generated from packages/video-contracts/src/caption-templates.ts.
 void main() {
@@ -30,10 +30,10 @@ void main() {
     expect(CaptionCatalog.byId('VARUN_MAYYA_BOX')!.id, 'WORD_BOX_SLIDE');
     expect(CaptionCatalog.canonicalId('CLEAN'), 'CLEAN');
     expect(CaptionCatalog.byId('nope'), isNull);
-    // TimelineOps presets are the same data.
+    // CaptionTemplateApply presets are the same data.
     for (final t in CaptionCatalog.templates) {
-      expect(TimelineOps.captionPresets[t.id], t.name);
-      expect(TimelineOps.captionStyle(t.id)['fontFamily'], t.legacyStyle['fontFamily']);
+      expect(CaptionTemplateApply.captionPresets[t.id], t.name);
+      expect(CaptionTemplateApply.captionStyle(t.id)['fontFamily'], t.legacyStyle['fontFamily']);
     }
   });
 

@@ -3,7 +3,6 @@ import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/features/studio/caption_catalog.dart';
 import 'package:social_studio_mobile/features/studio/caption_template_apply.dart';
 import 'package:social_studio_mobile/features/studio/safe_zone_guide.dart';
-import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 
 /// A CaptionStyleV2 JSON spec like caption-style-v2.ts produces (Anton 52, size range 31..83, one stroke).
 Map<String, dynamic> spec({List<String>? editable}) => {
@@ -134,7 +133,12 @@ void main() {
   });
 
   test('regroup keeps every word and its timing, breaks at maxWords and on sentence ends', () {
-    var ir = TimelineOps.initial(projectId: 'p', durationMs: 10000, width: 1080, height: 1920);
+    var ir = MobileEditIr(
+      projectId: 'p',
+      canvas: EditIrCanvas(width: 1080, height: 1920),
+      durationMs: 10000,
+      clips: [EditIrClip(id: 'c1', sourceStartMs: 0, sourceEndMs: 10000, timelineStartMs: 0, timelineEndMs: 10000)],
+    );
     final words = [
       for (final (i, t) in ['one', 'two', 'three', 'four.', 'five', 'six'].indexed)
         EditIrWord(text: t, startMs: i * 300, endMs: i * 300 + 250),

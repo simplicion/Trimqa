@@ -54,3 +54,4 @@ export * from "./captioncat-importer";
 export * from "./scene2d.schema";
 export * from "./pro-templates";
 export * from "./shared-content.schema";
+export * from "./pro-engine.schema";

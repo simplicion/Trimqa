@@ -39,6 +39,15 @@ class LocalDirectorPlanner {
                 'applyFilter',
                 'adjustVolume',
                 'trimClip',
+                'proEffect',
+                'proTransition',
+                'proChromaKey',
+                'proMotionAndSpeed',
+                'proAudioMaster',
+                'proLayerFx',
+                'proComposition',
+                'proUtility',
+                'proExportConfig',
               ],
             },
             'scene': {'type': 'object'},
@@ -48,6 +57,7 @@ class LocalDirectorPlanner {
             'metricValue': {'type': 'string'},
             'sfxType': {'type': 'string'},
             'startSec': {'type': 'number'},
+            'endSec': {'type': 'number'},
             'durationSec': {'type': 'number'},
             'scale': {'type': 'number'},
             'text': {'type': 'string'},
@@ -56,6 +66,35 @@ class LocalDirectorPlanner {
             'volumeDb': {'type': 'number'},
             'startTrimSec': {'type': 'number'},
             'endTrimSec': {'type': 'number'},
+            'effect': {'type': 'string'},
+            'intensity': {'type': 'number'},
+            'fireOnBeats': {'type': 'boolean'},
+            'transitionType': {'type': 'string'},
+            'direction': {'type': 'string'},
+            'playbackSpeed': {'type': 'number'},
+            'speedRampPreset': {'type': 'string'},
+            'reverseVideo': {'type': 'boolean'},
+            'frameBlending': {'type': 'boolean'},
+            'stabilizationStrength': {'type': 'number'},
+            'equalizerPreset': {'type': 'string'},
+            'maxLoudnessLufs': {'type': 'number'},
+            'autoDuckUnderVoice': {'type': 'boolean'},
+            'kind': {'type': 'string'},
+            'visualizerStyle': {'type': 'string'},
+            'censorMode': {'type': 'string'},
+            'shape': {'type': 'string'},
+            'blendMode': {'type': 'string'},
+            'colorHex': {'type': 'string'},
+            'x': {'type': 'number'},
+            'y': {'type': 'number'},
+            'width': {'type': 'number'},
+            'height': {'type': 'number'},
+            'layoutPreset': {'type': 'string'},
+            'action': {'type': 'string'},
+            'splitAtSec': {'type': 'number'},
+            'qualityPreset': {'type': 'string'},
+            'bitrateMbps': {'type': 'number'},
+            'toneMapHdrToSdr': {'type': 'boolean'},
             'reason': {'type': 'string'},
           },
           'required': ['type'],
@@ -107,6 +146,15 @@ Operation rules:
 - applyProTemplate: applies any minimalist Pro 2D template (templateId e.g. obsidian_minimal, warm_cream_editorial, swiss_mono_print, notion_linen, apple_keynote_clean, stripe_slate_precision, saas_demo_split, kinetic_diagram_flow), with optional title, hook, metricValue.
 - addScene2D: free-hand 2D motion scene JSON (`scene`: {id, startMs, endMs, backdrop:{mode,primaryColor,accentColor}, videoSlot:{layout:fullscreen|split_bottom|split_top,splitRatio}, nodes:[{id,type:card|rect|circle|ring|arc|svgPath|line|arrow|text|typewriter|counter|barChart|lineChart|checklist|waveform|pillBadge,x,y,width,height,fill,stroke,text,pathData,fromValue,toValue,items,points,rows,enter:easeOutCubic|easeOutBack|spring}]}). You have FULL creative freedom to compose arbitrary diagrams, charts, custom vector pathData, split panels, and counters!
 - addSfx: procedural sound cue at startSec; sfxType in [pop, click, whoosh, snap, chime].
+- proEffect: GPU shader effect (effect in [glitch, rgbSplit, vhs, tvStatic, oldFilm, pixelate, pixelPulse, strobe, negativeFlash, vignette, blockGlitch, filmGrain, signalInterference, crt, shake, zoomPulse, mirror, kaleidoscope, splitScreen, wave, glow], intensity 0..1, optional startSec/endSec, fireOnBeats).
+- proTransition: GPU transition (transitionType in [dissolve, fadeToBlack, fadeToWhite, slide, push, wipe, zoomIn, zoomOut, spin, whipPan, blur, glitch, flash, iris, stretch, lightLeak, clockWipe, diagonalWipe, flip, cube], durationSec).
+- proChromaKey: green/blue/autoDetect/custom/off background removal.
+- proMotionAndSpeed: speedRampPreset (montage, hero, bullet, flash_in, flash_out), playbackSpeed, reverseVideo, frameBlending, stabilizationStrength.
+- proAudioMaster: equalizerPreset (flat, voice_clarity, bass_boost, warm_podcast, bright_crisp), maxLoudnessLufs, autoDuckUnderVoice.
+- proLayerFx: layer FX (kind in [audioVisualizer, censor, glass, shapeMask, blendMode], visualizerStyle in [bars, mirroredBars, wave, circularBars, equalizerBlocks, blob], censorMode in [blur, pixelate], x/y/width/height/intensity/colorHex).
+- proComposition: multi-layer PiP/split/greenscreenOverlay (layoutPreset in [pip, splitTopBottom, splitLeftRight, greenscreenOverlay, custom], x, y, width, height, blendMode).
+- proUtility: action in [findLoopPoint, splitAtTimestamp, extractAudio, trackObject], splitAtSec.
+- proExportConfig: qualityPreset (p4k, p1440, p1080, p720, p480), bitrateMbps, toneMapHdrToSdr.
 
 Return ONLY valid JSON: {"reply":"...","summary":"...","operations":[...]}.
 If the user is asking a question without requesting an edit, return operations: [].
@@ -186,17 +234,29 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
     if (p.contains('zoom') || p.contains('punch') || p.contains('dynamic')) {
       ops.add('addZoom');
     }
-    if (p.contains('color') || p.contains('filter') || p.contains('look') || p.contains('cinematic')) {
-      ops.add('applyFilter');
+    if (p.contains('color') || p.contains('filter') || p.contains('look') || p.contains('cinematic') || p.contains('chroma') || p.contains('green') || p.contains('blue')) {
+      ops.addAll(['applyFilter', 'proChromaKey']);
     }
-    if (p.contains('speed') || p.contains('fast') || p.contains('slow')) {
-      ops.add('changeSpeed');
+    if (p.contains('speed') || p.contains('fast') || p.contains('slow') || p.contains('ramp') || p.contains('reverse') || p.contains('stabili')) {
+      ops.addAll(['changeSpeed', 'proMotionAndSpeed']);
     }
-    if (p.contains('volume') || p.contains('loud') || p.contains('audio') || p.contains('quiet')) {
-      ops.add('adjustVolume');
+    if (p.contains('volume') || p.contains('loud') || p.contains('audio') || p.contains('quiet') || p.contains('eq') || p.contains('duck') || p.contains('lufs')) {
+      ops.addAll(['adjustVolume', 'proAudioMaster']);
     }
-    if (p.contains('2d') || p.contains('animat') || p.contains('chart') || p.contains('diagram') || p.contains('split') || p.contains('card') || p.contains('template') || p.contains('graphic') || p.contains('vector') || p.contains('svg') || p.contains('motion')) {
-      ops.addAll(['addScene2D', 'applyProTemplate', 'addSfx']);
+    if (p.contains('effect') || p.contains('glitch') || p.contains('vhs') || p.contains('glow') || p.contains('vignette') || p.contains('crt') || p.contains('shake') || p.contains('kaleidoscope') || p.contains('rgb') || p.contains('blur') || p.contains('pixelate') || p.contains('censor') || p.contains('glass') || p.contains('visualizer') || p.contains('mask')) {
+      ops.addAll(['proEffect', 'proLayerFx']);
+    }
+    if (p.contains('transition') || p.contains('whip') || p.contains('dissolve') || p.contains('fade') || p.contains('wipe') || p.contains('iris') || p.contains('cube')) {
+      ops.add('proTransition');
+    }
+    if (p.contains('pip') || p.contains('picture in picture') || p.contains('split') || p.contains('layer') || p.contains('overlay')) {
+      ops.addAll(['proComposition', 'proUtility']);
+    }
+    if (p.contains('loop') || p.contains('track') || p.contains('extract') || p.contains('4k') || p.contains('export') || p.contains('hdr') || p.contains('fps')) {
+      ops.addAll(['proUtility', 'proExportConfig']);
+    }
+    if (p.contains('2d') || p.contains('animat') || p.contains('chart') || p.contains('diagram') || p.contains('card') || p.contains('template') || p.contains('graphic') || p.contains('vector') || p.contains('svg') || p.contains('motion')) {
+      ops.addAll(['addScene2D', 'applyProTemplate', 'addSfx', 'proEffect', 'proLayerFx']);
     }
     if (ops.isEmpty) {
       return [
@@ -211,6 +271,15 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
         'applyFilter',
         'changeSpeed',
         'adjustVolume',
+        'proEffect',
+        'proTransition',
+        'proChromaKey',
+        'proMotionAndSpeed',
+        'proAudioMaster',
+        'proLayerFx',
+        'proComposition',
+        'proUtility',
+        'proExportConfig',
       ];
     }
     return ops.toList();
@@ -486,6 +555,137 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
             ),
           );
           applied.add('Added $sfxType SFX at ${(atMs / 1000).toStringAsFixed(1)}s');
+
+        case 'proEffect':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final list = List<Map<String, dynamic>>.from(
+            ((pro['effects'] as List?) ?? const []).whereType<Map>().map((e) => e.cast<String, dynamic>()),
+          );
+          final effectName = op['effect']?.toString() ?? 'vignette';
+          list.add({
+            'effect': effectName,
+            'intensity': ((op['intensity'] as num?)?.toDouble() ?? 0.7).clamp(0.0, 1.0),
+            if (op['startSec'] != null) 'startSec': (op['startSec'] as num).toDouble(),
+            if (op['endSec'] != null) 'endSec': (op['endSec'] as num).toDouble(),
+            if (op['fireOnBeats'] == true) 'fireOnBeats': true,
+          });
+          pro['effects'] = list;
+          working = working.copyWith(proEngine: pro);
+          applied.add('Applied Pro effect $effectName');
+
+        case 'proTransition':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final list = List<Map<String, dynamic>>.from(
+            ((pro['transitions'] as List?) ?? const []).whereType<Map>().map((e) => e.cast<String, dynamic>()),
+          );
+          final tName = op['transitionType']?.toString() ?? 'dissolve';
+          list.add({
+            'transitionType': tName,
+            'durationSec': ((op['durationSec'] as num?)?.toDouble() ?? 0.5).clamp(0.1, 3.0),
+            if (op['direction'] != null) 'direction': op['direction'].toString(),
+          });
+          pro['transitions'] = list;
+          working = working.copyWith(proEngine: pro);
+          applied.add('Added Pro transition $tName');
+
+        case 'proChromaKey':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final preset = op['preset']?.toString() ?? 'autoDetect';
+          if (preset == 'off') {
+            pro.remove('chromaKey');
+            applied.add('Disabled chroma key');
+          } else {
+            pro['chromaKey'] = {'preset': preset, 'similarity': 0.35, 'smoothness': 0.12, 'spill': 0.5};
+            applied.add('Enabled chroma key ($preset)');
+          }
+          working = working.copyWith(proEngine: pro);
+
+        case 'proMotionAndSpeed':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final m = Map<String, dynamic>.from((pro['motion'] as Map?) ?? const {});
+          for (final k in ['playbackSpeed', 'speedRampPreset', 'reverseVideo', 'frameBlending', 'stabilizationStrength', 'trackSubject']) {
+            if (op[k] != null) m[k] = op[k];
+          }
+          pro['motion'] = m;
+          working = working.copyWith(proEngine: pro);
+          applied.add('Updated Pro motion/speed');
+
+        case 'proAudioMaster':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final a = Map<String, dynamic>.from((pro['audioMaster'] as Map?) ?? const {});
+          for (final k in ['equalizerPreset', 'maxLoudnessLufs', 'autoDuckUnderVoice', 'musicPlaybackSpeed']) {
+            if (op[k] != null) a[k] = op[k];
+          }
+          pro['audioMaster'] = a;
+          working = working.copyWith(proEngine: pro);
+          applied.add('Applied Pro audio master');
+
+        case 'proLayerFx':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final list = List<Map<String, dynamic>>.from(
+            ((pro['layerFx'] as List?) ?? const []).whereType<Map>().map((e) => e.cast<String, dynamic>()),
+          );
+          list.add({
+            'kind': op['kind']?.toString() ?? 'audioVisualizer',
+            if (op['visualizerStyle'] != null) 'visualizerStyle': op['visualizerStyle'].toString(),
+            if (op['censorMode'] != null) 'censorMode': op['censorMode'].toString(),
+            if (op['shape'] != null) 'shape': op['shape'].toString(),
+            if (op['blendMode'] != null) 'blendMode': op['blendMode'].toString(),
+            if (op['colorHex'] != null) 'colorHex': op['colorHex'].toString(),
+            if (op['x'] != null) 'x': (op['x'] as num).toDouble(),
+            if (op['y'] != null) 'y': (op['y'] as num).toDouble(),
+            if (op['width'] != null) 'width': (op['width'] as num).toDouble(),
+            if (op['height'] != null) 'height': (op['height'] as num).toDouble(),
+            if (op['startSec'] != null) 'startSec': (op['startSec'] as num).toDouble(),
+            if (op['endSec'] != null) 'endSec': (op['endSec'] as num).toDouble(),
+            if (op['intensity'] != null) 'intensity': (op['intensity'] as num).toDouble(),
+          });
+          pro['layerFx'] = list;
+          working = working.copyWith(proEngine: pro);
+          applied.add('Added Pro layer FX (${op['kind'] ?? 'audioVisualizer'})');
+
+        case 'proComposition':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final base = op['clearExisting'] == true
+              ? <Map<String, dynamic>>[]
+              : List<Map<String, dynamic>>.from(
+                  ((pro['composition'] as List?) ?? const []).whereType<Map>().map((e) => e.cast<String, dynamic>()),
+                );
+          base.add({
+            'layoutPreset': op['layoutPreset']?.toString() ?? 'pip',
+            if (op['assetId'] != null) 'assetId': op['assetId'].toString(),
+            if (op['x'] != null) 'x': (op['x'] as num).toDouble(),
+            if (op['y'] != null) 'y': (op['y'] as num).toDouble(),
+            if (op['width'] != null) 'width': (op['width'] as num).toDouble(),
+            if (op['height'] != null) 'height': (op['height'] as num).toDouble(),
+            if (op['fit'] != null) 'fit': op['fit'].toString(),
+            if (op['opacity'] != null) 'opacity': (op['opacity'] as num).toDouble(),
+            if (op['blendMode'] != null) 'blendMode': op['blendMode'].toString(),
+            if (op['shape'] != null) 'shape': op['shape'].toString(),
+          });
+          pro['composition'] = base;
+          working = working.copyWith(proEngine: pro);
+          applied.add('Configured Pro composition (${op['layoutPreset'] ?? 'pip'})');
+
+        case 'proUtility':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          pro['utilities'] = {
+            'action': op['action']?.toString() ?? 'findLoopPoint',
+            if (op['splitAtSec'] != null) 'splitAtSec': (op['splitAtSec'] as num).toDouble(),
+            if (op['audioFormat'] != null) 'audioFormat': op['audioFormat'].toString(),
+          };
+          working = working.copyWith(proEngine: pro);
+          applied.add('Queued Pro utility (${op['action'] ?? 'findLoopPoint'})');
+
+        case 'proExportConfig':
+          final pro = Map<String, dynamic>.from(working.proEngine ?? const {});
+          final ec = Map<String, dynamic>.from((pro['exportConfig'] as Map?) ?? const {});
+          for (final k in ['qualityPreset', 'bitrateMbps', 'maxFrameRate', 'constantFrameRate', 'toneMapHdrToSdr']) {
+            if (op[k] != null) ec[k] = op[k];
+          }
+          pro['exportConfig'] = ec;
+          working = working.copyWith(proEngine: pro);
+          applied.add('Configured Pro export preset');
 
         case 'removeSilences':
           final silences = media.silences ?? const [];

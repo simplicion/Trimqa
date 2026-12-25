@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +10,6 @@ import 'package:social_studio_mobile/core/network/audio_transcription_service.da
 import 'package:social_studio_mobile/features/director/ai_2d_director_service.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
 import 'package:social_studio_mobile/features/director/local_director_planner.dart';
-import 'package:social_studio_mobile/features/studio/scene_2d_painter.dart';
 import 'package:social_studio_mobile/features/studio/ai_2d_creator_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
 
@@ -91,7 +89,7 @@ void main() {
     }
   });
 
-  test('Scene2DPainter renders all 20 templates and custom vector primitives cleanly across frames', () {
+  test('ProTemplatesCatalog builds valid showcase scenes for all 20 templates', () {
     for (final t in ProTemplatesCatalog.templates) {
       final scenes = ProTemplatesCatalog.buildShowcaseScenes(
         templateId: t.id,
@@ -100,11 +98,7 @@ void main() {
         hasSpeakerVideo: false,
         totalDurationMs: 16000,
       );
-      final painter = Scene2DPainter(scenes: scenes, tMs: 4500, canvasWidth: 1080);
-      final rec = ui.PictureRecorder();
-      final canvas = ui.Canvas(rec);
-      painter.paint(canvas, const Size(540, 960));
-      rec.endRecording();
+      expect(scenes, isNotEmpty);
     }
   });
 

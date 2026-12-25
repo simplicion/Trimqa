@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/core/network/audio_transcription_service.dart';
 import 'package:social_studio_mobile/features/studio/caption_languages.dart';
-import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
+import 'package:social_studio_mobile/features/studio/caption_template_apply.dart';
 
 /// Captions v2 Phase 8 on the phone: the generated language list, casing, and caption grouping per language.
 void main() {
@@ -84,8 +84,28 @@ void main() {
     }
   });
 
-  group('caption grouping per language (TimelineOps.autoCaptions)', () {
-    MobileEditIr base() => TimelineOps.initial(projectId: 'p', durationMs: 20000, width: 1080, height: 1920);
+  group('caption grouping per language (CaptionTemplateApply.regroup)', () {
+    MobileEditIr baseWithWords(List<TranscriptWord> words) {
+      final capWords = [
+        for (final w in words) EditIrWord(text: w.text, startMs: w.startMs, endMs: w.endMs),
+      ];
+      return MobileEditIr(
+        projectId: 'p',
+        canvas: EditIrCanvas(width: 1080, height: 1920),
+        durationMs: 20000,
+        clips: [EditIrClip(id: 'c1', sourceStartMs: 0, sourceEndMs: 20000, timelineStartMs: 0, timelineEndMs: 20000)],
+        captions: [
+          EditIrCaption(
+            id: 'raw',
+            startMs: capWords.first.startMs,
+            endMs: capWords.last.endMs,
+            text: EditIrCaption.joinWordsForScript([for (final w in capWords) w.text]),
+            words: capWords,
+          ),
+        ],
+      );
+    }
+
     List<TranscriptWord> words(List<String> w) => [
       for (final (i, t) in w.indexed) TranscriptWord(text: t, startMs: 1000 + i * 400, endMs: 1000 + i * 400 + 350),
     ];
@@ -93,7 +113,7 @@ void main() {
     for (final e in samples.entries) {
       test(e.key, () {
         final lang = CaptionLanguages.byCode(e.key)!;
-        final ir = TimelineOps.autoCaptions(base(), words(e.value), wordsPerCaption: 3, maxCharsPerSecond: 25.0);
+        final ir = CaptionTemplateApply.regroup(baseWithWords(words(e.value)), 3, languageCode: e.key);
         final caps = ir.captions.where((c) => c.kind == 'caption').toList();
         // Three words, then the rest: no words lost, no timing changed.
         expect(caps.map((c) => c.words.length).toList(), [3, 2]);

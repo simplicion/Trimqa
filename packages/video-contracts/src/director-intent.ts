@@ -56,18 +56,18 @@ export const TOOLS_BY_TARGET: Record<IntentTargetKind, readonly string[]> = {
   title: ["addText", "renderMotionGraphic", "addScene2D", "applyProTemplate", "editText", "updateTextStyle", "retimeItem", "removeItem"],
   music: ["addBackgroundMusic", "updateMusic", "changeMusicTrack", "adjustVolume", "duckAudio", "muteTrack", "removeItem"],
   zoom: ["addZoom", "updateZoom", "retimeItem", "removeItem"],
-  broll: ["insertBroll", "updateOverlay", "setKeyframe", "removeKeyframe", "retimeItem", "removeItem", "processFootage"],
-  sticker: ["addSticker", "updateOverlay", "setKeyframe", "removeKeyframe", "retimeItem", "removeItem"],
+  broll: ["insertBroll", "updateOverlay", "setKeyframe", "removeKeyframe", "retimeItem", "removeItem", "processFootage", "proLayerFx", "proComposition"],
+  sticker: ["addSticker", "updateOverlay", "setKeyframe", "removeKeyframe", "retimeItem", "removeItem", "proLayerFx"],
   sfx: ["addSoundEffect", "autoSoundDesign", "setSfxVolume", "muteTrack", "retimeItem", "removeItem"],
-  effect: ["addEffect", "updateEffect", "retimeItem", "removeItem"],
-  transition: ["addTransition"],
-  color: ["applyFilter"],
+  effect: ["addEffect", "updateEffect", "proEffect", "proLayerFx", "proComposition", "retimeItem", "removeItem"],
+  transition: ["addTransition", "proTransition"],
+  color: ["applyFilter", "proChromaKey"],
   clip: [
     "removeRange", "removeSilences", "cleanFillers", "trimClip", "rippleDelete", "splitClip", "moveClip", "reorderSegment", "changeSpeed",
-    "speedRamp", "duplicateClip", "freezeFrame", "replaceClip", "rotateClip", "setCrop", "panClip", "beatAlign", "processFootage", "jlCut",
+    "speedRamp", "proMotionAndSpeed", "proUtility", "proComposition", "duplicateClip", "freezeFrame", "replaceClip", "rotateClip", "setCrop", "panClip", "beatAlign", "processFootage", "jlCut",
   ],
-  canvas: ["reframeSubject", "changeAspectRatio", "setCrop", "panClip"],
-  audio: ["adjustVolume", "cleanVoice", "fadeClipAudio", "setClipVolume", "muteTrack", "jlCut"],
+  canvas: ["reframeSubject", "changeAspectRatio", "setCrop", "panClip", "proExportConfig", "proComposition"],
+  audio: ["adjustVolume", "cleanVoice", "fadeClipAudio", "setClipVolume", "muteTrack", "jlCut", "proAudioMaster", "proUtility"],
   voiceover: ["addNarration", "updateVoiceover", "retimeItem", "removeItem", "muteTrack"],
   // The brand logo is set by finish_edit / the server (no edit tool).
   watermark: [],
@@ -81,7 +81,7 @@ const TRACK_OF: Partial<Record<IntentTargetKind, DirectorLockableTrack>> = {
 /** Tools that create new items. A request to change what is there does not get them ("make the title bigger" never adds a title). */
 export const CREATION_TOOLS = new Set([
   "addText", "addZoom", "insertBroll", "addSticker", "addSoundEffect", "autoSoundDesign", "addEffect", "addCaption", "autoCaptions",
-  "addBackgroundMusic", "addNarration", "renderMotionGraphic", "addScene2D", "applyProTemplate", "addImage",
+  "addBackgroundMusic", "addNarration", "renderMotionGraphic", "addScene2D", "applyProTemplate", "addImage", "proEffect", "proLayerFx", "proComposition",
 ]);
 
 /** Tools a scoped intent may use: the ones it names that exist, plus those of its targets. */
@@ -115,15 +115,15 @@ const KIND_WORDS: Array<[IntentTargetKind, RegExp]> = [
   ["title", /\b(titles?|headlines?|hook text|text overlays?|lower[- ]thirds?|the text|on-screen text|call to action|cta text)\b/],
   ["music", /\b(music|soundtrack|bgm|song|track|beat|lo-?fi|heavy metal|metal|rock|jazz|edm|hip[- ]hop|piano|phonk|synthwave)\b/],
   ["zoom", /\b(zooms?|punch[- ]?ins?|zoom[- ]ins?)\b/],
-  ["broll", /\b(b[- ]?roll|cutaways?|stock (clip|footage|video)s?|overlays?|picture[- ]in[- ]picture|pip|visuals?|footage of)\b/],
+  ["broll", /\b(b[- ]?roll|cutaways?|stock (clip|footage|video)s?|overlays?|picture[- ]in[- ]picture|pip|split[- ]?screen|visuals?|footage of)\b/],
   ["sticker", /\b(stickers?|emojis?)\b/],
   ["sfx", /\b(sound effects?|sfx|whoosh\w*|swoosh\w*|pops?|dings?)\b/],
-  ["effect", /\b((?<!sound )effects?|shake|flash|glitch effect|vignette|black and white|b&w)\b/],
-  ["transition", /\b(transitions?|crossfades?|dissolves?|fades? between)\b/],
-  ["color", /\b(colou?r( grade| grading)?|grade|filter|lut|warmer|cooler|brighter|darker|saturat\w*|contrast|exposure|black and white|b&w|monochrome|look)\b/],
-  ["clip", /\b(cut|cuts|trim|pauses?|silences?|dead air|fillers?|filler words|ums?|uhs?|speed( up)?|slow[- ]?mo\w*|slow (it )?down|faster|slower|reorder|rearrange|move the (part|section|clip)|first \d+ ?s(ec(ond)?s?)?|last \d+ ?s(ec(ond)?s?)?|(make|keep) (it|this|the video) shorter|shorten (it|this|the video)|tighten|freeze|duplicate|repeat|split|rotate|upside down|sideways|mirror|flip|stabili[sz]e|reverse|parts?|sections?|segments?|clips?)\b|\b\d+(\.\d+)?x\b|\b\d+(\.\d+)?\s*-\s*\d+(\.\d+)?\s*s\b|\bput (the|that|this) ((last|first|end|ending|middle|best) )?(part|section|bit|clip|segment)s?\b.{0,20}\b(first|last|at the (start|end))\b|\bput \d+(\.\d+)?\s*-\s*\d+(\.\d+)?\s*s\b/],
-  ["canvas", /\b(vertical|horizontal|landscape|portrait|square|9:16|16:9|1:1|4:5|aspect( ratio)?|reframe|crop|framing|frame me|keep me in (the )?frame|fit the frame|fill the frame)\b/],
-  ["audio", /\b(noise|echo|my voice|the voice|voice (is )?(too )?(quiet|loud)|audio|volume|louder|quieter|mute|unmute|sound quality|background noise)\b/],
+  ["effect", /\b((?<!sound )effects?|shake|flash|glitch effect|vignette|vhs|crt|rgb split|kaleidoscope|censor|pixelate|frosted glass|audio visualizer|visualizer|glow|bloom|wave|black and white|b&w)\b/],
+  ["transition", /\b(transitions?|crossfades?|dissolves?|whip pan|clock wipe|cube transition|light leak|iris|fades? between)\b/],
+  ["color", /\b(colou?r( grade| grading)?|grade|filter|lut|chroma[- ]?key|green[- ]?screen|blue[- ]?screen|key out|warmer|cooler|brighter|darker|saturat\w*|contrast|exposure|black and white|b&w|monochrome|look)\b/],
+  ["clip", /\b(cut|cuts|trim|pauses?|silences?|dead air|fillers?|filler words|ums?|uhs?|speed( up)?|speed[- ]?ramp|slow[- ]?mo\w*|slow (it )?down|faster|slower|reorder|rearrange|move the (part|section|clip)|first \d+ ?s(ec(ond)?s?)?|last \d+ ?s(ec(ond)?s?)?|(make|keep) (it|this|the video) shorter|shorten (it|this|the video)|tighten|freeze|duplicate|repeat|split|rotate|upside down|sideways|mirror|flip|stabili[sz]e|track object|loop point|seamless loop|frame blend\w*|reverse|parts?|sections?|segments?|clips?)\b|\b\d+(\.\d+)?x\b|\b\d+(\.\d+)?\s*-\s*\d+(\.\d+)?\s*s\b|\bput (the|that|this) ((last|first|end|ending|middle|best) )?(part|section|bit|clip|segment)s?\b.{0,20}\b(first|last|at the (start|end))\b|\bput \d+(\.\d+)?\s*-\s*\d+(\.\d+)?\s*s\b/],
+  ["canvas", /\b(vertical|horizontal|landscape|portrait|square|9:16|16:9|1:1|4:5|4k|1080p|720p|480p|fps|hdr|aspect( ratio)?|reframe|crop|framing|frame me|keep me in (the )?frame|fill the frame)\b/],
+  ["audio", /\b(noise|echo|my voice|the voice|voice (is )?(too )?(quiet|loud)|audio|equalizer|eq|loudness|lufs|auto[- ]?duck\w*|ducking|extract audio|volume|louder|quieter|mute|unmute|sound quality|background noise)\b/],
   ["voiceover", /\b(voice[- ]?overs?|narration|narrate|voice ?line)\b/],
   ["watermark", /\b(logo|watermark|brand it|branding)\b/],
 ];

@@ -5,11 +5,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/ai/ai_inference_router.dart';
 import 'package:social_studio_mobile/core/ai/local_script_generator.dart';
+import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/core/network/api_client.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
-import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 
 class _StubAdapter implements HttpClientAdapter {
   _StubAdapter(this.handler);
@@ -96,7 +96,12 @@ void main() {
   });
 
   test('DirectorResponse treats cloud_ai as a real AI badge, not a deterministic rule fallback', () {
-    final ir = TimelineOps.initial(projectId: 'p', durationMs: 5000, width: 1080, height: 1920).toJson();
+    final ir = MobileEditIr(
+      projectId: 'p',
+      canvas: EditIrCanvas(width: 1080, height: 1920),
+      durationMs: 5000,
+      clips: [EditIrClip(id: 'c1', sourceStartMs: 0, sourceEndMs: 5000, timelineStartMs: 0, timelineEndMs: 5000)],
+    ).toJson();
     final cloud = DirectorResponse.fromData({
       'plannerSource': 'cloud_ai',
       'plannerReason': '180 Cloud AI',

@@ -6,7 +6,7 @@ import 'caption_catalog.dart';
 import 'caption_template_apply.dart';
 import 'custom_font_store.dart';
 import 'safe_zone_guide.dart';
-import 'text_style_pickers.dart';
+import 'font_picker_sheet.dart';
 
 /// The Customize sheet: ONLY the fields the template lets a user change (CaptionTemplate.canEdit). Colours (brand
 /// colours first), size within the template's range, position presets or a drag inside the safe zone, case, words

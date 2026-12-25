@@ -18,8 +18,6 @@ import 'package:social_studio_mobile/features/studio/caption_template_apply.dart
 import 'package:social_studio_mobile/features/studio/caption_templates_panel.dart';
 import 'package:social_studio_mobile/features/studio/safe_zone_guide.dart';
 import 'package:social_studio_mobile/features/studio/studio_controller.dart';
-import 'package:social_studio_mobile/features/studio/studio_tools.dart';
-import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 
 import 'support/app_harness.dart' show signedInStore;
 import 'support/fake_backend.dart';
@@ -69,14 +67,19 @@ CaptionTemplate _template({List<String> editable = captionEditableFields}) => Ca
 );
 
 MobileEditIr _withCaptions() {
-  final ir = TimelineOps.initial(projectId: 'p', durationMs: 10000, width: 1080, height: 1920);
+  final ir = MobileEditIr(
+    projectId: 'p',
+    canvas: EditIrCanvas(width: 1080, height: 1920),
+    durationMs: 10000,
+    clips: [EditIrClip(id: 'c1', sourceStartMs: 0, sourceEndMs: 10000, timelineStartMs: 0, timelineEndMs: 10000)],
+  );
   EditIrCaption cap(String id, int s, List<String> w) => EditIrCaption(
     id: id,
     startMs: s,
     endMs: s + w.length * 400,
     text: w.join(' '),
     words: [for (final (i, t) in w.indexed) EditIrWord(text: t, startMs: s + i * 400, endMs: s + i * 400 + 350)],
-    style: TimelineOps.captionStyle('CLEAN'),
+    style: CaptionTemplateApply.captionStyle('CLEAN'),
   );
   return ir.copyWith(captions: [cap('a', 0, ['hello', 'there']), cap('b', 1000, ['big', 'news']), cap('c', 2000, ['see', 'you'])]);
 }
@@ -97,9 +100,9 @@ void main() {
       }
     });
 
-    test('catalog templates apply through TimelineOps (styleV2 only when the template has one)', () {
+    test('catalog templates apply through CaptionTemplateApply (styleV2 only when the template has one)', () {
       final t = CaptionCatalog.templates.first;
-      final out = TimelineOps.applyCaptionTemplate(_withCaptions(), t.id);
+      final out = CaptionTemplateApply.applyTemplate(_withCaptions(), t.id);
       for (final c in out.captions) {
         expect(c.style['captionTemplate'], t.id);
         expect(c.style.containsKey('styleV2'), t.styleV2.isNotEmpty);
@@ -107,13 +110,13 @@ void main() {
           expect(c.style[e.key], e.value, reason: e.key);
         }
       }
-      expect(TimelineOps.applyCaptionTemplate(_withCaptions(), 'NO_SUCH_TEMPLATE').captions.first.style, _withCaptions().captions.first.style);
+      expect(CaptionTemplateApply.applyTemplate(_withCaptions(), 'NO_SUCH_TEMPLATE').captions.first.style, _withCaptions().captions.first.style);
     });
 
     test('a selection only changes the selected captions', () {
       final ir = _withCaptions();
       final t = CaptionCatalog.templates.first;
-      final out = TimelineOps.applyCaptionTemplate(ir, t.id, captionIds: {'b'});
+      final out = CaptionTemplateApply.applyTemplate(ir, t.id, captionIds: {'b'});
       expect(out.captions[0].style, ir.captions[0].style);
       expect(out.captions[2].style, ir.captions[2].style);
       expect(out.captions[1].style['captionTemplate'], t.id);
@@ -121,8 +124,8 @@ void main() {
 
     test('customize keeps locked fields, clamps size; reset restores the template exactly', () {
       final t = CaptionCatalog.templates.first;
-      final applied = TimelineOps.applyCaptionTemplate(_withCaptions(), t.id);
-      final custom = TimelineOps.customizeCaptions(
+      final applied = CaptionTemplateApply.applyTemplate(_withCaptions(), t.id);
+      final custom = CaptionTemplateApply.customize(
         applied,
         const CaptionOverrides(colors: {'text': '#00FF00'}, sizePx: 999, position: 'upper-third'),
       );
@@ -131,7 +134,7 @@ void main() {
       expect(st['fontSizePx'], t.sizeRangePx.max);
       expect((st['positionY'] as num).toDouble(), closeTo(0.3, 0.001));
       expect(st['captionOverrides'], isA<Map>());
-      final reset = TimelineOps.resetCaptionsToTemplate(custom);
+      final reset = CaptionTemplateApply.reset(custom);
       for (final (i, c) in reset.captions.indexed) {
         expect(c.style, applied.captions[i].style);
       }
@@ -147,8 +150,8 @@ void main() {
 
     test('placement is clamped to the safe zone (dragged below the TikTok bottom bar)', () {
       final t = CaptionCatalog.templates.first;
-      final out = TimelineOps.customizeCaptions(
-        TimelineOps.applyCaptionTemplate(_withCaptions(), t.id),
+      final out = CaptionTemplateApply.customize(
+        CaptionTemplateApply.applyTemplate(_withCaptions(), t.id),
         const CaptionOverrides(position: 'custom', x: 0.5, y: 0.98),
         safeZone: SafeZonePlatform.tiktok,
       );
@@ -324,48 +327,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Captions tool: ticking one line applies the template to that line only', (tester) async {
+    testWidgets('CaptionTemplatesPanel: selecting one captionId updates only that caption', (tester) async {
       tester.view.physicalSize = const Size(420, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData.dark(useMaterial3: true),
-        home: Builder(
-          builder: (ctx) => Scaffold(
-            body: Center(
-              child: ElevatedButton(
-                onPressed: () => showStudioTool(ctx, StudioTool.captions, c, onEdit: (op, {done}) => c.apply(op)),
-                child: const Text('open'),
-              ),
-            ),
+        home: Scaffold(
+          body: CaptionTemplatesPanel(
+            controller: c,
+            captionIds: const {'b'},
+            animate: false,
+            onEdit: (op, {done}) => c.apply(op),
           ),
         ),
       ));
-      await tester.tap(find.text('open'));
-      for (var i = 0; i < 8; i++) {
-        await tester.pump(const Duration(milliseconds: 80));
-      }
-      final box = find.byKey(const ValueKey('select-caption-b'));
-      await tester.ensureVisible(box);
-      await tester.tap(box);
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 80));
-      }
-      expect(find.text('Templates & Customize (1 selected)'), findsOneWidget);
-      final openBtn = find.byKey(const ValueKey('open-caption-templates'));
-      await tester.ensureVisible(openBtn);
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(openBtn);
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+      await tester.pump();
       final first = CaptionCatalog.templates.first;
-      await tester.tap(
-        find.descendant(
-          of: find.byType(CaptionTemplatesPanel),
-          matching: find.byKey(ValueKey('caption-template-${first.id}')),
-        ),
-      );
+      await tester.tap(find.byKey(ValueKey('caption-template-${first.id}')));
       await tester.pump();
       final byId = {for (final x in c.ir!.captions) x.id: x.style['captionTemplate']};
       expect(byId, {'a': null, 'b': first.id, 'c': null});

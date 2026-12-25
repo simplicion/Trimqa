@@ -14,21 +14,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Flutter bridge for the on-device media engine.
- *
- * MethodChannel `com.workspace180.socialmanager/media_engine`:
- *   getVideoInfo, extractAudio, generateThumbnails, sliceVideo, detectSilences, detectFaces,
- *   detectBeats, renderEditIr, cancelRender, renderJobStatus,
- *   detectScenes, recognizeText, measureLoudness, probeExport, cancelAnalysis
- * EventChannel `com.workspace180.socialmanager/media_engine/render_events`:
- *   {jobId, state: started|progress|completed|failed|cancelled, progress, ...}
- *   {jobId, kind: "analysis", state: "progress", progress} for analysis calls given a jobId.
- *
- * While any render runs, [RenderForegroundService] holds a foreground service with a progress
- * notification so the export survives the app being backgrounded.
- *
- * Every failure is reported as a PlatformException with a stable code — there are no
- * placeholder outputs.
+ * Flutter bridge for on-device media analysis, audio extraction, TTS synthesis,
+ * background segmentation, and AutoClipper task notifications.
+ * Video rendering and editing are handled by `pro_video_editor`.
  */
 @UnstableApi
 class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
@@ -44,24 +32,17 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     private val main = Handler(Looper.getMainLooper())
     private val voiceRecorder by lazy { VoiceRecorder(context) }
     private val io = Executors.newFixedThreadPool(2)
-    private val jobs = HashMap<String, EditIrRenderer>()
-    private val jobProgress = HashMap<String, Double>()
     private val analysisCancel = ConcurrentHashMap<String, AtomicBoolean>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
         methodChannel = MethodChannel(binding.binaryMessenger, METHOD_CHANNEL).also { it.setMethodCallHandler(this) }
         eventChannel = EventChannel(binding.binaryMessenger, EVENT_CHANNEL).also { it.setStreamHandler(this) }
-        // Live editor preview (CompositionPlayer on a SurfaceView), behind the app's StudioPreviewMode.native flag.
-        binding.platformViewRegistry.registerViewFactory(MediaEnginePreviewFactory.VIEW_TYPE, MediaEnginePreviewFactory(binding.binaryMessenger))
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         voiceRecorder.cancel()
         analysisCancel.values.forEach { it.set(true) }
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
-        jobProgress.clear()
         RenderForegroundService.stop()
         methodChannel?.setMethodCallHandler(null)
         eventChannel?.setStreamHandler(null)
@@ -74,32 +55,6 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
 
     override fun onCancel(arguments: Any?) {
         eventSink = null
-    }
-
-    private fun emit(event: Map<String, Any?>) {
-        main.post {
-            val state = event["state"]
-            val jobId = event["jobId"] as String
-            if (state == "completed" || state == "failed" || state == "cancelled") {
-                jobs.remove(jobId)
-                jobProgress.remove(jobId)
-                if (jobs.isEmpty()) {
-                    if (state == "completed") {
-                        val path = event["outputPath"] as? String ?: ""
-                        RenderForegroundService.notifySuccess(context, path)
-                    } else if (state == "failed") {
-                        val err = event["message"] as? String ?: "Video export failed"
-                        RenderForegroundService.notifyFailure(context, err)
-                    }
-                    RenderForegroundService.stop()
-                }
-            } else if (jobs.containsKey(jobId)) {
-                jobProgress[jobId] = (event["progress"] as Double?) ?: 0.0
-                val overall = jobs.keys.sumOf { jobProgress[it] ?: 0.0 } / jobs.size
-                RenderForegroundService.update(jobs.size, overall)
-            }
-            eventSink?.success(event)
-        }
     }
 
     /** Cancellation flag + progress events for an analysis call; without a jobId it is neither. */
@@ -136,8 +91,6 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                 main.post { result.success(v) }
             } catch (e: MediaEngineError) {
                 main.post { result.error(e.code, e.message, null) }
-            } catch (e: EditIrException) {
-                main.post { result.error(e.code, e.message, null) }
             } catch (e: Exception) {
                 main.post { result.error("NATIVE_ERROR", e.message ?: e.toString(), null) }
             }
@@ -147,16 +100,6 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
-                // Test / diagnostics: the export's caption renderer drawn into PNGs (caption parity test).
-                "renderCaptionFrames" -> {
-                    val json = call.req<String>("editIrJson")
-                    val fonts = call.argument<Map<String, String>>("fontPaths") ?: emptyMap()
-                    val times = call.req<List<Number>>("timesMs").map { it.toLong() }
-                    val out = call.req<String>("outputDir")
-                    val prefix = call.argument<String>("prefix") ?: "caption"
-                    val perf = call.argument<Number>("perfFrames")?.toInt() ?: 0
-                    background(result) { CaptionFrameRenderer.render(context, json, fonts, times, out, prefix, perf) }
-                }
                 "getVideoInfo" -> {
                     val path = call.req<String>("sourcePath")
                     background(result) { MediaTools.getVideoInfo(path) }
@@ -278,55 +221,6 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     flag?.set(true)
                     result.success(flag != null)
                 }
-                "renderJobStatus" -> {
-                    val jobId = call.req<String>("jobId")
-                    result.success(mapOf("running" to jobs.containsKey(jobId), "progress" to jobProgress[jobId]))
-                }
-                "renderEditIr" -> {
-                    val jobId = call.req<String>("jobId")
-                    if (jobs.containsKey(jobId)) throw MediaEngineError("JOB_EXISTS", "Render job '$jobId' is already running")
-                    val parsed = MobileEditIr.parse(call.req("editIrJson"))
-                    // Export frame rate overrides the canvas rate for this render only.
-                    val fps = call.argument<Number>("fps")?.toDouble()?.takeIf { it in 1.0..120.0 }
-                    val ir = if (fps == null) parsed else parsed.copy(canvas = parsed.canvas.copy(fps = fps))
-                    val options = RenderOptions(
-                        maxShortSide = call.argument<Number>("maxShortSide")?.toInt()?.takeIf { it >= 144 },
-                        quality = if (call.argument<String>("quality") == "high") "high" else "standard",
-                        loudnessTargetLufs = call.argument<Number>("loudnessTargetLufs")?.toDouble()?.takeIf { it in -30.0..-6.0 },
-                        overlayMode = call.argument<String>("overlayMode")?.takeIf { it in setOf("video", "green_screen", "blue_screen") } ?: "video",
-                    )
-                    val media = RenderMedia(
-                        assetPaths = call.argument<Map<String, String>>("assetPaths") ?: emptyMap(),
-                        overlayPaths = call.argument<Map<String, String>>("overlayPaths") ?: emptyMap(),
-                        musicPaths = call.argument<Map<String, String>>("musicPaths") ?: emptyMap(),
-                        fontPaths = call.argument<Map<String, String>>("fontPaths") ?: emptyMap(),
-                        watermarkPath = call.argument<String>("watermarkPath"),
-                        sfxPaths = call.argument<Map<String, String>>("sfxPaths") ?: emptyMap(),
-                    )
-                    val renderer = EditIrRenderer(context, jobId, ir, media, call.req("outputPath"), ::emit, options)
-                    jobs[jobId] = renderer
-                    RenderForegroundService.start(context, jobs.size)
-                    renderer.start()
-                    result.success(jobId)
-                }
-                "reverseClip" -> {
-                    val src = call.req<String>("sourcePath")
-                    val start = call.req<Number>("startMs").toLong()
-                    val end = call.req<Number>("endMs").toLong()
-                    val out = call.req<String>("outputPath")
-                    val maxShort = call.argument<Number>("maxShortSide")?.toInt() ?: 1080
-                    val (control, done) = analysisControl(call.argument<String>("jobId"))
-                    val work = File(context.cacheDir, "frames_${System.nanoTime()}")
-                    FrameJobs.run(context, io, work, out, {
-                        val frames = FrameJobs.extractFrames(src, start, end, File(work, "v"), maxShort, reverse = true, control = control)
-                        frames to FrameJobs.audioWav(src, start, end, reverse = true, outWav = File(work, "a.wav"), control = control)
-                    }) { r ->
-                        done()
-                        r.fold({ result.success(it) }, { e ->
-                            result.error((e as? MediaEngineError)?.code ?: "REVERSE_FAILED", e.message ?: e.toString(), null)
-                        })
-                    }
-                }
                 "removeBackground" -> {
                     val src = call.req<String>("sourcePath")
                     val start = call.req<Number>("startMs").toLong()
@@ -344,25 +238,6 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                         done()
                         r.fold({ result.success(it) }, { e ->
                             result.error((e as? MediaEngineError)?.code ?: "BACKGROUND_REMOVAL_FAILED", e.message ?: e.toString(), null)
-                        })
-                    }
-                }
-                "stabilizeClip" -> {
-                    val src = call.req<String>("sourcePath")
-                    val start = call.req<Number>("startMs").toLong()
-                    val end = call.req<Number>("endMs").toLong()
-                    val out = call.req<String>("outputPath")
-                    val strength = call.argument<Number>("strength")?.toDouble() ?: 1.0
-                    val maxShort = call.argument<Number>("maxShortSide")?.toInt() ?: 1080
-                    val (control, done) = analysisControl(call.argument<String>("jobId"))
-                    val work = File(context.cacheDir, "frames_${System.nanoTime()}")
-                    FrameJobs.run(context, io, work, out, {
-                        val (frames, _) = FrameJobs.stabilizeFrames(src, start, end, File(work, "v"), maxShort, strength, control)
-                        frames to FrameJobs.audioWav(src, start, end, reverse = false, outWav = File(work, "a.wav"), control = control)
-                    }) { r ->
-                        done()
-                        r.fold({ result.success(it) }, { e ->
-                            result.error((e as? MediaEngineError)?.code ?: "STABILIZE_FAILED", e.message ?: e.toString(), null)
                         })
                     }
                 }
@@ -394,7 +269,7 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     val width = call.argument<Number>("width")?.toInt() ?: 1080
                     val height = call.argument<Number>("height")?.toInt() ?: 1920
                     val colorHex = call.argument<String>("colorHex") ?: "#09090B"
-                    val c = parseColor2D(colorHex) ?: android.graphics.Color.BLACK
+                    val c = try { android.graphics.Color.parseColor(colorHex) } catch (_: Exception) { android.graphics.Color.BLACK }
                     background(result) { AudioSynth.ensureBaseCanvasPng(File(context.cacheDir, "base_canvases"), width, height, c) }
                 }
                 "startVoiceRecording" -> {
@@ -420,21 +295,9 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     RenderForegroundService.notifyTaskComplete(context, title, text, isError)
                     result.success(null)
                 }
-                "cancelRender" -> {
-                    val jobId = call.req<String>("jobId")
-                    val job = jobs[jobId]
-                    if (job == null) {
-                        result.success(false)
-                    } else {
-                        job.cancel()
-                        result.success(true)
-                    }
-                }
                 else -> result.notImplemented()
             }
         } catch (e: MediaEngineError) {
-            result.error(e.code, e.message, null)
-        } catch (e: EditIrException) {
             result.error(e.code, e.message, null)
         } catch (e: Exception) {
             result.error("NATIVE_ERROR", e.message ?: e.toString(), null)

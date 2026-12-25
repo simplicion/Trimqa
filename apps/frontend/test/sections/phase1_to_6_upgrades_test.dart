@@ -94,7 +94,7 @@ void main() {
     expect(find.widgetWithText(TextField, 'Reply'), findsOneWidget);
   });
 
-  appTest('Phase 4: StudioSessionScreen empty state removes Record with teleprompter', (tester) async {
+  appTest('Phase 4: StudioSessionScreen empty state offers Pro Video Editor gallery picker without teleprompter', (tester) async {
     await tester.pumpWidget(
       const ProviderScope(
         child: MaterialApp(
@@ -104,7 +104,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Choose a video or photo to edit'), findsOneWidget);
+    expect(find.text('Choose a video to edit'), findsOneWidget);
     expect(find.text('Open Gallery'), findsOneWidget);
     expect(find.text('Record with teleprompter'), findsNothing);
   });
@@ -221,8 +221,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
-    expect(find.text('Studio Project'), findsOneWidget);
-    expect(find.text('Export'), findsOneWidget);
+    expect(find.text('Pro Video Editor'), findsOneWidget);
+    expect(find.text('Open Gallery'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

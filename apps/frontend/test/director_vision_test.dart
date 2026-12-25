@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
 import 'package:social_studio_mobile/features/director/vision_service.dart';
 import 'package:social_studio_mobile/features/studio/director_panel.dart';
-import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 
 /// AI Director quality-fix plan, Phase 2: stills are looked at only with consent; the ShotLog rides with each turn.
 void main() {
@@ -71,7 +71,12 @@ void main() {
   });
 
   // ── Phase 5: the visual check ─────────────────────────────────────────────────────────────────
-  final ir = TimelineOps.initial(projectId: 'p', durationMs: 5000, width: 1080, height: 1920).toJson();
+  final ir = MobileEditIr(
+    projectId: 'p',
+    canvas: EditIrCanvas(width: 1080, height: 1920),
+    durationMs: 5000,
+    clips: [EditIrClip(id: 'c1', sourceStartMs: 0, sourceEndMs: 5000, timelineStartMs: 0, timelineEndMs: 5000)],
+  ).toJson();
 
   test('checkpoints and the repair round are read from the response', () {
     final r = DirectorResponse.fromData({

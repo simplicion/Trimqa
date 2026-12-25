@@ -5,6 +5,17 @@ import { CAPTION_TEMPLATE_IDS, CAPTION_ANIMATIONS, resolveCaptionTemplate } from
 import { CaptionOverridesSchema, EMPHASIS_ROLES } from "./caption-style-v2";
 import { SpringConfigSchema, TextEnterSchema, TextExitSchema, TextLoopSchema } from "./edit-ir.schema";
 import { Scene2DSchema } from "./scene2d.schema";
+import {
+  ProEffectOpSchema,
+  ProTransitionOpSchema,
+  ProChromaKeyOpSchema,
+  ProMotionAndSpeedOpSchema,
+  ProAudioMasterOpSchema,
+  ProLayerFxOpSchema,
+  ProExportConfigOpSchema,
+  ProCompositionOpSchema,
+  ProUtilityOpSchema,
+} from "./pro-engine.schema";
 import { ProTemplateIdSchema } from "./pro-templates";
 
 /** Fonts the phone renders and exports (mirrors CaptionFonts.exportFamilies in the Flutter app). */
@@ -903,6 +914,15 @@ export const CreativeOperationSchema = z.discriminatedUnion("type", [
   JLCutOpSchema,
   AddScene2DOpSchema,
   ApplyProTemplateOpSchema,
+  ProEffectOpSchema,
+  ProTransitionOpSchema,
+  ProChromaKeyOpSchema,
+  ProMotionAndSpeedOpSchema,
+  ProAudioMasterOpSchema,
+  ProLayerFxOpSchema,
+  ProExportConfigOpSchema,
+  ProCompositionOpSchema,
+  ProUtilityOpSchema,
 ]);
 
 export type CreativeOperation = z.infer<typeof CreativeOperationSchema>;

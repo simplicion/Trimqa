@@ -535,6 +535,75 @@ export class EditIRCompiler {
             appliedOperations.push(`Applied '${tpl.name}' 2D Pro Template across ${updated.tracks.scenes2d.length} scene(s)`);
             break;
           }
+          case "proEffect": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const base = op.clearExisting ? [] : [...(pro.effects || [])];
+            const { type: _t, reason: _r, ...rest } = op;
+            base.push(rest);
+            pro.effects = base.slice(-30);
+            appliedOperations.push(`Applied Pro Video effect '${op.effect}' (${Math.round((op.intensity ?? 0.7) * 100)}%)`);
+            break;
+          }
+          case "proTransition": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const list = [...(pro.transitions || [])];
+            const { type: _t, reason: _r, ...rest } = op;
+            list.push(rest);
+            pro.transitions = list.slice(-20);
+            appliedOperations.push(`Added Pro Video transition '${op.transitionType}' (${(op.durationSec ?? 0.5).toFixed(1)}s)`);
+            break;
+          }
+          case "proChromaKey": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const { type: _t, reason: _r, ...rest } = op;
+            pro.chromaKey = op.preset === "off" ? undefined : rest;
+            appliedOperations.push(op.preset === "off" ? "Disabled chroma key" : `Enabled Pro Video chroma key (${op.preset})`);
+            break;
+          }
+          case "proMotionAndSpeed": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const { type: _t, reason: _r, ...rest } = op;
+            pro.motion = { ...(pro.motion || {}), ...rest };
+            appliedOperations.push("Updated Pro Video motion, speed ramp, stabilization & tracking");
+            break;
+          }
+          case "proAudioMaster": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const { type: _t, reason: _r, ...rest } = op;
+            pro.audioMaster = { ...(pro.audioMaster || {}), ...rest };
+            appliedOperations.push("Applied Pro Video audio EQ, loudness ceiling & auto-ducking");
+            break;
+          }
+          case "proLayerFx": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const { type: _t, reason: _r, ...rest } = op;
+            pro.layerFx = [...(pro.layerFx || []), rest].slice(-20);
+            appliedOperations.push(`Added Pro Video layer FX (${op.kind})`);
+            break;
+          }
+          case "proComposition": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const base = op.clearExisting ? [] : [...(pro.composition || [])];
+            const { type: _t, reason: _r, ...rest } = op;
+            base.push(rest);
+            pro.composition = base.slice(-12);
+            appliedOperations.push(`Configured Pro Video composition layer (${op.layoutPreset})`);
+            break;
+          }
+          case "proUtility": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const { type: _t, reason: _r, ...rest } = op;
+            pro.utilities = rest;
+            appliedOperations.push(`Queued Pro Video tool (${op.action})`);
+            break;
+          }
+          case "proExportConfig": {
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            const { type: _t, reason: _r, ...rest } = op;
+            pro.exportConfig = { ...(pro.exportConfig || {}), ...rest };
+            appliedOperations.push(`Configured Pro Video export (${op.qualityPreset ?? "custom"})`);
+            break;
+          }
           case "addText": {
             this.applyAddText(updated, op);
             appliedOperations.push(`Added title/lower-third text: "${op.text}"`);

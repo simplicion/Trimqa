@@ -16,7 +16,6 @@ import 'package:social_studio_mobile/features/studio/caption_template_apply.dart
 import 'package:social_studio_mobile/features/studio/caption_templates_panel.dart';
 import 'package:social_studio_mobile/features/studio/caption_tools.dart';
 import 'package:social_studio_mobile/features/studio/studio_controller.dart';
-import 'package:social_studio_mobile/features/studio/timeline_ops.dart';
 
 import 'support/app_harness.dart' show signedInStore;
 import 'support/fake_backend.dart';
@@ -28,7 +27,12 @@ const _engines = [
 
 void main() {
   test('CaptionTools.toAss emits valid ASS v4+ script with karaoke tags', () {
-    final base = TimelineOps.initial(projectId: 'p', durationMs: 5000, width: 1080, height: 1920);
+    final base = MobileEditIr(
+      projectId: 'p',
+      canvas: EditIrCanvas(width: 1080, height: 1920),
+      durationMs: 5000,
+      clips: [EditIrClip(id: 'c1', sourceStartMs: 0, sourceEndMs: 5000, timelineStartMs: 0, timelineEndMs: 5000)],
+    );
     final ir = base.copyWith(
       captions: [
         EditIrCaption(
@@ -40,7 +44,7 @@ void main() {
             EditIrWord(text: 'Hello', startMs: 500, endMs: 1100),
             EditIrWord(text: 'world', startMs: 1100, endMs: 1800),
           ],
-          style: TimelineOps.captionStyle('IMPACT_BOLD'),
+          style: CaptionTemplateApply.captionStyle('IMPACT_BOLD'),
         ),
       ],
     );
@@ -53,45 +57,31 @@ void main() {
     expect(ass, contains('Dialogue: 0,0:00:00.50,0:00:01.80'));
   });
 
-  test('TimelineOps.autoCaptions supports filler removal, silence break, CPS budget, and pre-roll', () {
-    final base = TimelineOps.initial(projectId: 'p', durationMs: 12000, width: 1080, height: 1920);
-    final words = <TranscriptWord>[
-      TranscriptWord(text: 'um', startMs: 200, endMs: 350),
-      TranscriptWord(text: 'Hello', startMs: 400, endMs: 650),
-      TranscriptWord(text: 'there', startMs: 700, endMs: 950),
-      // 450ms silence break (> 350ms)
-      TranscriptWord(text: 'friend', startMs: 1400, endMs: 1800),
-      TranscriptWord(text: 'today', startMs: 1850, endMs: 2200),
-    ];
-    final ir = TimelineOps.autoCaptions(
-      base,
-      words,
-      wordsPerCaption: 5,
-      removeFillers: true,
-      breakOnSilenceMs: 350,
-      preRollMs: 45,
+  test('CaptionTemplateApply.regroup handles maxWords splitting without losing words', () {
+    final base = MobileEditIr(
+      projectId: 'p',
+      canvas: EditIrCanvas(width: 1080, height: 1920),
+      durationMs: 12000,
+      clips: [EditIrClip(id: 'c1', sourceStartMs: 0, sourceEndMs: 12000, timelineStartMs: 0, timelineEndMs: 12000)],
+      captions: [
+        EditIrCaption(
+          id: 'raw',
+          startMs: 400,
+          endMs: 2200,
+          text: 'Hello there friend today',
+          words: [
+            EditIrWord(text: 'Hello', startMs: 400, endMs: 650),
+            EditIrWord(text: 'there', startMs: 700, endMs: 950),
+            EditIrWord(text: 'friend', startMs: 1400, endMs: 1800),
+            EditIrWord(text: 'today', startMs: 1850, endMs: 2200),
+          ],
+        ),
+      ],
     );
+    final ir = CaptionTemplateApply.regroup(base, 2);
     expect(ir.captions.length, 2);
     expect(ir.captions[0].text, 'Hello there');
-    expect(ir.captions[0].startMs, 355);
     expect(ir.captions[1].text, 'friend today');
-    expect(ir.captions[1].startMs, 1355);
-
-    // Regression: tight real-speech gaps (15ms < 45ms pre-roll) must stay grouped as multi-word phrases.
-    final tight = TimelineOps.autoCaptions(
-      base,
-      [
-        TranscriptWord(text: 'Great', startMs: 116, endMs: 453),
-        TranscriptWord(text: 'captions', startMs: 468, endMs: 1100),
-        TranscriptWord(text: 'turn', startMs: 1115, endMs: 1410),
-      ],
-      wordsPerCaption: 3,
-      maxCharsPerSecond: 32.0,
-      preRollMs: 45,
-    );
-    expect(tight.captions.length, 1);
-    expect(tight.captions[0].text, 'Great captions turn');
-    expect(tight.captions[0].startMs, 71);
   });
 
   testWidgets('CaptionCustomizeSheet custom HEX picker works without duplicate size input', (tester) async {

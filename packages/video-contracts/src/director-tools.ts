@@ -62,6 +62,17 @@ import {
   AddScene2DOpSchema,
   ApplyProTemplateOpSchema,
 } from "./creative-plan.schema";
+import {
+  ProEffectOpSchema,
+  ProTransitionOpSchema,
+  ProChromaKeyOpSchema,
+  ProMotionAndSpeedOpSchema,
+  ProAudioMasterOpSchema,
+  ProLayerFxOpSchema,
+  ProExportConfigOpSchema,
+  ProCompositionOpSchema,
+  ProUtilityOpSchema,
+} from "./pro-engine.schema";
 
 /**
  * Minimal Zod -> JSON Schema converter for the constructs used in creative-plan.schema.ts.
@@ -217,6 +228,15 @@ export const DIRECTOR_TOOL_SPECS: DirectorToolSpec[] = [
   { name: "renderMotionGraphic", schema: RenderMotionGraphicOpSchema, description: "An animated info card drawn as styled titles: the big line (metricValue, or title; tag as a badge) on an accent box, and a detail line (metricLabel / subtitle) under it. Templates: metric-counter (huge yellow metric, pops in), explainer-card (lower third, slides up), saas-callout (blue), quote-reveal (types on, in quotes), split-comparison. Use for spoken metrics ($, %, x), quotes and key takeaways; at most one every ~8s." },
   { name: "addScene2D", schema: AddScene2DOpSchema, description: "Add a full free-hand composable 2D motion-graphics scene (backdrop gradients/grids, split-screen videoSlot, vector svgPath paths, charts, counters, typewriter bars, checklists, geometric cards with cubic/spring keyframes) rendered deterministically in lockstep with t." },
   { name: "applyProTemplate", schema: ApplyProTemplateOpSchema, description: "Apply one of the 20 minimalist-to-editorial Pro 2D Templates (e.g., obsidian_minimal, warm_cream_editorial, swiss_mono_print, notion_linen, apple_keynote_clean, stripe_slate_precision, saas_demo_split, kinetic_diagram_flow) across the timeline." },
+  { name: "proEffect", schema: ProEffectOpSchema, description: "Apply any of the 21 hardware GPU Pro Video Editor effects (glitch, rgbSplit, vhs, tvStatic, oldFilm, pixelate, pixelPulse, strobe, negativeFlash, vignette, blockGlitch, filmGrain, signalInterference, crt, shake, zoomPulse, mirror, kaleidoscope, splitScreen, wave, glow) with intensity, time range, fadeIn/Out, beat triggers (fireOnBeats), or shapeMask." },
+  { name: "proTransition", schema: ProTransitionOpSchema, description: "Apply any of the 20 GPU Pro Video Editor clip transitions (dissolve, fadeToBlack, fadeToWhite, slide, push, wipe, zoomIn, zoomOut, spin, whipPan, blur, glitch, flash, iris, stretch, lightLeak, clockWipe, diagonalWipe, flip, cube) with direction & easing curve." },
+  { name: "proChromaKey", schema: ProChromaKeyOpSchema, description: "Configure Pro Video Editor hardware chroma-key green/blue/white/autoDetect background removal with similarity, smoothness, spill suppression, and background color." },
+  { name: "proMotionAndSpeed", schema: ProMotionAndSpeedOpSchema, description: "Control Pro Video Editor clip motion: playbackSpeed (0.1x..8x), smooth speedRampPreset (montage, hero, bullet, flash_in, flash_out), reverseVideo, slow-mo frameBlending, optical stabilizationStrength, subject tracking, or clip keyframeZoomStart/End." },
+  { name: "proAudioMaster", schema: ProAudioMasterOpSchema, description: "Configure Pro Video Editor audio mastering: multi-band AudioEqualizer (preset or custom lowShelf/peak/highShelf bands), maxLoudnessLufs (-30..-1), autoDuckUnderVoice, pitch-preserved musicPlaybackSpeed, or extractAudioOnly." },
+  { name: "proLayerFx", schema: ProLayerFxOpSchema, description: "Add Pro Video Editor advanced layer effects: audioVisualizer (bars, mirroredBars, wave, circularBars, equalizerBlocks, blob), censor (blur/pixelate), frosted glass overlay, moving shapeMask (ellipse, roundedRect, heart, star, triangle, diamond, hexagon, speechBubble), or 8 blendModes." },
+  { name: "proComposition", schema: ProCompositionOpSchema, description: "Configure multi-layer Pro Video Editor spatial compositions: Picture-in-Picture (pip), splitTopBottom, splitLeftRight, or greenscreenOverlay with position/size, fit, opacity, shapeMask, and blendMode." },
+  { name: "proUtility", schema: ProUtilityOpSchema, description: "Run Pro Video Editor native tools: findLoopPoint (seamless cut finder), splitAtTimestamp, extractAudio (mp3/m4a/wav), or trackObject across frames." },
+  { name: "proExportConfig", schema: ProExportConfigOpSchema, description: "Set Pro Video Editor export parameters: qualityPreset (p4k, p1440, p1080, p720, p480), bitrateMbps, maxFrameRate, constantFrameRate, toneMapHdrToSdr, or optimizeForStreaming." },
 ];
 
 export const FINISH_TOOL_NAME = "finish_edit";

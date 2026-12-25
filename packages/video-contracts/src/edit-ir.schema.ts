@@ -4,6 +4,7 @@ import { CaptionStyleV2Schema, CaptionOverridesSchema } from "./caption-style-v2
 import { TemplateAppliedSchema, UserEditedSchema } from "./caption-provenance";
 import { RationalTimeSchema, TimeRangeSchema, FrameRateSchema } from "./time";
 import { Scene2DSchema } from "./scene2d.schema";
+import { ProEngineConfigSchema } from "./pro-engine.schema";
 
 /**
  * 2D Spring Physics Parameters (Derived from Recordly & Remotion dampening math)
@@ -487,6 +488,8 @@ export const EditIRSchema = z.object({
     audioTracks: z.array(AudioTrackSchema),
     /** Free-hand composable 2D motion graphic scenes rendered in lockstep with t. */
     scenes2d: z.array(Scene2DSchema).max(60).optional(),
+    /** Structured Pro Video Editor hardware state (21 shader effects, transitions, chroma key, stabilization, EQ, visualizers, export). */
+    proEngine: ProEngineConfigSchema.optional(),
   }),
 });
 

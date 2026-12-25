@@ -6,7 +6,6 @@ import '../../core/native_engine/edit_ir.dart';
 import 'caption_catalog.dart';
 import 'caption_languages.dart';
 import 'safe_zone_guide.dart';
-import 'timeline_ops.dart';
 
 /// A user's light changes to a caption template (caption-style-v2.ts CaptionOverridesSchema). Every key maps to one
 /// editable field; a template that does not list the field refuses it.
@@ -283,11 +282,81 @@ class CaptionTemplateApply {
     return (spec: out, rejected: rejected);
   }
 
+  static final Map<String, ({String name, String subtitle, Map<String, dynamic> style})> viralCaptionPresets = {
+    for (final t in CaptionCatalog.templates)
+      t.id: (
+        name: t.name,
+        subtitle: t.description,
+        style: {
+          for (final e in t.legacyStyle.entries)
+            if (e.key != 'positionX' && e.key != 'positionY' && e.key != 'preset') e.key: e.value,
+        },
+      ),
+  };
+
+  static final Map<String, String> captionPresets = {
+    'CLEAN': 'Clean',
+    'BOLD_POP': 'Bold pop',
+    'KARAOKE': 'Karaoke',
+    'BOXED': 'Boxed',
+    for (final e in viralCaptionPresets.entries) e.key: e.value.name,
+  };
+
+  static Map<String, dynamic> captionStyle(
+    String preset, {
+    String? highlightColor,
+    double positionY = 0.72,
+    double positionX = 0.5,
+    double? fontSizePx,
+  }) {
+    final base = <String, dynamic>{
+      'preset': preset,
+      'animation': 'none',
+      'fontFamily': 'Inter',
+      'fontWeight': 800,
+      'fontSizePx': 64,
+      'textColor': '#FFFFFF',
+      'highlightColor': '#FFE600',
+      'strokeColor': '#000000',
+      'strokeWidthPx': 6,
+      'shadow': true,
+      'background': null,
+      'uppercase': false,
+      'positionX': 0.5,
+      'positionY': positionY,
+      'maxWidthFraction': 0.86,
+    };
+    final canon = CaptionCatalog.canonicalId(preset);
+    final style = switch (preset) {
+      'BOLD_POP' => {...base, 'animation': 'word_pop', 'fontSizePx': 72, 'uppercase': true},
+      'KARAOKE' => {...base, 'animation': 'karaoke'},
+      'BOXED' => {
+        ...base,
+        'strokeWidthPx': 0,
+        'shadow': false,
+        'fontWeight': 600,
+        'background': {'color': '#000000B3', 'paddingPx': 16, 'radiusPx': 16},
+      },
+      'TITLE' => {...base, 'fontSizePx': 88, 'positionY': positionY, 'positionX': positionX},
+      _ when viralCaptionPresets.containsKey(canon) => {
+        ...base,
+        ...viralCaptionPresets[canon]!.style,
+        'preset': canon,
+      },
+      _ => {...base, 'preset': 'CLEAN', 'fontWeight': 600, 'strokeWidthPx': 4},
+    };
+    return {
+      ...style,
+      'highlightColor': ?highlightColor,
+      'fontSizePx': ?fontSizePx,
+    };
+  }
+
   /// The complete v1 style the template starts from (the server rejects partial caption styles).
   static Map<String, dynamic> baseStyle(CaptionTemplate t) {
-    final base = TimelineOps.captionPresets.containsKey(t.id)
-        ? TimelineOps.captionStyle(t.id)
-        : TimelineOps.captionStyle('CLEAN');
+    final base = captionPresets.containsKey(t.id)
+        ? captionStyle(t.id)
+        : captionStyle('CLEAN');
     return {...base, ...t.legacyStyle, 'preset': t.legacyStyle['preset'] ?? t.id};
   }
 
