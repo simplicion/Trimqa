@@ -11,16 +11,16 @@ import type { Request, Response } from 'express';
 import { summarizeDirectorTurns } from '@workspace/ai';
 
 export interface DirectorReportDeps {
-    /** Payloads of final director TimelineChanged events of the company since `since`. */
-    listTurnPayloads(companyId: string, since: Date): Promise<Array<Record<string, any>>>;
+    /** Payloads of final director TimelineChanged events of the user since `since`. */
+    listTurnPayloads(userId: string, since: Date): Promise<Array<Record<string, any>>>;
 }
 
 export function defaultDirectorReportDeps(): DirectorReportDeps {
     return {
-        async listTurnPayloads(companyId, since) {
+        async listTurnPayloads(userId, since) {
             const { prisma } = require('@workspace/db');
             const rows = await prisma.agentRunEvent.findMany({
-                where: { companyId, agent: 'director', type: 'TimelineChanged', ts: { gte: since } },
+                where: { userId, agent: 'director', type: 'TimelineChanged', ts: { gte: since } },
                 select: { payload: true },
                 orderBy: { ts: 'desc' },
                 take: 5000,
@@ -40,13 +40,13 @@ export function turnRecordsFromPayloads(payloads: Array<Record<string, any>>) {
 
 export function directorReportHandler(deps: DirectorReportDeps = defaultDirectorReportDeps()) {
     return async (req: Request, res: Response) => {
-        const companyId = (req as any).user?.companyId;
-        if (!companyId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
+        const userId = (req as any).user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
         const raw = parseInt(String(req.query.days ?? '7'), 10);
         const days = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 90) : 7;
         try {
             const since = new Date(Date.now() - days * 86_400_000);
-            const records = turnRecordsFromPayloads(await deps.listTurnPayloads(companyId, since));
+            const records = turnRecordsFromPayloads(await deps.listTurnPayloads(String(userId), since));
             return res.status(200).json({ success: true, report: summarizeDirectorTurns(records, days) });
         } catch (err: any) {
             console.error('[media-editor] director-report failed:', err?.message || err);

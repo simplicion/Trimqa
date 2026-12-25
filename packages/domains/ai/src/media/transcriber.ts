@@ -24,7 +24,7 @@ export interface TranscriptionResult {
 export class MediaTranscriber {
   static async transcribe(
     mediaPath: string,
-    options: { language?: string; companyId?: string } = {}
+    options: { language?: string; userId?: string; companyId?: string } = {}
   ): Promise<TranscriptionResult> {
     const wavPath = `${mediaPath}.${Date.now()}.stt.wav`;
     try {

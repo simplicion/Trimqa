@@ -32,5 +32,5 @@ export function sendRouteError(res: Response, error: any, scope: string) {
     return res.status(500).json({ success: false, code: 'INTERNAL', error: 'Unexpected error', message: 'Unexpected error' });
 }
 
-/** The caller's company from the verified JWT only (never a header, body or query value). */
-export const companyOfUser = (req: Request): string | undefined => (req as any).user?.companyId || undefined;
+/** The caller's verified userId from the JWT only (never a header, body or query value). */
+export const userOfRequest = (req: Request): string | undefined => (req as any).user?.id || undefined;

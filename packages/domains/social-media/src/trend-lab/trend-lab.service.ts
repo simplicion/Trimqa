@@ -8,7 +8,7 @@
  *              render, Library and publishing flows work unchanged
  *   getScript  script job status + the expanded piece
  *
- * Every query is scoped by companyId + projectId. The built-in template engine is never used here: Trend Lab output
+ * Every query is scoped by userId + projectId. The built-in template engine is never used here: Trend Lab output
  * must come from a real model reading real research.
  */
 import { randomUUID } from 'crypto';
@@ -41,15 +41,15 @@ export class TrendLabError extends Error {
 
 export interface TrendLabDeps {
     db: any;
-    createLLM: (companyId: string) => Promise<AutopilotLLM>;
-    loadBrand: (projectId: string, companyId: string) => Promise<{ profile: any; promptContext?: string }>;
+    createLLM: (userId: string) => Promise<AutopilotLLM>;
+    loadBrand: (projectId: string, userId: string) => Promise<{ profile: any; promptContext?: string }>;
     research: TrendResearchRunner | null;
     /** Which research lanes are live (for the UI); defaults to none. */
     lanes?: { lane: string; on: boolean; hint?: string }[];
-    loadOwnOutcomes?: (projectId: string, companyId: string) => Promise<OwnPostOutcome[]>;
-    instagramReader?: (projectId: string, companyId: string) => Promise<((tag: string) => Promise<InstagramMedia[]>) | null>;
+    loadOwnOutcomes?: (projectId: string, userId: string) => Promise<OwnPostOutcome[]>;
+    instagramReader?: (projectId: string, userId: string) => Promise<((tag: string) => Promise<InstagramMedia[]>) | null>;
     /** Connected YouTube channel token (YouTube lane fallback when YOUTUBE_API_KEY is not set). */
-    youtubeToken?: (projectId: string, companyId: string) => () => Promise<string | null>;
+    youtubeToken?: (projectId: string, userId: string) => () => Promise<string | null>;
     schedule: (job: () => Promise<void>) => void;
     now: () => Date;
     log: (event: string, data: Record<string, unknown>) => void;
@@ -65,13 +65,13 @@ export function defaultTrendLabDeps(env: NodeJS.ProcessEnv = process.env): Trend
     const lanes = describeLanes(cfg);
     return {
         db: prisma,
-        createLLM: (companyId) => createCompanyAutopilotLLM(companyId),
+        createLLM: (userId) => createCompanyAutopilotLLM(userId),
         loadBrand: defaultLoadBrand,
         research: lanes.some((l) => l.on) ? createTrendResearchRunner(cfg) : null,
         lanes,
-        loadOwnOutcomes: (projectId, companyId) => loadOwnPostOutcomes(prisma, { companyId, projectId }),
-        instagramReader: (projectId, companyId) => instagramHashtagReader({ companyId, projectId }),
-        youtubeToken: (projectId, companyId) => youtubeTokenProvider({ companyId, projectId }),
+        loadOwnOutcomes: (projectId, userId) => loadOwnPostOutcomes(prisma, { userId, projectId }),
+        instagramReader: (projectId, userId) => instagramHashtagReader({ userId, projectId }),
+        youtubeToken: (projectId, userId) => youtubeTokenProvider({ userId, projectId }),
         schedule: (job) => { setImmediate(() => { job().catch((e) => console.error('[trend-lab] job crashed', e)); }); },
         now: () => new Date(),
         log: (event, data) => console.info(`[trend-lab] ${event}`, JSON.stringify(data)),
@@ -105,30 +105,30 @@ export function clusterToPieceTrend(c: ReportCluster): PieceTrend {
 export class TrendLabService {
     constructor(private readonly deps: TrendLabDeps = defaultTrendLabDeps()) {}
 
-    private async project(projectId: string, companyId: string) {
-        if (!companyId) throw new TrendLabError('UNAUTHORIZED', 401, 'Company context required');
-        const project = await this.deps.db.project.findFirst({ where: { id: projectId, companyId } });
+    private async project(projectId: string, userId: string) {
+        if (!userId) throw new TrendLabError('UNAUTHORIZED', 401, 'User context required');
+        const project = await this.deps.db.project.findFirst({ where: { id: projectId, userId } });
         if (!project || project.projectType !== 'social_media' || project.deletedAt) throw new TrendLabError('NOT_FOUND', 404, 'Social project not found');
         return project;
     }
 
-    private async brandFor(project: any, companyId: string) {
-        const loaded = await this.deps.loadBrand(project.id, companyId);
+    private async brandFor(project: any, userId: string) {
+        const loaded = await this.deps.loadBrand(project.id, userId);
         return buildBrandContext(loaded.profile, { brandName: project.name, industry: loaded.profile?.industry || project.description || undefined, promptContext: loaded.promptContext });
     }
 
-    private async llmFor(companyId: string): Promise<AutopilotLLM> {
-        const llm = await this.deps.createLLM(companyId);
+    private async llmFor(userId: string): Promise<AutopilotLLM> {
+        const llm = await this.deps.createLLM(userId);
         if (llm.provider === 'builtin') throw new TrendLabError('AI_NOT_CONFIGURED', 503, 'Trend Lab needs an AI provider key. Add one in Settings → AI provider.');
         return llm;
     }
 
-    async lanes(params?: { companyId?: string; projectId?: string }) {
+    async lanes(params?: { userId?: string; projectId?: string }) {
         let lanes = this.deps.lanes || [];
-        if (params?.projectId && params?.companyId && this.deps.db) {
+        if (params?.projectId && params?.userId && this.deps.db) {
             try {
                 const hasYt = await this.deps.db.socialAccount.findFirst({
-                    where: { companyId: params.companyId, projectId: params.projectId, platform: 'youtube', isActive: true },
+                    where: { userId: params.userId, projectId: params.projectId, platform: 'youtube', isActive: true },
                     select: { id: true },
                 });
                 lanes = lanes.map((l) => {
@@ -147,44 +147,44 @@ export class TrendLabService {
 
     // ------------------------------------------------------------------ reports
 
-    async start(params: { companyId: string; userId: string; projectId: string; body: any }) {
-        const project = await this.project(params.projectId, params.companyId);
+    async start(params: { userId: string; projectId: string; body: any }) {
+        const project = await this.project(params.projectId, params.userId);
         const topic = str(params.body?.topic, 'topic', 200, 2);
         if (!this.deps.research) throw new TrendLabError('RESEARCH_NOT_CONFIGURED', 503, 'Trend research is not configured on this server yet.');
         const since = new Date(this.deps.now().getTime() - 24 * 60 * 60 * 1000);
-        const used = await this.deps.db.trendReport.count({ where: { companyId: params.companyId, createdAt: { gte: since } } });
+        const used = await this.deps.db.trendReport.count({ where: { userId: params.userId, createdAt: { gte: since } } });
         const limit = this.deps.dailyReportLimit ?? 20;
         if (used >= limit) throw new TrendLabError('RATE_LIMITED', 429, `You have used today's ${limit} trend researches. Try again tomorrow, or reopen a recent report.`);
 
         const row = await this.deps.db.trendReport.create({
             data: {
-                id: randomUUID(), companyId: params.companyId, projectId: project.id, userId: params.userId || null, topic,
+                id: randomUUID(), projectId: project.id, userId: params.userId, topic,
                 normalizedTopic: topic.toLowerCase(), status: 'queued', stage: 'queued', progress: 0, heartbeatAt: this.deps.now(),
             },
         });
-        this.deps.schedule(() => this.runReport({ reportId: row.id, companyId: params.companyId, project, topic }));
+        this.deps.schedule(() => this.runReport({ reportId: row.id, userId: params.userId, project, topic }));
         return { reportId: row.id, status: 'queued' as const };
     }
 
     /** Runs the research. Never throws: failures land on the row. */
-    async runReport(ctx: { reportId: string; companyId: string; project: any; topic: string }): Promise<void> {
+    async runReport(ctx: { reportId: string; userId: string; project: any; topic: string }): Promise<void> {
         const { db } = this.deps;
-        const where = { id: ctx.reportId, companyId: ctx.companyId };
+        const where = { id: ctx.reportId, userId: ctx.userId };
         let last = 0;
         const update = (data: Record<string, unknown>) => db.trendReport.updateMany({ where, data: { ...data, heartbeatAt: this.deps.now() } });
         try {
             await update({ status: 'running', stage: 'planning', progress: 2 });
-            const llm = await this.llmFor(ctx.companyId);
-            const brand = await this.brandFor(ctx.project, ctx.companyId);
-            const outcomes = await (this.deps.loadOwnOutcomes?.(ctx.project.id, ctx.companyId) ?? Promise.resolve([])).catch(() => [] as OwnPostOutcome[]);
-            const ig = await (this.deps.instagramReader?.(ctx.project.id, ctx.companyId) ?? Promise.resolve(null)).catch(() => null);
+            const llm = await this.llmFor(ctx.userId);
+            const brand = await this.brandFor(ctx.project, ctx.userId);
+            const outcomes = await (this.deps.loadOwnOutcomes?.(ctx.project.id, ctx.userId) ?? Promise.resolve([])).catch(() => [] as OwnPostOutcome[]);
+            const ig = await (this.deps.instagramReader?.(ctx.project.id, ctx.userId) ?? Promise.resolve(null)).catch(() => null);
             const meter = new UsageMeter();
             const report = await this.deps.research!({
                 llm, meter, topic: ctx.topic,
                 brand: { industry: brand.industry, audience: brand.audience, promptContext: brand.promptContext },
                 ownHistory: async () => outcomes.map((o) => ({ format: o.format, multiple: o.multiple })),
                 instagramHashtagTopMedia: ig ?? undefined,
-                youtubeAccessToken: this.deps.youtubeToken?.(ctx.project.id, ctx.companyId),
+                youtubeAccessToken: this.deps.youtubeToken?.(ctx.project.id, ctx.userId),
                 onStage: async (stage, progress, detail) => {
                     if (progress - last < 5 && stage !== 'done') return;
                     last = progress;
@@ -202,7 +202,7 @@ export class TrendLabService {
 
     private async staleCheck(row: any) {
         if ((row.status === 'running' || row.status === 'queued') && row.heartbeatAt && this.deps.now().getTime() - new Date(row.heartbeatAt).getTime() > TREND_REPORT_STALE_MS) {
-            await this.deps.db.trendReport.updateMany({ where: { id: row.id, companyId: row.companyId }, data: { status: 'failed', stage: 'failed', error: 'JOB_STALLED: research stopped responding; start it again.' } });
+            await this.deps.db.trendReport.updateMany({ where: { id: row.id, userId: row.userId }, data: { status: 'failed', stage: 'failed', error: 'JOB_STALLED: research stopped responding; start it again.' } });
             return { ...row, status: 'failed', stage: 'failed', error: 'JOB_STALLED: research stopped responding; start it again.' };
         }
         return row;
@@ -219,16 +219,16 @@ export class TrendLabService {
         };
     }
 
-    async get(params: { companyId: string; projectId: string; reportId: string }) {
-        await this.project(params.projectId, params.companyId);
-        const row = await this.deps.db.trendReport.findFirst({ where: { id: params.reportId, companyId: params.companyId, projectId: params.projectId } });
+    async get(params: { userId: string; projectId: string; reportId: string }) {
+        await this.project(params.projectId, params.userId);
+        const row = await this.deps.db.trendReport.findFirst({ where: { id: params.reportId, userId: params.userId, projectId: params.projectId } });
         if (!row) throw new TrendLabError('NOT_FOUND', 404, 'Trend report not found');
         return this.view(await this.staleCheck(row));
     }
 
-    async list(params: { companyId: string; projectId: string }) {
-        await this.project(params.projectId, params.companyId);
-        const rows = await this.deps.db.trendReport.findMany({ where: { companyId: params.companyId, projectId: params.projectId }, orderBy: { createdAt: 'desc' }, take: 20 });
+    async list(params: { userId: string; projectId: string }) {
+        await this.project(params.projectId, params.userId);
+        const rows = await this.deps.db.trendReport.findMany({ where: { userId: params.userId, projectId: params.projectId }, orderBy: { createdAt: 'desc' }, take: 20 });
         return {
             reports: rows.map((r: any) => {
                 const top = (r.report as TrendResearchReport | null)?.clusters?.[0];
@@ -239,18 +239,18 @@ export class TrendLabService {
 
     // ------------------------------------------------------------------ scripts
 
-    private async trendLabCalendar(projectId: string, companyId: string) {
-        const existing = await this.deps.db.contentCalendar.findMany({ where: { companyId, projectId, name: TREND_LAB_CALENDAR } });
+    private async trendLabCalendar(projectId: string, userId: string) {
+        const existing = await this.deps.db.contentCalendar.findMany({ where: { userId, projectId, name: TREND_LAB_CALENDAR } });
         const found = existing.find((c: any) => asObj(c.metadata).kind === 'trend_lab');
         if (found) return found;
         return this.deps.db.contentCalendar.create({
-            data: { id: randomUUID(), companyId, projectId, name: TREND_LAB_CALENDAR, description: 'Scripts created from Trend Lab research', status: 'active', metadata: { kind: 'trend_lab' } },
+            data: { id: randomUUID(), userId, projectId, name: TREND_LAB_CALENDAR, description: 'Scripts created from Trend Lab research', status: 'active', metadata: { kind: 'trend_lab' } },
         });
     }
 
-    async createScript(params: { companyId: string; userId: string; projectId: string; reportId: string; body: any }) {
-        const project = await this.project(params.projectId, params.companyId);
-        const row = await this.deps.db.trendReport.findFirst({ where: { id: params.reportId, companyId: params.companyId, projectId: project.id } });
+    async createScript(params: { userId: string; projectId: string; reportId: string; body: any }) {
+        const project = await this.project(params.projectId, params.userId);
+        const row = await this.deps.db.trendReport.findFirst({ where: { id: params.reportId, userId: params.userId, projectId: project.id } });
         if (!row) throw new TrendLabError('NOT_FOUND', 404, 'Trend report not found');
         if (row.status !== 'done' || !row.report) throw new TrendLabError('CONFLICT', 409, 'The research is not finished yet.');
         const report = row.report as TrendResearchReport;
@@ -271,17 +271,17 @@ export class TrendLabService {
         const settings = asObj(project.socialSettings);
         const timezone = typeof settings.defaultTimezone === 'string' && isValidTimeZone(settings.defaultTimezone) ? settings.defaultTimezone : 'UTC';
 
-        const calendar = await this.trendLabCalendar(project.id, params.companyId);
+        const calendar = await this.trendLabCalendar(project.id, params.userId);
         const pieceId = randomUUID();
         await this.deps.db.calendarContentPiece.create({
             data: {
-                id: pieceId, calendarId: calendar.id, companyId: params.companyId, platform: platforms[0],
+                id: pieceId, calendarId: calendar.id, userId: params.userId, platform: platforms[0],
                 contentType: format === 'reel' ? 'Reel' : format === 'carousel' ? 'Carousel' : 'Text', pillar: 'Trend Lab',
                 headline: angle.title.slice(0, 200), status: 'generating', notes: `Trend Lab report ${row.id}`,
             },
         });
         this.deps.schedule(() => this.runScript({
-            pieceId, calendarId: calendar.id, companyId: params.companyId, project,
+            pieceId, calendarId: calendar.id, userId: params.userId, project,
             request: {
                 platforms, format, durationSec, mood, notes, timezone, topic: cluster.title,
                 angle: { title: String(angle.title || cluster.title), tension: String(angle.tension || cluster.whyNow), draftHook: String(angle.draftHook || '') },
@@ -292,16 +292,16 @@ export class TrendLabService {
     }
 
     async runScript(ctx: {
-        pieceId: string; calendarId: string; companyId: string; project: any;
+        pieceId: string; calendarId: string; userId: string; project: any;
         request: { platforms: AutopilotPlatform[]; format: 'reel' | 'carousel' | 'text'; durationSec?: number; mood?: ContentMood; notes: string; timezone: string; topic: string; angle: { title: string; tension: string; draftHook: string }; trend: PieceTrend };
     }): Promise<void> {
-        const where = { id: ctx.pieceId, companyId: ctx.companyId };
+        const where = { id: ctx.pieceId, userId: ctx.userId };
         try {
-            const llm = await this.llmFor(ctx.companyId);
-            const brand = await this.brandFor(ctx.project, ctx.companyId);
-            const outcomes = await (this.deps.loadOwnOutcomes?.(ctx.project.id, ctx.companyId) ?? Promise.resolve([])).catch(() => [] as OwnPostOutcome[]);
+            const llm = await this.llmFor(ctx.userId);
+            const brand = await this.brandFor(ctx.project, ctx.userId);
+            const outcomes = await (this.deps.loadOwnOutcomes?.(ctx.project.id, ctx.userId) ?? Promise.resolve([])).catch(() => [] as OwnPostOutcome[]);
             const { piece, usage } = await runSinglePiecePipeline({ ...ctx.request, brand, winningExemplars: winningExemplars(outcomes), date: this.deps.now().toISOString().slice(0, 10) }, { llm, log: this.deps.log });
-            const { calendarId, companyId, ...data } = pieceToRow(piece, ctx.calendarId, ctx.companyId);
+            const { calendarId, userId, ...data } = pieceToRow(piece, ctx.calendarId, ctx.userId);
             await this.deps.db.calendarContentPiece.updateMany({ where, data: { ...data, dateScheduled: null } });
             this.deps.log('trend_script_done', { pieceId: ctx.pieceId, calls: usage.calls });
         } catch (err: any) {
@@ -311,9 +311,9 @@ export class TrendLabService {
         }
     }
 
-    async getScript(params: { companyId: string; projectId: string; pieceId: string }) {
-        await this.project(params.projectId, params.companyId);
-        const row = await this.deps.db.calendarContentPiece.findFirst({ where: { id: params.pieceId, companyId: params.companyId }, include: { calendar: { select: { projectId: true } } } });
+    async getScript(params: { userId: string; projectId: string; pieceId: string }) {
+        await this.project(params.projectId, params.userId);
+        const row = await this.deps.db.calendarContentPiece.findFirst({ where: { id: params.pieceId, userId: params.userId }, include: { calendar: { select: { projectId: true } } } });
         if (!row || row.calendar?.projectId !== params.projectId) throw new TrendLabError('NOT_FOUND', 404, 'Script not found');
         const { calendar, ...piece } = row;
         const status = row.status === 'generating' ? 'generating' : row.status === 'failed' ? 'failed' : 'done';

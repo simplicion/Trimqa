@@ -61,18 +61,18 @@ export class AICreditMeterService {
   /**
    * Helper: Resolves company record and parsed metadata
    */
-  private static async getCompanyAndMeta(companyId?: string): Promise<{ company: any; metadata: any }> {
-    let company: any = null;
-    if (companyId) {
-      company = await prisma.company.findUnique({ where: { id: companyId } }).catch(() => null);
+  private static async getCompanyAndMeta(userId?: string): Promise<{ company: any; metadata: any }> {
+    let user: any = null;
+    if (userId) {
+      user = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
     }
-    if (!company) {
-      company = await prisma.company.findFirst().catch(() => null);
+    if (!user) {
+      user = await prisma.user.findFirst().catch(() => null);
     }
 
     let metadata: any = {};
-    if (company) {
-      let meta = company.metadata || {};
+    if (user) {
+      let meta = user.billingMetadata || {};
       if (typeof meta === "string") {
         try { meta = JSON.parse(meta); } catch { meta = {}; }
       }
@@ -82,7 +82,7 @@ export class AICreditMeterService {
       metadata = meta;
     }
 
-    return { company, metadata };
+    return { company: user, metadata };
   }
 
   /**
@@ -285,9 +285,9 @@ export class AICreditMeterService {
       aiAccount: updatedAccount,
     };
 
-    await prisma.company.update({
+    await prisma.user.update({
       where: { id: company.id },
-      data: { metadata: updatedMeta },
+      data: { billingMetadata: updatedMeta },
     }).catch((err: any) => {
       console.warn("[AICreditMeterService] Failed to persist credit deduction:", err?.message);
     });
@@ -376,9 +376,9 @@ export class AICreditMeterService {
       lastRechargeAt: new Date().toISOString(),
     };
 
-    await prisma.company.update({
+    await prisma.user.update({
       where: { id: company.id },
-      data: { metadata: { ...metadata, aiAccount: updatedAccount } },
+      data: { billingMetadata: { ...metadata, aiAccount: updatedAccount } },
     });
 
     return {

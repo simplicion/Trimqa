@@ -12,7 +12,7 @@ function stripJson(raw: string): string {
 }
 
 export async function analyzeSharedPost(params: {
-  companyId: string;
+  userId: string;
   platform: string;
   format: string;
   title: string;
@@ -51,7 +51,7 @@ export async function analyzeSharedPost(params: {
   const defaultSlideCount = Math.min(10, Math.max(3, params.slideTexts.length >= 3 ? params.slideTexts.length : 6));
 
   try {
-    const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
+    const { settings } = await AICompanyConfigService.getCompanyAISettings(params.userId, { purpose: "general" });
     const prompt = [
       UNTRUSTED_DATA_POLICY,
       `SOURCE PLATFORM: ${params.platform} | FORMAT: ${params.format} | TITLE: ${sanitizeInlineUntrusted(params.title, 180)}`,

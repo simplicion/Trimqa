@@ -20,7 +20,7 @@ const LEGACY_HOOK_KEY: Record<string, string> = {
 
 const CONTENT_TYPE: Record<string, string> = { reel: 'Reel', carousel: 'Carousel', static: 'Post', text: 'Text' };
 
-export function pieceToRow(piece: AutopilotPiece, calendarId: string, companyId: string) {
+export function pieceToRow(piece: AutopilotPiece, calendarId: string, userId: string) {
     const primary = piece.captions[piece.primaryPlatform];
     const postingTime = primary?.postingTime || '09:00';
     const payload: Record<string, unknown> = {
@@ -79,7 +79,7 @@ export function pieceToRow(piece: AutopilotPiece, calendarId: string, companyId:
     ].filter(Boolean).join('\n');
     return {
         calendarId,
-        companyId,
+        userId,
         weekNumber: piece.weekNumber,
         dateScheduled: zonedTimeToUtc(piece.date, postingTime, piece.timezone),
         platform: piece.primaryPlatform,

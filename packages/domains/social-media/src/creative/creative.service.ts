@@ -17,7 +17,7 @@ import { renderThumbnail, ThumbnailSpecSchema } from './thumbnail-compiler';
 /**
  * Creative jobs: design (LLM) -> photos (image agent) -> deterministic render -> upload -> attach to post + piece.
  *
- * Every lookup is scoped by companyId AND projectId. Jobs run in the background; clients poll GET job.
+ * Every lookup is scoped by userId AND projectId. Jobs run in the background; clients poll GET job.
  * Job state lives in a JobStore (in-memory by default, single instance); the finished result is also persisted on the
  * post (`SocialPost.metadata.creative`) so it survives restarts and can be re-opened for slide regeneration.
  */
@@ -56,7 +56,7 @@ export interface CreativeSlideResult {
 export interface CreativeJob {
     id: string;
     kind: 'carousel' | 'static';
-    companyId: string;
+    userId: string;
     projectId: string;
     createdById: string | null;
     status: JobStatus;
@@ -105,9 +105,9 @@ export class InMemoryJobStore implements JobStore {
 export interface CreativeDeps {
     db: CreativeDb;
     store: AssetStore;
-    loadBrand: (projectId: string, companyId: string) => Promise<CreativeBrand>;
-    getLlm: (companyId: string) => Promise<CreativeLlm | null>;
-    getImageProviders: (companyId: string) => Promise<ImageProviderChain>;
+    loadBrand: (projectId: string, userId: string) => Promise<CreativeBrand>;
+    getLlm: (userId: string) => Promise<CreativeLlm | null>;
+    getImageProviders: (userId: string) => Promise<ImageProviderChain>;
     jobs?: JobStore;
     fetchImpl?: typeof fetch;
     font?: { allowNetwork?: boolean; fetchImpl?: typeof fetch };
@@ -119,9 +119,8 @@ export interface CreativeDeps {
 }
 
 export interface CreativeContext {
-    companyId: string;
+    userId: string;
     projectId: string;
-    userId?: string | null;
 }
 
 export const CreateCreativeSchema = z
@@ -258,9 +257,9 @@ export class CreativeService {
     }
 
     private async requireProject(ctx: CreativeContext) {
-        if (!ctx.companyId) throw new CreativeError(401, 'COMPANY_REQUIRED', 'Company context required');
+        if (!ctx.userId) throw new CreativeError(401, 'USER_REQUIRED', 'User context required');
         const project = await this.deps.db.project.findFirst({
-            where: { id: ctx.projectId, companyId: ctx.companyId, projectType: 'social_media', deletedAt: null },
+            where: { id: ctx.projectId, userId: ctx.userId, projectType: 'social_media', deletedAt: null },
             select: { id: true, name: true },
         });
         if (!project) throw new CreativeError(404, 'PROJECT_NOT_FOUND', 'Project not found');
@@ -268,16 +267,16 @@ export class CreativeService {
     }
 
     private async findPiece(ctx: CreativeContext, pieceId: string) {
-        // A piece is owned through its calendar, which carries the tenant and project.
+        // A piece is owned through its calendar, which carries the user and project.
         const piece = await this.deps.db.calendarContentPiece.findFirst({
-            where: { id: pieceId, calendar: { companyId: ctx.companyId, projectId: ctx.projectId } },
+            where: { id: pieceId, calendar: { userId: ctx.userId, projectId: ctx.projectId } },
         });
         if (!piece) throw new CreativeError(404, 'PIECE_NOT_FOUND', 'Content piece not found in this project');
         return piece;
     }
 
     private async findPost(ctx: CreativeContext, where: Record<string, any>) {
-        return this.deps.db.socialPost.findFirst({ where: { ...where, companyId: ctx.companyId, projectId: ctx.projectId } });
+        return this.deps.db.socialPost.findFirst({ where: { ...where, userId: ctx.userId, projectId: ctx.projectId } });
     }
 
     /**
@@ -287,10 +286,10 @@ export class CreativeService {
     async designThumbnails(ctx: CreativeContext, raw: unknown) {
         await this.requireProject(ctx);
         const input = parseInput(DesignThumbnailsSchema, raw);
-        const llm = await this.deps.getLlm(ctx.companyId);
+        const llm = await this.deps.getLlm(ctx.userId);
         if (!llm) throw new CreativeError(503, 'AI_NOT_CONFIGURED', 'No AI provider is configured in server environment.');
         this.deps.store.assertConfigured?.();
-        const brand = await this.deps.loadBrand(ctx.projectId, ctx.companyId);
+        const brand = await this.deps.loadBrand(ctx.projectId, ctx.userId);
         const { loadImage } = require('@napi-rs/canvas');
         const frames = await Promise.all(
             input.frames.map(async (f, i) => {
@@ -332,7 +331,7 @@ export class CreativeService {
         const stamp = (this.deps.now?.() ?? new Date()).getTime();
         const variants = [];
         for (const [i, v] of result.variants.entries()) {
-            const url = await this.put(`creative/${ctx.companyId}/${ctx.projectId}/thumbnails/${stamp}-${i}.png`, v.png, 'image/png');
+            const url = await this.put(`creative/${ctx.userId}/${ctx.projectId}/thumbnails/${stamp}-${i}.png`, v.png, 'image/png');
             variants.push({ url, spec: v.spec, qa: v.qa, score: v.score, notes: v.notes, revised: v.revised });
         }
         return { variants, hooks: result.hooks, rationale: result.rationale, format: input.format };
@@ -358,15 +357,15 @@ export class CreativeService {
         const family = (await resolveFont(spec.font, this.deps.font)).family;
         const out = await renderThumbnail(spec, { image, faces: input.frame.faces }, input.format, family);
         const stamp = (this.deps.now?.() ?? new Date()).getTime();
-        const url = await this.put(`creative/${ctx.companyId}/${ctx.projectId}/thumbnails/${stamp}-manual.png`, out.png, 'image/png');
+        const url = await this.put(`creative/${ctx.userId}/${ctx.projectId}/thumbnails/${stamp}-manual.png`, out.png, 'image/png');
         return { url, spec: out.spec, qa: out.qa, format: input.format };
     }
 
-    /** Which image sources are configured for this company (for the client's "use image model" toggle). */
+    /** Which image sources are configured for this user (for the client's "use image model" toggle). */
     async getStatus(ctx: CreativeContext) {
         await this.requireProject(ctx);
-        const chain = await this.deps.getImageProviders(ctx.companyId);
-        const llm = await this.deps.getLlm(ctx.companyId);
+        const chain = await this.deps.getImageProviders(ctx.userId);
+        const llm = await this.deps.getLlm(ctx.userId);
         return {
             ai: { configured: !!llm },
             imageModel: { configured: chain.generative.length > 0, providers: chain.generative.map((p) => ({ id: p.id, model: p.model })) },
@@ -423,17 +422,17 @@ export class CreativeService {
         } catch (e: any) {
             throw new CreativeError(503, 'STORAGE_UNAVAILABLE', String(e?.message || 'File storage is not configured on the server.'));
         }
-        const chain = await this.deps.getImageProviders(ctx.companyId);
+        const chain = await this.deps.getImageProviders(ctx.userId);
         const plan = planImageSource(chain, { useImageModel: input.useImageModel, allowStockFallback: input.allowStockFallback });
         if (!input.slides) {
-            const llm = await this.deps.getLlm(ctx.companyId);
+            const llm = await this.deps.getLlm(ctx.userId);
             if (!llm) throw new CreativeError(503, 'AI_NOT_CONFIGURED', 'No AI provider is configured in server environment.');
         }
 
         const job: CreativeJob = {
             id: `crj_${crypto.randomUUID()}`,
             kind,
-            companyId: ctx.companyId,
+            userId: ctx.userId,
             projectId: ctx.projectId,
             createdById: ctx.userId || null,
             status: 'queued',
@@ -560,25 +559,25 @@ export class CreativeService {
     }
 
     private keyBase(job: CreativeJob) {
-        return `social-media/creative/${job.companyId}/${job.projectId}/${job.id}`;
+        return `social-media/creative/${job.userId}/${job.projectId}/${job.id}`;
     }
 
     private async runCreate(job: CreativeJob, input: z.infer<typeof CreateCreativeSchema>, plan: ImagePlan, piece: any, post: any) {
         const events = createAgentRunEmitter({
             store: this.deps.events || null,
             agent: 'creative',
-            scope: { companyId: job.companyId, projectId: job.projectId },
+            scope: { userId: job.userId, projectId: job.projectId },
         });
         events.emit('AgentStarted', { agent: 'creative', jobId: job.id, kind: job.kind, format: job.format, imageMode: plan.mode });
         try {
             await this.update(job, { status: 'designing', step: 'Designing slides', progress: { done: 0, total: 4 } });
-            const brand = await this.deps.loadBrand(job.projectId, job.companyId);
+            const brand = await this.deps.loadBrand(job.projectId, job.userId);
             if (brand.usedDefaults?.length) job.warnings.push(`The brand has no ${brand.usedDefaults.join(', ')} set; neutral defaults were used. Complete the brand profile for on-brand slides.`);
             const useImages = plan.mode !== 'none';
             let slides: Slide[];
             if (input.slides) slides = normalizeSlides(input.slides as Slide[]).map((s) => (useImages ? s : { ...s, imagePrompt: null }));
             else {
-                const llm = await this.deps.getLlm(job.companyId);
+                const llm = await this.deps.getLlm(job.userId);
                 if (!llm) throw new CreativeError(503, 'AI_NOT_CONFIGURED', 'No AI provider is configured for this workspace.');
                 const di = this.designInput(brand, input, piece, post, useImages);
                 slides = job.kind === 'static' ? await designStaticPost(llm, di) : await designCarousel(llm, di);
@@ -670,7 +669,7 @@ export class CreativeService {
         };
     }
 
-    /** Writes the slides to the post (mediaUrls + metadata.creative) and a pointer to the piece. Scoped by tenant. */
+    /** Writes the slides to the post (mediaUrls + metadata.creative) and a pointer to the piece. Scoped by user. */
     private async attach(job: CreativeJob, piece: any, post: any): Promise<Partial<CreativeJob>> {
         const db = this.deps.db;
         const mediaType = job.kind === 'static' ? 'image' : 'carousel';
@@ -681,18 +680,18 @@ export class CreativeService {
             const fresh = await this.findPost(job, { id: post.id });
             const meta = asObject(fresh?.metadata);
             const res = await db.socialPost.updateMany({
-                where: { id: post.id, companyId: job.companyId, projectId: job.projectId },
+                where: { id: post.id, userId: job.userId, projectId: job.projectId },
                 data: { mediaUrls: urls, mediaType, thumbnailUrl: job.result!.coverUrl, metadata: { ...meta, creative: this.creativeRecord(job) } },
             });
             if (res.count !== 1) throw new CreativeError(404, 'POST_NOT_FOUND', 'The post was removed while the creative was being produced.');
         } else if (piece) {
             const created = await db.socialPost.create({
                 data: {
-                    companyId: job.companyId,
+                    userId: job.userId,
                     projectId: job.projectId,
                     calendarId: piece.calendarId || null,
                     calendarPieceId: piece.id,
-                    createdById: job.createdById,
+                    createdById: job.createdById || job.userId,
                     title: piece.headline || null,
                     content: piece.adCopyFull || piece.headline || '',
                     mediaUrls: urls,
@@ -711,7 +710,7 @@ export class CreativeService {
             const data: any = { thumbnailUrl: job.result!.coverUrl };
             // Only extend JSON scripts; a plain-text script is left untouched (the post carries the slides).
             if (isJson) data.videoScriptOrHooks = JSON.stringify({ ...script, renderedCarousel: { jobId: job.id, postId, format: job.format, mediaType, urls, updatedAt: this.now() } });
-            await db.calendarContentPiece.updateMany({ where: { id: piece.id, calendar: { companyId: job.companyId, projectId: job.projectId } }, data });
+            await db.calendarContentPiece.updateMany({ where: { id: piece.id, calendar: { userId: job.userId, projectId: job.projectId } }, data });
         }
         return { postId, pieceId: piece?.id || null };
     }
@@ -721,7 +720,7 @@ export class CreativeService {
         await this.requireProject(ctx);
         const job = await this.jobs.get(jobId);
         if (job) {
-            if (job.companyId !== ctx.companyId || job.projectId !== ctx.projectId) throw new CreativeError(404, 'JOB_NOT_FOUND', 'Job not found');
+            if (job.userId !== ctx.userId || job.projectId !== ctx.projectId) throw new CreativeError(404, 'JOB_NOT_FOUND', 'Job not found');
             return job;
         }
         const restored = await this.restoreFromPost(ctx, jobId);
@@ -737,9 +736,9 @@ export class CreativeService {
         const job: CreativeJob = {
             id: jobId,
             kind: rec.kind,
-            companyId: ctx.companyId,
+            userId: ctx.userId,
             projectId: ctx.projectId,
-            createdById: null,
+            createdById: ctx.userId,
             status: 'completed',
             step: 'Done',
             progress: { done: 4, total: 4 },
@@ -773,9 +772,9 @@ export class CreativeService {
         let plan: ImagePlan | null = null;
         const needsImage = input.regenerateImage || (input.slide?.imagePrompt && input.slide.imagePrompt !== job.slides[index].imagePrompt);
         if (needsImage) {
-            plan = planImageSource(await this.deps.getImageProviders(ctx.companyId), { useImageModel: job.useImageModel, allowStockFallback: job.allowStockFallback });
+            plan = planImageSource(await this.deps.getImageProviders(ctx.userId), { useImageModel: job.useImageModel, allowStockFallback: job.allowStockFallback });
         }
-        if (input.instruction && !(await this.deps.getLlm(ctx.companyId))) {
+        if (input.instruction && !(await this.deps.getLlm(ctx.userId))) {
             throw new CreativeError(503, 'AI_NOT_CONFIGURED', 'No AI provider is configured in server environment.');
         }
 
@@ -786,13 +785,13 @@ export class CreativeService {
 
     private async runRegenerate(job: CreativeJob, index: number, input: z.infer<typeof RegenerateSlideSchema>, plan: ImagePlan | null) {
         try {
-            const brand = await this.deps.loadBrand(job.projectId, job.companyId);
+            const brand = await this.deps.loadBrand(job.projectId, job.userId);
             const slides = [...job.slides!];
             const previousPrompt = slides[index].imagePrompt;
             let slide = slides[index];
             if (input.slide) slide = SlideSchema.parse({ ...slide, ...input.slide });
             if (input.instruction) {
-                const llm = await this.deps.getLlm(job.companyId);
+                const llm = await this.deps.getLlm(job.userId);
                 if (!llm) throw new CreativeError(503, 'AI_NOT_CONFIGURED', 'No AI provider is configured for this workspace.');
                 slide = await redesignSlide(llm, { brandContext: brand.promptContext, slides, index, instruction: input.instruction, useImages: job.imageMode !== 'none' });
             }
@@ -805,7 +804,7 @@ export class CreativeService {
             let imageUrl = prev.imageUrl;
             const promptChanged = slides[index].imagePrompt !== previousPrompt;
             if (slides[index].imagePrompt && (plan || promptChanged)) {
-                const p = plan || planImageSource(await this.deps.getImageProviders(job.companyId), { useImageModel: job.useImageModel, allowStockFallback: job.allowStockFallback });
+                const p = plan || planImageSource(await this.deps.getImageProviders(job.userId), { useImageModel: job.useImageModel, allowStockFallback: job.allowStockFallback });
                 const [fresh] = (await this.sourcePhotos(job, slides, brand, p, index)).slice(index, index + 1);
                 if (fresh) {
                     photo = fresh.buffer;
@@ -844,7 +843,7 @@ export class CreativeService {
             job.slides = slides;
 
             const post = job.postId ? await this.findPost(job, { id: job.postId }) : null;
-            const piece = job.pieceId ? await this.deps.db.calendarContentPiece.findFirst({ where: { id: job.pieceId, calendar: { companyId: job.companyId, projectId: job.projectId } } }) : null;
+            const piece = job.pieceId ? await this.deps.db.calendarContentPiece.findFirst({ where: { id: job.pieceId, calendar: { userId: job.userId, projectId: job.projectId } } }) : null;
             if (post && !TERMINAL_POST.includes(post.status)) await this.attach(job, piece, post);
             else if (post) job.warnings.push(`The post is ${post.status}; the new slide was not attached to it.`);
             await this.update(job, { status: 'completed', step: 'Done', completedAt: this.now() });
@@ -857,8 +856,8 @@ export class CreativeService {
 /* ------------------------------------------------------------------ production wiring */
 
 /**
- * Default dependencies against the platform: Prisma, WS1 brand consciousness, the company's AI provider, and image
- * keys from Company.metadata or env. The asset store is passed in by the host (the backend wires R2).
+ * Default dependencies against the platform: Prisma, WS1 brand consciousness, the user's AI provider, and image
+ * keys from User.billingMetadata or env. The asset store is passed in by the host (the backend wires R2).
  */
 export function createDefaultCreativeService(opts: { store: AssetStore; jobs?: JobStore }): CreativeService {
     // Lazy requires keep this module importable in tests without a database or SDKs.
@@ -866,9 +865,9 @@ export function createDefaultCreativeService(opts: { store: AssetStore; jobs?: J
     const { prisma } = require('@workspace/db');
     const aiMod = () => require('@workspace/ai');
 
-    const companyMetadata = async (companyId: string) => {
-        const c = await prisma.company.findUnique({ where: { id: companyId }, select: { metadata: true } });
-        let meta: any = c?.metadata || {};
+    const userMetadata = async (userId: string) => {
+        const u = await prisma.user.findUnique({ where: { id: userId }, select: { billingMetadata: true } });
+        let meta: any = u?.billingMetadata || {};
         for (let i = 0; i < 2 && typeof meta === 'string'; i++) {
             try {
                 meta = JSON.parse(meta);
@@ -884,20 +883,20 @@ export function createDefaultCreativeService(opts: { store: AssetStore; jobs?: J
         events: getDefaultAgentEventStore(),
         store: opts.store,
         jobs: opts.jobs,
-        loadBrand: async (projectId, companyId) => {
-            // WS1's canonical entry point: tenant-scoped, throws 404 for a foreign project.
+        loadBrand: async (projectId, userId) => {
+            // WS1's canonical entry point: user-scoped, throws 404 for a foreign project.
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { getProjectBrandConsciousness } = require('../brand-consciousness');
-            const profile = await getProjectBrandConsciousness(projectId, companyId);
+            const profile = await getProjectBrandConsciousness(projectId, userId);
             // Handle shown on slides: the username of the project's first active connected account.
             const account = await prisma.socialAccount
-                .findFirst({ where: { projectId, companyId, isActive: true }, orderBy: [{ createdAt: 'asc' }], select: { username: true } })
+                .findFirst({ where: { projectId, userId, isActive: true }, orderBy: [{ createdAt: 'asc' }], select: { username: true } })
                 .catch(() => null);
             return toCreativeBrand(profile, { handle: account?.username || undefined });
         },
-        getLlm: async (companyId) => {
+        getLlm: async (userId) => {
             const { AICompanyConfigService, aiProviderService } = aiMod();
-            const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
+            const { settings } = await AICompanyConfigService.getCompanyAISettings(userId);
             const probe = await aiProviderService.getClient(settings);
             if (!probe) return null;
             return {
@@ -907,6 +906,6 @@ export function createDefaultCreativeService(opts: { store: AssetStore; jobs?: J
                 },
             };
         },
-        getImageProviders: async (companyId) => resolveImageProviders({ companyMetadata: await companyMetadata(companyId) }),
+        getImageProviders: async (userId) => resolveImageProviders({ userMetadata: await userMetadata(userId) }),
     });
 }

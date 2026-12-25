@@ -21,7 +21,7 @@ process.env.VIDEO_AGENT_VAULT_KEY = crypto.randomBytes(32).toString('hex');
 process.env.VIDEO_AGENT_VAULT_KEY_ID = 'sim-v1';
 
 test('cross-layer vault interoperability: backend encrypt -> worker decrypt -> worker refresh -> backend decrypt', () => {
-    const aad = { companyId: 'co_prod_sim', userId: 'user_alice', provider: 'ANTIGRAVITY' };
+    const aad = { userId: 'user_alice', provider: 'ANTIGRAVITY' };
     const initial = { sessionJson: '{"token":"tok_v1"}', linkedAt: '2026-12-25T00:00:00Z' };
 
     const { encrypted } = backendEncrypt(initial, aad);
@@ -34,13 +34,12 @@ test('cross-layer vault interoperability: backend encrypt -> worker decrypt -> w
     assert.deepEqual(decryptedByBackend, refreshed);
 });
 
-test('cross-layer isolation: worker refuses ciphertext belonging to another user/company/provider', () => {
-    const aliceAad = { companyId: 'co_1', userId: 'user_alice', provider: 'CLAUDE_CODE' };
+test('cross-layer isolation: worker refuses ciphertext belonging to another user or provider', () => {
+    const aliceAad = { userId: 'user_alice', provider: 'CLAUDE_CODE' };
     const { encrypted } = backendEncrypt({ credentialsJson: '{"secret":"alice"}' }, aliceAad);
 
-    assert.throws(() => workerDecrypt(encrypted, { companyId: 'co_1', userId: 'user_bob', provider: 'CLAUDE_CODE' }));
-    assert.throws(() => workerDecrypt(encrypted, { companyId: 'co_2', userId: 'user_alice', provider: 'CLAUDE_CODE' }));
-    assert.throws(() => workerDecrypt(encrypted, { companyId: 'co_1', userId: 'user_alice', provider: 'ANTIGRAVITY' }));
+    assert.throws(() => workerDecrypt(encrypted, { userId: 'user_bob', provider: 'CLAUDE_CODE' }));
+    assert.throws(() => workerDecrypt(encrypted, { userId: 'user_alice', provider: 'ANTIGRAVITY' }));
 });
 
 test('adapters isolate credentials strictly inside per-job homeDir and detect refreshes', async () => {
@@ -76,10 +75,9 @@ test('adapters isolate credentials strictly inside per-job homeDir and detect re
     }
 });
 
-test('runIsolatedRenderJob hard-blocks cross-user, cross-company, and cross-provider account mismatches', async () => {
+test('runIsolatedRenderJob hard-blocks cross-user and cross-provider account mismatches', async () => {
     const baseJob = {
         id: 'job_1',
-        companyId: 'co_1',
         userId: 'user_alice',
         agentAccountId: 'acc_bob',
         provider: 'CLAUDE_CODE' as const,
@@ -96,7 +94,6 @@ test('runIsolatedRenderJob hard-blocks cross-user, cross-company, and cross-prov
                 job: baseJob,
                 account: {
                     id: 'acc_bob',
-                    companyId: 'co_1',
                     userId: 'user_bob',
                     provider: 'CLAUDE_CODE',
                     authMode: 'oauth_session',

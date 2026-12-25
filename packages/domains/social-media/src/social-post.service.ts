@@ -1,7 +1,7 @@
 import { prisma, requestContext } from '@workspace/db';
 import { PublishDispatcher } from './publishing/publish-dispatcher';
 import { getDb } from './publishing/http';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, pieceScope, requireCompanyId } from './tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, pieceScope, requireUserId } from './tenant-scope';
 import { BrandSafetyAuditor, BrandSafetyAuditResult } from './brand-safety-auditor';
 import { SmartTimezoneScheduler, ScheduleCollisionCheckResult } from './smart-timezone-scheduler';
 import { PlatformMediaGuard, MediaValidationResult } from './media-platform-guard';
@@ -29,7 +29,6 @@ export interface CreateSocialPostDTO {
     mediaType?: 'video' | 'image' | 'carousel' | 'document';
     scheduledFor?: Date | string;
     projectId?: string;
-    clientId?: string;
     calendarId?: string;
     calendarPieceId?: string;
     socialAccountId?: string;
@@ -39,15 +38,14 @@ export interface CreateSocialPostDTO {
 }
 
 export class SocialPostService {
-    static async createPost(data: CreateSocialPostDTO, userId?: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+    static async createPost(data: CreateSocialPostDTO, callerUserId?: string) {
+        const userId = callerUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
         const scheduledFor = parseScheduledFor(data.scheduledFor);
 
         const post = await (prisma as any).socialPost.create({
             data: {
-                companyId,
-                clientId: data.clientId,
+                userId,
                 projectId: data.projectId,
                 calendarId: data.calendarId,
                 calendarPieceId: data.calendarPieceId,
@@ -88,16 +86,13 @@ export class SocialPostService {
             include: {
                 variants: true,
                 project: { select: { id: true, name: true } },
-                client: { select: { id: true, name: true } },
                 socialAccount: { select: { id: true, platform: true, accountName: true, username: true } }
             }
         });
 
-        // If linked to a calendarPiece, sync the status & media
         if (data.calendarPieceId) {
-            // Scoped: a piece id of another company matches nothing (update by id alone bypasses the tenant filter).
             await (prisma as any).calendarContentPiece.updateMany({
-                where: pieceScope(data.calendarPieceId, companyId),
+                where: pieceScope(data.calendarPieceId, userId),
                 data: {
                     rawMediaUrls: data.rawMediaUrls || [],
                     finalVideoUrl: data.finalVideoUrl,
@@ -111,13 +106,12 @@ export class SocialPostService {
     }
 
     static async getPost(id: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         const post = await (prisma as any).socialPost.findUnique({
             where: { id },
             include: {
                 variants: { include: { socialAccount: { select: SAFE_ACCOUNT_SELECT } } },
                 project: true,
-                client: true,
                 socialAccount: { select: SAFE_ACCOUNT_SELECT },
                 calendar: true,
                 calendarPiece: true,
@@ -126,20 +120,19 @@ export class SocialPostService {
             }
         });
 
-        if (!post || (companyId && post.companyId !== companyId)) {
+        if (!post || (userId && post.userId !== userId)) {
             throw notFound('Post');
         }
 
         return post;
     }
 
-    static async listPosts(filters?: { projectId?: string; clientId?: string; status?: string; calendarId?: string; isEvergreen?: boolean; limit?: number; offset?: number }) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+    static async listPosts(filters?: { projectId?: string; status?: string; calendarId?: string; isEvergreen?: boolean; limit?: number; offset?: number }) {
+        const userId = requestContext.getStore()?.userId as string;
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 
-        const whereClause: any = { companyId };
+        const whereClause: any = { userId };
         if (filters?.projectId) whereClause.projectId = filters.projectId;
-        if (filters?.clientId) whereClause.clientId = filters.clientId;
         if (filters?.status) whereClause.status = filters.status;
         if (filters?.calendarId) whereClause.calendarId = filters.calendarId;
         if (filters?.isEvergreen !== undefined) whereClause.isEvergreen = filters.isEvergreen;
@@ -152,7 +145,6 @@ export class SocialPostService {
             include: {
                 variants: { include: { socialAccount: { select: SAFE_ACCOUNT_SELECT } } },
                 project: { select: { id: true, name: true } },
-                client: { select: { id: true, name: true } },
                 socialAccount: { select: { id: true, platform: true, accountName: true, username: true } },
             }
         });
@@ -160,24 +152,22 @@ export class SocialPostService {
         return posts;
     }
 
-    static async updatePost(id: string, data: Partial<CreateSocialPostDTO> & { status?: string }, userId?: string) {
-        const companyId = requireCompanyId(requestContext.getStore()?.companyId as string);
+    static async updatePost(id: string, data: Partial<CreateSocialPostDTO> & { status?: string }, callerUserId?: string) {
+        const userId = requireUserId(callerUserId || (requestContext.getStore()?.userId as string));
         const db = getDb();
-        const existing = await db.socialPost.findFirst({ where: { id, companyId } });
+        const existing = await db.socialPost.findFirst({ where: { id, userId } });
         if (!existing) throw notFound('Post');
         if (['publishing', 'published'].includes(existing.status)) {
             throw new SocialDomainError('POST_ALREADY_PUBLISHED', 409, 'This post is published (or publishing) and can no longer be edited. Repurpose it to make a new version.');
         }
 
-        // Whitelist: companyId, versionNumber, approvedVersion and publish state are server-owned (mass assignment).
         const updatePayload: any = sanitizePostUpdate(data as any);
         if (data.scheduledFor !== undefined) {
             const unchanged = existing.scheduledFor && data.scheduledFor && new Date(data.scheduledFor as any).getTime() === new Date(existing.scheduledFor).getTime();
-            // Re-saving an unchanged (possibly already passed) time is not a new scheduling decision.
             updatePayload.scheduledFor = unchanged ? existing.scheduledFor : parseScheduledFor(data.scheduledFor);
         }
         if (updatePayload.socialAccountId) {
-            const acc = await db.socialAccount.findFirst({ where: { id: updatePayload.socialAccountId, companyId } });
+            const acc = await db.socialAccount.findFirst({ where: { id: updatePayload.socialAccountId, userId } });
             if (!acc) throw notFound('Social account');
         }
 
@@ -195,9 +185,8 @@ export class SocialPostService {
             }
         }
 
-        if (incomingVariants) await this.syncVariants(id, { ...existing, ...updatePayload }, existingVariants, incomingVariants, companyId);
+        if (incomingVariants) await this.syncVariants(id, { ...existing, ...updatePayload }, existingVariants, incomingVariants, userId);
 
-        // Append to history
         const currentHistory = Array.isArray(existing.history) ? existing.history : [];
         const newHistoryEntry = {
             version: newVersion,
@@ -208,24 +197,20 @@ export class SocialPostService {
         };
         updatePayload.history = [...currentHistory, newHistoryEntry];
 
-        await db.socialPost.updateMany({ where: { id, companyId }, data: updatePayload });
-        const updated = await db.socialPost.findFirst({ where: { id, companyId } });
+        await db.socialPost.updateMany({ where: { id, userId }, data: updatePayload });
+        const updated = await db.socialPost.findFirst({ where: { id, userId } });
         const variants = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
         return { ...updated, variants, reapprovalRequired: false };
     }
 
-    /**
-     * Applies a client's variant list to a post: pending/failed variants are updated or removed, new platforms are
-     * added, and variants that already went out (published/processing/assisted) are never touched.
-     */
-    private static async syncVariants(postId: string, post: any, existing: any[], incoming: PostVariantInput[], companyId: string) {
+    private static async syncVariants(postId: string, post: any, existing: any[], incoming: PostVariantInput[], userId: string) {
         const db = getDb();
         const key = (p: string) => String(p).toLowerCase();
         const editable = (v: any) => ['pending', 'failed'].includes(v.publishStatus || 'pending');
         const byPlatform = new Map(existing.map((v) => [key(v.platform), v]));
         for (const v of incoming) {
             if (v.socialAccountId) {
-                const acc = await db.socialAccount.findFirst({ where: { id: v.socialAccountId, companyId } });
+                const acc = await db.socialAccount.findFirst({ where: { id: v.socialAccountId, userId } });
                 if (!acc) throw notFound('Social account');
             }
             const data = {
@@ -244,16 +229,13 @@ export class SocialPostService {
         if (removable.length) await db.socialPostVariant.deleteMany({ where: { id: { in: removable }, postId } });
     }
 
-    /**
-     * Assign a social account to a specific variant of a post.
-     */
-    static async assignVariantAccount(postId: string, variantIdOrPlatform: string, socialAccountId: string | null, companyId?: string) {
-        const cId = requireCompanyId(companyId || (requestContext.getStore()?.companyId as string));
+    static async assignVariantAccount(postId: string, variantIdOrPlatform: string, socialAccountId: string | null, explicitUserId?: string) {
+        const uId = requireUserId(explicitUserId || (requestContext.getStore()?.userId as string));
         const db = getDb();
-        const post = await db.socialPost.findFirst({ where: { id: postId, companyId: cId } });
+        const post = await db.socialPost.findFirst({ where: { id: postId, userId: uId } });
         if (!post) throw notFound('Post');
         if (socialAccountId) {
-            const acc = await db.socialAccount.findFirst({ where: { id: socialAccountId, companyId: cId } });
+            const acc = await db.socialAccount.findFirst({ where: { id: socialAccountId, userId: uId } });
             if (!acc) throw notFound('Social account');
         }
         const variant = await db.socialPostVariant.findFirst({
@@ -276,13 +258,10 @@ export class SocialPostService {
         });
     }
 
-    /**
-     * Submit raw source footage or external storage links (e.g. Google Drive)
-     */
     static async submitFootage(postId: string, footage: { rawMediaUrls?: string[]; externalStorageLinks?: Array<{ url: string; provider: string; label?: string }> }) {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         const existing = await (prisma as any).socialPost.findUnique({ where: { id: postId } });
-        if (!existing || existing.companyId !== companyId) throw notFound('Post');
+        if (!existing || existing.userId !== userId) throw notFound('Post');
 
         const updated = await (prisma as any).socialPost.update({
             where: { id: postId },
@@ -295,13 +274,10 @@ export class SocialPostService {
         return { success: true, post: updated, message: 'Footage submitted successfully' };
     }
 
-    /**
-     * Validates if a post is completely ready for live or scheduled publishing
-     */
     static async validatePublishingReadiness(postId: string) {
-        const companyId = requireCompanyId(requestContext.getStore()?.companyId as string);
+        const userId = requireUserId(requestContext.getStore()?.userId as string);
         const post = await (prisma as any).socialPost.findFirst({
-            where: { id: postId, companyId },
+            where: { id: postId, userId },
             include: { variants: true, socialAccount: { select: SAFE_ACCOUNT_SELECT }, project: true }
         });
 
@@ -311,17 +287,14 @@ export class SocialPostService {
         const issues: string[] = [];
         let platformChecks: Array<{ platform: string; publishStatus: string; issues: string[] }> = [];
 
-        // 1. Content validation
         if (!post.content || post.content.trim() === '') {
             issues.push('Primary content / caption cannot be empty.');
         }
 
-        // 2. Media readiness
         if (post.mediaType === 'video' && !post.finalVideoUrl && (!post.mediaUrls || post.mediaUrls.length === 0)) {
             issues.push('Video posts require a rendered deliverable URL.');
         }
 
-        // 3. Social account check
         if (!post.socialAccountId && (!post.variants || post.variants.length === 0)) {
             issues.push('No target social account or platform variant selected.');
         }
@@ -330,10 +303,9 @@ export class SocialPostService {
             issues.push(`Social account "${post.socialAccount.accountName}" requires reauthorization.`);
         }
 
-        // 5. Per-platform checks: app configured, account connected, media/caption limits of each platform.
         if (post.socialAccountId || (post.variants && post.variants.length > 0)) {
             try {
-                platformChecks = await PublishDispatcher.preview(postId, post.companyId);
+                platformChecks = await PublishDispatcher.preview(postId, post.userId);
                 for (const c of platformChecks) {
                     if (c.publishStatus === 'published' || c.publishStatus === 'processing') continue;
                     for (const i of c.issues) issues.push(`${c.platform}: ${i}`);
@@ -343,11 +315,10 @@ export class SocialPostService {
             }
         }
 
-        // 6. Production-Grade Business Planner Violations: Brand Safety & Tone
         let brandSafetyResult: BrandSafetyAuditResult | undefined = undefined;
         if (post.projectId && post.content) {
             try {
-                const brandProfile = await getProjectBrandConsciousness(post.projectId, post.companyId);
+                const brandProfile = await getProjectBrandConsciousness(post.projectId, post.userId);
                 const rawMeta = (brandProfile as any)?.metadata?.brand || {};
                 const brandConfig = {
                     forbiddenWords: brandProfile?.forbiddenWords || [],
@@ -373,7 +344,7 @@ export class SocialPostService {
                 const db = getDb();
                 const otherPosts = await db.socialPost.findMany({
                     where: {
-                        companyId: post.companyId,
+                        userId: post.userId,
                         id: { not: post.id },
                         status: { in: ['scheduled', 'approved'] },
                         scheduledFor: { not: null },
@@ -403,7 +374,7 @@ export class SocialPostService {
                 const range = { gte: new Date(when.getTime() - windowMs), lte: new Date(when.getTime() + windowMs) };
                 const recent = await (prisma as any).socialPost.findMany({
                     where: {
-                        companyId: post.companyId,
+                        userId: post.userId,
                         id: { not: post.id },
                         status: { in: ['scheduled', 'approved', 'publishing', 'published', 'partially_published'] },
                         OR: [{ scheduledFor: range }, { publishedAt: range }],
@@ -483,24 +454,22 @@ export class SocialPostService {
         calendarPieceId: string,
         finalVideoUrl: string,
         thumbnailUrl?: string,
-        companyId: string | undefined = requestContext.getStore()?.companyId as string | undefined,
+        userId: string | undefined = requestContext.getStore()?.userId as string | undefined,
     ) {
-        const tenant = requireCompanyId(companyId);
+        const owner = requireUserId(userId);
         const db = getDb();
 
-        // 1. Update the calendar piece (only if it is ours)
         const { count } = await db.calendarContentPiece.updateMany({
-            where: pieceScope(calendarPieceId, tenant),
+            where: pieceScope(calendarPieceId, owner),
             data: { finalVideoUrl, thumbnailUrl, status: 'ready' },
         });
         if (!count) throw notFound('Calendar piece');
-        const piece = await db.calendarContentPiece.findFirst({ where: pieceScope(calendarPieceId, tenant) });
+        const piece = await db.calendarContentPiece.findFirst({ where: pieceScope(calendarPieceId, owner) });
 
-        // 2. Update the linked SocialPost of the same company, if any
-        const linkedPost = await db.socialPost.findFirst({ where: { calendarPieceId, companyId: tenant } });
+        const linkedPost = await db.socialPost.findFirst({ where: { calendarPieceId, userId: owner } });
         if (linkedPost) {
             await db.socialPost.updateMany({
-                where: { id: linkedPost.id, companyId: tenant },
+                where: { id: linkedPost.id, userId: owner },
                 data: { finalVideoUrl, thumbnailUrl, status: 'ready' },
             });
         }
@@ -508,23 +477,14 @@ export class SocialPostService {
         return { success: true, piece, linkedPost };
     }
 
-    /**
-     * Publish every unpublished platform variant now through the platform publishers (see publishing/publish-dispatcher.ts).
-     * Idempotent: variants already published are never sent again. Throws PublishError (typed code) for
-     * APPROVAL_REQUIRED, PUBLISH_IN_PROGRESS, PUBLISH_NOT_CONFIGURED (every target unconfigured) and NOT_FOUND.
-     */
-    static async publishPostNow(postId: string, userId?: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        return PublishDispatcher.publishPost(postId, { companyId, trigger: 'manual', userId });
+    static async publishPostNow(postId: string, callerUserId?: string) {
+        const userId = callerUserId || (requestContext.getStore()?.userId as string);
+        return PublishDispatcher.publishPost(postId, { userId, trigger: 'manual', callerUserId: userId });
     }
 
-    /**
-     * Retry one platform. Only a failed / pending variant is re-sent; an already published one returns success
-     * without posting again.
-     */
-    static async retryFailedVariant(postId: string, platform: string, userId?: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        const result = await PublishDispatcher.publishPost(postId, { companyId, trigger: 'retry', platform, userId });
+    static async retryFailedVariant(postId: string, platform: string, callerUserId?: string) {
+        const userId = callerUserId || (requestContext.getStore()?.userId as string);
+        const result = await PublishDispatcher.publishPost(postId, { userId, trigger: 'retry', platform, callerUserId: userId });
         const v = result.variants.find((x) => x.platform === platform) || result.variants.find((x) => x.publishStatus === 'failed');
         const ok = Boolean(v && (v.publishStatus === 'published' || v.publishStatus === 'processing'));
         return {
@@ -534,26 +494,21 @@ export class SocialPostService {
         };
     }
 
-    /** Publish history (one row per platform attempt), newest first. */
     static async listPublishAttempts(postId: string, limit = 50) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+        const userId = requestContext.getStore()?.userId as string;
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
         return (prisma as any).socialPublishAttempt.findMany({
-            where: { postId, companyId },
+            where: { postId, userId },
             orderBy: { startedAt: 'desc' },
             take: Math.min(Math.max(limit, 1), 200)
         });
     }
 
-    /**
-     * Repurpose an existing post into a new derivative post
-     */
     static async repurposePost(postId: string, options?: { newScheduleDate?: Date | string; newProjectId?: string; newContent?: string }) {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         const original = await (prisma as any).socialPost.findUnique({ where: { id: postId }, include: { variants: true } });
-        if (!original || original.companyId !== companyId) throw notFound('Original post');
+        if (!original || original.userId !== userId) throw notFound('Original post');
 
-        // Increment reuse count on original
         await (prisma as any).socialPost.update({
             where: { id: postId },
             data: {
@@ -562,7 +517,6 @@ export class SocialPostService {
             }
         });
 
-        // Create derivative post
         const derivative = await this.createPost({
             title: `Repurposed: ${original.title || 'Post'}`,
             content: options?.newContent || original.content,
@@ -571,11 +525,9 @@ export class SocialPostService {
             thumbnailUrl: original.thumbnailUrl,
             mediaType: original.mediaType,
             projectId: options?.newProjectId || original.projectId,
-            clientId: original.clientId,
             scheduledFor: options?.newScheduleDate ? new Date(options.newScheduleDate) : undefined,
         });
 
-        // Link parent relationship
         await (prisma as any).socialPost.update({
             where: { id: derivative.id },
             data: { repurposedFromId: original.id }
@@ -584,11 +536,6 @@ export class SocialPostService {
         return derivative;
     }
 
-    /**
-     * Updates user-assisted publishing status for a platform variant (e.g. X or Reddit).
-     * Supported truthful states: 'ready_to_publish' | 'handed_off' | 'user_confirmed' | 'user_cancelled'.
-     * Updates variant.publishStatus, platformMeta, and synchronously manages parent post status.
-     */
     static async updateAssistedPublishStatus(
         postId: string,
         data: {
@@ -598,13 +545,13 @@ export class SocialPostService {
             externalUrl?: string;
             userId?: string;
         },
-        companyIdOverride?: string
+        userIdOverride?: string
     ) {
-        const companyId = companyIdOverride || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+        const userId = userIdOverride || data.userId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 
         const post = await (prisma as any).socialPost.findFirst({
-            where: { id: postId, companyId },
+            where: { id: postId, userId },
             include: { variants: true }
         });
         if (!post) throw notFound('Post');
@@ -652,7 +599,7 @@ export class SocialPostService {
         // Record attempt entry
         await (prisma as any).socialPublishAttempt.create({
             data: {
-                companyId,
+                userId,
                 postId: post.id,
                 variantId: variant.id,
                 platform: data.platform,
@@ -690,8 +637,8 @@ export class SocialPostService {
      * Prepares launch context payload for 180 Media Studio (Remotion + AI Director)
      */
     static async buildMediaStudioLaunchContext(contentPieceId?: string, postId?: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+        const userId = requestContext.getStore()?.userId as string;
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 
         let title = 'New Project';
         let rawMediaUrls: string[] = [];
@@ -701,7 +648,7 @@ export class SocialPostService {
 
         if (postId) {
             const post = await (prisma as any).socialPost.findFirst({
-                where: { id: postId, companyId },
+                where: { id: postId, userId },
                 include: { project: true }
             });
             if (!post) throw notFound('Post');
@@ -711,7 +658,7 @@ export class SocialPostService {
             projectId = post.projectId;
         } else if (contentPieceId) {
             const piece = await (prisma as any).calendarContentPiece.findFirst({
-                where: pieceScope(contentPieceId, companyId),
+                where: pieceScope(contentPieceId, userId),
                 include: { calendar: true }
             });
             if (!piece) throw notFound('Calendar piece');

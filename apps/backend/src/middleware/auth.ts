@@ -3,22 +3,22 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma, requestContext } from '@workspace/db';
 import { isSessionActive } from '../services/session/active-session.service';
+import { resolveCanonicalUser } from '../services/identity/canonical-user';
 
 export interface AuthenticatedUser {
     id: string;
-    companyId?: string;
-    email?: string;
-    role?: string;
+    ssoId?: string;
+    email: string;
+    role: string;
     name?: string;
+    [key: string]: any;
 }
 
 export interface AuthenticatedRequest extends Request {
     user?: AuthenticatedUser;
-    companyId?: string;
-    file?: any;
-    files?: any;
 }
 
+// Short-lived in-memory cache of online-verified 180 Core SSO tokens (bounded by token exp & 5 min max)
 const verifiedSsoCache = new Map<string, { payload: any; expiresAtMs: number }>();
 
 export function clearAuthTokenCache(): void {
@@ -91,8 +91,7 @@ async function verify180CoreSsoToken(token: string): Promise<VerifySsoResult> {
                         ...profile,
                         id: uid || uemail,
                         email: uemail,
-                        companyId: profile.companyId || profile.tenantId || profile.cid || unverified?.companyId,
-                        role: profile.role || unverified?.role || 'creator',
+                        role: 'user',
                         name: profile.name || profile.displayName || unverified?.name,
                     };
                     const jwtExpMs = unverified?.exp ? Number(unverified.exp) * 1000 : Date.now() + 5 * 60 * 1000;
@@ -118,7 +117,7 @@ async function verify180CoreSsoToken(token: string): Promise<VerifySsoResult> {
 }
 
 /**
- * Verifies the JWT Bearer token and attaches user identity to req.user.
+ * Verifies the JWT Bearer token and attaches the canonical user identity to req.user.
  * Supports locally signed JWTs and authoritatively verified 180 Core SSO tokens.
  */
 export async function protect(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -157,10 +156,14 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
             decoded = verifiedSso.payload;
         }
 
-        const userId = decoded.id || decoded.userId || decoded.sub || 'creator_user';
-        const userEmail = decoded.email;
+        const tokenUserId = decoded.id || decoded.userId || decoded.sub;
+        const tokenEmail = decoded.email ? String(decoded.email).trim().toLowerCase() : undefined;
 
-        if (decoded.sid && !(await isSessionActive(String(userId), String(decoded.sid)))) {
+        if (!tokenUserId && !tokenEmail) {
+            return res.status(401).json({ success: false, error: 'Invalid token subject.' });
+        }
+
+        if (decoded.sid && tokenUserId && !(await isSessionActive(String(tokenUserId), String(decoded.sid)))) {
             return res.status(401).json({
                 success: false,
                 code: 'SESSION_REPLACED',
@@ -168,84 +171,45 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
             });
         }
 
-        // Resolve companyId with strict priority:
-        // 1. Direct verified claims in token (companyId, tenantId, cid)
-        let resolvedCompanyId: string | undefined = decoded.companyId || decoded.tenantId || decoded.cid;
-
-        // 2. Database lookup for user's assigned company BEFORE trusting any client header
-        if (!resolvedCompanyId) {
-            try {
-                const db = prisma as any;
-                let dbUser: any = null;
-                if (userId || userEmail) {
-                    dbUser = await db.user.findFirst({
-                        where: {
-                            OR: [
-                                ...(userId ? [{ id: userId }] : []),
-                                ...(userEmail ? [{ email: String(userEmail).toLowerCase() }] : []),
-                            ],
-                        },
-                        select: { id: true, companyId: true },
-                    });
-                }
-
-                if (dbUser?.companyId) {
-                    resolvedCompanyId = dbUser.companyId;
-                } else {
-                    const scopedId = `co_${String(userId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)}`;
-                    const scopedCo = await db.company.upsert({
-                        where: { id: scopedId },
-                        update: {},
-                        create: {
-                            id: scopedId,
-                            name: userEmail ? `${userEmail.split('@')[0]}'s Studio` : 'My Studio',
-                            slug: `studio-${scopedId.toLowerCase()}`,
-                            subscriptionStatus: 'trial',
-                        },
-                    });
-                    resolvedCompanyId = scopedCo.id;
-
-                    if (dbUser && !dbUser.companyId && resolvedCompanyId) {
-                        try {
-                            await db.user.update({
-                                where: { id: dbUser.id },
-                                data: { companyId: resolvedCompanyId },
-                            });
-                        } catch (_) {}
-                    }
-                }
-            } catch (dbErr) {
-                console.error('[auth.protect] Company resolution DB lookup failed:', dbErr);
-                return res.status(503).json({
-                    success: false,
-                    code: 'AUTH_STORAGE_UNAVAILABLE',
-                    error: 'Authentication storage is temporarily unavailable. Please retry.',
-                });
-            }
-        }
-
-        if (!resolvedCompanyId) {
-            return res.status(401).json({
+        let canonicalUser = null;
+        try {
+            canonicalUser = await resolveCanonicalUser({
+                userId: tokenUserId ? String(tokenUserId) : undefined,
+                email: tokenEmail,
+                name: decoded.name || decoded.displayName,
+                createIfMissing: true,
+            }, prisma);
+        } catch (dbErr) {
+            console.error('[auth.protect] User resolution DB lookup failed:', dbErr);
+            return res.status(503).json({
                 success: false,
-                code: 'COMPANY_CONTEXT_REQUIRED',
-                error: 'No workspace is associated with this account.',
+                code: 'AUTH_STORAGE_UNAVAILABLE',
+                error: 'Authentication storage is temporarily unavailable. Please retry.',
             });
         }
 
-        const resolvedName = decoded.name || decoded.displayName || (userEmail ? userEmail.split('@')[0] : 'User');
+        if (!canonicalUser?.id) {
+            return res.status(401).json({
+                success: false,
+                code: 'USER_IDENTITY_REQUIRED',
+                error: 'No user account associated with this session.',
+            });
+        }
+
+        const userId = canonicalUser.id;
+        const resolvedEmail = canonicalUser.email || tokenEmail || `${userId}@180workspace.com`;
+        const resolvedName = canonicalUser.name || decoded.name || decoded.displayName || (resolvedEmail.split('@')[0] || 'Creator');
 
         req.user = {
             id: userId,
-            companyId: resolvedCompanyId,
-            email: userEmail,
-            role: decoded.role || 'creator',
+            ssoId: canonicalUser.ssoId || undefined,
+            email: resolvedEmail,
+            role: 'user',
             name: resolvedName,
         };
 
-        (req as any).companyId = resolvedCompanyId;
-
         if (requestContext && typeof requestContext.run === 'function') {
-            return requestContext.run({ companyId: resolvedCompanyId, userId }, () => next());
+            return requestContext.run({ userId }, () => next());
         }
 
         next();
@@ -262,12 +226,13 @@ export function requireRole(...roles: string[]) {
         if (!req.user) {
             return res.status(401).json({ error: 'Authentication required' });
         }
-        const userRoles = req.user.roles || [req.user.role || 'creator'];
-        const hasPermission = userRoles.includes('admin') || userRoles.includes('ceo') || roles.some((role: string) => userRoles.includes(role));
-
-        if (!hasPermission) {
+        if (roles.length === 0 || roles.includes('user')) {
+            return next();
+        }
+        const userRole = String(req.user.role || 'user');
+        if (!roles.includes(userRole)) {
             return res.status(403).json({
-                error: `Access denied. Required role(s): ${roles.join(', ')}. Your roles: ${userRoles.join(', ')}`,
+                error: `Access denied. Required role(s): ${roles.join(', ')}. Your role: ${userRole}`,
             });
         }
         next();

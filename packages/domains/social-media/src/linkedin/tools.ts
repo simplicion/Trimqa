@@ -28,30 +28,24 @@ import {
 export type AutonomyMode = 'MANUAL' | 'ASSISTED' | 'AUTO';
 
 export interface LinkedInToolContext {
-    companyId: string;
-    projectId: string;
     userId: string;
+    projectId: string;
     socialAccountId: string;
     autonomyMode?: AutonomyMode;
 }
 
 export class LinkedInPublishingTools {
-    /**
-     * Resolves the target social account, verifies multi-tenancy and project boundaries,
-     * checks user / project autonomy policy, and returns the decrypted token securely.
-     */
     private static async verifyAccess(ctx: LinkedInToolContext) {
-        if (!ctx.companyId || !ctx.projectId || !ctx.socialAccountId) {
-            throw new LinkedInIntegrationError('CROSS_PROJECT_FORBIDDEN', 'Company, project, and social account IDs are strictly required.', {
+        if (!ctx.userId || !ctx.projectId || !ctx.socialAccountId) {
+            throw new LinkedInIntegrationError('CROSS_PROJECT_FORBIDDEN', 'User, project, and social account IDs are strictly required.', {
                 httpStatus: 403,
             });
         }
 
-        // Strict multi-tenant verification: account must belong to caller's company AND project
         const account = await (prisma as any).socialAccount.findFirst({
             where: {
                 id: ctx.socialAccountId,
-                companyId: ctx.companyId,
+                userId: ctx.userId,
                 projectId: ctx.projectId,
                 platform: 'linkedin',
                 isActive: true,
@@ -65,9 +59,8 @@ export class LinkedInPublishingTools {
             });
         }
 
-        // Autonomy mode enforcement: MANUAL cannot be bypassed by automated agents
         const project = await (prisma as any).project.findFirst({
-            where: { id: ctx.projectId, companyId: ctx.companyId },
+            where: { id: ctx.projectId, userId: ctx.userId },
             select: { id: true, socialSettings: true },
         });
 
@@ -79,12 +72,11 @@ export class LinkedInPublishingTools {
             });
         }
 
-        // Obtain token from encrypted vault (WS4 token vault)
         let token = 'mock_token';
         try {
             token = await SocialTokenVault.getAccessToken({
                 id: account.id,
-                companyId: ctx.companyId,
+                userId: ctx.userId,
                 platform: 'linkedin',
                 reauthRequired: account.reauthRequired,
             });

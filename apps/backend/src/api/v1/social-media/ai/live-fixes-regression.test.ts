@@ -180,7 +180,13 @@ test('POST /billing/cancel enforces auth (401) and confirmNoRefund=true (400) be
         const s = app.listen(0, () => resolve(s));
     });
     const port = (server.address() as any).port;
-    const token = jwt.sign({ id: 'u1', email: 'u1@example.com', companyId: 'co1' }, process.env.JWT_SECRET);
+    const token = jwt.sign({ id: 'u1', email: 'u1@example.com' }, process.env.JWT_SECRET);
+
+    const { prisma } = await import('@workspace/db');
+    const origUser = (prisma as any).user;
+    (prisma as any).user = {
+        findFirst: async () => ({ id: 'u1', email: 'u1@example.com', name: 'Test User', role: 'user' }),
+    };
 
     try {
         const r401 = await fetch(`http://127.0.0.1:${port}/billing/cancel`, {
@@ -209,6 +215,7 @@ test('POST /billing/cancel enforces auth (401) and confirmNoRefund=true (400) be
         assert.equal(b200.cancelled, true);
         assert.equal(b200.refundIssued, false);
     } finally {
+        (prisma as any).user = origUser;
         SocialBillingService.cancelSubscription = origCancel;
         server.closeAllConnections?.();
         server.close();

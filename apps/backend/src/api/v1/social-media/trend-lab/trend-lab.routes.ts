@@ -9,7 +9,7 @@
  *                                                                              -> 202 {pieceId, calendarId, status}
  *   GET  /scripts/:pieceId              script job status + expanded piece     -> 200 {...}
  *
- * Tenant = the authenticated user's company; every lookup is scoped to (companyId, projectId).
+ * User = the authenticated user; every lookup is scoped to (userId, projectId).
  */
 import { Router, Request, Response } from 'express';
 import type { TrendLabService } from '@workspace/social-media';
@@ -24,7 +24,7 @@ function sendError(res: Response, err: any) {
     return res.status(500).json({ success: false, code: 'INTERNAL', error: 'Unexpected error' });
 }
 
-const companyOf = (req: Request) => (req as any).user?.companyId || (req as any).companyId;
+const userOf = (req: Request) => String((req as any).user?.id || '');
 
 function extractYoutubeVideoId(raw: unknown): string | null {
     const s = String(raw ?? '').trim();
@@ -52,29 +52,29 @@ function extractYoutubeVideoId(raw: unknown): string | null {
 
 export function createTrendLabRouter(getService: () => TrendLabService = defaultService) {
     const router = Router({ mergeParams: true });
-    const handle = (fn: (ctx: { svc: TrendLabService; companyId: string; projectId: string; req: Request }) => Promise<any>, status = 200) =>
+    const handle = (fn: (ctx: { svc: TrendLabService; userId: string; projectId: string; req: Request }) => Promise<any>, status = 200) =>
         async (req: Request, res: Response) => {
             try {
-                const companyId = companyOf(req);
-                if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
-                const result = await fn({ svc: getService(), companyId, projectId: String(req.params.id), req });
+                const userId = userOf(req);
+                if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+                const result = await fn({ svc: getService(), userId, projectId: String(req.params.id), req });
                 res.status(status).json({ success: true, ...result });
             } catch (err) {
                 sendError(res, err);
             }
         };
 
-    router.get('/lanes', handle(async ({ svc, companyId, projectId }) => svc.lanes({ companyId, projectId })));
-    router.post('/reports', handle(({ svc, companyId, projectId, req }) => svc.start({ companyId, projectId, userId: (req as any).user?.id || '', body: req.body || {} }), 202));
-    router.get('/reports', handle(({ svc, companyId, projectId }) => svc.list({ companyId, projectId })));
-    router.get('/reports/:reportId', handle(({ svc, companyId, projectId, req }) => svc.get({ companyId, projectId, reportId: String(req.params.reportId) })));
-    router.post('/reports/:reportId/scripts', handle(({ svc, companyId, projectId, req }) =>
-        svc.createScript({ companyId, projectId, userId: (req as any).user?.id || '', reportId: String(req.params.reportId), body: req.body || {} }), 202));
-    router.get('/scripts/:pieceId', handle(({ svc, companyId, projectId, req }) => svc.getScript({ companyId, projectId, pieceId: String(req.params.pieceId) })));
+    router.get('/lanes', handle(async ({ svc, userId, projectId }) => svc.lanes({ userId, projectId })));
+    router.post('/reports', handle(({ svc, userId, projectId, req }) => svc.start({ userId, projectId, body: req.body || {} }), 202));
+    router.get('/reports', handle(({ svc, userId, projectId }) => svc.list({ userId, projectId })));
+    router.get('/reports/:reportId', handle(({ svc, userId, projectId, req }) => svc.get({ userId, projectId, reportId: String(req.params.reportId) })));
+    router.post('/reports/:reportId/scripts', handle(({ svc, userId, projectId, req }) =>
+        svc.createScript({ userId, projectId, reportId: String(req.params.reportId), body: req.body || {} }), 202));
+    router.get('/scripts/:pieceId', handle(({ svc, userId, projectId, req }) => svc.getScript({ userId, projectId, pieceId: String(req.params.pieceId) })));
     router.post('/youtube-transcript', async (req: Request, res: Response) => {
         try {
-            const companyId = companyOf(req);
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            const userId = userOf(req);
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             const videoId = extractYoutubeVideoId(req.body?.videoId ?? req.body?.url);
             if (!videoId) return res.status(400).json({ success: false, code: 'INVALID_VIDEO_ID', error: 'Provide a valid YouTube videoId or URL.' });
             const workerUrl = (process.env.TREND_WORKER_URL || 'http://127.0.0.1:4010').replace(/\/+$/, '');

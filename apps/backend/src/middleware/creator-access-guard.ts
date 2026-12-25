@@ -3,12 +3,11 @@ import { SocialBillingService } from '../api/v1/social-media/billing/social-bill
 
 /**
  * Middleware that strictly enforces active creator subscription or unexpired daily pass.
- * Only users with an active monthly subscription or active daily pass can access studio features.
+ * Scoped strictly per authenticated user.
  */
 export async function requireActiveSubscriptionOrPass(req: Request, res: Response, next: NextFunction) {
     const path = req.path || '';
 
-    // Allow billing endpoints (status, plans, checkout, activation, modal, webhook) without restriction
     if (
         path.startsWith('/billing') ||
         path.startsWith('/auth') ||
@@ -20,11 +19,12 @@ export async function requireActiveSubscriptionOrPass(req: Request, res: Respons
 
     try {
         const user = (req as any).user;
-        const userId = user?.id || 'creator_user';
-        const companyId = user?.companyId || (req as any).companyId;
-        const userEmail = user?.email;
+        const userId = user?.id;
+        if (!userId) {
+            return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
+        }
 
-        const billing = await SocialBillingService.checkAccess(userId, companyId, userEmail);
+        const billing = await SocialBillingService.checkAccess(String(userId), user?.email);
 
         if (!billing.canAccess) {
             return res.status(403).json({
@@ -50,4 +50,3 @@ export async function requireActiveSubscriptionOrPass(req: Request, res: Respons
         next();
     }
 }
-

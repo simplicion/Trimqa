@@ -72,14 +72,14 @@ const inMemoryLeads: any[] = [];
 const inMemoryAccounts: any[] = [];
 
 /** Fixture accounts: `vaultToken` is what the vault returns; there are no plaintext token columns. */
-function findAccount(id?: string, companyId?: string): any {
+function findAccount(id?: string, userId?: string): any {
     const found = inMemoryAccounts.find(a => a.id === id);
     if (found) return found;
-    // Unknown id: a default Instagram account, remembered so later vault lookups see the same company.
+    // Unknown id: a default Instagram account, remembered so later vault lookups see the same user.
     const created = {
         id: id || 'acc_123',
         platformAccountId: 'ig_page_123',
-        companyId: companyId || 'comp_test',
+        userId: userId || 'comp_test',
         platform: 'instagram',
         vaultToken: 'mock_test_access_token_123',
         reauthRequired: false,
@@ -92,7 +92,7 @@ const mockDb = {
     socialEngagementRule: {
         findMany: async (args: any) => {
             let res = [...inMemoryRules];
-            if (args?.where?.companyId) res = res.filter(r => r.companyId === args.where.companyId);
+            if (args?.where?.userId) res = res.filter(r => r.userId === args.where.userId);
             if (args?.where?.status) res = res.filter(r => r.status === args.where.status);
             if (args?.where?.triggerType) res = res.filter(r => r.triggerType === args.where.triggerType);
             return res;
@@ -133,7 +133,7 @@ const mockDb = {
     socialInteractionLog: {
         findFirst: async (args: any) => {
             return inMemoryLogs.find(l =>
-                l.companyId === args?.where?.companyId &&
+                l.userId === args?.where?.userId &&
                 l.ruleId === args?.where?.ruleId &&
                 l.recipientId === args?.where?.recipientId
             ) || null;
@@ -143,12 +143,12 @@ const mockDb = {
             inMemoryLogs.push(log);
             return log;
         },
-        count: async (args: any) => inMemoryLogs.filter(l => l.companyId === args?.where?.companyId).length,
+        count: async (args: any) => inMemoryLogs.filter(l => l.userId === args?.where?.userId).length,
     },
     socialConversation: {
-        count: async (args: any) => inMemoryConversations.filter(c => c.companyId === args?.where?.companyId && c.convertedLeadId).length,
+        count: async (args: any) => inMemoryConversations.filter(c => c.userId === args?.where?.userId && c.convertedLeadId).length,
         findUnique: async (args: any) => inMemoryConversations.find(c => c.id === args?.where?.id) || null,
-        findMany: async (args: any) => inMemoryConversations.filter(c => c.companyId === args?.where?.companyId),
+        findMany: async (args: any) => inMemoryConversations.filter(c => c.userId === args?.where?.userId),
         update: async (args: any) => {
             const idx = inMemoryConversations.findIndex(c => c.id === args?.where?.id);
             if (idx !== -1) {
@@ -158,7 +158,7 @@ const mockDb = {
             return { id: args?.where?.id, ...args.data };
         },
         upsert: async (args: any) => {
-            const existing = inMemoryConversations.find(c => c.platformThreadId === args.where?.companyId_platform_platformThreadId?.platformThreadId);
+            const existing = inMemoryConversations.find(c => c.platformThreadId === args.where?.userId_platform_platformThreadId?.platformThreadId);
             if (existing) {
                 Object.assign(existing, args.update);
                 return existing;
@@ -189,10 +189,10 @@ const mockDb = {
         findUnique: async (args: any) => findAccount(args?.where?.id),
         // The dispatcher scopes the lookup to the event's company.
         findFirst: async (args: any) => {
-            const acc = findAccount(args?.where?.id, args?.where?.companyId);
-            return acc && (!args?.where?.companyId || acc.companyId === args.where.companyId) ? acc : null;
+            const acc = findAccount(args?.where?.id, args?.where?.userId);
+            return acc && (!args?.where?.userId || acc.userId === args.where.userId) ? acc : null;
         },
-        findMany: async (args: any) => inMemoryAccounts.filter(a => !args?.where?.companyId || a.companyId === args.where.companyId),
+        findMany: async (args: any) => inMemoryAccounts.filter(a => !args?.where?.userId || a.userId === args.where.userId),
     },
     // Vault stand-in: each fixture account's token is stored encrypted (bound to the account id), like SocialTokenVault.
     socialAccountCredential: {
@@ -200,7 +200,7 @@ const mockDb = {
             const acc = findAccount(args?.where?.socialAccountId);
             if (!acc || !acc.vaultToken) return null;
             return {
-                companyId: acc.companyId,
+                userId: acc.userId,
                 accessTokenEnc: encryptSecret(acc.vaultToken, `social-account:${acc.id}:access`),
                 accessTokenExpiresAt: null,
             };
@@ -575,7 +575,7 @@ async function runAllTests() {
         });
 
         assert(Boolean(createdRuleA.id), 'Rule created with valid identifier');
-        assert(createdRuleA.companyId === companyA, 'Rule associated with Company A');
+        assert(createdRuleA.userId === companyA, 'Rule associated with User A');
         assert(createdRuleA.status === 'active', 'Rule created in active status');
 
         // Verify Company A can retrieve the rule

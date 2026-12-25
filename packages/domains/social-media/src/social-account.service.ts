@@ -19,7 +19,6 @@ export interface ConnectAccountDTO {
     scopes?: string[];
     metadata?: Record<string, any>;
     projectId?: string;
-    clientId?: string;
 }
 
 /** Fields that must never leave the server. The vault table is never included by these queries at all. */
@@ -63,18 +62,17 @@ export function accountTokenHealth(a: { reauthRequired?: boolean; reauthReason?:
 
 const PUBLIC_INCLUDE = {
     project: { select: { id: true, name: true } },
-    client: { select: { id: true, name: true } },
     // refreshTokenEnc is read only to derive tokenHealth; toPublicAccount drops the whole credential object.
     credential: { select: { id: true, accessTokenExpiresAt: true, refreshTokenExpiresAt: true, refreshTokenEnc: true } },
 };
 
 export class SocialAccountService {
     static async listAccounts(projectId?: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+        const userId = requestContext.getStore()?.userId as string;
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 
         const whereClause: any = {
-            companyId,
+            userId,
             isActive: true,
             OR: [
                 { projectId: null },
@@ -92,22 +90,18 @@ export class SocialAccountService {
     }
 
     static async getAccount(id: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         const account = await (prisma as any).socialAccount.findFirst({
-            where: { id, companyId },
+            where: { id, userId },
             include: PUBLIC_INCLUDE,
         });
         if (!account) throw notFound('Social account');
         return toPublicAccount(account);
     }
 
-    /**
-     * Manual connect with a token obtained elsewhere (legacy / admin tooling). The token goes straight into the
-     * encrypted vault; the account row never stores it. Prefer the OAuth flow (SocialOAuthService).
-     */
     static async connectAccount(data: ConnectAccountDTO) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+        const userId = requestContext.getStore()?.userId as string;
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
         const platform = normalizePlatform(data.platform);
         if (!platform) throw new SocialDomainError('VALIDATION_FAILED', 400, `Unsupported platform "${data.platform}"`);
         if (!data.platformAccountId || !data.accessToken) throw new SocialDomainError('VALIDATION_FAILED', 400, 'platformAccountId and accessToken are required');
@@ -119,17 +113,16 @@ export class SocialAccountService {
             scopes: data.scopes || [],
             metadata: data.metadata || {},
             projectId: data.projectId,
-            clientId: data.clientId,
             isActive: true,
             accessToken: null,
             refreshToken: null,
         };
         const account = await (prisma as any).socialAccount.upsert({
-            where: { companyId_platform_platformAccountId: { companyId, platform, platformAccountId: data.platformAccountId } },
+            where: { userId_platform_platformAccountId: { userId, platform, platformAccountId: data.platformAccountId } },
             update: fields,
-            create: { companyId, platform, platformAccountId: data.platformAccountId, ...fields },
+            create: { userId, platform, platformAccountId: data.platformAccountId, ...fields },
         });
-        await SocialTokenVault.saveTokens(account.id, companyId, {
+        await SocialTokenVault.saveTokens(account.id, userId, {
             accessToken: data.accessToken,
             refreshToken: data.refreshToken ?? null,
             expiresAt: data.tokenExpiresAt ? new Date(data.tokenExpiresAt) : null,
@@ -139,20 +132,20 @@ export class SocialAccountService {
     }
 
     static async disconnectAccount(id: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+        const userId = requestContext.getStore()?.userId as string;
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
         const db = getDb();
-        const account = await db.socialAccount.findFirst({ where: { id, companyId } });
+        const account = await db.socialAccount.findFirst({ where: { id, userId } });
         if (!account) throw notFound('Social account');
 
         await db.socialAccount.updateMany({
-            where: { id, companyId },
+            where: { id, userId },
             data: { isActive: false, accessToken: null, refreshToken: null },
         });
         // Tokens are destroyed on disconnect; reconnecting runs OAuth again.
         await SocialTokenVault.revoke(id);
 
-        const pausedPostIds = await this.pausePostsForAccount(account, companyId);
+        const pausedPostIds = await this.pausePostsForAccount(account, userId);
         return {
             success: true,
             pausedPosts: pausedPostIds.length,
@@ -168,7 +161,7 @@ export class SocialAccountService {
      * draft with a clear reason (kept on the calendar; the time is preserved for rescheduling). Variants already
      * published are untouched.
      */
-    static async pausePostsForAccount(account: { id: string; accountName?: string | null; platform: string }, companyId: string): Promise<string[]> {
+    static async pausePostsForAccount(account: { id: string; accountName?: string | null; platform: string }, userId: string): Promise<string[]> {
         const db = getDb();
         const viaVariant = await db.socialPostVariant.findMany({
             where: { socialAccountId: account.id, publishStatus: { in: ['pending', 'failed'] } },
@@ -178,7 +171,7 @@ export class SocialAccountService {
         const candidateIds = Array.from(new Set(viaVariant.map((v: any) => v.postId)));
         const posts = await db.socialPost.findMany({
             where: {
-                companyId,
+                userId,
                 status: { in: PENDING_PUBLISH_STATUSES },
                 OR: [{ socialAccountId: account.id }, ...(candidateIds.length ? [{ id: { in: candidateIds } }] : [])],
             },
@@ -189,7 +182,7 @@ export class SocialAccountService {
         for (const p of posts) {
             const history = Array.isArray(p.history) ? p.history : [];
             const r = await db.socialPost.updateMany({
-                where: { id: p.id, companyId, status: { in: PENDING_PUBLISH_STATUSES } },
+                where: { id: p.id, userId, status: { in: PENDING_PUBLISH_STATUSES } },
                 data: {
                     status: 'draft',
                     nextPublishAttemptAt: null,
@@ -202,19 +195,15 @@ export class SocialAccountService {
         return paused;
     }
 
-    /**
-     * Designates a connected account as the primary/default account for its platform in the workspace/project.
-     */
-    static async setDefaultAccount(id: string, companyId: string) {
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+    static async setDefaultAccount(id: string, userId: string) {
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
         const db = getDb();
-        const account = await db.socialAccount.findFirst({ where: { id, companyId } });
+        const account = await db.socialAccount.findFirst({ where: { id, userId } });
         if (!account) throw notFound('Social account');
 
-        // Unset default from sibling accounts of the same platform
         const siblings = await db.socialAccount.findMany({
             where: {
-                companyId,
+                userId,
                 platform: account.platform,
                 id: { not: id },
                 ...(account.projectId ? { projectId: account.projectId } : {}),

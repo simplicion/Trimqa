@@ -14,12 +14,12 @@ import { requestContext } from '@workspace/db';
 
 const router = Router();
 
-function getCompanyId(req: Request): string {
-    const fromContext = requestContext.getStore()?.companyId;
+function getUserId(req: Request): string {
+    const fromContext = requestContext.getStore()?.userId;
     if (fromContext) return String(fromContext);
-    const fromUser = (req as any).user?.companyId;
+    const fromUser = (req as any).user?.id;
     if (fromUser) return String(fromUser);
-    throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication / Company context required');
+    throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 }
 
 /**
@@ -28,12 +28,12 @@ function getCompanyId(req: Request): string {
  */
 router.post('/chat', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { message, projectId, conversationId, attachedAssetUrl } = req.body;
         if (!message || typeof message !== 'string') {
             return res.status(400).json({ success: false, error: 'message is required' });
         }
-        const outcome = await ManagerOrchestratorService.handleUserChat(companyId, {
+        const outcome = await ManagerOrchestratorService.handleUserChat(userId, {
             message,
             projectId,
             conversationId,
@@ -51,9 +51,9 @@ router.post('/chat', async (req: Request, res: Response) => {
  */
 router.get('/conversations', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-        res.json({ success: true, conversations: await ManagerOrchestratorService.listConversations(companyId, projectId) });
+        res.json({ success: true, conversations: await ManagerOrchestratorService.listConversations(userId, projectId) });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
     }
@@ -65,8 +65,8 @@ router.get('/conversations', async (req: Request, res: Response) => {
  */
 router.get('/conversations/:id/messages', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        res.json({ success: true, messages: await ManagerOrchestratorService.getMessages(companyId, String(req.params.id)) });
+        const userId = getUserId(req);
+        res.json({ success: true, messages: await ManagerOrchestratorService.getMessages(userId, String(req.params.id)) });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
     }
@@ -74,13 +74,13 @@ router.get('/conversations/:id/messages', async (req: Request, res: Response) =>
 
 /**
  * PATCH /api/v1/social-media/manager/conversations/:id
- * Rename a conversation (tenant-scoped).
+ * Rename a conversation (user-scoped).
  */
 router.patch('/conversations/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const title = String(req.body?.title || '');
-        const conversation = await ManagerOrchestratorService.renameConversation(companyId, String(req.params.id), title);
+        const conversation = await ManagerOrchestratorService.renameConversation(userId, String(req.params.id), title);
         res.json({ success: true, conversation });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
@@ -89,12 +89,12 @@ router.patch('/conversations/:id', async (req: Request, res: Response) => {
 
 /**
  * DELETE /api/v1/social-media/manager/conversations/:id
- * Delete a conversation and its messages (tenant-scoped).
+ * Delete a conversation and its messages (user-scoped).
  */
 router.delete('/conversations/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const result = await ManagerOrchestratorService.deleteConversation(companyId, String(req.params.id));
+        const userId = getUserId(req);
+        const result = await ManagerOrchestratorService.deleteConversation(userId, String(req.params.id));
         res.json({ success: true, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
@@ -107,12 +107,12 @@ router.delete('/conversations/:id', async (req: Request, res: Response) => {
  */
 router.post('/actions/execute', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { action, conversationId } = req.body;
         if (!action || !action.type) {
             return res.status(400).json({ success: false, error: 'Valid action payload required' });
         }
-        const outcome = await ManagerOrchestratorService.executeAction(companyId, action, {
+        const outcome = await ManagerOrchestratorService.executeAction(userId, action, {
             conversationId: typeof conversationId === 'string' ? conversationId : undefined,
         });
         res.json({ success: true, result: outcome });
@@ -127,12 +127,12 @@ router.post('/actions/execute', async (req: Request, res: Response) => {
  */
 router.get('/calendar-status', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId } = req.query;
         if (!projectId || typeof projectId !== 'string') {
             return res.status(400).json({ success: false, error: 'projectId is required' });
         }
-        const status = await CalendarSubagent.getCalendarStatus(companyId, projectId);
+        const status = await CalendarSubagent.getCalendarStatus(userId, projectId);
         res.json({ success: true, status });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
@@ -145,9 +145,9 @@ router.get('/calendar-status', async (req: Request, res: Response) => {
  */
 router.get('/inbox-opportunities', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, platform, limit } = req.query;
-        const opportunities = await InboxSubagent.findOpportunities(companyId, {
+        const opportunities = await InboxSubagent.findOpportunities(userId, {
             projectId: projectId as string,
             platform: platform as string,
             limit: limit ? Number(limit) : 10,
@@ -164,9 +164,9 @@ router.get('/inbox-opportunities', async (req: Request, res: Response) => {
  */
 router.get('/analytics-summary', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId } = req.query;
-        const summary = await AnalyticsSubagent.getCrossAccountSummary(companyId, projectId as string);
+        const summary = await AnalyticsSubagent.getCrossAccountSummary(userId, projectId as string);
         res.json({ success: true, summary });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
@@ -179,12 +179,12 @@ router.get('/analytics-summary', async (req: Request, res: Response) => {
  */
 router.post('/video-intel', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, postId, assetUrl, captionOrTitle, speechTranscript, durationSec, cutsPerMinute } = req.body;
         if (!projectId) {
             return res.status(400).json({ success: false, error: 'projectId is required' });
         }
-        const traits = await VideoIntelligenceService.analyzeVideoTraits(companyId, projectId, {
+        const traits = await VideoIntelligenceService.analyzeVideoTraits(userId, projectId, {
             postId,
             assetUrl,
             captionOrTitle,
@@ -200,11 +200,11 @@ router.post('/video-intel', async (req: Request, res: Response) => {
 
 router.get('/milestones', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
         if (!projectId) return res.status(400).json({ success: false, error: 'projectId is required' });
         const includeCompleted = req.query.includeCompleted === 'true';
-        const milestones = await MilestoneService.listMilestones(companyId, projectId, { includeCompleted });
+        const milestones = await MilestoneService.listMilestones(userId, projectId, { includeCompleted });
         res.json({ success: true, milestones });
     } catch (error: any) {
         sendRouteError(res, error, 'manager.milestones');
@@ -213,10 +213,10 @@ router.get('/milestones', async (req: Request, res: Response) => {
 
 router.post('/milestones', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, title, targetCount, currentCount, unit, cadence, dueDate } = req.body || {};
         if (!projectId) return res.status(400).json({ success: false, error: 'projectId is required' });
-        const milestone = await MilestoneService.createMilestone(companyId, String(projectId), {
+        const milestone = await MilestoneService.createMilestone(userId, String(projectId), {
             title,
             targetCount,
             currentCount,
@@ -232,8 +232,8 @@ router.post('/milestones', async (req: Request, res: Response) => {
 
 router.patch('/milestones/:milestoneId', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const milestone = await MilestoneService.updateMilestone(companyId, String(req.params.milestoneId), req.body || {});
+        const userId = getUserId(req);
+        const milestone = await MilestoneService.updateMilestone(userId, String(req.params.milestoneId), req.body || {});
         res.json({ success: true, milestone });
     } catch (error: any) {
         sendRouteError(res, error, 'manager.milestones.update');
@@ -242,8 +242,8 @@ router.patch('/milestones/:milestoneId', async (req: Request, res: Response) => 
 
 router.delete('/milestones/:milestoneId', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const result = await MilestoneService.deleteMilestone(companyId, String(req.params.milestoneId));
+        const userId = getUserId(req);
+        const result = await MilestoneService.deleteMilestone(userId, String(req.params.milestoneId));
         res.json({ success: true, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'manager.milestones.delete');

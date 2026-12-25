@@ -8,7 +8,7 @@ import { DirectorSubagent } from './director-subagent';
 import { VideoIntelligenceService } from './video-intelligence.service';
 import { MilestoneService } from './milestone.service';
 import { compactConversationSummary, retrieveRelevantMemoryChunks, summarizeHistoricalPerformance } from './manager-memory-chunker';
-import { requireCompanyId, SocialDomainError, notFound } from '../tenant-scope';
+import { requireUserId, SocialDomainError, notFound } from '../tenant-scope';
 import { requireEngagementLlm, generateWithTimeout, parseLlmJson, loadBrandForReplies } from '../engagement/engagement-ai';
 
 const INTENTS: ManagerUserIntent[] = ['analytics', 'calendar_update', 'inbox_hunt', 'director_rule', 'video_intel', 'general_query'];
@@ -87,18 +87,18 @@ export function sanitizeManagerActions(raw: unknown, ctx: { projectId: string | 
 }
 
 export class ManagerOrchestratorService {
-    private static async requireProject(companyId: string, projectId: string | null | undefined): Promise<string | null> {
+    private static async requireProject(userId: string, projectId: string | null | undefined): Promise<string | null> {
         if (!projectId) return null;
-        const p = await (getDb() as any).project.findFirst({ where: { id: String(projectId), companyId }, select: { id: true } });
+        const p = await (getDb() as any).project.findFirst({ where: { id: String(projectId), userId }, select: { id: true } });
         if (!p) throw notFound('Project');
         return p.id;
     }
 
     /** Lists the caller's manager conversations (newest first). */
-    static async listConversations(companyId: string, projectId?: string) {
-        requireCompanyId(companyId);
+    static async listConversations(userId: string, projectId?: string) {
+        requireUserId(userId);
         return (getDb() as any).managerConversation.findMany({
-            where: { companyId, ...(projectId ? { projectId } : {}) },
+            where: { userId, ...(projectId ? { projectId } : {}) },
             orderBy: { updatedAt: 'desc' },
             take: 50,
             select: {
@@ -113,13 +113,13 @@ export class ManagerOrchestratorService {
         });
     }
 
-    /** Renames a conversation belonging to the caller's company. */
-    static async renameConversation(companyId: string, conversationId: string, title: string) {
-        requireCompanyId(companyId);
+    /** Renames a conversation belonging to the caller. */
+    static async renameConversation(userId: string, conversationId: string, title: string) {
+        requireUserId(userId);
         const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
         if (!cleanTitle) throw new SocialDomainError('VALIDATION_FAILED', 400, 'title is required');
         const db = getDb() as any;
-        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), companyId }, select: { id: true } });
+        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), userId }, select: { id: true } });
         if (!conv) throw notFound('Conversation');
         return db.managerConversation.update({
             where: { id: conv.id },
@@ -128,71 +128,71 @@ export class ManagerOrchestratorService {
         });
     }
 
-    /** Deletes a conversation (and its messages) belonging to the caller's company. */
-    static async deleteConversation(companyId: string, conversationId: string) {
-        requireCompanyId(companyId);
+    /** Deletes a conversation (and its messages) belonging to the caller. */
+    static async deleteConversation(userId: string, conversationId: string) {
+        requireUserId(userId);
         const db = getDb() as any;
-        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), companyId }, select: { id: true } });
+        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), userId }, select: { id: true } });
         if (!conv) throw notFound('Conversation');
         await db.managerConversation.delete({ where: { id: conv.id } });
         return { deleted: true, id: conv.id };
     }
 
-    /** Messages of one conversation, oldest first; 404 for another tenant's conversation. */
-    static async getMessages(companyId: string, conversationId: string) {
-        requireCompanyId(companyId);
+    /** Messages of one conversation, oldest first; 404 for another user's conversation. */
+    static async getMessages(userId: string, conversationId: string) {
+        requireUserId(userId);
         const db = getDb() as any;
-        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), companyId }, select: { id: true } });
+        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), userId }, select: { id: true } });
         if (!conv) throw notFound('Conversation');
         const rows = await db.managerMessage.findMany({ where: { conversationId: conv.id }, orderBy: { createdAt: 'desc' }, take: 100 });
         return rows.reverse();
     }
 
     /**
-     * One chat turn with the 180 Manager. The answer always comes from the company's AI over real workspace data;
+     * One chat turn with the 180 Manager. The answer always comes from the user's AI over real workspace data;
      * there is no canned fallback (no AI → 503 AI_NOT_CONFIGURED, slow AI → 504 AI_TIMEOUT).
      */
     static async handleUserChat(
-        companyId: string,
+        userId: string,
         input: { projectId?: string; conversationId?: string; message: string; attachedAssetUrl?: string },
     ): Promise<ManagerTurnResult> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const text = String(input.message || '').trim();
         if (!text) throw new SocialDomainError('VALIDATION_FAILED', 400, 'message is required');
         if (text.length > MAX_MESSAGE) throw new SocialDomainError('VALIDATION_FAILED', 400, `message must be at most ${MAX_MESSAGE} characters`);
         const db = getDb() as any;
 
-        // Conversation: server-owned and tenant-scoped. A foreign or unknown id is a 404, never a shared session.
+        // Conversation: server-owned and user-scoped. A foreign or unknown id is a 404, never a shared session.
         let conversation: { id: string; projectId: string | null; summary?: string | null };
         if (input.conversationId) {
-            conversation = await db.managerConversation.findFirst({ where: { id: String(input.conversationId), companyId }, select: { id: true, projectId: true, summary: true } });
+            conversation = await db.managerConversation.findFirst({ where: { id: String(input.conversationId), userId }, select: { id: true, projectId: true, summary: true } });
             if (!conversation) throw notFound('Conversation');
         } else {
-            const projectId = await this.requireProject(companyId, input.projectId);
+            const projectId = await this.requireProject(userId, input.projectId);
             conversation = await db.managerConversation.create({
-                data: { companyId, projectId, title: text.replace(/\s+/g, ' ').slice(0, 60) },
+                data: { userId, projectId, title: text.replace(/\s+/g, ' ').slice(0, 60) },
                 select: { id: true, projectId: true, summary: true },
             });
         }
-        const projectId = conversation.projectId || (await this.requireProject(companyId, input.projectId));
+        const projectId = conversation.projectId || (await this.requireProject(userId, input.projectId));
 
         // The AI is resolved first so a missing provider fails fast, before any context is loaded.
-        const llm = await requireEngagementLlm(companyId);
+        const llm = await requireEngagementLlm(userId);
 
         const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000);
         const [analytics, calendar, inbox, director, videoIntel, brand, history, crossSessionTurns, pastSummaries, agentMemories, milestones, historicalPosts] = await Promise.all([
-            section(AnalyticsSubagent.getCrossAccountSummary(companyId, projectId || undefined)),
-            projectId ? section(CalendarSubagent.getCalendarStatus(companyId, projectId)) : Promise.resolve(null),
-            section(InboxSubagent.findOpportunities(companyId, { projectId: projectId || undefined, limit: 5 })),
-            projectId ? section(DirectorSubagent.getDirectorPreferences(companyId, projectId)) : Promise.resolve(null),
-            section(VideoIntelligenceService.getVideoIntelSummary(companyId, projectId || undefined)),
-            projectId ? loadBrandForReplies(projectId, companyId).catch(() => null) : Promise.resolve(null),
+            section(AnalyticsSubagent.getCrossAccountSummary(userId, projectId || undefined)),
+            projectId ? section(CalendarSubagent.getCalendarStatus(userId, projectId)) : Promise.resolve(null),
+            section(InboxSubagent.findOpportunities(userId, { projectId: projectId || undefined, limit: 5 })),
+            projectId ? section(DirectorSubagent.getDirectorPreferences(userId, projectId)) : Promise.resolve(null),
+            section(VideoIntelligenceService.getVideoIntelSummary(userId, projectId || undefined)),
+            projectId ? loadBrandForReplies(projectId, userId).catch(() => null) : Promise.resolve(null),
             db.managerMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'desc' }, take: 40 }),
             // Exclude current conversation so older chats never get crowded out by active turns.
             db.managerMessage.findMany({
                 where: {
                     conversationId: { not: conversation.id },
-                    conversation: { companyId, ...(projectId ? { projectId } : { projectId: null }) },
+                    conversation: { userId, ...(projectId ? { projectId } : { projectId: null }) },
                 },
                 orderBy: { createdAt: 'desc' },
                 take: 240,
@@ -201,7 +201,7 @@ export class ManagerOrchestratorService {
             // Pull rolling summaries from ALL other chats so context persists even beyond 240 raw messages.
             db.managerConversation.findMany({
                 where: {
-                    companyId,
+                    userId,
                     id: { not: conversation.id },
                     ...(projectId ? { projectId } : { projectId: null }),
                     summary: { not: null },
@@ -212,16 +212,16 @@ export class ManagerOrchestratorService {
             }).catch(() => []),
             projectId && db.agentMemory?.findMany
                 ? db.agentMemory.findMany({
-                      where: { companyId, projectId },
+                      where: { userId, projectId },
                       orderBy: [{ weight: 'desc' }, { updatedAt: 'desc' }],
                       take: 20,
                       select: { kind: true, scope: true, text: true },
                   }).catch(() => [])
                 : Promise.resolve([]),
-            projectId ? section(MilestoneService.listMilestones(companyId, projectId, { includeCompleted: false })) : Promise.resolve(null),
+            projectId ? section(MilestoneService.listMilestones(userId, projectId, { includeCompleted: false })) : Promise.resolve(null),
             db.socialPost?.findMany
                 ? section(db.socialPost.findMany({
-                      where: { companyId, ...(projectId ? { projectId } : {}), status: 'published', publishedAt: { gte: ninetyDaysAgo } },
+                      where: { userId, ...(projectId ? { projectId } : {}), status: 'published', publishedAt: { gte: ninetyDaysAgo } },
                       orderBy: { publishedAt: 'desc' },
                       take: 60,
                       include: { variants: true, socialAccount: { select: { platform: true } } },
@@ -310,7 +310,7 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
             const cmd = parsed.milestoneCommand;
             try {
                 if (cmd.op === 'create' && cmd.title) {
-                    const createdM = await MilestoneService.createMilestone(companyId, projectId, {
+                    const createdM = await MilestoneService.createMilestone(userId, projectId, {
                         title: String(cmd.title),
                         targetCount: Number(cmd.targetCount) || 30,
                         unit: String(cmd.unit || 'videos'),
@@ -318,10 +318,10 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
                     });
                     reply = `${reply}\n\nMilestone added: **${createdM.title}** (${createdM.targetCount} ${createdM.unit}).`.slice(0, 8000);
                 } else if (cmd.op === 'delete' && cmd.milestoneId) {
-                    await MilestoneService.deleteMilestone(companyId, String(cmd.milestoneId));
+                    await MilestoneService.deleteMilestone(userId, String(cmd.milestoneId));
                     reply = `${reply}\n\nMilestone removed.`.slice(0, 8000);
                 } else if (cmd.op === 'update' && cmd.milestoneId) {
-                    await MilestoneService.updateMilestone(companyId, String(cmd.milestoneId), {
+                    await MilestoneService.updateMilestone(userId, String(cmd.milestoneId), {
                         title: cmd.title ? String(cmd.title) : undefined,
                         targetCount: cmd.targetCount ? Number(cmd.targetCount) : undefined,
                         completed: cmd.completed !== undefined ? Boolean(cmd.completed) : undefined,
@@ -348,7 +348,7 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
             conversation.summary,
         );
         await db.managerConversation.updateMany({
-            where: { id: conversation.id, companyId },
+            where: { id: conversation.id, userId },
             data: { updatedAt: new Date(), ...(nextSummary ? { summary: nextSummary } : {}) },
         });
 
@@ -357,32 +357,32 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
 
     /**
      * Runs an action chip the user confirmed. The project always comes from the action payload and is checked
-     * against the caller's company before anything is written.
+     * against the caller's user before anything is written.
      */
-    static async executeAction(companyId: string, action: ManagerAction, deps: { regenerate?: PivotRegenerate; now?: Date; conversationId?: string } = {}) {
-        requireCompanyId(companyId);
+    static async executeAction(userId: string, action: ManagerAction, deps: { regenerate?: PivotRegenerate; now?: Date; conversationId?: string } = {}) {
+        requireUserId(userId);
         const payload = action?.payload && typeof action.payload === 'object' ? action.payload : {};
         let result: any;
         let summaryText = '';
         if (action?.type === 'update_calendar') {
-            const projectId = await this.requireProject(companyId, payload.projectId);
+            const projectId = await this.requireProject(userId, payload.projectId);
             if (!projectId) throw new SocialDomainError('VALIDATION_FAILED', 400, 'projectId is required');
             const proposal = CalendarSubagent.planCalendarPivot(
-                companyId,
+                userId,
                 projectId,
                 { fromDay: payload.fromDay, newWinningFormat: String(payload.format || ''), pivotReason: 'Requested in Trimqa Manager' },
                 deps.now,
             );
-            result = await CalendarSubagent.executeCalendarPivot(companyId, projectId, proposal, deps);
+            result = await CalendarSubagent.executeCalendarPivot(userId, projectId, proposal, deps);
             summaryText = `Calendar pivoted to ${String(payload.format || 'requested format')}.`;
         } else if (action?.type === 'apply_director_rule') {
-            const projectId = await this.requireProject(companyId, payload.projectId);
-            result = await DirectorSubagent.applyEditingRule(companyId, projectId || '', String(payload.rule || ''));
+            const projectId = await this.requireProject(userId, payload.projectId);
+            result = await DirectorSubagent.applyEditingRule(userId, projectId || '', String(payload.rule || ''));
             summaryText = `Editing rule saved: "${String(payload.rule || '').slice(0, 120)}".`;
         } else if (action?.type === 'create_milestone') {
-            const projectId = await this.requireProject(companyId, payload.projectId);
+            const projectId = await this.requireProject(userId, payload.projectId);
             if (!projectId) throw new SocialDomainError('VALIDATION_FAILED', 400, 'projectId is required');
-            result = await MilestoneService.createMilestone(companyId, projectId, {
+            result = await MilestoneService.createMilestone(userId, projectId, {
                 title: String(payload.title || ''),
                 targetCount: Number(payload.targetCount) || 30,
                 unit: String(payload.unit || 'videos'),
@@ -390,17 +390,17 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
             });
             summaryText = `Milestone created: "${String(payload.title || '').slice(0, 100)}".`;
         } else if (action?.type === 'update_milestone') {
-            result = await MilestoneService.updateMilestone(companyId, String(payload.milestoneId || ''), payload);
+            result = await MilestoneService.updateMilestone(userId, String(payload.milestoneId || ''), payload);
             summaryText = 'Milestone updated.';
         } else if (action?.type === 'delete_milestone') {
-            result = await MilestoneService.deleteMilestone(companyId, String(payload.milestoneId || ''));
+            result = await MilestoneService.deleteMilestone(userId, String(payload.milestoneId || ''));
             summaryText = 'Milestone deleted.';
         } else {
             throw new SocialDomainError('UNSUPPORTED_ACTION', 400, `Action "${String(action?.type)}" runs in the app, not on the server.`);
         }
         if (deps.conversationId && summaryText) {
             const db = getDb();
-            const conv = await db.managerConversation.findFirst({ where: { id: String(deps.conversationId), companyId }, select: { id: true } }).catch(() => null);
+            const conv = await db.managerConversation.findFirst({ where: { id: String(deps.conversationId), userId }, select: { id: true } }).catch(() => null);
             if (conv) {
                 await db.managerMessage.create({ data: { conversationId: conv.id, senderType: 'manager', content: summaryText, delegatedAgent: 'manager' } }).catch(() => {});
             }

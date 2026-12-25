@@ -11,18 +11,18 @@ export class SecurityIsolationGuard {
     private static idempotencyStore = new Map<string, number>();
 
     /**
-     * Verifies that the entity belongs strictly to the authenticated tenant company
+     * Verifies that the entity belongs strictly to the authenticated user
      */
     static verifyTenantOwnership(
         entityName: string,
-        entity: { companyId?: string | null } | null,
-        authenticatedCompanyId: string
+        entity: { userId?: string | null; companyId?: string | null } | null,
+        authenticatedUserId: string
     ): boolean {
-        if (!entity) return false;
-        if (!entity.companyId) return false;
-        if (entity.companyId !== authenticatedCompanyId) {
+        const ownerId = entity?.userId || entity?.companyId;
+        if (!entity || !ownerId) return false;
+        if (ownerId !== authenticatedUserId) {
             console.error(
-                `[Security Warning] Cross-Tenant Access Violation attempt on ${entityName}. Authenticated Company: ${authenticatedCompanyId}, Target Entity Company: ${entity.companyId}`
+                `[Security Warning] Cross-User Access Violation attempt on ${entityName}. Authenticated User: ${authenticatedUserId}, Target Entity Owner: ${ownerId}`
             );
             return false;
         }

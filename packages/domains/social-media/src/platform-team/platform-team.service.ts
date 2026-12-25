@@ -10,7 +10,7 @@
  *    for every post waiting to go out, and the real inbox triaged into buckets. Live platform metrics are passed
  *    through from social-insights with their own source/unavailable labels. Nothing is estimated.
  *
- * Every query is scoped by companyId and projectId.
+ * Every query is scoped by userId and projectId.
  */
 import { prisma } from '@workspace/db';
 import {
@@ -26,24 +26,24 @@ import {
     PlatformProfileInput, SwipeClassifier, TextHumanizer, auditPlatformProfile, splitIntoThread, toCraftPlatform,
 } from '@workspace/ai/content/craft';
 import { defaultLoadBrand } from '../autopilot-calendar.service';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, requireCompanyId } from '../tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, requireUserId } from '../tenant-scope';
 import { TriageInput, triageComment, triageComments } from './comment-triage';
 import { computeRadarBenchmarks, getRadar, scanRadar, setRadarHandles } from './competitor-radar';
 import { MetricsFetcher, rankOwnPosts, refreshProjectPostMetrics, rememberPostPerformance } from './post-metrics';
 
 export interface PlatformTeamDeps {
     db: any;
-    createLLM: (companyId: string) => Promise<AutopilotLLM>;
-    loadBrand: (projectId: string, companyId: string) => Promise<{ profile: any; promptContext?: string }>;
-    liveMetrics: (params: { projectId: string; companyId: string }) => Promise<any[]>;
+    createLLM: (userId: string) => Promise<AutopilotLLM>;
+    loadBrand: (projectId: string, userId: string) => Promise<{ profile: any; promptContext?: string }>;
+    liveMetrics: (params: { projectId: string; userId: string }) => Promise<any[]>;
     now: () => Date;
     /** Provider access for post metrics and the competitor radar; tests inject fakes. */
     fetchJson?: MetricsFetcher;
     getToken?: (account: any) => Promise<string>;
     /** LLM + brand for reply drafts (the engagement AI); tests inject fakes. */
     replyAi?: {
-        requireLlm: (companyId: string) => Promise<{ generate: (prompt: string, opts: any) => Promise<string> }>;
-        loadBrand: (projectId: string | null, companyId: string) => Promise<{ context: string; forbiddenWords: string[] }>;
+        requireLlm: (userId: string) => Promise<{ generate: (prompt: string, opts: any) => Promise<string> }>;
+        loadBrand: (projectId: string | null, userId: string) => Promise<{ context: string; forbiddenWords: string[] }>;
         generate: (llm: any, prompt: string, maxTokens: number) => Promise<string>;
         parseJson: (raw: string) => any;
         findForbidden: (text: string, forbidden: string[]) => string[];
@@ -127,33 +127,33 @@ export class PlatformTeamService {
     }
 
     /** Profile audit filled from the connected account (official APIs) + content consistency of recent posts. */
-    async auditConnected(platform: CraftPlatform, params: { companyId: string; projectId: string }) {
-        const companyId = requireCompanyId(params.companyId);
+    async auditConnected(platform: CraftPlatform, params: { userId: string; projectId: string }) {
+        const userId = requireUserId(params.userId);
         if (!params.projectId) throw bad('"projectId" is required');
-        return auditConnectedProfile(platform, { companyId, projectId: params.projectId }, { db: this.deps.db, getToken: this.deps.getToken, fetchJson: this.deps.fetchJson });
+        return auditConnectedProfile(platform, { userId, projectId: params.projectId }, { db: this.deps.db, getToken: this.deps.getToken, fetchJson: this.deps.fetchJson });
     }
 
     /**
      * Audience reaction simulator: craft signals + a simulated audience panel + an outlook calibrated on the project's
      * own results when there is enough history. Without an AI key the panel is skipped and the rest still runs.
      */
-    async reaction(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {
-        const companyId = requireCompanyId(params.companyId);
+    async reaction(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
         const kind = (CHECK_KINDS as readonly string[]).includes(params.body?.kind) ? (params.body.kind as CheckKind) : null;
         if (!kind) throw bad('"kind" must be hook, caption or script');
         const text = str(params.body?.text, 'text', kind === 'hook' ? 300 : 8000);
-        const brand = await this.brandFor(params.projectId, companyId);
+        const brand = await this.brandFor(params.projectId, userId);
         let audience = '';
-        if (params.projectId) audience = String((await this.deps.loadBrand(params.projectId, companyId)).profile?.targetAudience || '');
+        if (params.projectId) audience = String((await this.deps.loadBrand(params.projectId, userId)).profile?.targetAudience || '');
         let llm: AutopilotLLM | null = null;
         try {
-            llm = await this.deps.createLLM(companyId);
+            llm = await this.deps.createLLM(userId);
             if (llm.provider === 'builtin') llm = null;
         } catch {
             llm = null;
         }
         const history = params.projectId
-            ? (await loadOwnPostOutcomes(this.deps.db, { companyId, projectId: params.projectId }).catch(() => [])).map((o) => ({ hook: o.hook, format: o.format, multiple: o.multiple }))
+            ? (await loadOwnPostOutcomes(this.deps.db, { userId, projectId: params.projectId }).catch(() => [])).map((o) => ({ hook: o.hook, format: o.format, multiple: o.multiple }))
             : [];
         const meter = new UsageMeter();
         const report = await simulateReaction({ llm, meter, platform, kind, text, brand: { promptContext: brand.promptContext, audience }, history, format: params.body?.format });
@@ -209,20 +209,20 @@ export class PlatformTeamService {
 
     // ------------------------------------------------------------------ AI tools
 
-    private async brandFor(projectId: string | undefined, companyId: string) {
+    private async brandFor(projectId: string | undefined, userId: string) {
         if (!projectId) return { promptContext: '', forbiddenWords: [] as string[] };
-        const project = await this.deps.db.project.findFirst({ where: { id: projectId, companyId }, select: { id: true, name: true, description: true } });
+        const project = await this.deps.db.project.findFirst({ where: { id: projectId, userId }, select: { id: true, name: true, description: true } });
         if (!project) throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
-        const brand = await this.deps.loadBrand(projectId, companyId);
+        const brand = await this.deps.loadBrand(projectId, userId);
         const ctx = buildBrandContext(brand.profile, { brandName: project.name, industry: brand.profile?.industry || project.description || undefined, promptContext: brand.promptContext });
         return { promptContext: ctx.promptContext, forbiddenWords: ctx.forbiddenWords };
     }
 
-    async draft(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {
-        const companyId = requireCompanyId(params.companyId);
+    async draft(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
         const format: DraftFormat = DRAFT_FORMATS.includes(params.body?.format) ? params.body.format : 'video';
-        const brand = await this.brandFor(params.projectId, companyId);
-        const llm = await this.deps.createLLM(companyId);
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
         const draft = await runPlatformDraftAgent({
             llm,
@@ -244,10 +244,10 @@ export class PlatformTeamService {
         return { draft, usage: meter.totals() };
     }
 
-    async improveHook(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {
-        const companyId = requireCompanyId(params.companyId);
-        const brand = await this.brandFor(params.projectId, companyId);
-        const llm = await this.deps.createLLM(companyId);
+    async improveHook(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
         const result = await runHookImproveAgent({
             llm,
@@ -260,10 +260,10 @@ export class PlatformTeamService {
         return { ...result, usage: meter.totals() };
     }
 
-    async discoverIdeas(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {
-        const companyId = requireCompanyId(params.companyId);
+    async discoverIdeas(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
         const input = str(params.body?.input ?? params.body?.text, 'input', 30000);
-        const brand = await this.brandFor(params.projectId, companyId);
+        const brand = await this.brandFor(params.projectId, userId);
 
         let webResults: Array<{ title: string; url: string; snippet: string }> = [];
         const worker = createTrendWorkerClientFromEnv();
@@ -281,7 +281,7 @@ export class PlatformTeamService {
             }
         }
 
-        const llm = await this.deps.createLLM(companyId);
+        const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
         const result = await runDiscoverIdeasAgent({
             llm,
@@ -293,10 +293,10 @@ export class PlatformTeamService {
         return { ...result, webSources: webResults, usage: meter.totals() };
     }
 
-    async repurpose(platform: CraftPlatform, params: { companyId: string; projectId?: string; body: any }) {
-        const companyId = requireCompanyId(params.companyId);
-        const brand = await this.brandFor(params.projectId, companyId);
-        const llm = await this.deps.createLLM(companyId);
+    async repurpose(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
         const result = await runRepurposeAgent({ llm, platform, sourceText: str(params.body?.text, 'text', 30000), brandContext: brand.promptContext, meter });
         return { ...result, usage: meter.totals() };
@@ -309,35 +309,35 @@ export class PlatformTeamService {
     }
 
     /** Reads fresh numbers for the project's published posts, re-ranks them and updates the strategist's memory. */
-    async refreshMetrics(platform: CraftPlatform, params: { companyId: string; projectId: string; force?: boolean }) {
-        const companyId = requireCompanyId(params.companyId);
+    async refreshMetrics(platform: CraftPlatform, params: { userId: string; projectId: string; force?: boolean }) {
+        const userId = requireUserId(params.userId);
         const projectId = str(params.projectId, 'projectId', 100);
         const now = this.deps.now();
-        const refresh = await refreshProjectPostMetrics({ companyId, projectId, platform, now, staleHours: params.force ? 0 : undefined }, this.metricDeps());
-        const ranking = await rankOwnPosts({ companyId, projectId, platform, now }, { db: this.deps.db });
-        const remembered = ranking.ranked.length ? await rememberPostPerformance({ companyId, projectId, platform, ranked: ranking.ranked }, { db: this.deps.db }) : 0;
+        const refresh = await refreshProjectPostMetrics({ userId, projectId, platform, now, staleHours: params.force ? 0 : undefined }, this.metricDeps());
+        const ranking = await rankOwnPosts({ userId, projectId, platform, now }, { db: this.deps.db });
+        const remembered = ranking.ranked.length ? await rememberPostPerformance({ userId, projectId, platform, ranked: ranking.ranked }, { db: this.deps.db }) : 0;
         return { refresh, ranking, remembered };
     }
 
-    async ownOutliers(platform: CraftPlatform, params: { companyId: string; projectId: string }) {
-        const companyId = requireCompanyId(params.companyId);
+    async ownOutliers(platform: CraftPlatform, params: { userId: string; projectId: string }) {
+        const userId = requireUserId(params.userId);
         const projectId = str(params.projectId, 'projectId', 100);
-        const project = await this.deps.db.project.findFirst({ where: { id: projectId, companyId }, select: { id: true } });
+        const project = await this.deps.db.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
         if (!project) throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
-        return rankOwnPosts({ companyId, projectId, platform, now: this.deps.now() }, { db: this.deps.db });
+        return rankOwnPosts({ userId, projectId, platform, now: this.deps.now() }, { db: this.deps.db });
     }
 
     // ------------------------------------------------------------------ competitor radar (official APIs only)
 
-    radar(platform: CraftPlatform, params: { companyId: string; projectId: string }) {
+    radar(platform: CraftPlatform, params: { userId: string; projectId: string }) {
         return getRadar({ ...params, projectId: str(params.projectId, 'projectId', 100), platform }, { db: this.deps.db });
     }
 
-    setRadar(platform: CraftPlatform, params: { companyId: string; projectId: string; handles: unknown }) {
+    setRadar(platform: CraftPlatform, params: { userId: string; projectId: string; handles: unknown }) {
         return setRadarHandles({ ...params, projectId: str(params.projectId, 'projectId', 100), platform }, { db: this.deps.db });
     }
 
-    scanRadar(platform: CraftPlatform, params: { companyId: string; projectId: string }) {
+    scanRadar(platform: CraftPlatform, params: { userId: string; projectId: string }) {
         return scanRadar({ ...params, projectId: str(params.projectId, 'projectId', 100), platform }, { ...this.metricDeps(), now: this.deps.now });
     }
 
@@ -345,10 +345,10 @@ export class PlatformTeamService {
      * Scans watched competitors when an API scanner is available, computes real average
      * benchmarks from their posts, and generates 3 counter-scripts grounded in the brand voice.
      */
-    async analyzeRadarIdeas(platform: CraftPlatform, params: { companyId: string; projectId: string }) {
-        const companyId = requireCompanyId(params.companyId);
+    async analyzeRadarIdeas(platform: CraftPlatform, params: { userId: string; projectId: string }) {
+        const userId = requireUserId(params.userId);
         const projectId = str(params.projectId, 'projectId', 100);
-        let radarState = await getRadar({ companyId, projectId, platform }, { db: this.deps.db });
+        let radarState = await getRadar({ userId, projectId, platform }, { db: this.deps.db });
         if (!radarState.handles.length) {
             throw new SocialDomainError('INVALID_INPUT', 400, 'Add at least one competitor handle first.');
         }
@@ -356,7 +356,7 @@ export class PlatformTeamService {
         if (radarState.supported) {
             try {
                 radarState = await scanRadar(
-                    { companyId, projectId, platform },
+                    { userId, projectId, platform },
                     { ...this.metricDeps(), now: this.deps.now },
                 );
             } catch (_) {
@@ -368,8 +368,8 @@ export class PlatformTeamService {
         const topPosts: any[] = Array.isArray(radarState.scan?.top) ? radarState.scan.top.slice(0, 8) : [];
 
         const ai = this.deps.replyAi ?? defaultReplyAi();
-        const llm = await ai.requireLlm(companyId);
-        const brand = await ai.loadBrand(projectId, companyId);
+        const llm = await ai.requireLlm(userId);
+        const brand = await ai.loadBrand(projectId, userId);
 
         const evidence = topPosts.length
             ? topPosts
@@ -428,11 +428,11 @@ export class PlatformTeamService {
      * Three reply drafts for one inbox conversation, shaped by its triage bucket and grounded in the project's
      * brand profile. Drafts only: sending stays an explicit action in the inbox. Noise gets no draft.
      */
-    async draftReplies(platform: CraftPlatform, params: { companyId: string; projectId: string; conversationId: string }) {
-        const companyId = requireCompanyId(params.companyId);
+    async draftReplies(platform: CraftPlatform, params: { userId: string; projectId: string; conversationId: string }) {
+        const userId = requireUserId(params.userId);
         const projectId = str(params.projectId, 'projectId', 100);
         const { db } = this.deps;
-        const conversation = await db.socialConversation.findFirst({ where: { id: str(params.conversationId, 'conversationId', 100), companyId, projectId } });
+        const conversation = await db.socialConversation.findFirst({ where: { id: str(params.conversationId, 'conversationId', 100), userId, projectId } });
         if (!conversation) throw new SocialDomainError('NOT_FOUND', 404, 'Conversation not found');
         const history: any[] = await db.socialMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'desc' }, take: 8 });
         const lastInbound = history.find((m) => m.senderType === 'participant')?.content || conversation.lastMessageSnippet || '';
@@ -440,8 +440,8 @@ export class PlatformTeamService {
         if (triaged.bucket === 'NOISE') return { bucket: triaged.bucket, nextStep: triaged.nextStep, suggestions: [] };
 
         const ai = this.deps.replyAi ?? defaultReplyAi();
-        const llm = await ai.requireLlm(companyId);
-        const brand = await ai.loadBrand(projectId, companyId);
+        const llm = await ai.requireLlm(userId);
+        const brand = await ai.loadBrand(projectId, userId);
         const transcript = history.reverse().map((m) => `${m.senderType === 'participant' ? 'USER' : 'BRAND'}: ${String(m.content).slice(0, 400)}`).join('\n') || `USER: ${String(lastInbound).slice(0, 400)}`;
         const prompt = [
             `Write 3 different replies a brand could send on ${PLATFORM_CRAFT[platform].label} to the user's last message.`,
@@ -464,17 +464,17 @@ export class PlatformTeamService {
 
     // ------------------------------------------------------------------ monitoring
 
-    async overview(platform: CraftPlatform, params: { companyId: string; projectId: string }) {
-        const companyId = requireCompanyId(params.companyId);
+    async overview(platform: CraftPlatform, params: { userId: string; projectId: string }) {
+        const userId = requireUserId(params.userId);
         const { db } = this.deps;
         const projectId = str(params.projectId, 'projectId', 100);
-        const project = await db.project.findFirst({ where: { id: projectId, companyId }, select: { id: true, name: true } });
+        const project = await db.project.findFirst({ where: { id: projectId, userId }, select: { id: true, name: true } });
         if (!project) throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
 
         const platforms = accountPlatforms(platform);
         const now = this.deps.now();
         const since = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
-        const scope = { companyId, projectId };
+        const scope = { userId, projectId };
         const onPlatform = { OR: [{ socialAccount: { platform: { in: platforms } } }, { variants: { some: { platform: { in: platforms } } } }] };
 
         const [accounts, published30d, scheduled, failed30d, queueRows, conversations, unread] = await Promise.all([
@@ -515,14 +515,14 @@ export class PlatformTeamService {
         const triaged = triageComments(inbound.map((c: any) => ({ id: c.id, author: c.participantHandle || c.participantName, text: c.lastMessageSnippet })));
         const byId = new Map(inbound.map((c: any) => [c.id, c]));
 
-        const own = await rankOwnPosts({ companyId, projectId, platform, now }, { db });
+        const own = await rankOwnPosts({ userId, projectId, platform, now }, { db });
 
         let metrics: any[] = [];
         let metricsError: string | null = null;
         if (accounts.length) {
             try {
                 const ids = new Set(accounts.map((a: any) => a.id));
-                metrics = (await this.deps.liveMetrics({ projectId, companyId })).filter((m: any) => ids.has(m.socialAccountId));
+                metrics = (await this.deps.liveMetrics({ projectId, userId })).filter((m: any) => ids.has(m.socialAccountId));
             } catch (err: any) {
                 metricsError = err?.message || String(err);
             }

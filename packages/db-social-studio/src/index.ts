@@ -35,7 +35,7 @@ import { PrismaClient, Prisma } from '../generated/client';
 
 export { PrismaClient, Prisma };
 
-export const requestContext = new AsyncLocalStorage<{ companyId?: string, userId?: string, [key: string]: any }>();
+export const requestContext = new AsyncLocalStorage<{ userId?: string, [key: string]: any }>();
 
 export const SAFE_QUERY_LIMIT = 100;
 export const MAX_ALLOWED_TAKE = 500;
@@ -64,7 +64,7 @@ if (process.env.NODE_ENV !== 'production') {
  */
 export const basePrisma = prisma;
 
-export function getCompanyPrisma(companyId?: string): PrismaClient {
+export function getUserPrisma(): PrismaClient {
   return prisma;
 }
 

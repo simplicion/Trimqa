@@ -318,8 +318,8 @@ function matches(row: any, where: any): boolean {
 
 function fakeDb() {
     const calendars = [
-        { id: 'cal-1', companyId: 'co-1', projectId: 'p1' },
-        { id: 'cal-2', companyId: 'co-2', projectId: 'p2' },
+        { id: 'cal-1', userId: 'co-1', projectId: 'p1' },
+        { id: 'cal-2', userId: 'co-2', projectId: 'p2' },
     ];
     const pieces: any[] = [
         { id: 'piece-1', calendarId: 'cal-1', headline: 'Coffee myths', adCopyFull: 'Caption', platform: 'instagram', videoScriptOrHooks: JSON.stringify({ carouselSlides: [{ title: 'Hook' }] }), visualAssetsBrief: 'warm cafe', thumbnailUrl: null },
@@ -328,13 +328,13 @@ function fakeDb() {
     ];
     const withCal = (p: any) => ({ ...p, calendar: calendars.find((c) => c.id === p.calendarId) });
     const posts: any[] = [
-        { id: 'post-1', companyId: 'co-1', projectId: 'p1', calendarPieceId: 'piece-1', status: 'draft', mediaUrls: [], mediaType: 'video', metadata: { keep: true }, content: 'Caption' },
-        { id: 'post-live', companyId: 'co-1', projectId: 'p1', calendarPieceId: null, status: 'published', mediaUrls: [], metadata: {} },
-        { id: 'post-other', companyId: 'co-2', projectId: 'p2', calendarPieceId: null, status: 'draft', mediaUrls: [], metadata: {} },
+        { id: 'post-1', userId: 'co-1', projectId: 'p1', calendarPieceId: 'piece-1', status: 'draft', mediaUrls: [], mediaType: 'video', metadata: { keep: true }, content: 'Caption' },
+        { id: 'post-live', userId: 'co-1', projectId: 'p1', calendarPieceId: null, status: 'published', mediaUrls: [], metadata: {} },
+        { id: 'post-other', userId: 'co-2', projectId: 'p2', calendarPieceId: null, status: 'draft', mediaUrls: [], metadata: {} },
     ];
     const projects = [
-        { id: 'p1', companyId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Northwind' },
-        { id: 'p2', companyId: 'co-2', projectType: 'social_media', deletedAt: null, name: 'Other' },
+        { id: 'p1', userId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Northwind' },
+        { id: 'p2', userId: 'co-2', projectType: 'social_media', deletedAt: null, name: 'Other' },
     ];
     const clean = (r: any) => { const { calendar, ...rest } = r; return rest; };
     return {
@@ -394,7 +394,7 @@ function makeService(o: { llm?: any; gen?: ImageProvider[]; stock?: ImageProvide
     return { svc, posts, pieces, stored, llmCalls };
 }
 
-const CTX = { companyId: 'co-1', projectId: 'p1', userId: 'u1' };
+const CTX = { userId: 'co-1', projectId: 'p1' };
 
 test('job flow: piece -> design -> photos -> render -> upload -> attached to post and piece', async () => {
     const { svc, posts, pieces, stored, llmCalls } = makeService();
@@ -440,7 +440,7 @@ test('job flow: a piece without a post gets a draft carousel post; static posts 
     const created = posts.find((p) => p.calendarPieceId === 'piece-2');
     assert.equal(created.status, 'draft');
     assert.equal(created.mediaType, 'carousel');
-    assert.equal(created.companyId, 'co-1');
+    assert.equal(created.userId, 'co-1');
 
     const st = await svc.startStaticPost(CTX, { postId: 'post-1', slides: [S('cover', 'One idea', 'Body')], useImageModel: false, format: 'square' });
     await svc.idle();
@@ -454,12 +454,12 @@ test('tenant isolation: other companies cannot start, read or regenerate', async
     const { svc } = makeService();
     const job = await svc.startCarousel(CTX, { pieceId: 'piece-1' });
     await svc.idle();
-    await assert.rejects(svc.getJob({ companyId: 'co-2', projectId: 'p2' }, job.id), (e: any) => e.status === 404 && e.code === 'JOB_NOT_FOUND');
-    await assert.rejects(svc.getJob({ companyId: 'co-2', projectId: 'p1' }, job.id), (e: any) => e.code === 'PROJECT_NOT_FOUND');
-    await assert.rejects(svc.regenerateSlide({ companyId: 'co-2', projectId: 'p2' }, job.id, 0, { regenerateImage: true }), (e: any) => e.code === 'JOB_NOT_FOUND');
+    await assert.rejects(svc.getJob({ userId: 'co-2', projectId: 'p2' }, job.id), (e: any) => e.status === 404 && e.code === 'JOB_NOT_FOUND');
+    await assert.rejects(svc.getJob({ userId: 'co-2', projectId: 'p1' }, job.id), (e: any) => e.code === 'PROJECT_NOT_FOUND');
+    await assert.rejects(svc.regenerateSlide({ userId: 'co-2', projectId: 'p2' }, job.id, 0, { regenerateImage: true }), (e: any) => e.code === 'JOB_NOT_FOUND');
     await assert.rejects(svc.startCarousel(CTX, { pieceId: 'piece-other' }), (e: any) => e.code === 'PIECE_NOT_FOUND');
     await assert.rejects(svc.startCarousel(CTX, { postId: 'post-other' }), (e: any) => e.code === 'POST_NOT_FOUND');
-    await assert.rejects(svc.startCarousel({ companyId: 'co-2', projectId: 'p1' }, { brief: 'hello there' }), (e: any) => e.code === 'PROJECT_NOT_FOUND');
+    await assert.rejects(svc.startCarousel({ userId: 'co-2', projectId: 'p1' }, { brief: 'hello there' }), (e: any) => e.code === 'PROJECT_NOT_FOUND');
 });
 
 test('missing keys and bad input give typed errors, never fake output', async () => {

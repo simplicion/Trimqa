@@ -19,7 +19,7 @@ enum ApiErrorKind {
   subscriptionExpired,
 
   /// 403 `{ companySuspended: true }` from `subscriptionGuard`.
-  companySuspended,
+  accountSuspended,
 
   /// 403 `DESKTOP_APP_REQUIRED` from `requireDesktopDevice` (missing or invalid device token).
   deviceRequired,
@@ -62,7 +62,7 @@ class ApiException implements Exception {
   bool get isAccessLock =>
       kind == ApiErrorKind.appDisabled ||
       kind == ApiErrorKind.subscriptionExpired ||
-      kind == ApiErrorKind.companySuspended;
+      kind == ApiErrorKind.accountSuspended;
 
   /// Field-level issues from a Zod 400 (`issues`), if any.
   List<String> get issues {
@@ -154,8 +154,8 @@ class ApiException implements Exception {
         kind = ApiErrorKind.appDisabled;
       } else if (body is Map && body['subscriptionExpired'] == true) {
         kind = ApiErrorKind.subscriptionExpired;
-      } else if (body is Map && body['companySuspended'] == true) {
-        kind = ApiErrorKind.companySuspended;
+      } else if (body is Map && (body['accountSuspended'] == true || body['companySuspended'] == true)) {
+        kind = ApiErrorKind.accountSuspended;
       } else if (code == 'DESKTOP_APP_REQUIRED') {
         kind = ApiErrorKind.deviceRequired;
       } else {

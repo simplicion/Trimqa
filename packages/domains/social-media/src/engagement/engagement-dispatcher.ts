@@ -17,7 +17,7 @@ export class EngagementDispatcher {
         if ((!title || !caption) && postId) {
             try {
                 const post = await getDb().socialPost.findFirst({
-                    where: { id: postId, companyId: event.companyId },
+                    where: { id: postId, userId: event.userId },
                     select: { title: true, content: true },
                 });
                 if (post) {
@@ -38,11 +38,11 @@ export class EngagementDispatcher {
     ): Promise<string | null> {
         let llm;
         try {
-            llm = await requireEngagementLlm(event.companyId);
+            llm = await requireEngagementLlm(event.userId);
         } catch {
             return null;
         }
-        const brand = await loadBrandForReplies(rule.projectId || event.projectId, event.companyId);
+        const brand = await loadBrandForReplies(rule.projectId || event.projectId, event.userId);
         const postCtx = await this.loadPostContext(rule, event);
         const sender = event.senderName || (event.senderHandle ? `@${event.senderHandle.replace(/^@/, '')}` : 'there');
         const link = rule.actionDmDeliverableUrl ? String(rule.actionDmDeliverableUrl).trim() : '';
@@ -117,7 +117,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
         return this.interpolateTemplate(
             template,
             {
-                companyId: '',
+                userId: '',
                 socialAccountId: '',
                 platform: 'instagram',
                 eventType: 'comment',
@@ -165,7 +165,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
      * 4. per-account leaky-bucket rate limit: when full, the whole event is stored as `rate_limited` with its payload and
      *    retried by `retryDeferred()` (scheduler tick); nothing is dropped
      * 5. real provider calls; only confirmed actions are reported/counted
-     * 6. audit log + counters (tenant-scoped writes)
+     * 6. audit log + counters (user-scoped writes)
      */
     static async executeEngagement(rule: any, event: InboundEngagementEvent, opts: { existingLogId?: string; attempts?: number } = {}): Promise<EngagementExecutionResult> {
         const db = getDb();
@@ -189,11 +189,11 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             };
             try {
                 if (opts.existingLogId) {
-                    await db.socialInteractionLog.updateMany({ where: { id: opts.existingLogId, companyId: event.companyId }, data });
+                    await db.socialInteractionLog.updateMany({ where: { id: opts.existingLogId, userId: event.userId }, data });
                 } else {
                     await db.socialInteractionLog.create({
                         data: {
-                            companyId: event.companyId,
+                            userId: event.userId,
                             ruleId: rule.id,
                             socialAccountId: event.socialAccountId,
                             platform: event.platform,
@@ -210,20 +210,20 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             }
         };
 
-        // 1. Account of the event's company only; tokens only from the vault.
-        const account = await db.socialAccount.findFirst({ where: { id: event.socialAccountId, companyId: event.companyId }, select: VAULT_ACCOUNT_SELECT });
+        // 1. Account of the event's user only; tokens only from the vault.
+        const account = await db.socialAccount.findFirst({ where: { id: event.socialAccountId, userId: event.userId }, select: VAULT_ACCOUNT_SELECT });
         if (!account) {
             outcome.error = `Social account ${event.socialAccountId} not found`;
             return outcome;
         }
 
         // 2. One DM per user per post (per rule): DB history, then a claim so parallel deliveries cannot both pass.
-        if (await EngagementMatcher.isDuplicate(event.companyId, rule.id, event.senderId, dedupTarget)) {
+        if (await EngagementMatcher.isDuplicate(event.userId, rule.id, event.senderId, dedupTarget)) {
             outcome.skippedReason = 'duplicate';
             if (opts.existingLogId) await writeLog('duplicate_skipped', { nextAttemptAt: null });
             return outcome;
         }
-        const claimKey = EngagementMatcher.buildDedupKey(event.companyId, rule.id, event.senderId, dedupTarget);
+        const claimKey = EngagementMatcher.buildDedupKey(event.userId, rule.id, event.senderId, dedupTarget);
         if (!(await EngagementRateLimiter.claim(claimKey, 10 * 60_000))) {
             outcome.skippedReason = 'duplicate';
             return outcome;
@@ -232,7 +232,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
         try {
             // 3. Capability plan with the sender's messaging history.
             const conv = await db.socialConversation.findFirst({
-                where: { companyId: event.companyId, platform: event.platform, platformThreadId: event.senderId },
+                where: { userId: event.userId, platform: event.platform, platformThreadId: event.senderId },
                 select: { id: true },
             });
             let lastUser: number | null = null;
@@ -330,7 +330,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                     if (isFollowGated && isFollowing !== true) {
                         const existingPending = await db.socialInteractionLog.findFirst({
                             where: {
-                                companyId: event.companyId,
+                                userId: event.userId,
                                 ruleId: rule.id,
                                 recipientId: event.senderId,
                                 status: 'pending_follow',
@@ -386,10 +386,10 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             if (outcome.dmSent) {
                 try {
                     const thread = await db.socialConversation.upsert({
-                        where: { companyId_platform_platformThreadId: { companyId: event.companyId, platform: event.platform, platformThreadId: event.senderId } },
+                        where: { userId_platform_platformThreadId: { userId: event.userId, platform: event.platform, platformThreadId: event.senderId } },
                         update: { lastMessageSnippet: outcome.dmSent.substring(0, 120), lastMessageAt: new Date(nowMs), aiAgentActive: Boolean(rule.actionEnableAiAgent) },
                         create: {
-                            companyId: event.companyId,
+                            userId: event.userId,
                             projectId: rule.projectId || event.projectId || null,
                             socialAccountId: event.socialAccountId,
                             platform: event.platform,
@@ -409,7 +409,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             } else if (outcome.publicReplySent && event.commentId) {
                 try {
                     const thread = await db.socialConversation.findFirst({
-                        where: { companyId: event.companyId, platform: event.platform, platformThreadId: `comment:${event.commentId}` },
+                        where: { userId: event.userId, platform: event.platform, platformThreadId: `comment:${event.commentId}` },
                     });
                     if (thread) {
                         await db.socialConversation.update({
@@ -433,7 +433,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             await writeLog(status, { nextAttemptAt: null });
             await db.socialEngagementRule
                 .updateMany({
-                    where: { id: rule.id, companyId: event.companyId },
+                    where: { id: rule.id, userId: event.userId },
                     data: {
                         statsTriggeredCount: { increment: 1 },
                         ...(outcome.dmSent ? { statsDmsSentCount: { increment: 1 } } : {}),
@@ -441,7 +441,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                     },
                 })
                 .catch(() => null);
-            if (status !== 'failed' && outcome.followStatus !== 'pending') EngagementMatcher.recordDeduplication(event.companyId, rule.id, event.senderId, dedupTarget);
+            if (status !== 'failed' && outcome.followStatus !== 'pending') EngagementMatcher.recordDeduplication(event.userId, rule.id, event.senderId, dedupTarget);
             return outcome;
         } finally {
             await EngagementRateLimiter.release(claimKey);
@@ -502,7 +502,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                     },
                 });
                 await db.socialEngagementRule.updateMany({
-                    where: { id: rule.id, companyId: event.companyId },
+                    where: { id: rule.id, userId: event.userId },
                     data: {
                         statsDmsSentCount: { increment: 1 },
                         statsLeadsConverted: { increment: 1 },
@@ -511,14 +511,14 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             } catch {}
 
             const dedupTarget = pendingLog.platformMediaId || pendingLog.platformCommentId;
-            EngagementMatcher.recordDeduplication(event.companyId, rule.id, event.senderId, dedupTarget);
+            EngagementMatcher.recordDeduplication(event.userId, rule.id, event.senderId, dedupTarget);
 
             try {
                 const thread = await db.socialConversation.upsert({
-                    where: { companyId_platform_platformThreadId: { companyId: event.companyId, platform: event.platform, platformThreadId: event.senderId } },
+                    where: { userId_platform_platformThreadId: { userId: event.userId, platform: event.platform, platformThreadId: event.senderId } },
                     update: { lastMessageSnippet: rewardText.substring(0, 120), lastMessageAt: new Date(), aiAgentActive: Boolean(rule.actionEnableAiAgent) },
                     create: {
-                        companyId: event.companyId,
+                        userId: event.userId,
                         projectId: rule.projectId || account.projectId || null,
                         socialAccountId: account.id,
                         platform: event.platform,
@@ -559,12 +559,12 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
         });
         let retried = 0;
         for (const row of due) {
-            const claimed = await db.socialInteractionLog.updateMany({ where: { id: row.id, companyId: row.companyId, status: 'rate_limited' }, data: { status: 'retrying' } });
+            const claimed = await db.socialInteractionLog.updateMany({ where: { id: row.id, userId: row.userId, status: 'rate_limited' }, data: { status: 'retrying' } });
             if (!claimed.count) continue;
             const payload = row.payload as any;
-            const rule = payload?.ruleId ? await db.socialEngagementRule.findFirst({ where: { id: payload.ruleId, companyId: row.companyId } }) : null;
-            if (!rule || rule.status !== 'active' || !payload?.event || payload.event.companyId !== row.companyId) {
-                await db.socialInteractionLog.updateMany({ where: { id: row.id, companyId: row.companyId }, data: { status: 'failed', errorMessage: 'rule no longer active; deferred event discarded' } });
+            const rule = payload?.ruleId ? await db.socialEngagementRule.findFirst({ where: { id: payload.ruleId, userId: row.userId } }) : null;
+            if (!rule || rule.status !== 'active' || !payload?.event || payload.event.userId !== row.userId) {
+                await db.socialInteractionLog.updateMany({ where: { id: row.id, userId: row.userId }, data: { status: 'failed', errorMessage: 'rule no longer active; deferred event discarded' } });
                 continue;
             }
             await this.executeEngagement(rule, payload.event, { existingLogId: row.id, attempts: row.attempts ?? 0 });

@@ -5,23 +5,23 @@ import { requestContext } from '@workspace/db';
 
 const router = Router();
 
-function getCompanyId(req: Request): string {
-    const fromContext = requestContext.getStore()?.companyId;
+function getUserId(req: Request): string {
+    const fromContext = requestContext.getStore()?.userId;
     if (fromContext) return String(fromContext);
-    const fromUser = (req as any).user?.companyId;
+    const fromUser = (req as any).user?.id;
     if (fromUser) return String(fromUser);
-    throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication / Company context required');
+    throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 }
 
 /**
  * GET /api/v1/social-media/engagement/rules
- * List engagement automation rules for the tenant
+ * List engagement automation rules for the user
  */
 router.get('/rules', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, socialAccountId, status, postId } = req.query;
-        const rules = await EngagementRuleService.listRules(companyId, {
+        const rules = await EngagementRuleService.listRules(userId, {
             projectId: projectId as string,
             socialAccountId: socialAccountId as string,
             postId: typeof postId === 'string' ? postId : undefined,
@@ -39,8 +39,8 @@ router.get('/rules', async (req: Request, res: Response) => {
  */
 router.post('/rules', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const rule = await EngagementRuleService.createRule(companyId, req.body);
+        const userId = getUserId(req);
+        const rule = await EngagementRuleService.createRule(userId, req.body);
         res.status(201).json({ success: true, rule });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
@@ -53,8 +53,8 @@ router.post('/rules', async (req: Request, res: Response) => {
  */
 router.get('/rules/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const rule = await EngagementRuleService.getRule(companyId, String(req.params.id));
+        const userId = getUserId(req);
+        const rule = await EngagementRuleService.getRule(userId, String(req.params.id));
         if (!rule) {
             return res.status(404).json({ success: false, error: 'Rule not found' });
         }
@@ -70,8 +70,8 @@ router.get('/rules/:id', async (req: Request, res: Response) => {
  */
 router.put('/rules/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const rule = await EngagementRuleService.updateRule(companyId, String(req.params.id), req.body);
+        const userId = getUserId(req);
+        const rule = await EngagementRuleService.updateRule(userId, String(req.params.id), req.body);
         res.json({ success: true, rule });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
@@ -84,8 +84,8 @@ router.put('/rules/:id', async (req: Request, res: Response) => {
  */
 router.delete('/rules/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const result = await EngagementRuleService.deleteRule(companyId, String(req.params.id));
+        const userId = getUserId(req);
+        const result = await EngagementRuleService.deleteRule(userId, String(req.params.id));
         res.json({ success: true, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
@@ -98,8 +98,8 @@ router.delete('/rules/:id', async (req: Request, res: Response) => {
  */
 router.patch('/rules/:id/toggle', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const rule = await EngagementRuleService.toggleRule(companyId, String(req.params.id));
+        const userId = getUserId(req);
+        const rule = await EngagementRuleService.toggleRule(userId, String(req.params.id));
         res.json({ success: true, rule });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
@@ -112,9 +112,9 @@ router.patch('/rules/:id/toggle', async (req: Request, res: Response) => {
  */
 router.get('/stats', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const stats = await EngagementRuleService.getEngagementStats(
-            companyId,
+            userId,
             req.query.projectId as string | undefined
         );
         res.json({ success: true, stats });
@@ -129,8 +129,8 @@ router.get('/stats', async (req: Request, res: Response) => {
  */
 router.get('/leads', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const leads = await EngagementRuleService.getLeads(companyId, {
+        const userId = getUserId(req);
+        const leads = await EngagementRuleService.getLeads(userId, {
             projectId: req.query.projectId as string | undefined,
             search: req.query.search as string | undefined,
             platform: req.query.platform as string | undefined,
@@ -152,9 +152,9 @@ router.get('/leads', async (req: Request, res: Response) => {
  */
 router.post('/leads/scan', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { LeadScannerService } = require('@workspace/social-media');
-        const result = await LeadScannerService.scanProjectLeads(companyId, {
+        const result = await LeadScannerService.scanProjectLeads(userId, {
             projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
             platform: typeof req.body?.platform === 'string' ? req.body.platform : undefined,
         });
@@ -170,12 +170,12 @@ router.post('/leads/scan', async (req: Request, res: Response) => {
  */
 router.post('/leads/convert', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
         if (!ids.length) return res.status(400).json({ success: false, error: 'ids array is required' });
         const status = req.body?.status === 'new' ? 'new' : 'converted';
         const { LeadScannerService } = require('@workspace/social-media');
-        const result = await LeadScannerService.setLeadsStatus(companyId, ids, status);
+        const result = await LeadScannerService.setLeadsStatus(userId, ids, status);
         res.json({ success: true, status, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
@@ -188,11 +188,11 @@ router.post('/leads/convert', async (req: Request, res: Response) => {
  */
 router.post('/test-match', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const event: InboundEngagementEvent = {
             ...req.body,
             eventType: req.body?.eventType || 'comment',
-            companyId,
+            userId,
         };
         const matchingRule = await EngagementMatcher.findMatchingRule(event, {
             isSimulation: true,

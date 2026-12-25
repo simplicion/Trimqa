@@ -8,7 +8,7 @@ function makeApp() {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    (req as any).user = { companyId: "co_1", id: "u_1" };
+    (req as any).user = { id: "u_1" };
     next();
   });
   app.use("/projects/:id/trend-lab", createTrendLabRouter(() => ({} as any)));

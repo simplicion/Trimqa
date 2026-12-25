@@ -38,9 +38,9 @@ export function fakeModel(rows: any[] = []) {
     };
 }
 const PROJECTS = [
-    { id: 'pA', companyId: 'co1', name: 'Acme Coffee', projectType: 'social_media', deletedAt: null },
-    { id: 'pB', companyId: 'co1', name: 'Bolt Gym', projectType: 'social_media', deletedAt: null },
-    { id: 'pC', companyId: 'co2', name: 'Other Co', projectType: 'social_media', deletedAt: null },
+    { id: 'pA', userId: 'co1', name: 'Acme Coffee', projectType: 'social_media', deletedAt: null },
+    { id: 'pB', userId: 'co1', name: 'Bolt Gym', projectType: 'social_media', deletedAt: null },
+    { id: 'pC', userId: 'co2', name: 'Other Co', projectType: 'social_media', deletedAt: null },
 ];
 const db = () => ({ project: fakeModel([...PROJECTS]), brandVoiceProfile: fakeModel(), agentMemory: fakeModel(), mediaIndexEntry: fakeModel() });
 
@@ -149,7 +149,7 @@ test('memory: preferences upsert by key, feedback + performance feed compact, pr
 });
 
 test('memory: context is capped', () => {
-    const rows = Array.from({ length: 40 }, (_, i) => ({ id: `${i}`, companyId: 'c', projectId: 'p', kind: 'preference', scope: 'all', key: `k${i}`, text: 'x'.repeat(200), payload: null, weight: 1, createdAt: '', updatedAt: '' })) as any;
+    const rows = Array.from({ length: 40 }, (_, i) => ({ id: `${i}`, userId: 'c', projectId: 'p', kind: 'preference', scope: 'all', key: `k${i}`, text: 'x'.repeat(200), payload: null, weight: 1, createdAt: '', updatedAt: '' })) as any;
     const out = formatMemoryContext(rows, 'director', 2000);
     assert.equal(out.length, 1);
     assert.ok(out[0].length < 2000, 'at most 8 preferences are listed');

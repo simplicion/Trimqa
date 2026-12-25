@@ -73,11 +73,9 @@ export class ContentCalendarService {
     }
 
     static async createCalendar(body: any, user: any) {
-        const startTime = Date.now();
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = (user?.id || requestContext.getStore()?.userId) as string;
 
-        // 1. Call AI Service to generate calendar data based on req.body
-        const aiResponse = await (new AiContentService()).generateContentCalendar(body, user.id);
+        const aiResponse = await (new AiContentService()).generateContentCalendar(body, userId);
 
         if (!aiResponse.success) {
             throw new Error(aiResponse.error || 'AI generation failed');
@@ -86,9 +84,8 @@ export class ContentCalendarService {
         const generatedPieces = aiResponse.data;
         const meta: any = aiResponse.meta || {};
 
-        // 2. Save Calendar Metadata
         const calendar = await prisma.contentCalendar.create({ data: {
-            companyId: companyId,
+            userId,
             name: body.name || `${body.brandName || body.brand_name || 'Brand'} Content Calendar`,
             startDate: body.startDate ? new Date(body.startDate) : new Date(),
             contentPillars: body.contentPillars || body.content_pillars || [],
@@ -103,10 +100,10 @@ export class ContentCalendarService {
             carouselsCount: generatedPieces.filter((p: any) => p.contentType?.toLowerCase() === 'carousel').length,
             metadata: { 
                 aiProviderUsed: meta.provider,
-                userId: user.id,
+                userId,
                 brandName: body.brandName || body.brand_name || 'Brand',
                 industry: body.industry || 'General',
-                subdomain: body.subdomain || 'company',
+                subdomain: body.subdomain || 'creator',
                 targetAudience: body.targetAudience || body.target_audience || 'General Audience',
                 platforms: body.platforms || [],
                 calendarDuration: body.durationWords || body.calendar_duration || '1 month',
@@ -115,11 +112,11 @@ export class ContentCalendarService {
             }
         } });
 
-        // 3. Save Calendar Pieces
         const piecesToInsert = generatedPieces.map((piece: any, index: number) => {
             const et = piece.engagementTarget || {};
             return {
                 calendarId: calendar.id,
+                userId,
                 dateScheduled: piece.dateScheduled ? new Date(piece.dateScheduled) : new Date(),
                 platform: piece.platform || 'General',
                 contentType: piece.contentType || 'Post',
@@ -143,16 +140,6 @@ export class ContentCalendarService {
                 data: piecesToInsert
             });
         }
-
-        // 4. Log AI Request
-        await prisma.aiRequestLog.create({ data: {
-            calendarId: calendar.id,
-            userId: user.id,
-            inputParameters: body,
-            aiResponseTimeMs: meta.durationMs || 0,
-            totalPiecesGenerated: piecesToInsert.length,
-            qualityScore: 0
-        } });
 
         return {
             status: 'success',

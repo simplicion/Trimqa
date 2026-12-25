@@ -1,6 +1,6 @@
 import { getDb } from '../publishing/http';
 import { CrossAccountAnalyticsSummary } from './types';
-import { requireCompanyId } from '../tenant-scope';
+import { requireUserId } from '../tenant-scope';
 import { fetchLivePlatformMetrics } from '../social-insights.service';
 
 /**
@@ -13,17 +13,17 @@ const cache = new Map<string, { at: number; value: Promise<CrossAccountAnalytics
 
 export class AnalyticsSubagent {
     static async getCrossAccountSummary(
-        companyId: string,
+        userId: string,
         projectId?: string,
         deps: { liveMetrics?: typeof fetchLivePlatformMetrics; now?: Date } = {},
     ): Promise<CrossAccountAnalyticsSummary> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         // Injected dependencies (tests) always compute fresh.
-        if (deps.liveMetrics || deps.now) return this.compute(companyId, projectId, deps);
-        const key = `${companyId}:${projectId || '*'}`;
+        if (deps.liveMetrics || deps.now) return this.compute(userId, projectId, deps);
+        const key = `${userId}:${projectId || '*'}`;
         const hit = cache.get(key);
         if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-        const value = this.compute(companyId, projectId, deps);
+        const value = this.compute(userId, projectId, deps);
         cache.set(key, { at: Date.now(), value });
         value.catch(() => cache.delete(key)); // a failure is never cached
         if (cache.size > 500) cache.delete(cache.keys().next().value as string);
@@ -31,12 +31,12 @@ export class AnalyticsSubagent {
     }
 
     private static async compute(
-        companyId: string,
+        userId: string,
         projectId: string | undefined,
         deps: { liveMetrics?: typeof fetchLivePlatformMetrics; now?: Date },
     ): Promise<CrossAccountAnalyticsSummary> {
         const db = getDb() as any;
-        const whereAccount: any = { companyId, isActive: true };
+        const whereAccount: any = { userId, isActive: true };
         if (projectId) whereAccount.projectId = projectId;
 
         const now = deps.now || new Date();
@@ -53,12 +53,12 @@ export class AnalyticsSubagent {
             ? await Promise.all([
                   db.socialPostVariant.groupBy({
                       by: ['socialAccountId'],
-                      where: { socialAccountId: { in: ids }, publishStatus: 'published', publishedAt: { gte: startOfMonth }, post: { companyId } },
+                      where: { socialAccountId: { in: ids }, publishStatus: 'published', publishedAt: { gte: startOfMonth }, post: { userId } },
                       _count: { _all: true },
                   }),
                   db.socialInteractionLog.groupBy({
                       by: ['socialAccountId'],
-                      where: { companyId, socialAccountId: { in: ids }, createdAt: { gte: startOfMonth } },
+                      where: { userId, socialAccountId: { in: ids }, createdAt: { gte: startOfMonth } },
                       _count: { _all: true },
                   }),
                   db.socialPostVariant.findMany({
@@ -84,7 +84,7 @@ export class AnalyticsSubagent {
 
         let live: Awaited<ReturnType<typeof fetchLivePlatformMetrics>> = [];
         if (projectId) {
-            live = await (deps.liveMetrics || fetchLivePlatformMetrics)({ projectId, companyId }).catch(() => []);
+            live = await (deps.liveMetrics || fetchLivePlatformMetrics)({ projectId, userId }).catch(() => []);
         }
 
         return {

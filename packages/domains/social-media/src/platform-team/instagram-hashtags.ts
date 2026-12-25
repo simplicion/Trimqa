@@ -9,20 +9,20 @@ import type { InstagramMedia } from '@workspace/ai/research';
 import { metaGraphUrl } from '../publishing/config';
 import { expectOk, getDb, providerFetch } from '../publishing/http';
 import { SocialTokenVault } from '../publishing/token-vault';
-import { VAULT_ACCOUNT_SELECT, requireCompanyId } from '../tenant-scope';
+import { VAULT_ACCOUNT_SELECT, requireUserId } from '../tenant-scope';
 
 type FetchJson = (url: string, what: string) => Promise<any>;
 
 const num = (v: unknown): number | null => (v === undefined || v === null || !Number.isFinite(Number(v)) ? null : Number(v));
 
 export async function instagramHashtagReader(
-    params: { companyId: string; projectId: string },
+    params: { userId: string; projectId: string },
     deps: { db?: any; getToken?: (account: any) => Promise<string>; fetchJson?: FetchJson } = {},
 ): Promise<((hashtag: string) => Promise<InstagramMedia[]>) | null> {
-    const companyId = requireCompanyId(params.companyId);
+    const ownerUserId = requireUserId(params.userId);
     const db = deps.db ?? getDb();
     const account = await db.socialAccount.findFirst({
-        where: { companyId, projectId: params.projectId, platform: 'instagram', isActive: true },
+        where: { userId: ownerUserId, projectId: params.projectId, platform: 'instagram', isActive: true },
         select: VAULT_ACCOUNT_SELECT,
     });
     if (!account?.platformAccountId) return null;

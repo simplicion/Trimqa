@@ -143,15 +143,15 @@ function fakeLlm(opts: FakeOptions = {}) {
 
 // ------------------------------------------------------------------ fixtures
 
-const PROJECT = { id: 'p1', companyId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Acme Coffee', description: 'Specialty coffee roaster', socialSettings: { defaultTimezone: 'Asia/Kolkata' } };
-const OTHER = { id: 'p2', companyId: 'co-2', projectType: 'social_media', deletedAt: null, name: 'Other Co', socialSettings: {} };
+const PROJECT = { id: 'p1', userId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Acme Coffee', description: 'Specialty coffee roaster', socialSettings: { defaultTimezone: 'Asia/Kolkata' } };
+const OTHER = { id: 'p2', userId: 'co-2', projectType: 'social_media', deletedAt: null, name: 'Other Co', socialSettings: {} };
 const BRAND = {
     brandType: 'company', brandPositioning: 'Specialty coffee without the snobbery', tone: 'Warm, witty', targetAudience: 'Home baristas',
     forbiddenWords: ['cheap', 'guarantee'], defaultHashtags: ['#acmecoffee'], standardCtas: ['Shop the roast'], targetPlatforms: ['instagram', 'tiktok', 'linkedin'],
 };
 
 function setup(opts: FakeOptions & { search?: WebSearchProvider | null; noKey?: boolean; now?: Date; hold?: boolean } = {}) {
-    const { db, tables } = fakeDb({ projects: [{ ...PROJECT }, { ...OTHER }], accounts: [{ id: 'a1', companyId: 'co-1', projectId: 'p1', platform: 'instagram', isActive: true }] });
+    const { db, tables } = fakeDb({ projects: [{ ...PROJECT }, { ...OTHER }], accounts: [{ id: 'a1', userId: 'co-1', projectId: 'p1', platform: 'instagram', isActive: true }] });
     const { llm, calls } = fakeLlm(opts);
     const jobs: Promise<void>[] = [];
     const events: any[] = [];
@@ -162,8 +162,8 @@ function setup(opts: FakeOptions & { search?: WebSearchProvider | null; noKey?: 
             if (opts.noKey) throw new AutopilotError('AI_NOT_CONFIGURED', 'No usable AI provider key');
             return llm;
         },
-        loadBrand: async (projectId, companyId) => {
-            if (!tables.project.find((p) => p.id === projectId && p.companyId === companyId)) throw new Error('not found');
+        loadBrand: async (projectId, userId) => {
+            if (!tables.project.find((p) => p.id === projectId && p.userId === userId)) throw new Error('not found');
             return { profile: BRAND };
         },
         search: opts.search ?? null,
@@ -174,8 +174,8 @@ function setup(opts: FakeOptions & { search?: WebSearchProvider | null; noKey?: 
     return { service: new AutopilotCalendarService(deps), tables, calls, jobs, events, setNow: (d: Date) => { now = d; } };
 }
 
-const start = (s: AutopilotCalendarService, body: any = {}, companyId = 'co-1', projectId = 'p1') =>
-    s.start({ companyId, userId: 'u1', projectId, body: { days: 30, startDate: '2026-10-01', ...body } });
+const start = (s: AutopilotCalendarService, body: any = {}, userId = 'co-1', projectId = 'p1') =>
+    s.start({ userId, projectId, body: { days: 30, startDate: '2026-10-01', ...body } });
 
 /** Minimal HTTP client (node:http, no keep-alive) - avoids a Windows libuv crash with fetch + --test-force-exit. */
 function httpJson(method: string, url: string, body?: unknown): Promise<{ status: number; json: () => Promise<any> }> {
@@ -202,7 +202,7 @@ test('full 30-day pipeline: valid pieces, all 5 hook types, scripts for reels, c
     assert.match(jobId, /^apj_/);
     await Promise.all(env.jobs);
 
-    const job = await env.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId });
+    const job = await env.service.getJob({ userId: 'co-1', projectId: 'p1', jobId });
     assert.equal(job.status, 'completed', JSON.stringify(job.error));
     assert.equal(job.progress, 100);
     assert.equal(job.stage, 'done');
@@ -220,7 +220,7 @@ test('full 30-day pipeline: valid pieces, all 5 hook types, scripts for reels, c
     assert.equal(rows.length, 30);
     const hookTypes = new Set<string>();
     for (const row of rows) {
-        assert.equal(row.companyId, 'co-1');
+        assert.equal(row.userId, 'co-1');
         const a = readAutopilotPayload(row)!;
         assert.ok(a, 'autopilot payload stored');
         hookTypes.add(a.hookType);
@@ -251,7 +251,7 @@ test('full 30-day pipeline: valid pieces, all 5 hook types, scripts for reels, c
     assert.equal(env.tables.socialPost.length, 30);
     for (const post of env.tables.socialPost) {
         assert.equal(post.status, 'draft');
-        assert.equal(post.companyId, 'co-1');
+        assert.equal(post.userId, 'co-1');
         assert.ok(rows.some((r) => r.id === post.calendarPieceId));
     }
     assert.ok(env.tables.socialPostVariant.some((v) => v.platform === 'linkedin'));
@@ -262,7 +262,7 @@ test('critic removes forbidden words and hashtags, caps hashtags per platform', 
     const env = setup({ days: 7 });
     const { jobId, calendarId } = await start(env.service, { days: 7 });
     await Promise.all(env.jobs);
-    assert.equal((await env.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId })).status, 'completed');
+    assert.equal((await env.service.getJob({ userId: 'co-1', projectId: 'p1', jobId })).status, 'completed');
     const rows = env.tables.calendarContentPiece.filter((p) => p.calendarId === calendarId);
     assert.equal(rows.length, 7);
     for (const row of rows) {
@@ -328,7 +328,7 @@ test('repair retry: invalid JSON once is repaired; the retry prompt includes the
     const env = setup({ days: 7, invalidOnceRole: 'strategist' });
     const { jobId } = await start(env.service, { days: 7 });
     await Promise.all(env.jobs);
-    assert.equal((await env.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId })).status, 'completed');
+    assert.equal((await env.service.getJob({ userId: 'co-1', projectId: 'p1', jobId })).status, 'completed');
     const strat = env.calls.filter((c) => c.role === 'strategist');
     assert.equal(strat.length, 2);
     assert.match(strat[1].prompt, /YOUR PREVIOUS REPLY WAS REJECTED/);
@@ -347,7 +347,7 @@ test('job failure path: agent keeps returning garbage -> job failed, calendar fa
     const env = setup({ days: 7, invalidRole: 'hook_script' });
     const { jobId, calendarId } = await start(env.service, { days: 7 });
     await Promise.all(env.jobs);
-    const job = await env.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId });
+    const job = await env.service.getJob({ userId: 'co-1', projectId: 'p1', jobId });
     assert.equal(job.status, 'failed');
     assert.equal(job.error!.code, 'AI_INVALID_OUTPUT');
     assert.equal(env.tables.contentCalendar.find((c) => c.id === calendarId).status, 'failed');
@@ -358,7 +358,7 @@ test('job failure path: provider error mid-run is recorded', async () => {
     const env = setup({ days: 7, failRole: 'copy' });
     const { jobId } = await start(env.service, { days: 7 });
     await Promise.all(env.jobs);
-    const job = await env.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId });
+    const job = await env.service.getJob({ userId: 'co-1', projectId: 'p1', jobId });
     assert.equal(job.status, 'failed');
     assert.equal(job.error!.code, 'AI_PROVIDER_ERROR');
 });
@@ -369,7 +369,7 @@ test('stalled job (no heartbeat for 15 min) is reported as failed and a new run 
     // The job never runs: simulates a server restart after the job was queued.
     await assert.rejects(start(env.service, { days: 7 }), (e: any) => e.code === 'CONFLICT' && e.statusCode === 409);
     env.setNow(new Date('2026-09-25T06:20:00Z'));
-    const job = await env.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId });
+    const job = await env.service.getJob({ userId: 'co-1', projectId: 'p1', jobId });
     assert.equal(job.status, 'failed');
     assert.equal(job.error!.code, 'JOB_STALLED');
     await start(env.service, { days: 7 });
@@ -382,11 +382,11 @@ test('tenant isolation: another company cannot start, read or regenerate', async
     const piece = env.tables.calendarContentPiece.find((p) => p.calendarId === calendarId);
 
     await assert.rejects(start(env.service, { days: 7 }, 'co-2', 'p1'), (e: any) => e.code === 'NOT_FOUND');
-    await assert.rejects(env.service.getJob({ companyId: 'co-2', projectId: 'p1', jobId }), (e: any) => e.code === 'NOT_FOUND');
-    await assert.rejects(env.service.getJob({ companyId: 'co-2', projectId: 'p2', jobId }), (e: any) => e.code === 'NOT_FOUND');
-    await assert.rejects(env.service.getJob({ companyId: 'co-1', projectId: 'p-wrong', jobId }), (e: any) => e.code === 'NOT_FOUND');
-    await assert.rejects(env.service.regeneratePiece({ companyId: 'co-2', projectId: 'p2', pieceId: piece.id, instruction: 'x' }), (e: any) => e.code === 'NOT_FOUND');
-    assert.equal(env.tables.contentCalendar.filter((c) => c.companyId === 'co-2').length, 0);
+    await assert.rejects(env.service.getJob({ userId: 'co-2', projectId: 'p1', jobId }), (e: any) => e.code === 'NOT_FOUND');
+    await assert.rejects(env.service.getJob({ userId: 'co-2', projectId: 'p2', jobId }), (e: any) => e.code === 'NOT_FOUND');
+    await assert.rejects(env.service.getJob({ userId: 'co-1', projectId: 'p-wrong', jobId }), (e: any) => e.code === 'NOT_FOUND');
+    await assert.rejects(env.service.regeneratePiece({ userId: 'co-2', projectId: 'p2', pieceId: piece.id, instruction: 'x' }), (e: any) => e.code === 'NOT_FOUND');
+    assert.equal(env.tables.contentCalendar.filter((c) => c.userId === 'co-2').length, 0);
 });
 
 test('missing AI key: 503 AI_NOT_CONFIGURED before anything is created', async () => {
@@ -411,14 +411,14 @@ test('regenerate one piece with an instruction updates the row and its draft pos
     const { calendarId } = await start(env.service, { days: 7, createDrafts: true });
     await Promise.all(env.jobs);
     const row = env.tables.calendarContentPiece.find((p) => p.calendarId === calendarId);
-    const res = await env.service.regeneratePiece({ companyId: 'co-1', projectId: 'p1', pieceId: row.id, instruction: 'Make it about cold brew' });
+    const res = await env.service.regeneratePiece({ userId: 'co-1', projectId: 'p1', pieceId: row.id, instruction: 'Make it about cold brew' });
     assert.match(res.piece.headline as string, / v2$/);
     const regenCalls = env.calls.filter((c) => c.role === 'regenerate');
     assert.equal(regenCalls.length, 2, 'hook/script + copy');
     assert.ok(regenCalls.every((c) => c.prompt.includes('Make it about cold brew')));
     const post = env.tables.socialPost.find((p) => p.calendarPieceId === row.id);
     assert.match(post.title, / v2$/);
-    await assert.rejects(env.service.regeneratePiece({ companyId: 'co-1', projectId: 'p1', pieceId: row.id, instruction: '  ' }), (e: any) => e.code === 'INVALID_INPUT');
+    await assert.rejects(env.service.regeneratePiece({ userId: 'co-1', projectId: 'p1', pieceId: row.id, instruction: '  ' }), (e: any) => e.code === 'INVALID_INPUT');
 });
 
 test('research: uses search results and cites only returned URLs; no key -> researchUsed false', async () => {
@@ -426,7 +426,7 @@ test('research: uses search results and cites only returned URLs; no key -> rese
     const env = setup({ days: 7, search });
     const { jobId, calendarId } = await start(env.service, { days: 7 });
     await Promise.all(env.jobs);
-    const job = await env.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId });
+    const job = await env.service.getJob({ userId: 'co-1', projectId: 'p1', jobId });
     assert.equal(job.researchUsed, true);
     const cal = env.tables.contentCalendar.find((c) => c.id === calendarId);
     assert.deepEqual(cal.metadata.autopilot.research.trends[0].sourceUrls, ['https://news.example.com/cold-brew']);
@@ -435,7 +435,7 @@ test('research: uses search results and cites only returned URLs; no key -> rese
     const env2 = setup({ days: 7, search: failing });
     const r2 = await start(env2.service, { days: 7 });
     await Promise.all(env2.jobs);
-    const j2 = await env2.service.getJob({ companyId: 'co-1', projectId: 'p1', jobId: r2.jobId });
+    const j2 = await env2.service.getJob({ userId: 'co-1', projectId: 'p1', jobId: r2.jobId });
     assert.equal(j2.status, 'completed');
     assert.equal(j2.researchUsed, false);
     assert.match(env2.tables.contentCalendar[0].metadata.autopilot.research.error, /HTTP 500/);
@@ -449,10 +449,10 @@ test('zonedTimeToUtc handles DST (America/New_York)', () => {
 test('HTTP routes: 202 start, 200 job, 503 when AI is not configured, 404 across tenants', async () => {
     const env = setup({ days: 7 });
     const noKey = setup({ noKey: true });
-    const mk = (service: AutopilotCalendarService, companyId: string) => {
+    const mk = (service: AutopilotCalendarService, userId: string) => {
         const app = express();
         app.use(express.json());
-        app.use((req: any, _res, next) => { req.user = { id: 'u1', companyId }; next(); });
+        app.use((req: any, _res, next) => { req.user = { id: userId }; next(); });
         app.use('/projects/:id/autopilot', createAutopilotRouter(() => service));
         return new Promise<{ url: string; close: () => Promise<void> }>((resolve) => {
             const srv = app.listen(0, () => resolve({
@@ -490,12 +490,12 @@ test('HTTP routes: 202 start, 200 job, 503 when AI is not configured, 404 across
 
 test('budget: the estimate bounds what a 30-day run really calls, per agent; cost only when prices are configured', async () => {
     const env = setup();
-    const est = await env.service.estimate({ companyId: 'co-1', projectId: 'p1', body: { days: 30 } as any });
+    const est = await env.service.estimate({ userId: 'co-1', projectId: 'p1', body: { days: 30 } as any });
     assert.equal(est.budget.pieces, 30);
     assert.equal(est.pricesConfigured, false);
     assert.equal(est.outputCeilingUsd, null);
-    await assert.rejects(env.service.estimate({ companyId: 'co-2', projectId: 'p1', body: { days: 30 } as any }), (e: any) => e.code === 'NOT_FOUND');
-    await assert.rejects(env.service.estimate({ companyId: 'co-1', projectId: 'p1', body: { days: 9 } as any }), (e: any) => e.code === 'INVALID_INPUT');
+    await assert.rejects(env.service.estimate({ userId: 'co-2', projectId: 'p1', body: { days: 30 } as any }), (e: any) => e.code === 'NOT_FOUND');
+    await assert.rejects(env.service.estimate({ userId: 'co-1', projectId: 'p1', body: { days: 9 } as any }), (e: any) => e.code === 'INVALID_INPUT');
 
     const { calendarId } = await start(env.service, {});
     await Promise.all(env.jobs);

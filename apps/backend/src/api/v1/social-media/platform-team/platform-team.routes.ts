@@ -20,7 +20,7 @@
  *   POST /draft             {idea, format?, projectId?, ...}          AI (503 AI_NOT_CONFIGURED without a key)
  *   POST /repurpose         {text, projectId?}                        AI
  *
- * Tenant = the authenticated user's company (req.user); it is never read from headers, body or query.
+ * User = the authenticated user (req.user); it is never read from headers, body or query.
  */
 import { Router, Request, Response } from 'express';
 import type { PlatformTeamService } from '@workspace/social-media';
@@ -38,17 +38,17 @@ function sendError(res: Response, err: any) {
     return res.status(500).json({ success: false, code: 'INTERNAL', error: 'Unexpected error' });
 }
 
-const companyOf = (req: Request) => (req as any).user?.companyId;
+const userOf = (req: Request) => String((req as any).user?.id || '');
 
 export function createPlatformTeamRouter(getService: () => PlatformTeamService = defaultService) {
     const router = Router({ mergeParams: true });
 
-    const handle = (fn: (ctx: { req: Request; platform: any; companyId: string; svc: PlatformTeamService }) => unknown | Promise<unknown>) =>
+    const handle = (fn: (ctx: { req: Request; platform: any; userId: string; svc: PlatformTeamService }) => unknown | Promise<unknown>) =>
         async (req: Request, res: Response) => {
             try {
-                const companyId = companyOf(req);
-                if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
-                const data = await fn({ req, platform: parsePlatform(req.params.platform), companyId, svc: getService() });
+                const userId = userOf(req);
+                if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+                const data = await fn({ req, platform: parsePlatform(req.params.platform), userId, svc: getService() });
                 res.json({ success: true, data });
             } catch (err) {
                 sendError(res, err);
@@ -56,75 +56,75 @@ export function createPlatformTeamRouter(getService: () => PlatformTeamService =
         };
 
     router.get('/spec', handle(({ svc, platform }) => svc.spec(platform)));
-    router.get('/overview', handle(({ svc, platform, companyId, req }) => svc.overview(platform, { companyId, projectId: String(req.query.projectId || '') })));
+    router.get('/overview', handle(({ svc, platform, userId, req }) => svc.overview(platform, { userId, projectId: String(req.query.projectId || '') })));
 
     router.post('/hooks/score', handle(({ svc, platform, req }) => svc.scoreHooks(platform, req.body)));
-    router.post('/hooks/improve', handle(({ svc, platform, companyId, req }) => svc.improveHook(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/hooks/improve', handle(({ svc, platform, userId, req }) => svc.improveHook(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/beat-sheet', handle(({ svc, platform, req }) => svc.beatSheet(platform, req.body)));
     router.post('/copy/lint', handle(({ svc, platform, req }) => svc.lintCopy(platform, req.body)));
     router.post('/thread', handle(({ svc, req }) => svc.thread(req.body)));
     router.post('/humanize', handle(({ svc, req }) => svc.humanize(req.body)));
     router.post('/profile/audit', handle(({ svc, platform, req }) => svc.auditProfile(platform, req.body)));
-    router.post('/profile/audit-connected', handle(({ svc, platform, companyId, req }) => svc.auditConnected(platform, { companyId, projectId: String(req.body?.projectId || '') })));
-    router.post('/check/reaction', handle(({ svc, platform, companyId, req }) => svc.reaction(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/profile/audit-connected', handle(({ svc, platform, userId, req }) => svc.auditConnected(platform, { userId, projectId: String(req.body?.projectId || '') })));
+    router.post('/check/reaction', handle(({ svc, platform, userId, req }) => svc.reaction(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/outliers', handle(({ svc, req }) => svc.outliers(req.body)));
     router.post('/comments/triage', handle(({ svc, req }) => svc.triage(req.body)));
     router.post('/posts/audit', handle(({ svc, platform, req }) => svc.auditPost(platform, req.body)));
 
     // Own post metrics: stored numbers from each platform's API, ranked against the account's own median.
-    router.get('/posts/outliers', handle(({ svc, platform, companyId, req }) => svc.ownOutliers(platform, { companyId, projectId: String(req.query.projectId || '') })));
-    router.post('/posts/refresh-metrics', handle(({ svc, platform, companyId, req }) => svc.refreshMetrics(platform, { companyId, projectId: String(req.body?.projectId || ''), force: req.body?.force === true })));
+    router.get('/posts/outliers', handle(({ svc, platform, userId, req }) => svc.ownOutliers(platform, { userId, projectId: String(req.query.projectId || '') })));
+    router.post('/posts/refresh-metrics', handle(({ svc, platform, userId, req }) => svc.refreshMetrics(platform, { userId, projectId: String(req.body?.projectId || ''), force: req.body?.force === true })));
 
     // Competitor radar through official APIs (Instagram business discovery, YouTube Data API, X API).
-    router.get('/radar', handle(({ svc, platform, companyId, req }) => svc.radar(platform, { companyId, projectId: String(req.query.projectId || '') })));
-    router.put('/radar', handle(({ svc, platform, companyId, req }) => svc.setRadar(platform, { companyId, projectId: String(req.body?.projectId || ''), handles: req.body?.handles })));
-    router.post('/radar/scan', handle(({ svc, platform, companyId, req }) => svc.scanRadar(platform, { companyId, projectId: String(req.body?.projectId || '') })));
-    router.post('/radar/analyze-ideas', handle(({ svc, platform, companyId, req }) => svc.analyzeRadarIdeas(platform, { companyId, projectId: String(req.body?.projectId || '') })));
+    router.get('/radar', handle(({ svc, platform, userId, req }) => svc.radar(platform, { userId, projectId: String(req.query.projectId || '') })));
+    router.put('/radar', handle(({ svc, platform, userId, req }) => svc.setRadar(platform, { userId, projectId: String(req.body?.projectId || ''), handles: req.body?.handles })));
+    router.post('/radar/scan', handle(({ svc, platform, userId, req }) => svc.scanRadar(platform, { userId, projectId: String(req.body?.projectId || '') })));
+    router.post('/radar/analyze-ideas', handle(({ svc, platform, userId, req }) => svc.analyzeRadarIdeas(platform, { userId, projectId: String(req.body?.projectId || '') })));
 
     // AI reply drafts for one triaged inbox conversation (drafts only; sending stays in the inbox).
-    router.post('/replies/draft', handle(({ svc, platform, companyId, req }) => svc.draftReplies(platform, { companyId, projectId: String(req.body?.projectId || ''), conversationId: String(req.body?.conversationId || '') })));
+    router.post('/replies/draft', handle(({ svc, platform, userId, req }) => svc.draftReplies(platform, { userId, projectId: String(req.body?.projectId || ''), conversationId: String(req.body?.conversationId || '') })));
 
-    router.get('/videos', handle(({ platform, companyId, req }) => {
+    router.get('/videos', handle(({ platform, userId, req }) => {
         const { PlatformVideosService } = require('@workspace/social-media');
         return PlatformVideosService.listPlatformVideos(platform, {
-            companyId,
+            userId,
             projectId: String(req.query.projectId || ''),
             query: typeof req.query.q === 'string' ? req.query.q : undefined,
         });
     }));
 
-    router.get('/videos/:mediaId/comments', handle(({ platform, companyId, req }) => {
+    router.get('/videos/:mediaId/comments', handle(({ platform, userId, req }) => {
         const { PlatformVideosService } = require('@workspace/social-media');
         return PlatformVideosService.getVideoComments(platform, String(req.params.mediaId), {
-            companyId,
+            userId,
             projectId: String(req.query.projectId || ''),
             socialAccountId: typeof req.query.socialAccountId === 'string' ? req.query.socialAccountId : undefined,
             postId: typeof req.query.postId === 'string' ? req.query.postId : undefined,
         });
     }));
 
-    router.post('/comments/:commentId/like', handle(({ platform, companyId, req }) => {
+    router.post('/comments/:commentId/like', handle(({ platform, userId, req }) => {
         const { PlatformVideosService } = require('@workspace/social-media');
         return PlatformVideosService.likeVideoComment(platform, String(req.params.commentId), {
-            companyId,
+            userId,
             projectId: String(req.body?.projectId || ''),
             socialAccountId: typeof req.body?.socialAccountId === 'string' ? req.body.socialAccountId : undefined,
         });
     }));
 
-    router.post('/comments/:commentId/reply', handle(({ platform, companyId, req }) => {
+    router.post('/comments/:commentId/reply', handle(({ platform, userId, req }) => {
         const { PlatformVideosService } = require('@workspace/social-media');
         return PlatformVideosService.replyToVideoComment(platform, String(req.params.commentId), {
-            companyId,
+            userId,
             projectId: String(req.body?.projectId || ''),
             socialAccountId: typeof req.body?.socialAccountId === 'string' ? req.body.socialAccountId : undefined,
             text: String(req.body?.text || ''),
         });
     }));
 
-    router.post('/draft', handle(({ svc, platform, companyId, req }) => svc.draft(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
-    router.post('/repurpose', handle(({ svc, platform, companyId, req }) => svc.repurpose(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
-    router.post('/discover-ideas', handle(({ svc, platform, companyId, req }) => svc.discoverIdeas(platform, { companyId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/draft', handle(({ svc, platform, userId, req }) => svc.draft(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/repurpose', handle(({ svc, platform, userId, req }) => svc.repurpose(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/discover-ideas', handle(({ svc, platform, userId, req }) => svc.discoverIdeas(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
 
     return router;
 }

@@ -113,7 +113,7 @@ export function toPublicAccount(
     };
 }
 
-export async function listUserAgentAccounts(userId: string, companyId: string): Promise<{
+export async function listUserAgentAccounts(userId: string): Promise<{
     accounts: PublicAgentAccount[];
     hasConnectedAgent: boolean;
     defaultProvider: VideoAgentProvider | null;
@@ -123,7 +123,7 @@ export async function listUserAgentAccounts(userId: string, companyId: string): 
     const db = prisma as any;
     const [rows, jobRows]: [any[], any[]] = await Promise.all([
         db.userVideoAgentAccount.findMany({
-            where: { userId, companyId },
+            where: { userId },
             select: {
                 provider: true,
                 status: true,
@@ -139,7 +139,7 @@ export async function listUserAgentAccounts(userId: string, companyId: string): 
             },
         }),
         db.videoRenderJob.findMany({
-            where: { userId, companyId },
+            where: { userId },
             select: {
                 provider: true,
                 status: true,
@@ -216,7 +216,6 @@ function buildAuthInstructions(provider: VideoAgentProvider, stateNonce: string)
 
 export async function startAgentAuthSession(params: {
     userId: string;
-    companyId: string;
     provider: VideoAgentProvider;
 }) {
     const db = prisma as any;
@@ -226,7 +225,6 @@ export async function startAgentAuthSession(params: {
     if (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE') {
         const session = await db.userVideoAgentAuthSession.create({
             data: {
-                companyId: params.companyId,
                 userId: params.userId,
                 provider: params.provider,
                 status: 'pending',
@@ -268,7 +266,6 @@ export async function startAgentAuthSession(params: {
     const { authUrl, instructions } = buildAuthInstructions(params.provider, stateNonce);
     const session = await db.userVideoAgentAuthSession.create({
         data: {
-            companyId: params.companyId,
             userId: params.userId,
             provider: params.provider,
             status: 'awaiting_code',
@@ -289,7 +286,6 @@ export async function startAgentAuthSession(params: {
 
 export async function completeAgentAuthSession(params: {
     userId: string;
-    companyId: string;
     provider: VideoAgentProvider;
     sessionId: string;
     authCode?: string;
@@ -302,7 +298,6 @@ export async function completeAgentAuthSession(params: {
         where: {
             id: params.sessionId,
             userId: params.userId,
-            companyId: params.companyId,
             provider: params.provider,
         },
     });
@@ -334,7 +329,7 @@ export async function completeAgentAuthSession(params: {
     ) {
         const { encrypted: codeEnc } = encryptCredentialBundle(
             { authCode: code, accountLabel: params.accountLabel || null },
-            { companyId: params.companyId, userId: params.userId, provider: params.provider }
+            { userId: params.userId, provider: params.provider }
         );
         await db.userVideoAgentAuthSession.update({
             where: { id: session.id },
@@ -370,13 +365,12 @@ export async function completeAgentAuthSession(params: {
           };
 
     const { encrypted, keyId } = encryptCredentialBundle(bundlePayload, {
-        companyId: params.companyId,
         userId: params.userId,
         provider: params.provider,
     });
 
     const existingCount = await db.userVideoAgentAccount.count({
-        where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+        where: { userId: params.userId, status: 'CONNECTED' },
     });
 
     const account = await db.userVideoAgentAccount.upsert({
@@ -387,7 +381,6 @@ export async function completeAgentAuthSession(params: {
             },
         },
         update: {
-            companyId: params.companyId,
             authMode: 'oauth_session',
             accountLabel: maskAccountLabel(params.accountLabel) || null,
             status: 'CONNECTED',
@@ -401,7 +394,6 @@ export async function completeAgentAuthSession(params: {
             ...(existingCount === 0 ? { isDefault: true } : {}),
         },
         create: {
-            companyId: params.companyId,
             userId: params.userId,
             provider: params.provider,
             authMode: 'oauth_session',
@@ -424,7 +416,6 @@ export async function completeAgentAuthSession(params: {
 
 export async function connectAgentApiKey(params: {
     userId: string;
-    companyId: string;
     provider: VideoAgentProvider;
     apiKey: string;
     accountLabel?: string;
@@ -436,12 +427,12 @@ export async function connectAgentApiKey(params: {
 
     const { encrypted, keyId } = encryptCredentialBundle(
         { apiKey: trimmedKey, linkedAt: new Date().toISOString() },
-        { companyId: params.companyId, userId: params.userId, provider: params.provider }
+        { userId: params.userId, provider: params.provider }
     );
 
     const db = prisma as any;
     const existingCount = await db.userVideoAgentAccount.count({
-        where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+        where: { userId: params.userId, status: 'CONNECTED' },
     });
 
     const maskedKeyLabel =
@@ -455,7 +446,6 @@ export async function connectAgentApiKey(params: {
             },
         },
         update: {
-            companyId: params.companyId,
             authMode: 'api_key',
             accountLabel: maskedKeyLabel,
             status: 'CONNECTED',
@@ -469,7 +459,6 @@ export async function connectAgentApiKey(params: {
             ...(existingCount === 0 ? { isDefault: true } : {}),
         },
         create: {
-            companyId: params.companyId,
             userId: params.userId,
             provider: params.provider,
             authMode: 'api_key',
@@ -486,14 +475,12 @@ export async function connectAgentApiKey(params: {
 
 export async function setDefaultAgentProvider(params: {
     userId: string;
-    companyId: string;
     provider: VideoAgentProvider;
 }) {
     const db = prisma as any;
     const target = await db.userVideoAgentAccount.findFirst({
         where: {
             userId: params.userId,
-            companyId: params.companyId,
             provider: params.provider,
             status: 'CONNECTED',
         },
@@ -504,7 +491,7 @@ export async function setDefaultAgentProvider(params: {
 
     await db.$transaction([
         db.userVideoAgentAccount.updateMany({
-            where: { userId: params.userId, companyId: params.companyId },
+            where: { userId: params.userId },
             data: { isDefault: false },
         }),
         db.userVideoAgentAccount.update({
@@ -518,14 +505,12 @@ export async function setDefaultAgentProvider(params: {
 
 export async function disconnectAgentProvider(params: {
     userId: string;
-    companyId: string;
     provider: VideoAgentProvider;
 }) {
     const db = prisma as any;
     const existing = await db.userVideoAgentAccount.findFirst({
         where: {
             userId: params.userId,
-            companyId: params.companyId,
             provider: params.provider,
         },
     });
@@ -551,7 +536,7 @@ export async function disconnectAgentProvider(params: {
     // If that was the default provider, promote the other connected provider if any.
     if (existing.isDefault) {
         const fallback = await db.userVideoAgentAccount.findFirst({
-            where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+            where: { userId: params.userId, status: 'CONNECTED' },
         });
         if (fallback) {
             await db.userVideoAgentAccount.update({
@@ -576,7 +561,6 @@ async function enqueueRenderJobId(jobId: string): Promise<void> {
 
 export async function createRenderJob(params: {
     userId: string;
-    companyId: string;
     provider?: VideoAgentProvider;
     prompt: string;
     instructions?: Record<string, unknown>;
@@ -592,7 +576,6 @@ export async function createRenderJob(params: {
 
     const { instructions: validatedInstructions, assets: validatedAssets } = validateJobInstructionsAndAssets({
         userId: params.userId,
-        companyId: params.companyId,
         instructions: params.instructions,
         sourceAssets: (params.instructions as any)?.sourceAssets,
     });
@@ -603,7 +586,6 @@ export async function createRenderJob(params: {
     const activeCount = await db.videoRenderJob.count({
         where: {
             userId: params.userId,
-            companyId: params.companyId,
             status: { in: ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
         },
     });
@@ -615,13 +597,12 @@ export async function createRenderJob(params: {
         );
     }
 
-    // Resolve owning user's connected agent account (strict userId + companyId isolation).
+    // Resolve owning user's connected agent account (strict userId isolation).
     let account: any = null;
     if (params.provider) {
         account = await db.userVideoAgentAccount.findFirst({
             where: {
                 userId: params.userId,
-                companyId: params.companyId,
                 provider: params.provider,
                 status: 'CONNECTED',
             },
@@ -629,10 +610,10 @@ export async function createRenderJob(params: {
     } else {
         account =
             (await db.userVideoAgentAccount.findFirst({
-                where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED', isDefault: true },
+                where: { userId: params.userId, status: 'CONNECTED', isDefault: true },
             })) ||
             (await db.userVideoAgentAccount.findFirst({
-                where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+                where: { userId: params.userId, status: 'CONNECTED' },
             }));
     }
 
@@ -659,7 +640,7 @@ export async function createRenderJob(params: {
 
     if (params.parentJobId) {
         const parent = await db.videoRenderJob.findFirst({
-            where: { id: params.parentJobId, userId: params.userId, companyId: params.companyId },
+            where: { id: params.parentJobId, userId: params.userId },
             select: { id: true },
         });
         if (!parent) {
@@ -670,11 +651,11 @@ export async function createRenderJob(params: {
     if (!params.styleId && !(validatedInstructions as any).editingStyle && (validatedInstructions as any).usePersonalMemory !== false) {
         const memStyle =
             (await db.videoAgentStyle.findFirst({
-                where: { userId: params.userId, companyId: params.companyId, isDefault: true, learnedNotesMd: { not: null } },
+                where: { userId: params.userId, isDefault: true, learnedNotesMd: { not: null } },
                 select: { learnedNotesMd: true },
             })) ||
             (await db.videoAgentStyle.findFirst({
-                where: { userId: params.userId, companyId: params.companyId, learnedNotesMd: { not: null } },
+                where: { userId: params.userId, learnedNotesMd: { not: null } },
                 orderBy: { lastUsedAt: 'desc' },
                 select: { learnedNotesMd: true },
             }));
@@ -685,7 +666,6 @@ export async function createRenderJob(params: {
 
     const job = await db.videoRenderJob.create({
         data: {
-            companyId: params.companyId,
             userId: params.userId,
             agentAccountId: account.id,
             provider: account.provider,
@@ -737,21 +717,21 @@ export function toPublicJob(row: any) {
     };
 }
 
-export async function listUserRenderJobs(params: { userId: string; companyId: string; limit?: number }) {
+export async function listUserRenderJobs(params: { userId: string; limit?: number }) {
     const db = prisma as any;
     const take = Math.min(Math.max(Number(params.limit || 25), 1), 100);
     const rows: any[] = await db.videoRenderJob.findMany({
-        where: { userId: params.userId, companyId: params.companyId },
+        where: { userId: params.userId },
         orderBy: { queuedAt: 'desc' },
         take,
     });
     return rows.map(toPublicJob);
 }
 
-export async function getUserRenderJob(params: { userId: string; companyId: string; jobId: string }) {
+export async function getUserRenderJob(params: { userId: string; jobId: string }) {
     const db = prisma as any;
     const row = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.jobId, userId: params.userId },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -759,10 +739,10 @@ export async function getUserRenderJob(params: { userId: string; companyId: stri
     return toPublicJob(row);
 }
 
-export async function cancelUserRenderJob(params: { userId: string; companyId: string; jobId: string }) {
+export async function cancelUserRenderJob(params: { userId: string; jobId: string }) {
     const db = prisma as any;
     const row = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.jobId, userId: params.userId },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -781,10 +761,10 @@ export async function cancelUserRenderJob(params: { userId: string; companyId: s
     return toPublicJob(updated);
 }
 
-export async function deleteUserRenderJob(params: { userId: string; companyId: string; jobId: string }) {
+export async function deleteUserRenderJob(params: { userId: string; jobId: string }) {
     const db = prisma as any;
     const row = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.jobId, userId: params.userId },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -799,14 +779,13 @@ export async function deleteUserRenderJob(params: { userId: string; companyId: s
 
 export async function resumeRenderJob(params: {
     userId: string;
-    companyId: string;
     jobId: string;
     provider?: VideoAgentProvider;
     prompt?: string;
 }) {
     const db = prisma as any;
     const prev = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.jobId, userId: params.userId },
     });
     if (!prev) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');
@@ -822,7 +801,6 @@ export async function resumeRenderJob(params: {
 
     const createdJob = await createRenderJob({
         userId: params.userId,
-        companyId: params.companyId,
         provider: params.provider, // Defaults to user's currently active/default connected account
         parentJobId: prev.id,
         styleId: prev.styleId || null,
@@ -840,7 +818,7 @@ export async function resumeRenderJob(params: {
     if (prev.calendarPieceId) {
         await db.videoCalendarAutomation
             .updateMany({
-                where: { calendarPieceId: prev.calendarPieceId, companyId: params.companyId },
+                where: { calendarPieceId: prev.calendarPieceId, userId: params.userId },
                 data: { renderJobId: createdJob.id, status: 'RENDERING', lastError: null },
             })
             .catch(() => {});
@@ -851,7 +829,6 @@ export async function resumeRenderJob(params: {
 
 export async function reviseRenderJob(params: {
     userId: string;
-    companyId: string;
     jobId: string;
     provider?: VideoAgentProvider;
     prompt: string;
@@ -859,7 +836,7 @@ export async function reviseRenderJob(params: {
 }) {
     const db = prisma as any;
     const prev = await db.videoRenderJob.findFirst({
-        where: { id: params.jobId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.jobId, userId: params.userId },
     });
     if (!prev) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');
@@ -878,7 +855,6 @@ export async function reviseRenderJob(params: {
 
     return createRenderJob({
         userId: params.userId,
-        companyId: params.companyId,
         provider: params.provider,
         parentJobId: prev.id,
         styleId: prev.styleId || null,
@@ -892,7 +868,6 @@ export async function reviseRenderJob(params: {
 
 export async function notifyJobOutcome(job: {
     id: string;
-    companyId: string;
     userId: string;
     agentAccountId?: string | null;
     provider?: string | null;
@@ -916,7 +891,6 @@ export async function notifyJobOutcome(job: {
     if (job.status === 'COMPLETED') {
         if (handledByCalendarAuto) return; // Calendar automation already sent rich auto-scheduled/published push
         await sendPushToUser({
-            companyId: job.companyId,
             userId: job.userId,
             title: 'Your 2D video is ready!',
             body: 'Tap to watch, save, or post your rendered animation.',
@@ -940,7 +914,6 @@ export async function notifyJobOutcome(job: {
                     ? ` Resets in ${formatDurationWait(quota.quotaRemainingSeconds * 1000)}.`
                     : '';
             await sendPushToUser({
-                companyId: job.companyId,
                 userId: job.userId,
                 title: `${provName} credits exhausted`,
                 body: `Your video progress was saved!${waitStr} Connect a new account now to continue immediately, or wait until quota refreshes.`,
@@ -954,7 +927,6 @@ export async function notifyJobOutcome(job: {
             return;
         }
         await sendPushToUser({
-            companyId: job.companyId,
             userId: job.userId,
             title: '2D video render paused',
             body: job.errorMessage || 'Tap to view details and continue your video.',

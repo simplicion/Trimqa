@@ -2,36 +2,27 @@ import { prisma, requestContext } from '@workspace/db';
 import { aiContentService, expandAutopilotFields } from '@workspace/ai';
 import { SocialProjectService } from './social-project.service';
 import { getDb } from './publishing/http';
-import { notFound, pieceScope, requireCompanyId } from './tenant-scope';
+import { notFound, pieceScope, requireUserId } from './tenant-scope';
 
-/** The caller's company: explicit (from the verified JWT) or the request context. Never "any company". */
-const tenantOf = (companyId?: string) => requireCompanyId(companyId || (requestContext.getStore()?.companyId as string | undefined));
+const tenantOf = (userId?: string) => requireUserId(userId || (requestContext.getStore()?.userId as string | undefined));
 
-/** Fields a client may never write through the generic update endpoints. */
-const IMMUTABLE_FIELDS = ['id', '_id', 'companyId', 'company', 'createdAt', 'updatedAt'];
+const IMMUTABLE_FIELDS = ['id', '_id', 'userId', 'companyId', 'company', 'createdAt', 'updatedAt'];
 
-/**
- * Legacy content calendars. Every read/write carries the caller's companyId: lookups use findFirst, writes use
- * update / deleteMany with `companyId` in the where. findUnique / update / delete by id alone bypass the Prisma
- * tenant filter (packages/db/src/index.ts), so another company's id is always a 404.
- */
 export class ContentCalendarService {
-    /** 404 unless the calendar exists and belongs to the company. */
-    private static async ownedCalendar(id: string, companyId: string) {
-        const calendar = await getDb().contentCalendar.findFirst({ where: { id, companyId } });
+    private static async ownedCalendar(id: string, userId: string) {
+        const calendar = await getDb().contentCalendar.findFirst({ where: { id, userId } });
         if (!calendar) throw notFound('Calendar');
         return calendar;
     }
 
-    /** 404 unless the project exists and belongs to the company. */
-    private static async assertOwnedProject(projectId: string, companyId: string) {
-        const project = await getDb().project.findFirst({ where: { id: projectId, companyId }, select: { id: true } });
+    private static async assertOwnedProject(projectId: string, userId: string) {
+        const project = await getDb().project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
         if (!project) throw notFound('Project');
     }
 
-    static async listCalendars(limit: number = 10, offset: number = 0, explicitCompanyId?: string, projectId?: string) {
-        const companyId = tenantOf(explicitCompanyId);
-        const where: any = { companyId };
+    static async listCalendars(limit: number = 10, offset: number = 0, explicitUserId?: string, projectId?: string) {
+        const userId = tenantOf(explicitUserId);
+        const where: any = { userId };
         if (projectId) where.projectId = projectId;
         const calendars: any[] = await getDb().contentCalendar.findMany({
             where,
@@ -57,9 +48,9 @@ export class ContentCalendarService {
         return mappedCalendars;
     }
 
-    static async getCalendar(id: string, explicitCompanyId?: string) {
-        const companyId = tenantOf(explicitCompanyId);
-        const calendar = await this.ownedCalendar(id, companyId);
+    static async getCalendar(id: string, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        const calendar = await this.ownedCalendar(id, userId);
 
         const pieces: any[] = await getDb().calendarContentPiece.findMany({
             where: { calendarId: calendar.id },
@@ -101,17 +92,15 @@ export class ContentCalendarService {
         return { calendar: mappedCalendar, pieces: mappedPieces };
     }
 
-    static async createCalendar(body: any, user: any, explicitCompanyId?: string) {
-        const companyId = tenantOf(explicitCompanyId || user?.companyId);
+    static async createCalendar(body: any, user: any, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId || user?.id);
 
-        // Verify the project before spending AI credits: a project of another company is a 404, not a silent skip.
-        if (body.projectId) await this.assertOwnedProject(String(body.projectId), companyId);
+        if (body.projectId) await this.assertOwnedProject(String(body.projectId), userId);
 
-        // 1. Resolve Brand Consciousness if projectId is provided
         let brandConsciousness = body.brandConsciousness;
         if (body.projectId && !brandConsciousness) {
             try {
-                brandConsciousness = await SocialProjectService.getProjectBrandConsciousness(body.projectId, companyId);
+                brandConsciousness = await SocialProjectService.getProjectBrandConsciousness(body.projectId, userId);
             } catch (e) {
                 console.warn('[ContentCalendarService] Failed to load brand consciousness:', e);
             }
@@ -124,8 +113,7 @@ export class ContentCalendarService {
             contentPillars: brandConsciousness?.contentPillars || body.contentPillars || body.content_pillars
         };
 
-        // 2. Call AI Service to generate calendar data based on enrichedBody
-        const aiResponse = await aiContentService.generateContentCalendar(enrichedBody, user.id, companyId);
+        const aiResponse = await aiContentService.generateContentCalendar(enrichedBody, userId);
 
         if (!aiResponse.success) {
             const err: any = new Error(aiResponse.error || 'AI generation failed');
@@ -137,9 +125,8 @@ export class ContentCalendarService {
         const generatedPieces = aiResponse.data;
         const meta: any = aiResponse.meta || {};
 
-        // 3. Save Calendar Metadata
         const calendar = await prisma.contentCalendar.create({ data: {
-            companyId: companyId,
+            userId,
             name: body.name || `${body.brandName || body.brand_name || brandConsciousness?.brandTagline || 'Brand'} Content Calendar`,
             startDate: body.startDate ? new Date(body.startDate) : new Date(),
             contentPillars: enrichedBody.contentPillars || [],
@@ -154,12 +141,12 @@ export class ContentCalendarService {
             carouselsCount: generatedPieces.filter((p: any) => p.contentType?.toLowerCase() === 'carousel').length,
             metadata: { 
                 aiProviderUsed: meta.provider,
-                userId: user.id,
+                userId,
                 projectId: body.projectId || null,
                 brandName: body.brandName || body.brand_name || 'Brand',
                 brandConsciousness: brandConsciousness || null,
                 industry: body.industry || 'General',
-                subdomain: body.subdomain || 'company',
+                subdomain: body.subdomain || 'creator',
                 targetAudience: body.targetAudience || body.target_audience || 'General Audience',
                 platforms: body.platforms || [],
                 calendarDuration: body.durationWords || body.calendar_duration || '1 month',
@@ -168,20 +155,18 @@ export class ContentCalendarService {
             }
         } });
 
-        // Link the calendar to the (already ownership-checked) project.
         if (body.projectId) {
             await getDb().contentCalendar.update({
-                where: { id: calendar.id, companyId },
+                where: { id: calendar.id, userId },
                 data: { projectId: String(body.projectId) }
             });
         }
 
-        // 4. Save Calendar Pieces
         const piecesToInsert = generatedPieces.map((piece: any, index: number) => {
             const et = piece.engagementTarget || {};
             return {
                 calendarId: calendar.id,
-                companyId,
+                userId,
                 dateScheduled: piece.dateScheduled ? new Date(piece.dateScheduled) : new Date(),
                 platform: piece.platform || 'General',
                 contentType: piece.contentType || 'Post',
@@ -206,16 +191,6 @@ export class ContentCalendarService {
             });
         }
 
-        // 4. Log AI Request
-        await prisma.aiRequestLog.create({ data: {
-            calendarId: calendar.id,
-            userId: user.id,
-            inputParameters: body,
-            aiResponseTimeMs: meta.durationMs || 0,
-            totalPiecesGenerated: piecesToInsert.length,
-            qualityScore: 0
-        } });
-
         return {
             status: 'success',
             calendar_id: calendar.id,
@@ -225,34 +200,32 @@ export class ContentCalendarService {
         };
     }
 
-    static async updateCalendar(id: string, body: any, explicitCompanyId?: string) {
-        const companyId = tenantOf(explicitCompanyId);
+    static async updateCalendar(id: string, body: any, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
         const updateData = { ...body };
         for (const f of IMMUTABLE_FIELDS) delete updateData[f];
-        if (updateData.projectId) await this.assertOwnedProject(String(updateData.projectId), companyId);
+        if (updateData.projectId) await this.assertOwnedProject(String(updateData.projectId), userId);
 
-        await this.ownedCalendar(id, companyId);
-        // `update` with the extra companyId filter (Prisma 5 extended unique where): still scoped, and unlike
-        // updateMany it accepts the relation writes the FK normaliser in packages/db turns projectId/clientId into.
+        await this.ownedCalendar(id, userId);
         const calendar = await getDb().contentCalendar.update({
-            where: { id, companyId },
+            where: { id, userId },
             data: updateData
         });
         return { ...calendar, _id: calendar.id };
     }
 
-    static async deleteCalendar(id: string, explicitCompanyId?: string) {
-        const companyId = tenantOf(explicitCompanyId);
-        await this.ownedCalendar(id, companyId);
+    static async deleteCalendar(id: string, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        await this.ownedCalendar(id, userId);
         await getDb().calendarContentPiece.deleteMany({ where: { calendarId: id } });
-        const { count } = await getDb().contentCalendar.deleteMany({ where: { id, companyId } });
+        const { count } = await getDb().contentCalendar.deleteMany({ where: { id, userId } });
         if (!count) throw notFound('Calendar');
         return { success: true, message: 'Calendar deleted successfully' };
     }
 
-    static async getCalendarPieces(calendarId: string, explicitCompanyId?: string) {
-        const companyId = tenantOf(explicitCompanyId);
-        await this.ownedCalendar(calendarId, companyId);
+    static async getCalendarPieces(calendarId: string, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        await this.ownedCalendar(calendarId, userId);
         const pieces: any[] = await getDb().calendarContentPiece.findMany({ 
             where: { calendarId }, 
             orderBy: { dateScheduled: 'asc' },
@@ -281,8 +254,8 @@ export class ContentCalendarService {
         return mappedPieces;
     }
 
-    static async updateCalendarPiece(pieceId: string, body: any, explicitCompanyId?: string, calendarId?: string) {
-        const companyId = tenantOf(explicitCompanyId);
+    static async updateCalendarPiece(pieceId: string, body: any, explicitUserId?: string, calendarId?: string) {
+        const userId = tenantOf(explicitUserId);
         const updateData = { ...body };
         for (const f of [...IMMUTABLE_FIELDS, 'calendarId', 'calendar']) delete updateData[f];
 
@@ -301,7 +274,7 @@ export class ContentCalendarService {
             updateData.dateScheduled = new Date(updateData.dateScheduled);
         }
 
-        const scope: any = pieceScope(pieceId, companyId);
+        const scope: any = pieceScope(pieceId, userId);
         if (calendarId) scope.calendarId = calendarId;
         if (!(await getDb().calendarContentPiece.findFirst({ where: scope, select: { id: true } }))) throw notFound('Calendar piece');
         const piece = await getDb().calendarContentPiece.update({ where: scope, data: updateData });

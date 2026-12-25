@@ -14,7 +14,7 @@ import {
 } from '@workspace/video-contracts';
 
 export interface DirectorContextRequest {
-    companyId?: string;
+    userId?: string;
     projectId?: string;
     calendarPieceId?: string;
     postId?: string;
@@ -22,28 +22,25 @@ export interface DirectorContextRequest {
 
 /** Data access, injectable for tests. */
 export interface DirectorContextDeps {
-    findPost(id: string, companyId: string): Promise<any | null>;
-    findPiece(id: string, companyId: string): Promise<any | null>;
-    /** WS1 `getProjectBrandConsciousness(projectId, companyId)`; throws when missing / other tenant. */
-    getBrand(projectId: string, companyId: string): Promise<any>;
-    /** WS1 `resolveBrandRendering(brand)`: render values with explicit neutral defaults (never saved). */
+    findPost(id: string, userId: string): Promise<any | null>;
+    findPiece(id: string, userId: string): Promise<any | null>;
+    getBrand(projectId: string, userId: string): Promise<any>;
     resolveRendering?(brand: any): DirectorBrandRendering | null;
 }
 
 export function defaultDirectorContextDeps(): DirectorContextDeps {
     const db = () => require('@workspace/db').prisma;
     return {
-        findPost: (id, companyId) => db().socialPost.findFirst({ where: { id, companyId } }),
-        findPiece: (id, companyId) =>
+        findPost: (id, userId) => db().socialPost.findFirst({ where: { id, userId } }),
+        findPiece: (id, userId) =>
             db().calendarContentPiece.findFirst({
-                // Legacy pieces may have a null companyId; they are scoped through their calendar's company.
-                where: { id, OR: [{ companyId }, { companyId: null, calendar: { companyId } }] },
-                include: { calendar: { select: { id: true, projectId: true, startDate: true, companyId: true } } },
+                where: { id, OR: [{ userId }, { userId: null, calendar: { userId } }] },
+                include: { calendar: { select: { id: true, projectId: true, startDate: true, userId: true } } },
             }),
-        getBrand: (projectId, companyId) => {
+        getBrand: (projectId, userId) => {
             const sm = require('@workspace/social-media');
-            const fn = sm.getProjectBrandConsciousness || ((p: string, c: string) => sm.SocialProjectService.getProjectBrandConsciousness(p, c));
-            return fn(projectId, companyId);
+            const fn = sm.getProjectBrandConsciousness || ((p: string, u: string) => sm.SocialProjectService.getProjectBrandConsciousness(p, u));
+            return fn(projectId, userId);
         },
         resolveRendering: (brand) => {
             const { resolveBrandRendering } = require('@workspace/social-media');
@@ -104,14 +101,14 @@ export function toBrandContext(b: any, projectId: string): DirectorBrandContext 
 
 export async function loadDirectorContext(req: DirectorContextRequest, deps: DirectorContextDeps = defaultDirectorContextDeps()): Promise<DirectorContext> {
     const ctx: DirectorContext = { warnings: [] };
-    const { companyId } = req;
-    if (!companyId || (!req.projectId && !req.calendarPieceId && !req.postId)) return ctx;
+    const { userId } = req;
+    if (!userId || (!req.projectId && !req.calendarPieceId && !req.postId)) return ctx;
     let projectId = req.projectId;
     let pieceId = req.calendarPieceId;
     let post: any = null;
 
     if (req.postId) {
-        post = await deps.findPost(req.postId, companyId).catch(() => null);
+        post = await deps.findPost(req.postId, userId).catch(() => null);
         // Project isolation: a post of another project (same company) never lends its script to this project.
         if (post && req.projectId && post.projectId && post.projectId !== req.projectId) {
             ctx.warnings.push('post belongs to another project: its context was skipped');
@@ -124,7 +121,7 @@ export async function loadDirectorContext(req: DirectorContextRequest, deps: Dir
     }
 
     if (pieceId) {
-        let piece = await deps.findPiece(pieceId, companyId).catch(() => null);
+        let piece = await deps.findPiece(pieceId, userId).catch(() => null);
         if (piece && projectId && piece.calendar?.projectId && piece.calendar.projectId !== projectId) {
             ctx.warnings.push('calendar piece belongs to another project: script context was skipped');
             piece = null;
@@ -153,7 +150,7 @@ export async function loadDirectorContext(req: DirectorContextRequest, deps: Dir
 
     if (projectId) {
         try {
-            const brand = await deps.getBrand(projectId, companyId);
+            const brand = await deps.getBrand(projectId, userId);
             if (brand) {
                 ctx.brand = toBrandContext(brand, projectId);
                 try {
@@ -182,13 +179,13 @@ export async function loadDirectorContext(req: DirectorContextRequest, deps: Dir
  */
 export function directorContextHandler(deps?: DirectorContextDeps) {
     return async (req: any, res: any) => {
-        const companyId: string | undefined = req.user?.companyId;
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const userId: string | undefined = req.user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
         const q = (k: string) => {
             const v = req.query?.[k];
             return typeof v === 'string' && v.length > 0 && v.length <= 128 ? v : undefined;
         };
-        const request = { companyId, projectId: q('projectId'), calendarPieceId: q('calendarPieceId'), postId: q('postId') };
+        const request = { userId: String(userId), projectId: q('projectId'), calendarPieceId: q('calendarPieceId'), postId: q('postId') };
         if (!request.projectId && !request.calendarPieceId && !request.postId) {
             return res.status(400).json({ success: false, error: 'CONTEXT_ID_REQUIRED', message: 'Pass projectId, calendarPieceId or postId.' });
         }

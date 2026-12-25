@@ -9,12 +9,12 @@ import { computeNextAutomationSlot, ContentAutomationConfigSchema } from '../src
 test('P0-05: getProjectBrandConsciousness preserves metadata non-enumerably for carousel contentLanguages', async () => {
     const fakeDb: any = {
         project: {
-            findFirst: async () => ({ id: 'p1', name: 'Demo Brand', companyId: 'c1' }),
+            findFirst: async () => ({ id: 'p1', name: 'Demo Brand', userId: 'c1' }),
         },
         brandVoiceProfile: {
             findFirst: async () => ({
                 id: 'bv1',
-                companyId: 'c1',
+                userId: 'c1',
                 projectId: 'p1',
                 metadata: {
                     contentLanguages: {

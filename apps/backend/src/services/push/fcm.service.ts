@@ -105,13 +105,13 @@ async function getAccessToken(creds: ServiceAccountCreds): Promise<string> {
 }
 
 export async function sendPushToUser(opts: {
-  companyId: string;
   userId: string;
+  companyId?: string;
   title: string;
   body: string;
   data?: Record<string, string>;
 }): Promise<{ sent: number; failed: number; targetDevices: number; error?: string }> {
-  const devices = await listDevices(opts.companyId, opts.userId);
+  const devices = await listDevices(opts.userId);
   const targets = devices.filter((d) => d.push?.token && d.push.provider === 'fcm');
   if (targets.length === 0) {
     return { sent: 0, failed: 0, targetDevices: 0, error: 'NO_REGISTERED_DEVICE' };
@@ -154,7 +154,7 @@ export async function sendPushToUser(opts: {
           const errBody: any = await res.json().catch(() => null);
           lastError = errBody?.error?.message || `HTTP ${res.status}`;
           if (res.status === 404 || JSON.stringify(errBody || {}).includes('UNREGISTERED')) {
-            await setDevicePushToken({ companyId: opts.companyId, userId: opts.userId, deviceId: dev.deviceId, token: null }).catch(() => {});
+            await setDevicePushToken({ userId: opts.userId, deviceId: dev.deviceId, token: null }).catch(() => {});
           }
         }
       } catch (e: any) {

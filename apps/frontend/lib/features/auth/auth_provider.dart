@@ -10,9 +10,8 @@ import '../../core/util/json.dart';
 import 'auth_repository.dart';
 
 class Session {
-  Session({required this.user, required this.company, required this.entitlement, this.offline = false});
+  Session({required this.user, required this.entitlement, this.offline = false});
   final SessionUser user;
-  final SessionCompany company;
   final Entitlement entitlement;
 
   /// Restored from the cached profile because the server was unreachable at launch.
@@ -20,7 +19,6 @@ class Session {
 
   Session copyWith({Entitlement? entitlement, bool? offline}) => Session(
         user: user,
-        company: company,
         entitlement: entitlement ?? this.entitlement,
         offline: offline ?? this.offline,
       );
@@ -60,7 +58,6 @@ class SessionController extends AsyncNotifier<Session?> {
         }
         final s = Session(
           user: SessionUser(id: 'creator_offline', name: 'Workspace User', email: ''),
-          company: SessionCompany(id: 'offline_workspace', name: 'Studio Workspace'),
           entitlement: Entitlement.unknown,
           offline: true,
         );
@@ -88,14 +85,13 @@ class SessionController extends AsyncNotifier<Session?> {
 
   Session _fromMe(Json me, Entitlement ent, {bool offline = false}) => Session(
         user: SessionUser.fromJson(jMap(me['user'] ?? me)),
-        company: SessionCompany.fromJson(jMap(me['company'] ?? me)),
         entitlement: ent,
         offline: offline,
       );
 
   Future<Session> _establish(Json me) async {
     final ent = await _repo.entitlement(me);
-    await ref.read(tokenStoreProvider).saveProfile({'user': me['user'] ?? me, 'company': me['company'] ?? me});
+    await ref.read(tokenStoreProvider).saveProfile({'user': me['user'] ?? me});
     final s = _fromMe(me, ent);
     _publishUser(s);
     // Device token for the media routes; failures surface when those routes are used.

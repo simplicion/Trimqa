@@ -5,7 +5,7 @@ import * as crypto from "crypto";
 
 export interface VideoStudioProjectRecord {
   id: string;
-  companyId: string;
+  userId: string;
   name: string;
   templatePreset?: string;
   aspectRatio: string;
@@ -16,26 +16,21 @@ export interface VideoStudioProjectRecord {
   updatedAt: string;
 }
 
-// In-memory / tenant-scoped fallback cache
 const projectStore: Map<string, VideoStudioProjectRecord> = new Map();
 
 export class VideoStudioService {
-  /**
-   * Lists all video projects for the authenticated company tenant.
-   * Queries PostgreSQL via Prisma with transparent fallback to in-memory store.
-   */
-  static async listProjects(companyId: string): Promise<VideoStudioProjectRecord[]> {
+  static async listProjects(userId: string): Promise<VideoStudioProjectRecord[]> {
     try {
       if ((prisma as any)?.videoStudioProject) {
         const rows = await (prisma as any).videoStudioProject.findMany({
-          where: { companyId },
+          where: { userId },
           orderBy: { updatedAt: "desc" },
         });
 
         if (Array.isArray(rows) && rows.length > 0) {
           return rows.map((r: any) => ({
             id: r.id,
-            companyId: r.companyId,
+            userId: r.userId,
             name: r.name,
             templatePreset: r.templatePreset || "MRBEAST_FAST",
             aspectRatio: r.aspectRatio || "16:9",
@@ -51,29 +46,25 @@ export class VideoStudioService {
       console.warn("[VideoStudioService] DB query failed, falling back to cache:", (err as any).message);
     }
 
-    // Fallback to in-memory store
     const list: VideoStudioProjectRecord[] = [];
     for (const proj of projectStore.values()) {
-      if (proj.companyId === companyId) {
+      if (proj.userId === userId) {
         list.push(proj);
       }
     }
     return list;
   }
 
-  /**
-   * Retrieves a single video project by ID.
-   */
-  static async getProject(id: string, companyId: string): Promise<VideoStudioProjectRecord | null> {
+  static async getProject(id: string, userId: string): Promise<VideoStudioProjectRecord | null> {
     try {
       if ((prisma as any)?.videoStudioProject) {
         const row = await (prisma as any).videoStudioProject.findFirst({
-          where: { id, companyId },
+          where: { id, userId },
         });
         if (row) {
           return {
             id: row.id,
-            companyId: row.companyId,
+            userId: row.userId,
             name: row.name,
             templatePreset: row.templatePreset || "MRBEAST_FAST",
             aspectRatio: row.aspectRatio || "16:9",
@@ -90,15 +81,12 @@ export class VideoStudioService {
     }
 
     const proj = projectStore.get(id);
-    if (!proj || proj.companyId !== companyId) return null;
+    if (!proj || proj.userId !== userId) return null;
     return proj;
   }
 
-  /**
-   * Creates or updates a video studio project with transactional multi-tenant isolation.
-   */
   static async saveProject(
-    companyId: string,
+    userId: string,
     data: { id?: string; name: string; editIR: EditIR; templatePreset?: string; metadata?: any }
   ): Promise<VideoStudioProjectRecord> {
     const id = data.id || crypto.randomUUID();
@@ -106,7 +94,7 @@ export class VideoStudioService {
 
     const record: VideoStudioProjectRecord = {
       id,
-      companyId,
+      userId,
       name: data.name,
       templatePreset: data.templatePreset || "MRBEAST_FAST",
       aspectRatio: data.editIR.meta.targetAspect || "16:9",
@@ -125,7 +113,7 @@ export class VideoStudioService {
           where: { id },
           create: {
             id,
-            companyId,
+            userId,
             name: record.name,
             templatePreset: record.templatePreset,
             aspectRatio: record.aspectRatio,
@@ -155,23 +143,21 @@ export class VideoStudioService {
    */
   static async executeAIDirector(params: {
     prompt: string;
-    companyId: string;
+    userId: string;
     stylePreset?: string;
     telemetry?: any;
     currentEditIR?: any;
     availableAssets?: any[];
     selectedClipId?: string | null;
     playheadSec?: number;
-    /** Brand + calendar piece prompt sections (web Media Studio opened from a calendar piece). */
     contextSections?: string[];
-    /** Earlier chat turns, oldest first ({role, content}). */
     history?: Array<{ role?: string; content?: string }>;
   }) {
     return await (videoAIDirectorService as any).compileAST({
       prompt: params.prompt,
       history: params.history,
-      companyId: params.companyId,
-      userId: "user_api",
+      companyId: params.userId,
+      userId: params.userId,
       existingAST: params.currentEditIR,
       meta: {
         stylePreset: params.stylePreset || "MRBEAST_FAST",
@@ -189,12 +175,12 @@ export class VideoStudioService {
    */
   static async executeMobileAIDirector(
     request: MobileAIDirectRequest,
-    companyId: string | undefined,
+    userId: string | undefined,
     context?: DirectorContext,
     agentOs: { events?: any; memoryContext?: string[] } = {}
   ) {
     return await (videoAIDirectorService as any).directMobile(request, {
-      companyId,
+      companyId: userId,
       context,
       events: agentOs.events,
       memoryContext: agentOs.memoryContext,
@@ -315,8 +301,7 @@ export class VideoStudioService {
    */
   static async generateFromPrompt(params: {
     prompt: string;
-    companyId: string;
-    userId?: string;
+    userId: string;
     targetAspect?: "16:9" | "9:16" | "1:1";
     customStyleKey?: string;
     skillId?: string;
@@ -326,15 +311,14 @@ export class VideoStudioService {
     const os = require("os");
     const path = require("path");
 
-    // 1. Verify and reserve AI credits (50 credits = $0.05 for autonomous pipeline)
     const creditCost = 50;
-    const hasSufficient = await AICreditMeterService.checkBalance(params.companyId, creditCost);
+    const hasSufficient = await AICreditMeterService.checkBalance(params.userId, creditCost);
     if (!hasSufficient || !hasSufficient.sufficient) {
       throw new Error("INSUFFICIENT_AI_CREDITS: Your AI credit balance is too low for autonomous video generation. Please recharge.");
     }
 
     const reservation = await AICreditMeterService.reserveCredits({
-      companyId: params.companyId,
+      companyId: params.userId,
       estimatedCreditCost: creditCost,
       operation: "AUTONOMOUS_PROMPT_TO_VIDEO",
     });
@@ -343,25 +327,22 @@ export class VideoStudioService {
       const tempDir = path.join(os.tmpdir(), `director_zero_${Date.now()}`);
       const outputPath = path.join(tempDir, `master_${Date.now()}.mp4`);
 
-      // 2. Formulate zero-footage DAG production plan
       const plan = ProductionPlanner.createPlan({
         userPrompt: params.prompt,
-        inputFiles: [], // Zero footage triggers autonomous speech synthesis & B-roll sourcing
+        inputFiles: [],
         outputPath,
         targetAspect: params.targetAspect || "9:16",
         customStyleKey: params.customStyleKey,
         skillId: params.skillId,
-        companyId: params.companyId,
+        companyId: params.userId,
         userId: params.userId,
       });
 
-      // 3. Execute the DAG
       const completedPlan = await PlanExecutor.executePlan(plan, {
         tempDir,
         log: (msg: string) => console.log(`[ZeroFootageDirector] ${msg}`),
       });
 
-      // 4. Extract compiled EditIR from assembler task or context
       const assembleTask = completedPlan.tasks.find((t: any) => t.toolName === "timeline_assembler");
       const editIR = assembleTask?.resultArtifact;
 
@@ -369,9 +350,8 @@ export class VideoStudioService {
         throw new Error("Production pipeline completed but failed to generate a valid EditIR timeline.");
       }
 
-      // 5. Persist the generated project
       const projectName = `AI Directed: ${params.prompt.slice(0, 35)}...`;
-      const project = await this.saveProject(params.companyId, {
+      const project = await this.saveProject(params.userId, {
         name: projectName,
         editIR,
         templatePreset: params.customStyleKey || "HORMOZI_VIRAL",
@@ -382,9 +362,8 @@ export class VideoStudioService {
         },
       });
 
-      // 6. Settle credit deduction
       await AICreditMeterService.settleCredits({
-        companyId: params.companyId,
+        companyId: params.userId,
         reservationId: reservation.reservationId,
         finalCreditCost: creditCost,
         operation: "AUTONOMOUS_PROMPT_TO_VIDEO",

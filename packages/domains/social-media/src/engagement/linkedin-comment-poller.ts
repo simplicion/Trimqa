@@ -88,7 +88,7 @@ export class LinkedInCommentPoller {
 
         if (!activeRules.length) return result;
 
-        // Group rules by companyId and socialAccountId
+        // Group rules by userId and socialAccountId
         const targetAccounts = new Map<string, any>();
 
         for (const rule of activeRules) {
@@ -97,10 +97,10 @@ export class LinkedInCommentPoller {
                     targetAccounts.set(rule.socialAccount.id, rule.socialAccount);
                 }
             } else {
-                // Global rule: find all active LinkedIn accounts in this company
+                // Global rule: find all active LinkedIn accounts for this user
                 const liAccounts = await db.socialAccount.findMany({
                     where: {
-                        companyId: rule.companyId,
+                        userId: rule.userId,
                         platform: 'linkedin',
                         isActive: true,
                         reauthRequired: false,
@@ -135,7 +135,7 @@ export class LinkedInCommentPoller {
                 // Collect target post URNs
                 // A) Posts specified in rules for this account
                 const accountRules = activeRules.filter(
-                    (r: any) => r.companyId === account.companyId && (r.socialAccountId === null || r.socialAccountId === account.id)
+                    (r: any) => r.userId === account.userId && (r.socialAccountId === null || r.socialAccountId === account.id)
                 );
 
                 const postUrnsToPoll = new Set<string>();
@@ -149,7 +149,7 @@ export class LinkedInCommentPoller {
                         } else {
                             // Look up SocialPost
                             const p = await db.socialPost.findFirst({
-                                where: { id: rule.postId, companyId: account.companyId },
+                                where: { id: rule.postId, userId: account.userId },
                                 include: { variants: true },
                             });
                             if (p) {
@@ -216,7 +216,7 @@ export class LinkedInCommentPoller {
                             // 4. Deduplication: Has this comment already been processed?
                             const alreadyLogged = await db.socialInteractionLog.findFirst({
                                 where: {
-                                    companyId: account.companyId,
+                                    userId: account.userId,
                                     platformCommentId: commentId,
                                     status: { in: ['success', 'partial'] },
                                 },
@@ -227,7 +227,7 @@ export class LinkedInCommentPoller {
                             // Ingest comment into Social Inbox so it appears in conversations
                             const threadId = `comment:${commentId}`;
                             await SocialInboxService.ingestMessage({
-                                companyId: account.companyId,
+                                userId: account.userId,
                                 socialAccountId: account.id,
                                 platform: 'linkedin',
                                 platformThreadId: threadId,
@@ -241,7 +241,7 @@ export class LinkedInCommentPoller {
 
                             // 5. Build inbound engagement event and evaluate against active rules
                             const event: InboundEngagementEvent = {
-                                companyId: account.companyId,
+                                userId: account.userId,
                                 socialAccountId: account.id,
                                 platform: 'linkedin',
                                 eventType: 'comment',

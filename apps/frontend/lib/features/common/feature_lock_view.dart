@@ -22,9 +22,9 @@ class FeatureLockView extends ConsumerStatefulWidget {
             '3-Day Free Trial Expired',
             'Slide to choose custom days or drag to 28-30 days for the \$20/month plan.'
           ),
-        LockReason.companySuspended => (
-            'Workspace Suspended',
-            'This workspace has been suspended. Contact Trimqa support to restore access.'
+        LockReason.accountSuspended => (
+            'Account Suspended',
+            'This account has been suspended. Contact Trimqa support to restore access.'
           ),
         LockReason.adminDisabled => (
             'Temporarily Unavailable',
@@ -52,7 +52,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
       if (!mounted) return;
       final reason = ref.read(sessionProvider).valueOrNull?.entitlement.lockReason;
       if (reason == LockReason.appNotEnabled ||
-          reason == LockReason.companySuspended ||
+          reason == LockReason.accountSuspended ||
           reason == LockReason.adminDisabled) {
         return;
       }

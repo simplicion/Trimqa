@@ -77,12 +77,12 @@ function model(name: string) {
 beforeEach(() => {
     rows = {
         contentCalendar: [
-            { id: 'cal-1', companyId: 'co-1', name: 'Acme', metadata: {} },
-            { id: 'cal-2', companyId: 'co-2', name: 'Globex', metadata: {} },
+            { id: 'cal-1', userId: 'u-1', name: 'Acme', metadata: {} },
+            { id: 'cal-2', userId: 'u-2', name: 'Globex', metadata: {} },
         ],
-        calendarContentPiece: [{ id: 'piece-1', calendarId: 'cal-1', companyId: 'co-1', status: 'draft' }],
-        socialPost: [{ id: 'post-1', companyId: 'co-1', calendarPieceId: 'piece-1', status: 'draft' }],
-        project: [],
+        calendarContentPiece: [{ id: 'piece-1', calendarId: 'cal-1', userId: 'u-1', status: 'draft' }],
+        socialPost: [{ id: 'post-1', userId: 'u-1', calendarPieceId: 'piece-1', status: 'draft' }],
+        project: [{ id: 'proj-1', userId: 'u-1', name: 'Main Project' }],
     };
     writes = [];
     failNext = null;
@@ -97,12 +97,12 @@ let base = '';
 before(async () => {
     const app = express();
     app.use(express.json());
-    // Test auth: x-test-user "<companyId>:<role>" stands in for the verified JWT user set by `protect`.
+    // Test auth: x-test-user "<userId>:<role>" stands in for the verified JWT user set by `protect`.
     app.use((req: any, _res, next) => {
         const u = req.headers['x-test-user'];
         if (typeof u === 'string') {
-            const [companyId, role] = u.split(':');
-            req.user = { id: 'u1', companyId, role, roles: [role] };
+            const [userId, role] = u.split(':');
+            req.user = { id: userId, role: role || 'user', roles: [role || 'user'] };
         }
         next();
     });
@@ -157,34 +157,34 @@ function call(method: string, path: string, opts: { user?: string; body?: any; h
     });
 }
 
-test('sync-studio-render: 401 without a JWT company, even with a company in the body or header', async () => {
-    const r = await call('POST', '/posts/sync-studio-render', { body: { calendarPieceId: 'piece-1', finalVideoUrl: 'https://cdn/x.mp4', companyId: 'co-1' }, headers: { 'x-company-id': 'co-1' } });
+test('sync-studio-render: 401 without a JWT user, even with a company in the body or header', async () => {
+    const r = await call('POST', '/posts/sync-studio-render', { body: { calendarPieceId: 'piece-1', finalVideoUrl: 'https://cdn/x.mp4', userId: 'u-1', companyId: 'co-1' }, headers: { 'x-company-id': 'co-1' } });
     assert.equal(r.status, 401);
     assert.deepEqual(writes, []);
 });
 
-test('sync-studio-render: another company\'s piece is a 404 and nothing is written; the owner succeeds', async () => {
-    const cross = await call('POST', '/posts/sync-studio-render', { user: 'co-2:employee', body: { calendarPieceId: 'piece-1', finalVideoUrl: 'https://cdn/x.mp4' } });
+test('sync-studio-render: another user\'s piece is a 404 and nothing is written; the owner succeeds', async () => {
+    const cross = await call('POST', '/posts/sync-studio-render', { user: 'u-2:user', body: { calendarPieceId: 'piece-1', finalVideoUrl: 'https://cdn/x.mp4' } });
     assert.equal(cross.status, 404);
     assert.equal(cross.json.code, 'NOT_FOUND');
     assert.deepEqual(writes, []);
 
-    const own = await call('POST', '/posts/sync-studio-render', { user: 'co-1:employee', body: { calendarPieceId: 'piece-1', finalVideoUrl: 'https://cdn/final.mp4' } });
+    const own = await call('POST', '/posts/sync-studio-render', { user: 'u-1:user', body: { calendarPieceId: 'piece-1', finalVideoUrl: 'https://cdn/final.mp4' } });
     assert.equal(own.status, 200);
     assert.equal(rows.calendarContentPiece[0].finalVideoUrl, 'https://cdn/final.mp4');
     assert.equal(rows.socialPost[0].finalVideoUrl, 'https://cdn/final.mp4');
 });
 
-test('content-calendar: another company\'s calendar is a 404 for get / update / delete / pieces', async () => {
-    assert.equal((await call('GET', '/content-calendar/cal-1', { user: 'co-2:admin' })).status, 404);
-    assert.equal((await call('PUT', '/content-calendar/cal-1', { user: 'co-2:admin', body: { name: 'pwned' } })).status, 404);
-    assert.equal((await call('DELETE', '/content-calendar/cal-1', { user: 'co-2:admin' })).status, 404);
-    assert.equal((await call('GET', '/content-calendar/cal-1/pieces', { user: 'co-2:admin' })).status, 404);
-    assert.equal((await call('PUT', '/content-calendar/cal-1/pieces/piece-1', { user: 'co-2:admin', body: { headline: 'x' } })).status, 404);
+test('content-calendar: another user\'s calendar is a 404 for get / update / delete / pieces', async () => {
+    assert.equal((await call('GET', '/content-calendar/cal-1', { user: 'u-2:user' })).status, 404);
+    assert.equal((await call('PUT', '/content-calendar/cal-1', { user: 'u-2:user', body: { name: 'pwned' } })).status, 404);
+    assert.equal((await call('DELETE', '/content-calendar/cal-1', { user: 'u-2:user' })).status, 404);
+    assert.equal((await call('GET', '/content-calendar/cal-1/pieces', { user: 'u-2:user' })).status, 404);
+    assert.equal((await call('PUT', '/content-calendar/cal-1/pieces/piece-1', { user: 'u-2:user', body: { headline: 'x' } })).status, 404);
     assert.deepEqual(writes, []);
     assert.equal(rows.contentCalendar[0].name, 'Acme');
 
-    const own = await call('GET', '/content-calendar/cal-1', { user: 'co-1:employee' });
+    const own = await call('GET', '/content-calendar/cal-1', { user: 'u-1:user' });
     assert.equal(own.status, 200);
     assert.equal(own.json.calendar.id, 'cal-1');
     assert.equal((await call('GET', '/content-calendar', {})).status, 401);
@@ -195,7 +195,7 @@ test('content-calendar: an unexpected error is a generic 500 without internals',
     const origError = console.error;
     console.error = () => {};
     try {
-        const r = await call('GET', '/content-calendar/cal-1', { user: 'co-1:employee' });
+        const r = await call('GET', '/content-calendar/cal-1', { user: 'u-1:user' });
         assert.equal(r.status, 500);
         assert.equal(r.json.error, 'Unexpected error');
         assert.ok(!r.text.includes('prisma') && !r.text.includes('10.0.0.5'), 'no internal detail leaks');
@@ -204,13 +204,11 @@ test('content-calendar: an unexpected error is a generic 500 without internals',
     }
 });
 
-test('accounts/connect: company admins only', async () => {
-    const r = await call('POST', '/accounts/connect', { user: 'co-1:employee', body: { platform: 'instagram', platformAccountId: 'x', accessToken: 'y' } });
-    assert.equal(r.status, 403);
+test('accounts/connect: requires authenticated user', async () => {
     assert.equal((await call('POST', '/accounts/connect', { body: {} })).status, 401);
 });
 
-test('video-studio: the tenant never comes from x-company-id (401 without a JWT company)', async () => {
+test('video-studio: the owner never comes from x-company-id (401 without a JWT user)', async () => {
     const r = await call('GET', '/video-studio/projects', { headers: { 'x-company-id': 'co-1' } });
     assert.equal(r.status, 401);
 });

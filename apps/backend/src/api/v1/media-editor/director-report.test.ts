@@ -20,11 +20,11 @@ test("only final events count; old payloads without turnLog still count by plann
   assert.deepEqual(r.map((x: any) => x.plannerSource), ["llm", "deterministic"]);
 });
 
-test("report is scoped to the verified company and clamps days", async () => {
-  const calls: Array<{ companyId: string; since: Date }> = [];
+test("report is scoped to the verified user and clamps days", async () => {
+  const calls: Array<{ userId: string; since: Date }> = [];
   const handler = directorReportHandler({
-    async listTurnPayloads(companyId, since) {
-      calls.push({ companyId, since });
+    async listTurnPayloads(userId, since) {
+      calls.push({ userId, since });
       return [
         { final: true, turnLog: { intent: "edit", plannerSource: "deterministic", fallback: { code: "no_key", reason: "no AI API key" } } },
         { final: true, turnLog: { intent: "edit", plannerSource: "llm", provider: "claude", model: "m" } },
@@ -32,9 +32,9 @@ test("report is scoped to the verified company and clamps days", async () => {
     },
   });
   const res = fakeRes();
-  await handler({ user: { companyId: "c1" }, query: { days: "500", companyId: "other" } } as any, res);
+  await handler({ user: { id: "u1" }, query: { days: "500", userId: "other" } } as any, res);
   assert.equal(res.statusCode, 200);
-  assert.equal(calls[0].companyId, "c1", "never a query value");
+  assert.equal(calls[0].userId, "u1", "never a query value");
   assert.equal(res.body.report.days, 90);
   assert.equal(res.body.report.fallbackPct, 50);
   assert.deepEqual(res.body.report.fallbackByCode, { no_key: 1 });

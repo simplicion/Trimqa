@@ -15,9 +15,6 @@ export type BrandConsciousnessProfile = BrandConsciousnessWithPrompt;
 
 export interface CreateSocialProjectDTO {
     name: string;
-    clientId?: string;
-    clientName?: string;
-    clientEmail?: string;
     description?: string;
     ownerId?: string;
     managerId?: string;
@@ -55,12 +52,12 @@ export class SocialProjectService {
     /**
      * Lists all social media projects with eager loaded real-time metrics
      */
-    static async listProjects(filters?: { search?: string; status?: string; clientId?: string; limit?: number; offset?: number; companyId?: string }) {
-        const companyId = filters?.companyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async listProjects(filters?: { search?: string; status?: string; limit?: number; offset?: number; userId?: string }) {
+        const userId = filters?.userId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
         const where: any = {
-            companyId,
+            userId,
             projectType: 'social_media',
             deletedAt: null
         };
@@ -105,22 +102,12 @@ export class SocialProjectService {
                             scheduledFor: true,
                             createdAt: true
                         }
-                    },
-                    tasks: {
-                        where: { deletedAt: null },
-                        select: {
-                            id: true,
-                            status: true,
-                            priority: true,
-                            dueDate: true
-                        }
                     }
                 }
             }),
             (prisma as any).project.count({ where })
         ]);
 
-        // Enrich each project with computed telemetry
         const now = new Date();
         const startOfWeek = new Date(now);
         startOfWeek.setDate(now.getDate() - now.getDay());
@@ -129,14 +116,9 @@ export class SocialProjectService {
 
         const enriched = projects.map((p: any) => {
             const posts = p.socialPosts || [];
-            const tasks = p.tasks || [];
 
             const scheduledCount = posts.filter((post: any) => 
                 post.status === 'scheduled' || (post.scheduledFor && new Date(post.scheduledFor) >= now)
-            ).length;
-
-            const outstandingTasksCount = tasks.filter((t: any) => 
-                t.status !== 'completed' && t.status !== 'done'
             ).length;
 
             const publishedCount = posts.filter((post: any) => post.status === 'published').length;
@@ -150,7 +132,6 @@ export class SocialProjectService {
                 startDate: p.startDate,
                 deadline: p.deadline,
                 ownerId: p.ownerId,
-                clientIds: p.clientIds || [],
                 memberIds: p.memberIds || [],
                 socialServices: p.socialServices || ['content_calendar', 'publishing', 'analytics'],
                 socialSettings: p.socialSettings || {},
@@ -159,7 +140,7 @@ export class SocialProjectService {
                 metrics: {
                     scheduledPosts: scheduledCount,
                     pendingApprovals: 0,
-                    outstandingTasks: outstandingTasksCount,
+                    outstandingTasks: 0,
                     publishedPosts: publishedCount,
                     totalPosts: posts.length
                 },
@@ -171,19 +152,16 @@ export class SocialProjectService {
         return { projects: enriched, total };
     }
 
-    /**
-     * Gets project details with full relational context
-     */
-    static async getProjectById(projectId: string, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async getProjectById(projectId: string, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
         const project = await (prisma as any).project.findFirst({
-            where: { id: projectId, companyId },
+            where: { id: projectId, userId },
             include: {
                 socialAccounts: { select: SAFE_ACCOUNT_SELECT },
                 brandVoiceProfile: true,
-                contentCalendars_ProjectContentCalendars: {
+                contentCalendars: {
                     include: {
                         calendarContentPieces: {
                             take: 100,
@@ -198,13 +176,6 @@ export class SocialProjectService {
                         variants: true
                     }
                 },
-                tasks: {
-                    where: { deletedAt: null },
-                    include: {
-                        assignee: { select: { id: true, name: true, email: true, image: true, photoUrl: true } }
-                    },
-                    orderBy: { dueDate: 'asc' }
-                },
                 socialConversations: {
                     take: 50,
                     orderBy: { lastMessageAt: 'desc' }
@@ -212,33 +183,28 @@ export class SocialProjectService {
             }
         });
 
-        if (!project || project.companyId !== companyId || project.projectType !== 'social_media') {
+        if (!project || project.userId !== userId || project.projectType !== 'social_media') {
             throw new Error('Project not found');
         }
 
         return {
             ...project,
-            client: null
+            contentCalendars_ProjectContentCalendars: project.contentCalendars || [],
         };
     }
 
-    /**
-     * Creates a new social media project / channel for the creator
-     */
-    static async createProject(data: CreateSocialProjectDTO, userId: string, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async createProject(data: CreateSocialProjectDTO, callerUserId?: string, explicitUserId?: string) {
+        const userId = explicitUserId || callerUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
         if (!data?.name || typeof data.name !== 'string' || !data.name.trim()) throw new Error('Project name is required');
-        // Validate brand input before anything is written, so a bad colour never leaves a half-created project.
         const brand = brandPatchFromCreateBody(data);
 
         const memberIds = userId ? [userId] : [];
 
-        // 1. Create central Project record
         const project = await (prisma as any).project.create({
             data: {
-                companyId,
+                userId,
                 name: data.name,
                 description: data.description || '',
                 status: 'in_progress',
@@ -247,7 +213,6 @@ export class SocialProjectService {
                 startDate: data.startDate ? new Date(data.startDate) : new Date(),
                 deadline: data.endDate ? new Date(data.endDate) : null,
                 ownerId: userId || null,
-                clientIds: [],
                 memberIds,
                 socialServices: ['content_calendar', 'short_form_video', 'publishing'],
                 socialSettings: {
@@ -257,56 +222,29 @@ export class SocialProjectService {
             }
         });
 
-        // 2. Brand voice / brand consciousness: store exactly what the user gave (validated above), nothing invented.
         const { columns, metadata } = mergeBrandPatch(project, null, brand.patch, brand.extraMetadata);
         await (prisma as any).brandVoiceProfile.create({
-            data: { companyId, projectId: project.id, ...columns, metadata }
+            data: { userId, projectId: project.id, ...columns, metadata }
         });
 
-        // 3. Associate connected social accounts if provided
         if (data.connectedAccountIds && data.connectedAccountIds.length > 0) {
             await (prisma as any).socialAccount.updateMany({
                 where: {
                     id: { in: data.connectedAccountIds },
-                    companyId
+                    userId
                 },
                 data: {
                     projectId: project.id,
-                    clientId: null
                 }
             });
         }
 
-        // 4. Log project creation activity if user is present
-        if (userId) {
-            try {
-                await (prisma as any).teamActivityLog.create({
-                    data: {
-                        companyId,
-                        userId,
-                        action: 'created_social_project',
-                        actionType: 'project',
-                        details: `Created social media project: ${project.name}`,
-                        timestamp: new Date()
-                    }
-                });
-            } catch {
-                // Non-blocking activity logging
-            }
-        }
-
-        return this.getProjectById(project.id, companyId);
+        return this.getProjectById(project.id, userId);
     }
 
-    /**
-     * Calculates real-time dashboard metrics answering the 3 core questions:
-     * 1. What is happening?
-     * 2. What requires my attention?
-     * 3. What should I do next?
-     */
-    static async getProjectDashboardMetrics(projectId: string, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async getProjectDashboardMetrics(projectId: string, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
         const now = new Date();
         const startOfWeek = new Date(now);
@@ -322,8 +260,6 @@ export class SocialProjectService {
         const [
             project,
             postsScheduledThisWeek,
-            editingTasksInProgress,
-            overdueTasks,
             postsPublishedThisMonth,
             postsDraftCount,
             publishingFailures,
@@ -331,37 +267,20 @@ export class SocialProjectService {
             upcomingPosts
         ] = await Promise.all([
             (prisma as any).project.findFirst({
-                where: { id: projectId, companyId },
+                where: { id: projectId, userId },
                 select: { id: true, name: true, status: true, projectType: true, socialSettings: true }
             }),
             (prisma as any).socialPost.count({
                 where: {
-                    companyId,
+                    userId,
                     projectId,
                     scheduledFor: { gte: startOfWeek, lte: endOfWeek },
                     status: { in: ['scheduled', 'approved'] }
                 }
             }),
-            (prisma as any).task.count({
-                where: {
-                    companyId,
-                    projectId,
-                    deletedAt: null,
-                    status: { in: ['todo', 'in_progress', 'assigned'] }
-                }
-            }),
-            (prisma as any).task.count({
-                where: {
-                    companyId,
-                    projectId,
-                    deletedAt: null,
-                    dueDate: { lt: now },
-                    status: { notIn: ['completed', 'done'] }
-                }
-            }),
             (prisma as any).socialPost.count({
                 where: {
-                    companyId,
+                    userId,
                     projectId,
                     status: 'published',
                     publishedAt: { gte: startOfMonth }
@@ -369,21 +288,21 @@ export class SocialProjectService {
             }),
             (prisma as any).socialPost.count({
                 where: {
-                    companyId,
+                    userId,
                     projectId,
                     status: 'draft'
                 }
             }),
             (prisma as any).socialPost.count({
                 where: {
-                    companyId,
+                    userId,
                     projectId,
                     status: 'failed'
                 }
             }),
             (prisma as any).socialConversation.count({
                 where: {
-                    companyId,
+                    userId,
                     projectId,
                     isRead: false,
                     NOT: [
@@ -394,7 +313,7 @@ export class SocialProjectService {
             }),
             (prisma as any).socialPost.findMany({
                 where: {
-                    companyId,
+                    userId,
                     projectId,
                     scheduledFor: { gte: now }
                 },
@@ -409,7 +328,6 @@ export class SocialProjectService {
 
         if (!project || project.projectType !== 'social_media') throw new Error('Project not found');
 
-        // Compile prioritized "Attention Required" items
         const attentionItems: Array<{
             id: string;
             type: 'publishing_failed' | 'overdue_task' | 'unread_inbox' | 'reauth_needed';
@@ -430,17 +348,6 @@ export class SocialProjectService {
             });
         }
 
-        if (overdueTasks > 0) {
-            attentionItems.push({
-                id: 'overdue-tasks',
-                type: 'overdue_task',
-                title: `${overdueTasks} Overdue Editing Task${overdueTasks > 1 ? 's' : ''}`,
-                description: 'Editing tasks past their target deliverable deadline.',
-                priority: 'high',
-                actionLink: `/social-projects/${projectId}?tab=tasks`
-            });
-        }
-
         if (unreadInboxCount > 0) {
             attentionItems.push({
                 id: 'unread-convs',
@@ -457,8 +364,8 @@ export class SocialProjectService {
             metrics: {
                 postsScheduledThisWeek,
                 postsAwaitingApproval: 0,
-                editingTasksInProgress,
-                overdueTasks,
+                editingTasksInProgress: 0,
+                overdueTasks: 0,
                 postsPublishedThisMonth,
                 postsDraftCount,
                 publishingFailures,
@@ -469,35 +376,24 @@ export class SocialProjectService {
         };
     }
 
-    /**
-     * Aggregates real chronological activity events for this project
-     */
-    static async getProjectActivityFeed(projectId: string, limit: number = 25, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async getProjectActivityFeed(projectId: string, limit: number = 25, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
         const project = await (prisma as any).project.findUnique({
             where: { id: projectId },
-            select: { id: true, companyId: true, projectType: true }
+            select: { id: true, userId: true, projectType: true }
         });
-        if (!project || project.companyId !== companyId || project.projectType !== 'social_media') {
+        if (!project || project.userId !== userId || project.projectType !== 'social_media') {
             throw new Error('Project not found');
         }
 
-        const [posts, tasks] = await Promise.all([
-            (prisma as any).socialPost.findMany({
-                where: { companyId, projectId },
-                take: limit,
-                orderBy: { updatedAt: 'desc' },
-                select: { id: true, title: true, status: true, versionNumber: true, updatedAt: true, createdAt: true }
-            }),
-            (prisma as any).task.findMany({
-                where: { companyId, projectId, deletedAt: null },
-                take: limit,
-                orderBy: { updatedAt: 'desc' },
-                select: { id: true, title: true, status: true, updatedAt: true, createdAt: true }
-            }),
-        ]);
+        const posts = await (prisma as any).socialPost.findMany({
+            where: { userId, projectId },
+            take: limit,
+            orderBy: { updatedAt: 'desc' },
+            select: { id: true, title: true, status: true, versionNumber: true, updatedAt: true, createdAt: true }
+        });
 
         const events: any[] = [];
 
@@ -512,30 +408,16 @@ export class SocialProjectService {
             });
         });
 
-        tasks.forEach((t: any) => {
-            events.push({
-                id: `task-${t.id}-${t.updatedAt.getTime()}`,
-                type: 'task',
-                title: t.title,
-                action: t.status === 'completed' ? 'task_completed' : 'task_updated',
-                description: `Task status: ${t.status.replace('_', ' ')}`,
-                timestamp: t.updatedAt
-            });
-        });
-
         events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
         return events.slice(0, limit);
     }
 
-    /**
-     * Renames a project or updates allowed project settings (assets persist until explicitly deleted).
-     */
-    static async updateProjectSettings(projectId: string, payload: any, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async updateProjectSettings(projectId: string, payload: any, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
         const existing = await (prisma as any).project.findUnique({ where: { id: projectId } });
-        if (!existing || existing.companyId !== companyId || existing.projectType !== 'social_media') throw new Error('Project not found');
+        if (!existing || existing.userId !== userId || existing.projectType !== 'social_media') throw new Error('Project not found');
 
         const nextName = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : existing.name;
         const updated = await (prisma as any).project.update({
@@ -548,78 +430,65 @@ export class SocialProjectService {
         return updated;
     }
 
-    /**
-     * Associates a social account to a project
-     */
-    static async linkSocialAccount(projectId: string, accountId: string, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async linkSocialAccount(projectId: string, accountId: string, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
-        // Both the project and the account must belong to the caller (update by id alone bypasses the tenant filter).
-        await this.assertOwnedSocialProject(projectId, companyId);
-        await this.assertOwnedAccount(accountId, companyId);
+        await this.assertOwnedSocialProject(projectId, userId);
+        await this.assertOwnedAccount(accountId, userId);
         return (prisma as any).socialAccount.update({
-            where: { id: accountId, companyId },
+            where: { id: accountId, userId },
             data: { projectId },
             select: SAFE_ACCOUNT_SELECT
         });
     }
 
-    /**
-     * Unlinks a social account from a project
-     */
-    static async unlinkSocialAccount(projectId: string, accountId: string, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async unlinkSocialAccount(projectId: string, accountId: string, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
-        await this.assertOwnedSocialProject(projectId, companyId);
-        await this.assertOwnedAccount(accountId, companyId);
+        await this.assertOwnedSocialProject(projectId, userId);
+        await this.assertOwnedAccount(accountId, userId);
         return (prisma as any).socialAccount.update({
-            where: { id: accountId, companyId },
+            where: { id: accountId, userId },
             data: { projectId: null },
             select: SAFE_ACCOUNT_SELECT
         });
     }
 
-    private static async assertOwnedSocialProject(projectId: string, companyId: string) {
-        const project = await (prisma as any).project.findFirst({ where: { id: projectId, companyId, projectType: 'social_media', deletedAt: null }, select: { id: true } });
+    private static async assertOwnedSocialProject(projectId: string, userId: string) {
+        const project = await (prisma as any).project.findFirst({ where: { id: projectId, userId, projectType: 'social_media', deletedAt: null }, select: { id: true } });
         if (!project) throw notFound('Project');
     }
 
-    private static async assertOwnedAccount(accountId: string, companyId: string) {
-        const account = await (prisma as any).socialAccount.findFirst({ where: { id: accountId, companyId }, select: { id: true } });
+    private static async assertOwnedAccount(accountId: string, userId: string) {
+        const account = await (prisma as any).socialAccount.findFirst({ where: { id: accountId, userId }, select: { id: true } });
         if (!account) throw notFound('Social account');
     }
 
-    /**
-     * Soft deletes a social media project and permanently removes all its connected social accounts
-     */
-    static async deleteProject(projectId: string, explicitCompanyId?: string) {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async deleteProject(projectId: string, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('Authentication required');
 
         const existing = await (prisma as any).project.findUnique({ where: { id: projectId } });
-        if (!existing || existing.companyId !== companyId || existing.projectType !== 'social_media') {
+        if (!existing || existing.userId !== userId || existing.projectType !== 'social_media') {
             throw new Error('Project not found');
         }
 
-        // 1. Find all connected accounts for this project
         const accounts = await (prisma as any).socialAccount.findMany({
-            where: { projectId, companyId },
+            where: { projectId, userId },
             select: { id: true }
         });
 
-        // 2. Revoke token vault credentials
         for (const acc of accounts) {
             try {
                 await SocialTokenVault.revoke(acc.id);
             } catch (_) {}
         }
 
-        // 3. Delete all connected social accounts for this project
         if (accounts.length > 0) {
             await (prisma as any).socialAccount.deleteMany({
-                where: { projectId, companyId }
+                where: { projectId, userId }
             });
         }
 
@@ -631,15 +500,13 @@ export class SocialProjectService {
         return updated;
     }
 
-    /** Delegates to `getProjectBrandConsciousness` in brand-consciousness.ts (the canonical entry point). */
-    static async getProjectBrandConsciousness(projectId: string, explicitCompanyId?: string): Promise<BrandConsciousnessWithPrompt> {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        return getProjectBrandConsciousness(projectId, companyId);
+    static async getProjectBrandConsciousness(projectId: string, explicitUserId?: string): Promise<BrandConsciousnessWithPrompt> {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        return getProjectBrandConsciousness(projectId, userId);
     }
 
-    /** Validated partial update; delegates to brand-consciousness.ts. */
-    static async updateBrandConsciousness(projectId: string, payload: unknown, explicitCompanyId?: string): Promise<BrandConsciousnessWithPrompt> {
-        const companyId = explicitCompanyId || (requestContext.getStore()?.companyId as string);
-        return updateProjectBrandConsciousness(projectId, companyId, payload);
+    static async updateBrandConsciousness(projectId: string, payload: unknown, explicitUserId?: string): Promise<BrandConsciousnessWithPrompt> {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        return updateProjectBrandConsciousness(projectId, userId, payload);
     }
 }

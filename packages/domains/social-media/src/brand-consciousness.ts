@@ -830,51 +830,45 @@ export interface BrandDb {
 
 const defaultDb = () => prisma as unknown as BrandDb;
 
-async function findOwnedProject(db: BrandDb, projectId: string, companyId: string) {
-    if (!companyId) throw new BrandConsciousnessError(401, 'COMPANY_REQUIRED', 'Company context required');
+async function findOwnedProject(db: BrandDb, projectId: string, userId: string) {
+    if (!userId) throw new BrandConsciousnessError(401, 'UNAUTHORIZED', 'Authentication required');
     if (!projectId || typeof projectId !== 'string') throw new BrandConsciousnessError(400, 'PROJECT_ID_REQUIRED', 'projectId is required');
     const project = await db.project.findFirst({
-        where: { id: projectId, companyId, projectType: 'social_media', deletedAt: null },
-        select: { id: true, name: true, companyId: true },
+        where: { id: projectId, userId, projectType: 'social_media', deletedAt: null },
+        select: { id: true, name: true, userId: true },
     });
     if (!project) throw new BrandConsciousnessError(404, 'PROJECT_NOT_FOUND', 'Project not found');
     return project;
 }
 
-/**
- * THE function other workstreams call. Returns the user's brand profile (no invented values) with `completeness`
- * and a non-enumerable `toPromptContext()`.
- */
-export async function getProjectBrandConsciousness(projectId: string, companyId: string, db: BrandDb = defaultDb()): Promise<BrandConsciousnessWithPrompt> {
-    const project = await findOwnedProject(db, projectId, companyId);
-    const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, companyId } });
+export async function getProjectBrandConsciousness(projectId: string, userId: string, db: BrandDb = defaultDb()): Promise<BrandConsciousnessWithPrompt> {
+    const project = await findOwnedProject(db, projectId, userId);
+    const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, userId } });
     return withPrompt(readBrandConsciousness(project, row), row ? metaObject(row) : {});
 }
 
-/** Validates `input` (PUT body) and applies it as a partial update. */
 export async function updateProjectBrandConsciousness(
     projectId: string,
-    companyId: string,
+    userId: string,
     input: unknown,
     db: BrandDb = defaultDb(),
 ): Promise<BrandConsciousnessWithPrompt> {
     const patch = parseBrandPatch(input);
-    return applyProjectBrandPatch(projectId, companyId, patch, db);
+    return applyProjectBrandPatch(projectId, userId, patch, db);
 }
 
-/** Applies an already-validated patch (used by the PUT route, logo upload and project creation). */
 export async function applyProjectBrandPatch(
     projectId: string,
-    companyId: string,
+    userId: string,
     patch: BrandPatch,
     db: BrandDb = defaultDb(),
     extraMetadata: Record<string, any> = {},
 ): Promise<BrandConsciousnessWithPrompt> {
-    const project = await findOwnedProject(db, projectId, companyId);
-    const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, companyId } });
+    const project = await findOwnedProject(db, projectId, userId);
+    const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, userId } });
     const { columns, metadata } = mergeBrandPatch(project, row, patch, extraMetadata);
     const saved = row
         ? await db.brandVoiceProfile.update({ where: { id: row.id }, data: { ...columns, metadata } })
-        : await db.brandVoiceProfile.create({ data: { companyId, projectId: project.id, ...columns, metadata } });
+        : await db.brandVoiceProfile.create({ data: { userId, projectId: project.id, ...columns, metadata } });
     return withPrompt(readBrandConsciousness(project, saved), saved ? metaObject(saved) : {});
 }

@@ -14,7 +14,6 @@ import {
     YouTubeProviderFactory,
 } from '@workspace/social-media';
 import { prisma } from '@workspace/db';
-import { requireRole } from '../../../../middleware/auth';
 import { sendRouteError } from '../route-errors';
 
 const router = Router();
@@ -47,7 +46,6 @@ router.get('/oauth/:platform/authorize', async (req: Request, res: Response) => 
         const user = (req as any).user;
         const result = await SocialOAuthService.start({
             platform: String(req.params.platform),
-            companyId: user?.companyId,
             userId: user?.id,
             projectId: (req.query.projectId as string) || null,
             redirectUri: String(req.query.redirectUri || ''),
@@ -63,7 +61,7 @@ router.get('/oauth/:platform/authorize', async (req: Request, res: Response) => 
 router.get('/oauth/selections/:id', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
-        const selection = await SocialOAuthService.getSelection(String(req.params.id), user?.companyId, user?.id);
+        const selection = await SocialOAuthService.getSelection(String(req.params.id), user?.id);
         res.json({ success: true, ...selection });
     } catch (error: any) {
         sendError(res, error);
@@ -74,27 +72,20 @@ router.post('/oauth/selections/:id', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
         const ids = Array.isArray(req.body?.candidateIds) ? req.body.candidateIds.map(String) : [];
-        const accounts = await SocialOAuthService.completeSelection(String(req.params.id), user?.companyId, user?.id, ids);
+        const accounts = await SocialOAuthService.completeSelection(String(req.params.id), user?.id, ids);
         res.status(201).json({ success: true, accounts: accounts.map(publicAccount) });
     } catch (error: any) {
         sendError(res, error);
     }
 });
 
-// Connect an account with an externally obtained token (legacy / admin). Tokens go to the encrypted vault.
-// Company admins only: any member could otherwise attach an arbitrary (or someone else's) token to the workspace.
-// Normal users connect through OAuth (/oauth/:platform/authorize). The web ConnectedAccountsManager still posts a
-// placeholder token here; that flow is replaced by real OAuth in Phase 3 (PRODUCTION_GAP_AUDIT.md).
-router.post('/connect', requireRole('admin'), async (req: Request, res: Response) => {
+// Connect an account with an externally obtained token (legacy). Tokens go to the encrypted vault.
+router.post('/connect', async (req: Request, res: Response) => {
     try {
-        // Tenant scoping: an account may only be attached to a project / client of the caller's own company.
-        const companyId = (req as any).user?.companyId;
-        const { projectId, clientId } = req.body || {};
-        if (projectId && !(await (prisma as any).project.findFirst({ where: { id: String(projectId), companyId }, select: { id: true } }))) {
+        const userId = (req as any).user?.id;
+        const { projectId } = req.body || {};
+        if (projectId && !(await (prisma as any).project.findFirst({ where: { id: String(projectId), userId }, select: { id: true } }))) {
             return res.status(404).json({ success: false, error: 'Project not found' });
-        }
-        if (clientId && !(await (prisma as any).client.findFirst({ where: { id: String(clientId), companyId }, select: { id: true } }))) {
-            return res.status(404).json({ success: false, error: 'Client not found' });
         }
         const account = await SocialAccountService.connectAccount(req.body);
         res.status(201).json({ success: true, account: publicAccount(account) });
@@ -103,15 +94,11 @@ router.post('/connect', requireRole('admin'), async (req: Request, res: Response
     }
 });
 
-/**
- * Recent posts of a connected Instagram/Facebook account, read live from the platform, for picking an existing post
- * as an engagement-automation target. GET /:id/media?cursor= → { items, nextCursor }.
- */
 router.get('/:id/media', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId;
+        const userId = (req as any).user?.id;
         const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
-        const page = await AccountMediaService.listRecentMedia(companyId, String(req.params.id), { cursor });
+        const page = await AccountMediaService.listRecentMedia(userId, String(req.params.id), { cursor });
         res.json({ success: true, ...page });
     } catch (error: any) {
         sendError(res, error);
@@ -131,19 +118,19 @@ router.delete('/:id', async (req: Request, res: Response) => {
 // Set an account as the primary/default for its platform
 router.post('/:id/set-default', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId;
-        const result = await SocialAccountService.setDefaultAccount(String(req.params.id), companyId);
+        const userId = (req as any).user?.id;
+        const result = await SocialAccountService.setDefaultAccount(String(req.params.id), userId);
         res.json({ success: true, account: result });
     } catch (error: any) {
         sendError(res, error);
     }
 });
 
-// LinkedIn diagnostic report (Safe for admins: zero secret leakage)
-router.get('/linkedin/diagnose', requireRole('admin'), async (req: Request, res: Response) => {
+// LinkedIn diagnostic report (zero secret leakage)
+router.get('/linkedin/diagnose', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId;
-        const diagnostics = await LinkedInDiagnosticsService.runDiagnostics(companyId);
+        const userId = (req as any).user?.id;
+        const diagnostics = await LinkedInDiagnosticsService.runDiagnostics(userId);
         res.json({ success: true, diagnostics });
     } catch (error: any) {
         sendError(res, error);
@@ -156,9 +143,9 @@ router.get('/linkedin/capabilities', async (req: Request, res: Response) => {
         const { accountId } = req.query;
         const provider = LinkedInProviderFactory.getProvider();
         if (accountId) {
-            const companyId = (req as any).user?.companyId;
+            const userId = (req as any).user?.id;
             const account = await (prisma as any).socialAccount.findFirst({
-                where: { id: String(accountId), companyId, platform: 'linkedin' },
+                where: { id: String(accountId), userId, platform: 'linkedin' },
             });
             if (!account) return res.status(404).json({ success: false, error: 'LinkedIn account not found' });
             const capabilities = provider.getCapabilities({
@@ -184,7 +171,6 @@ router.get('/linkedin/organizations', async (req: Request, res: Response) => {
             return res.status(400).json({ success: false, error: 'accountId and projectId are required' });
         }
         const orgs = await LinkedInPublishingTools.getOrganizations({
-            companyId: user?.companyId,
             projectId: String(projectId),
             userId: user?.id,
             socialAccountId: String(accountId),
@@ -205,7 +191,6 @@ router.get('/linkedin/comments', async (req: Request, res: Response) => {
         }
         const comments = await LinkedInPublishingTools.getComments(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -228,7 +213,6 @@ router.post('/linkedin/comments', async (req: Request, res: Response) => {
         }
         const comment = await LinkedInPublishingTools.createComment(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -251,7 +235,6 @@ router.delete('/linkedin/comments/:commentUrn', async (req: Request, res: Respon
         }
         await LinkedInPublishingTools.deleteComment(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -274,7 +257,6 @@ router.get('/linkedin/reactions', async (req: Request, res: Response) => {
         }
         const reactions = await LinkedInPublishingTools.getReactions(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -296,7 +278,6 @@ router.post('/linkedin/reactions', async (req: Request, res: Response) => {
         }
         await LinkedInPublishingTools.createReaction(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -320,7 +301,6 @@ router.get('/linkedin/analytics', async (req: Request, res: Response) => {
         }
         const analytics = await LinkedInPublishingTools.getAnalytics(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -333,11 +313,11 @@ router.get('/linkedin/analytics', async (req: Request, res: Response) => {
     }
 });
 
-// YouTube diagnostic report (Safe for admins: zero secret leakage)
-router.get('/youtube/diagnose', requireRole('admin'), async (req: Request, res: Response) => {
+// YouTube diagnostic report (zero secret leakage)
+router.get('/youtube/diagnose', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId;
-        const diagnostics = await YouTubeDiagnosticsService.runDiagnostics(companyId);
+        const userId = (req as any).user?.id;
+        const diagnostics = await YouTubeDiagnosticsService.runDiagnostics(userId);
         res.json({ success: true, diagnostics });
     } catch (error: any) {
         sendError(res, error);
@@ -350,9 +330,9 @@ router.get('/youtube/capabilities', async (req: Request, res: Response) => {
         const { accountId } = req.query;
         const provider = YouTubeProviderFactory.getProvider();
         if (accountId) {
-            const companyId = (req as any).user?.companyId;
+            const userId = (req as any).user?.id;
             const account = await (prisma as any).socialAccount.findFirst({
-                where: { id: String(accountId), companyId, platform: 'youtube' },
+                where: { id: String(accountId), userId, platform: 'youtube' },
             });
             if (!account) return res.status(404).json({ success: false, error: 'YouTube account not found' });
             const capabilities = provider.getCapabilities({
@@ -377,7 +357,6 @@ router.get('/youtube/channel', async (req: Request, res: Response) => {
             return res.status(400).json({ success: false, error: 'accountId and projectId are required' });
         }
         const channel = await YouTubePublishingTools.getChannel({
-            companyId: user?.companyId,
             projectId: String(projectId),
             userId: user?.id,
             socialAccountId: String(accountId),
@@ -398,7 +377,6 @@ router.get('/youtube/comments', async (req: Request, res: Response) => {
         }
         const comments = await YouTubePublishingTools.listComments(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -421,7 +399,6 @@ router.post('/youtube/comments/:commentId/reply', async (req: Request, res: Resp
         }
         const reply = await YouTubePublishingTools.replyComment(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -445,7 +422,6 @@ router.post('/youtube/videos/:videoId/like', async (req: Request, res: Response)
         }
         const result = await YouTubePublishingTools.likeVideo(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),
@@ -470,7 +446,6 @@ router.get('/youtube/analytics', async (req: Request, res: Response) => {
         const end = String(endDate || new Date().toISOString().slice(0, 10));
         const analytics = await YouTubePublishingTools.getAnalytics(
             {
-                companyId: user?.companyId,
                 projectId: String(projectId),
                 userId: user?.id,
                 socialAccountId: String(accountId),

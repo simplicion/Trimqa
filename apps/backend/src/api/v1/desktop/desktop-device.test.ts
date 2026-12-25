@@ -24,7 +24,7 @@ before(async () => {
   app.use((req: any, res, next) => {
     const id = req.headers['x-test-user'];
     if (!id) return res.status(401).json({ error: 'no' });
-    req.user = { id: String(id), companyId: String(req.headers['x-test-company'] || 'co-1') };
+    req.user = { id: String(id) };
     next();
   });
   app.use('/api/desktop', desktopRoutes);
@@ -36,18 +36,16 @@ before(async () => {
 });
 after(async () => {
   server.close();
-  // The registry's client connects lazily (to 127.0.0.1:6379 without REDIS_URL); an open socket keeps the test process alive.
   const { redis } = await import('../../../config/redis');
   redis?.disconnect();
 });
 
-const call = (method: string, path: string, opts: { user?: string; company?: string; token?: string; body?: any } = {}) =>
+const call = (method: string, path: string, opts: { user?: string; token?: string; body?: any } = {}) =>
   fetch(base + path, {
     method,
     headers: {
       'content-type': 'application/json',
       ...(opts.user ? { 'x-test-user': opts.user } : {}),
-      ...(opts.company ? { 'x-test-company': opts.company } : {}),
       ...(opts.token ? { [DEVICE_HEADER]: opts.token } : {}),
     },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -136,18 +134,16 @@ test('enforce: no token, garbage, another user\'s token, a forged/expired/wrong-
 
   const someoneElse = freshUser();
   assert.equal((await render(someoneElse, good)).json.reason, 'wrong_user', 'a token is bound to its user');
-  const otherCompany = await call('POST', '/api/media/render', { user: u, company: 'co-2', token: good });
-  assert.equal(otherCompany.json.reason, 'wrong_user', 'and to its company');
 
   const secret = process.env.DESKTOP_DEVICE_JWT_SECRET!;
   const claims = verifyDeviceToken(good);
-  const forged = jwt.sign({ typ: 'desktop-device', cid: 'co-1', did: claims.deviceId }, 'attacker-secret-attacker-secret-123456', { subject: u, expiresIn: 60 });
+  const forged = jwt.sign({ typ: 'desktop-device', did: claims.deviceId }, 'attacker-secret-attacker-secret-123456', { subject: u, expiresIn: 60 });
   assert.equal((await render(u, forged)).json.reason, 'invalid_token');
-  const expired = jwt.sign({ typ: 'desktop-device', cid: 'co-1', did: claims.deviceId }, secret, { subject: u, expiresIn: -10 });
+  const expired = jwt.sign({ typ: 'desktop-device', did: claims.deviceId }, secret, { subject: u, expiresIn: -10 });
   assert.equal((await render(u, expired)).json.reason, 'invalid_token');
-  const wrongType = jwt.sign({ typ: 'access', cid: 'co-1', did: claims.deviceId }, secret, { subject: u, expiresIn: 60 });
+  const wrongType = jwt.sign({ typ: 'access', did: claims.deviceId }, secret, { subject: u, expiresIn: 60 });
   assert.equal((await render(u, wrongType)).json.reason, 'invalid_token', 'a normal user JWT signed with the same secret must not work');
-  const unsigned = `${Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ typ: 'desktop-device', sub: u, cid: 'co-1', did: claims.deviceId })).toString('base64url')}.`;
+  const unsigned = `${Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ typ: 'desktop-device', sub: u, did: claims.deviceId })).toString('base64url')}.`;
   assert.equal((await render(u, unsigned)).json.reason, 'invalid_token', 'alg=none is refused');
 });
 
@@ -267,7 +263,6 @@ test('push tokens: owner can set and clear; token never echoed; other users cann
   assert.equal((await call('PUT', path, { user: u, body: { provider: 'gcm', token: pushToken } })).status, 400);
   assert.equal((await call('PUT', path, { user: u, body: { provider: 'apns', token: 'short' } })).status, 400);
   assert.equal((await call('PUT', path, { user: freshUser(), body: { provider: 'apns', token: pushToken } })).status, 404, 'not your device');
-  assert.equal((await call('PUT', path, { user: u, company: 'co-2', body: { provider: 'apns', token: pushToken } })).status, 404, 'not your company');
 
   const ok = await call('PUT', path, { user: u, body: { provider: 'apns', token: pushToken } });
   assert.equal(ok.status, 200);
@@ -295,9 +290,9 @@ test('at the limit the least-recently-seen idle device is evicted (and reported)
   const hour = 60 * 60_000;
   const now = Date.now();
   // d0 is the requester but the oldest; d1 is the next-oldest idle device; all others were seen just now.
-  await __setDeviceLastSeenForTest('co-1', u, ids[0], now - 10 * hour);
-  await __setDeviceLastSeenForTest('co-1', u, ids[1], now - 5 * hour);
-  await __setDeviceLastSeenForTest('co-1', u, ids[2], now - 2 * hour);
+  await __setDeviceLastSeenForTest(u, ids[0], now - 10 * hour);
+  await __setDeviceLastSeenForTest(u, ids[1], now - 5 * hour);
+  await __setDeviceLastSeenForTest(u, ids[2], now - 2 * hour);
 
   const res = await call('POST', '/api/desktop/devices/register', { user: u, token: tokens[0], body: { label: 'New phone', platform: 'android' } });
   assert.equal(res.status, 201);
@@ -317,7 +312,7 @@ test('eviction honours DESKTOP_DEVICE_EVICTION_MIN_IDLE_MINUTES; with no idle de
   const u = freshUser();
   const ids: string[] = [];
   for (let i = 0; i < MAX_DEVICES_PER_USER; i++) ids.push((await register(u, `d${i}`)).json.deviceId);
-  await __setDeviceLastSeenForTest('co-1', u, ids[5], Date.now() - 20 * 60_000); // idle 20 min
+  await __setDeviceLastSeenForTest(u, ids[5], Date.now() - 20 * 60_000); // idle 20 min
 
   process.env.DESKTOP_DEVICE_EVICTION_MIN_IDLE_MINUTES = '30';
   const blocked = await register(u, 'extra');

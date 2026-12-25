@@ -109,13 +109,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   'email': '',
                 };
           try {
-              final userName = userMap['name'] ?? userMap['displayName'] ?? (userMap['email'] != null && userMap['email'].toString().isNotEmpty ? userMap['email'].toString().split('@')[0] : 'My');
               final meMap = {
                 'user': userMap,
-                'company': data['company'] ?? {
-                  'id': userMap['companyId'] ?? 'workspace_${userMap['id'] ?? 'user'}',
-                  'name': "$userName's Studio",
-                },
                 'entitlements': {
                   'subscriptionStatus': 'active',
                   'isPaidPlan': true,

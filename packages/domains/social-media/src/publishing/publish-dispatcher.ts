@@ -24,9 +24,9 @@ import { PrismaAgentEventStore, createAgentRunEmitter } from '@workspace/ai/agen
 export type PublishTrigger = 'manual' | 'retry' | 'scheduler';
 
 export interface DispatchOptions {
-    companyId: string;
+    userId: string;
     trigger: PublishTrigger;
-    userId?: string | null;
+    callerUserId?: string | null;
     /** Only publish this platform's variant (retry-variant). */
     platform?: string;
     /** The scheduler already claimed the post lease. */
@@ -172,9 +172,9 @@ export function buildPublishInput(post: any, variant: any, account: any, platfor
 
 export class PublishDispatcher {
     /** Validates every variant without publishing (used by validate-publish). */
-    static async preview(postId: string, companyId: string) {
+    static async preview(postId: string, userId: string) {
         const db = getDb();
-        const post = await db.socialPost.findFirst({ where: { id: postId, companyId } });
+        const post = await db.socialPost.findFirst({ where: { id: postId, userId } });
         if (!post) throw new PublishError('NOT_FOUND', 'Post not found');
         const variants = await this.ensureVariants(post);
         const out: Array<{ platform: string; publishStatus: string; issues: string[] }> = [];
@@ -232,11 +232,11 @@ export class PublishDispatcher {
 
     static async publishPost(postId: string, opts: DispatchOptions): Promise<DispatchResult> {
         const db = getDb();
-        if (!opts.companyId) throw new PublishError('NOT_FOUND', 'Company context required');
-        const post = await db.socialPost.findFirst({ where: { id: postId, companyId: opts.companyId } });
+        if (!opts.userId) throw new PublishError('NOT_FOUND', 'User identity required');
+        const post = await db.socialPost.findFirst({ where: { id: postId, userId: opts.userId } });
         if (!post) throw new PublishError('NOT_FOUND', 'Post not found');
 
-        const project = post.projectId ? await db.project.findFirst({ where: { id: post.projectId, companyId: opts.companyId } }) : null;
+        const project = post.projectId ? await db.project.findFirst({ where: { id: post.projectId, userId: opts.userId } }) : null;
         if (projectRequiresApproval(project) && !isPostApproved(post)) {
             throw new PublishError('APPROVAL_REQUIRED', 'This project requires approval before publishing; the post has not been approved.');
         }
@@ -265,7 +265,7 @@ export class PublishDispatcher {
         let activeTargets = targets;
         if (postVideoUrl && typeof db.socialPost?.findMany === 'function') {
             const otherPosts = await db.socialPost.findMany({
-                where: { companyId: opts.companyId, id: { not: post.id }, status: { in: ['published', 'partially_published'] } },
+                where: { userId: opts.userId, id: { not: post.id }, status: { in: ['published', 'partially_published'] } },
                 include: { variants: true },
                 take: 100,
             });
@@ -308,7 +308,7 @@ export class PublishDispatcher {
         if (!opts.claimed) {
             const now = timing.now();
             const claim = await db.socialPost.updateMany({
-                where: { id: post.id, companyId: opts.companyId, OR: [{ publishLeaseUntil: null }, { publishLeaseUntil: { lt: new Date(now) } }] },
+                where: { id: post.id, userId: opts.userId, OR: [{ publishLeaseUntil: null }, { publishLeaseUntil: { lt: new Date(now) } }] },
                 data: {
                     status: 'publishing',
                     publishLeaseUntil: new Date(now + leaseMs()),
@@ -318,12 +318,12 @@ export class PublishDispatcher {
             if (claim.count !== 1) throw new PublishError('PUBLISH_IN_PROGRESS', 'This post is already being published.');
         }
 
-        const fresh = { ...post, ...(await db.socialPost.findFirst({ where: { id: post.id, companyId: opts.companyId } })) };
+        const fresh = { ...post, ...(await db.socialPost.findFirst({ where: { id: post.id, userId: opts.userId } })) };
         // Agent run log (run inspector): persisted with the same database client when it has the AgentRunEvent model.
         const events = createAgentRunEmitter({
             store: db?.agentRunEvent ? new PrismaAgentEventStore(db) : null,
             agent: 'publisher',
-            scope: post.projectId ? { companyId: opts.companyId, projectId: post.projectId } : null,
+            scope: post.projectId ? { userId: opts.userId, projectId: post.projectId } : null,
         });
         events.emit('AgentStarted', { agent: 'publisher', postId: post.id, trigger: opts.trigger || 'manual' });
         events.emit('PublishStarted', { postId: post.id, platforms: activeTargets.map((v: any) => normalizePlatform(v.platform) || v.platform) });
@@ -361,7 +361,7 @@ export class PublishDispatcher {
             throw new PublishError('ACCOUNT_NOT_CONNECTED', 'Choose at least one platform / connected account for this post.');
         }
 
-        const account = await db.socialAccount.findFirst({ where: { id: post.socialAccountId, companyId: post.companyId } });
+        const account = await db.socialAccount.findFirst({ where: { id: post.socialAccountId, userId: post.userId } });
         if (!account) throw new PublishError('ACCOUNT_NOT_CONNECTED', 'The post\'s social account is not connected.');
         const v = await db.socialPostVariant.create({
             data: { postId: post.id, platform: account.platform, customContent: post.content, customMediaUrls: post.mediaUrls || [], platformMeta: {}, socialAccountId: account.id },
@@ -372,22 +372,22 @@ export class PublishDispatcher {
     /** variant.socialAccountId → post.socialAccountId (same platform) → the project's only active account of that platform. */
     static async resolveAccount(post: any, variant: any, platform: PublishPlatform) {
         const db = getDb();
-        // Project isolation: an account bound to another project of the same company is never used (brand bleed).
+        // Project isolation: an account bound to another project of the same user is never used.
         const sameProject = (a: any) => !a.projectId || !post.projectId || a.projectId === post.projectId;
-        const matches = (a: any) => a && a.companyId === post.companyId && sameProject(a) && a.isActive !== false && normalizePlatform(a.platform) === platform;
+        const matches = (a: any) => a && a.userId === post.userId && sameProject(a) && a.isActive !== false && normalizePlatform(a.platform) === platform;
         const explicit = variant.socialAccountId || asObj(variant.platformMeta).socialAccountId;
         if (explicit) {
-            const a = await db.socialAccount.findFirst({ where: { id: explicit, companyId: post.companyId } });
+            const a = await db.socialAccount.findFirst({ where: { id: explicit, userId: post.userId } });
             if (!matches(a)) throw new PublishError('ACCOUNT_NOT_CONNECTED', `The ${platform} account chosen for this post is not connected.`, { platform });
             return a;
         }
         if (post.socialAccountId) {
-            const a = await db.socialAccount.findFirst({ where: { id: post.socialAccountId, companyId: post.companyId } });
+            const a = await db.socialAccount.findFirst({ where: { id: post.socialAccountId, userId: post.userId } });
             if (matches(a)) return a;
         }
         const aliases = [platform];
         const candidates = await db.socialAccount.findMany({
-            where: { companyId: post.companyId, platform: { in: aliases }, isActive: true, ...(post.projectId ? { projectId: post.projectId } : {}) },
+            where: { userId: post.userId, platform: { in: aliases }, isActive: true, ...(post.projectId ? { projectId: post.projectId } : {}) },
             take: 5,
         });
         if (candidates.length === 1) return candidates[0];
@@ -418,7 +418,7 @@ export class PublishDispatcher {
         let account: any = null;
         const attempt = await db.socialPublishAttempt.create({
             data: {
-                companyId: post.companyId,
+                userId: post.userId,
                 postId: post.id,
                 variantId: variant.id,
                 platform: variant.platform,
@@ -426,7 +426,7 @@ export class PublishDispatcher {
                 trigger: opts.trigger,
                 attemptNumber: (variant.attemptCount || 0) + 1,
                 status: 'started',
-                triggeredById: opts.userId || null,
+                triggeredById: opts.callerUserId || opts.userId || null,
             },
         });
 
@@ -524,7 +524,7 @@ export class PublishDispatcher {
                 await SocialTokenVault.markReauthRequired(account.id, err.message).catch(() => null);
                 // Auto-pause content automation so expired tokens don't spam retries.
                 if (asObj(post.metadata).source === 'content_automation' && post.projectId && db.brandVoiceProfile?.findFirst && db.brandVoiceProfile?.update) {
-                    const bv = await db.brandVoiceProfile.findFirst({ where: { projectId: post.projectId, companyId: post.companyId } }).catch(() => null);
+                    const bv = await db.brandVoiceProfile.findFirst({ where: { projectId: post.projectId, userId: post.userId } }).catch(() => null);
                     if (bv) {
                         const bvMeta = asObj(bv.metadata);
                         const ca = asObj(bvMeta.contentAutomation);
@@ -561,9 +561,9 @@ export class PublishDispatcher {
     }
 
     /** Recomputes the post's aggregate status from its variants and stores it. */
-    static async summarize(postId: string, opts: Pick<DispatchOptions, 'companyId' | 'trigger'>, note?: string): Promise<DispatchResult> {
+    static async summarize(postId: string, opts: Pick<DispatchOptions, 'userId' | 'trigger'>, note?: string): Promise<DispatchResult> {
         const db = getDb();
-        const post = await db.socialPost.findFirst({ where: { id: postId, companyId: opts.companyId } });
+        const post = await db.socialPost.findFirst({ where: { id: postId, userId: opts.userId } });
         if (!post) throw new PublishError('NOT_FOUND', 'Post not found');
         const variants: any[] = await db.socialPostVariant.findMany({ where: { postId }, take: 50 });
 
@@ -751,7 +751,7 @@ export class PublishDispatcher {
         for (const p of stalePosts) postIds.add(p.id);
         for (const id of postIds) {
             const p = await db.socialPost.findFirst({ where: { id } });
-            if (p) await this.summarize(id, { companyId: p.companyId, trigger: 'scheduler' }, 'Recovered after an interrupted publish.');
+            if (p) await this.summarize(id, { userId: p.userId, trigger: 'scheduler' }, 'Recovered after an interrupted publish.');
         }
         return postIds.size;
     }
@@ -789,7 +789,7 @@ export class PublishDispatcher {
                 await db.socialPostVariant.update({ where: { id: v.id }, data: { publishStatus: 'failed', lastError: err.message, lastErrorCode: err.code, lastErrorRetryable: false, publishLeaseUntil: null } });
             }
             changed++;
-            await this.summarize(v.postId, { companyId: post.companyId, trigger: 'scheduler' }, 'Platform processing finished.');
+            await this.summarize(v.postId, { userId: post.userId, trigger: 'scheduler' }, 'Platform processing finished.');
         }
         return changed;
     }

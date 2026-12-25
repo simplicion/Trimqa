@@ -10,14 +10,14 @@
  *   LinkedIn   GET /rest/socialActions/{urn} (+ organizationalEntityShareStatistics for company pages)
  *
  * A metric the platform does not return stays null. A post that cannot be read is reported with the provider's
- * reason and keeps its previous numbers. Nothing is estimated. Every query is scoped by companyId and projectId.
+ * reason and keeps its previous numbers. Nothing is estimated. Every query is scoped by userId and projectId.
  */
 import { HookScorer } from '@workspace/ai/content/craft';
 import { metaGraphUrl, normalizePlatform } from '../publishing/config';
 import { linkedInApiVersion } from '../publishing/linkedin-version';
 import { expectOk, getDb, providerFetch } from '../publishing/http';
 import { SocialTokenVault } from '../publishing/token-vault';
-import { SocialDomainError, VAULT_ACCOUNT_SELECT, requireCompanyId } from '../tenant-scope';
+import { SocialDomainError, VAULT_ACCOUNT_SELECT, requireUserId } from '../tenant-scope';
 
 export interface PostMetrics {
     views: number | null;
@@ -146,11 +146,11 @@ export async function checkAndRecordMilestones(params: {
     post: any;
     variant: any;
     metrics: PostMetrics;
-    companyId: string;
+    userId: string;
     db: any;
     now: Date;
 }): Promise<MilestoneAchieved[]> {
-    const { post, variant, metrics, companyId, db, now } = params;
+    const { post, variant, metrics, db, now } = params;
     const meta = asObj(variant.platformMeta);
     const existing = new Set<string>((meta.milestones || []).map((m: any) => m.id));
     const newMilestones: MilestoneAchieved[] = [];
@@ -215,23 +215,23 @@ export interface RefreshOutcome {
  * than `staleHours` ago (default 6) are skipped. Runs accounts one at a time to stay inside provider rate limits.
  */
 export async function refreshProjectPostMetrics(
-    params: { companyId: string; projectId: string; platform?: string; days?: number; staleHours?: number; maxPosts?: number; now?: Date },
+    params: { userId: string; projectId: string; platform?: string; days?: number; staleHours?: number; maxPosts?: number; now?: Date },
     deps: { db?: any; fetchJson?: MetricsFetcher; getToken?: (account: any) => Promise<string> } = {},
 ): Promise<RefreshOutcome> {
-    const companyId = requireCompanyId(params.companyId);
+    const userId = requireUserId(params.userId);
     const db = deps.db ?? getDb();
     const now = params.now || new Date();
-    const project = await db.project.findFirst({ where: { id: params.projectId, companyId }, select: { id: true } });
+    const project = await db.project.findFirst({ where: { id: params.projectId, userId }, select: { id: true } });
     if (!project) throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
 
     const since = new Date(now.getTime() - (params.days ?? 90) * 86_400_000);
     const staleBefore = now.getTime() - (params.staleHours ?? 6) * 3_600_000;
     const posts: any[] = await db.socialPost.findMany({
-        where: { companyId, projectId: params.projectId, status: 'published', publishedAt: { gte: since } },
+        where: { userId, projectId: params.projectId, status: 'published', publishedAt: { gte: since } },
         orderBy: { publishedAt: 'desc' },
         take: Math.min(params.maxPosts ?? 60, 200),
         select: {
-            id: true, socialAccountId: true, createdById: true, title: true, content: true, projectId: true,
+            id: true, socialAccountId: true, userId: true, createdById: true, title: true, content: true, projectId: true,
             variants: { select: { id: true, platform: true, externalId: true, publishStatus: true, platformMeta: true, socialAccountId: true } },
         },
     });
@@ -253,7 +253,7 @@ export async function refreshProjectPostMetrics(
             outcome.checked += 1;
             try {
                 if (!accounts.has(accountId)) {
-                    accounts.set(accountId, await db.socialAccount.findFirst({ where: { id: accountId, companyId }, select: VAULT_ACCOUNT_SELECT }));
+                    accounts.set(accountId, await db.socialAccount.findFirst({ where: { id: accountId, userId }, select: VAULT_ACCOUNT_SELECT }));
                 }
                 const account = accounts.get(accountId);
                 if (!account) throw new Error('The account that published this post is no longer connected.');
@@ -262,7 +262,7 @@ export async function refreshProjectPostMetrics(
                 if (token instanceof Error) throw token;
                 const metrics = await fetchPostMetrics({ platform: v.platform, externalId: v.externalId, token, account, now }, deps.fetchJson);
                 await db.socialPostVariant.updateMany({ where: { id: v.id, postId: post.id }, data: { platformMeta: { ...meta, metrics } } });
-                await checkAndRecordMilestones({ post, variant: v, metrics, companyId, db, now });
+                await checkAndRecordMilestones({ post, variant: v, metrics, userId, db, now });
                 outcome.updated += 1;
             } catch (err: any) {
                 outcome.failed.push({ postId: post.id, platform: v.platform, reason: String(err?.message || err).slice(0, 240) });
@@ -303,16 +303,16 @@ const firstLine = (text: string) => (text || '').split(/\r?\n/).map((l) => l.tri
  * else reach, else engagements (likes + comments + shares + saves); the basis is returned so the UI can say so.
  */
 export async function rankOwnPosts(
-    params: { companyId: string; projectId: string; platform: string; days?: number; now?: Date },
+    params: { userId: string; projectId: string; platform: string; days?: number; now?: Date },
     deps: { db?: any } = {},
 ) {
-    const companyId = requireCompanyId(params.companyId);
+    const userId = requireUserId(params.userId);
     const db = deps.db ?? getDb();
     const now = params.now || new Date();
     const platforms = accountPlatforms(params.platform);
     const since = new Date(now.getTime() - (params.days ?? 90) * 86_400_000);
     const posts: any[] = await db.socialPost.findMany({
-        where: { companyId, projectId: params.projectId, status: 'published', publishedAt: { gte: since }, variants: { some: { platform: { in: platforms } } } },
+        where: { userId, projectId: params.projectId, status: 'published', publishedAt: { gte: since }, variants: { some: { platform: { in: platforms } } } },
         orderBy: { publishedAt: 'desc' },
         take: 200,
         select: {
@@ -370,17 +370,17 @@ function latest(dates: (string | undefined)[]): string | null {
  * calendar strategist sees which pillars, formats and hook types earn the most per view on the next run.
  */
 export async function rememberPostPerformance(
-    params: { companyId: string; projectId: string; platform: string; ranked: RankedOwnPost[] },
+    params: { userId: string; projectId: string; platform: string; ranked: RankedOwnPost[] },
     deps: { db?: any } = {},
 ): Promise<number> {
     const db = deps.db ?? getDb();
-    const { companyId, projectId } = params;
+    const { userId, projectId } = params;
     let written = 0;
     for (const r of params.ranked.slice(0, 60)) {
         const views = r.metrics.views ?? r.metrics.reach;
         if (!views) continue; // an engagement rate needs a view or reach count
-        const post = await db.socialPost.findFirst({ where: { id: r.postId, companyId, projectId }, select: { mediaType: true, calendarPieceId: true } });
-        const piece = post?.calendarPieceId ? await db.calendarContentPiece.findFirst({ where: { id: post.calendarPieceId, companyId }, select: { pillar: true, videoScriptOrHooks: true } }) : null;
+        const post = await db.socialPost.findFirst({ where: { id: r.postId, userId, projectId }, select: { mediaType: true, calendarPieceId: true } });
+        const piece = post?.calendarPieceId ? await db.calendarContentPiece.findFirst({ where: { id: post.calendarPieceId, userId }, select: { pillar: true, videoScriptOrHooks: true } }) : null;
         let hookType: string | null = null;
         try { hookType = JSON.parse(piece?.videoScriptOrHooks || '{}')?.hookType || null; } catch { hookType = null; }
         const metrics = { views, likes: r.metrics.likes ?? 0, comments: r.metrics.comments ?? 0, shares: r.metrics.shares ?? 0, saves: r.metrics.saves ?? 0 };
@@ -392,9 +392,9 @@ export async function rememberPostPerformance(
                 outlierMultiple: r.outlierMultiple, hook: r.hook, formulaName: r.formulaName,
             },
         };
-        const where = { companyId, projectId, kind: 'performance', key: `post:${r.postId}:${params.platform}` };
+        const where = { userId, projectId, kind: 'performance', key: `post:${r.postId}:${params.platform}` };
         const existing = await db.agentMemory.findFirst({ where });
-        if (existing) await db.agentMemory.updateMany({ where: { id: existing.id, companyId, projectId }, data: { ...data, updatedAt: new Date() } });
+        if (existing) await db.agentMemory.updateMany({ where: { id: existing.id, userId, projectId }, data: { ...data, updatedAt: new Date() } });
         else await db.agentMemory.create({ data: { ...where, scope: 'strategist', weight: 1, ...data } });
         written += 1;
     }
@@ -417,22 +417,22 @@ export class PostMetricsScheduler {
         const rows: any[] = await db.socialPost.findMany({
             where: { status: 'published', publishedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) }, projectId: { not: null } },
             distinct: ['projectId'],
-            select: { projectId: true, companyId: true },
+            select: { projectId: true, userId: true },
             take: opts.maxProjects ?? 200,
         });
         const result = { projects: rows.length, updated: 0, failed: 0 };
         for (const row of rows) {
             try {
-                const r = await refreshProjectPostMetrics({ companyId: row.companyId, projectId: row.projectId, now }, deps);
+                const r = await refreshProjectPostMetrics({ userId: row.userId, projectId: row.projectId, now }, deps);
                 result.updated += r.updated;
                 result.failed += r.failed.length;
                 if (!r.updated) continue;
                 const platforms = new Set<string>();
-                const variants: any[] = await db.socialPostVariant.findMany({ where: { publishStatus: 'published', post: { companyId: row.companyId, projectId: row.projectId } }, select: { platform: true }, distinct: ['platform'] });
+                const variants: any[] = await db.socialPostVariant.findMany({ where: { publishStatus: 'published', post: { userId: row.userId, projectId: row.projectId } }, select: { platform: true }, distinct: ['platform'] });
                 for (const v of variants) platforms.add(normalizePlatform(v.platform) || v.platform);
                 for (const platform of platforms) {
-                    const ranked = await rankOwnPosts({ companyId: row.companyId, projectId: row.projectId, platform, now }, deps);
-                    if (ranked.ranked.length) await rememberPostPerformance({ companyId: row.companyId, projectId: row.projectId, platform, ranked: ranked.ranked }, deps);
+                    const ranked = await rankOwnPosts({ userId: row.userId, projectId: row.projectId, platform, now }, deps);
+                    if (ranked.ranked.length) await rememberPostPerformance({ userId: row.userId, projectId: row.projectId, platform, ranked: ranked.ranked }, deps);
                 }
             } catch (err: any) {
                 result.failed += 1;

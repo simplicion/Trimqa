@@ -1,7 +1,7 @@
 import { prisma, requestContext } from '@workspace/db';
 import { BrandVoiceService } from './brand-voice.service';
 import { getDb } from './publishing/http';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, requireCompanyId } from './tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, requireUserId } from './tenant-scope';
 
 export interface IngestMessageDTO {
     socialAccountId: string;
@@ -16,13 +16,13 @@ export interface IngestMessageDTO {
 }
 
 export class SocialInboxService {
-    static async listConversations(filters?: { companyId?: string; projectId?: string; platform?: string; isRead?: boolean; search?: string }) {
-        const companyId = filters?.companyId || (requestContext.getStore()?.companyId as string);
-        if (!companyId) throw new Error('Company context required');
+    static async listConversations(filters?: { userId?: string; projectId?: string; platform?: string; isRead?: boolean; search?: string }) {
+        const userId = filters?.userId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new Error('User context required');
 
         const db = getDb();
         const whereClause: any = {
-            companyId,
+            userId,
             NOT: [
                 { platformThreadId: { startsWith: 'comment:' } },
                 { platformThreadId: { startsWith: 'tag:' } },
@@ -60,7 +60,7 @@ export class SocialInboxService {
     }
 
     static async getConversation(id: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         const db = getDb();
         const conversation = await db.socialConversation.findUnique({
             where: { id },
@@ -71,7 +71,7 @@ export class SocialInboxService {
             }
         });
 
-        if (!conversation || conversation.companyId !== companyId) {
+        if (!conversation || conversation.userId !== userId) {
             throw notFound('Conversation');
         }
 
@@ -90,10 +90,10 @@ export class SocialInboxService {
      * Sends a reply on the real platform (DM or public comment reply) and records it only once the provider accepted
      * it. Rate-limited sends answer 429 RATE_LIMITED with `retryAfterMs`.
      */
-    static async sendMessage(conversationId: string, content: string, senderType: 'agent' | 'ai_bot' = 'agent', companyIdArg?: string) {
-        const companyId = requireCompanyId(companyIdArg || (requestContext.getStore()?.companyId as string));
+    static async sendMessage(conversationId: string, content: string, senderType: 'agent' | 'ai_bot' = 'agent', userIdArg?: string) {
+        const userId = requireUserId(userIdArg || (requestContext.getStore()?.userId as string));
         const { sendToConversation } = require('./engagement/conversation-sender');
-        const r = await sendToConversation(companyId, conversationId, content, senderType === 'ai_bot' ? 'ai_bot' : 'agent');
+        const r = await sendToConversation(userId, conversationId, content, senderType === 'ai_bot' ? 'ai_bot' : 'agent');
         if (r.status === 'rate_limited') {
             const e: any = new SocialDomainError('RATE_LIMITED', 429, `Rate limit reached for this account; try again in ${Math.ceil(r.retryAfterMs / 1000)}s`);
             e.details = { retryAfterMs: r.retryAfterMs };
@@ -103,17 +103,17 @@ export class SocialInboxService {
     }
 
     /**
-     * AI smart replies: 3 options from the company's AI, grounded in the project's brand profile.
+     * AI smart replies: 3 options from the user's AI, grounded in the project's brand profile.
      * No provider → 503 AI_NOT_CONFIGURED (never canned suggestions).
      */
     static async generateAiSmartReplies(conversationId: string) {
-        const companyId = requireCompanyId(requestContext.getStore()?.companyId as string);
+        const userId = requireUserId(requestContext.getStore()?.userId as string);
         const db = getDb();
-        const conversation = await db.socialConversation.findFirst({ where: { id: conversationId, companyId } });
+        const conversation = await db.socialConversation.findFirst({ where: { id: conversationId, userId } });
         if (!conversation) throw notFound('Conversation');
         const ai = require('./engagement/engagement-ai');
-        const llm = await ai.requireEngagementLlm(companyId);
-        const brand = await ai.loadBrandForReplies(conversation.projectId, companyId);
+        const llm = await ai.requireEngagementLlm(userId);
+        const brand = await ai.loadBrandForReplies(conversation.projectId, userId);
         const history = await db.socialMessage.findMany({ where: { conversationId }, orderBy: { createdAt: 'desc' }, take: 8 });
         const transcript = history.reverse().map((m: any) => `${m.senderType === 'participant' ? 'USER' : 'BRAND'}: ${String(m.content).slice(0, 400)}`).join('\n');
         const prompt = `Suggest 3 different replies a ${conversation.platform} brand could send to the user's last message.
@@ -133,14 +133,14 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
     /**
      * Converts a conversation into a CRM lead exactly once (idempotent): a second call returns the existing lead.
      */
-    static async convertToCrmLead(conversationId: string, companyIdArg?: string, contact: { email?: string; phone?: string } = {}) {
+    static async convertToCrmLead(conversationId: string, userIdArg?: string, contact: { email?: string; phone?: string } = {}) {
         const db = getDb();
-        const companyId = requireCompanyId(companyIdArg || (requestContext.getStore()?.companyId as string));
-        const conversation = await db.socialConversation.findFirst({ where: { id: conversationId, companyId } });
+        const userId = requireUserId(userIdArg || (requestContext.getStore()?.userId as string));
+        const conversation = await db.socialConversation.findFirst({ where: { id: conversationId, userId } });
         if (!conversation) throw notFound('Conversation');
 
         if (conversation.convertedLeadId) {
-            const existing = await db.lead.findFirst({ where: { id: conversation.convertedLeadId, companyId } });
+            const existing = await db.lead.findFirst({ where: { id: conversation.convertedLeadId, userId } });
             if (existing) {
                 const updates: any = {};
                 if (contact.email && !existing.email) updates.email = contact.email;
@@ -155,7 +155,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
         const lead = await db.lead.create({
             data: {
-                companyId,
+                userId,
                 name: conversation.participantName || `@${conversation.participantHandle}`,
                 email: contact.email ?? null,
                 phone: contact.phone ?? null,
@@ -166,13 +166,13 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
         });
         // Only the first writer links its lead; a concurrent second lead is removed again.
         const linked = await db.socialConversation.updateMany({
-            where: { id: conversationId, companyId, OR: [{ convertedLeadId: null }, { convertedLeadId: conversation.convertedLeadId ?? null }] },
+            where: { id: conversationId, userId, OR: [{ convertedLeadId: null }, { convertedLeadId: conversation.convertedLeadId ?? null }] },
             data: { convertedLeadId: lead.id },
         });
         if (!linked.count) {
-            await db.lead.deleteMany({ where: { id: lead.id, companyId } }).catch(() => null);
-            const fresh = await db.socialConversation.findFirst({ where: { id: conversationId, companyId } });
-            const existing = fresh?.convertedLeadId ? await db.lead.findFirst({ where: { id: fresh.convertedLeadId, companyId } }) : null;
+            await db.lead.deleteMany({ where: { id: lead.id, userId } }).catch(() => null);
+            const fresh = await db.socialConversation.findFirst({ where: { id: conversationId, userId } });
+            const existing = fresh?.convertedLeadId ? await db.lead.findFirst({ where: { id: fresh.convertedLeadId, userId } }) : null;
             return { success: true, created: false, message: 'Conversation is already a CRM lead', lead: existing };
         }
         return { success: true, created: true, message: 'Converted conversation into a CRM lead', lead };
@@ -183,10 +183,10 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
      * Ingests an incoming message (or comment/mention) from a platform webhook into the database.
      * Upserts the conversation and inserts the message.
      */
-    static async ingestMessage(dto: IngestMessageDTO & { companyId: string }) {
+    static async ingestMessage(dto: IngestMessageDTO & { userId: string }) {
         const db = getDb();
         const {
-            companyId,
+            userId,
             socialAccountId,
             platform,
             platformThreadId,
@@ -201,8 +201,8 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
         // Upsert the conversation
         const conversation = await db.socialConversation.upsert({
             where: {
-                companyId_platform_platformThreadId: {
-                    companyId,
+                userId_platform_platformThreadId: {
+                    userId,
                     platform,
                     platformThreadId,
                 },
@@ -216,7 +216,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                 ...(participantAvatar ? { participantAvatar } : {}),
             },
             create: {
-                companyId,
+                userId,
                 projectId: projectId ?? null,
                 socialAccountId,
                 platform,
@@ -253,10 +253,10 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
      * Active sync of direct messages (DMs) from connected platform accounts (Instagram, Facebook Messenger, LinkedIn).
      * Comments belong to per-post comment analytics & engagement rules, keeping Inbox strictly DMs-only.
      */
-    static async syncConversations(params: { companyId: string; projectId?: string; platform?: string; includeSample?: boolean }) {
+    static async syncConversations(params: { userId: string; projectId?: string; platform?: string; includeSample?: boolean }) {
 
-        const { companyId, projectId, platform, includeSample } = params;
-        if (!companyId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+        const { userId, projectId, platform, includeSample } = params;
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'User context required');
 
         const db = getDb();
         const { SocialTokenVault } = require('./publishing/token-vault');
@@ -265,7 +265,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                 const { LinkedInAdapter } = require('./adapters/linkedin.adapter');
                 const { AiEngagementAgent } = require('./engagement/ai-engagement-agent');
 
-        const where: any = { companyId, isActive: true };
+        const where: any = { userId, isActive: true };
         if (projectId) {
             where.OR = [{ projectId }, { projectId: null }];
         }
@@ -380,10 +380,10 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
                             // Migrate any legacy row that saved the Base64 Meta thread ID (`aWdfZAG06...`) instead of the recipient IGSID.
                             const legacyConv = await db.socialConversation.findFirst({
-                                where: { companyId, platform: 'instagram', platformThreadId: metaThreadId },
+                                where: { userId, platform: 'instagram', platformThreadId: metaThreadId },
                             });
                             const existingTarget = await db.socialConversation.findFirst({
-                                where: { companyId, platform: 'instagram', platformThreadId: recipientIgsid },
+                                where: { userId, platform: 'instagram', platformThreadId: recipientIgsid },
                             });
                             if (legacyConv && !existingTarget) {
                                 await db.socialConversation.update({
@@ -396,8 +396,8 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
                             const conversation = await db.socialConversation.upsert({
                                 where: {
-                                    companyId_platform_platformThreadId: {
-                                        companyId,
+                                    userId_platform_platformThreadId: {
+                                        userId,
                                         platform: 'instagram',
                                         platformThreadId: recipientIgsid,
                                     },
@@ -411,7 +411,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                                     ...(targetProjectId ? { projectId: targetProjectId } : {}),
                                 },
                                 create: {
-                                    companyId,
+                                    userId,
                                     projectId: targetProjectId ?? null,
                                     socialAccountId: acc.id,
                                     platform: 'instagram',
@@ -474,7 +474,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                             // Autonomous AI Engagement Agent if enabled on account
                             if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conversation.isHumanTakeover) {
                                 if (!latestIsFromMe && snippet) {
-                                    AiEngagementAgent.handleIncomingDm(conversation.id, snippet, companyId).catch((err: any) => {
+                                    AiEngagementAgent.handleIncomingDm(conversation.id, snippet, userId).catch((err: any) => {
                                         console.warn(`[SyncAiAgent] IG DM auto-reply failed for ${conversation.id}:`, err?.message);
                                     });
                                 }
@@ -536,10 +536,10 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                             const lastTime = thread.updated_time ? new Date(thread.updated_time) : (latest?.created_time ? new Date(latest.created_time) : new Date());
 
                             const legacyFb = await db.socialConversation.findFirst({
-                                where: { companyId, platform: 'facebook', platformThreadId: metaThreadId },
+                                where: { userId, platform: 'facebook', platformThreadId: metaThreadId },
                             });
                             const existingFb = await db.socialConversation.findFirst({
-                                where: { companyId, platform: 'facebook', platformThreadId: recipientPsid },
+                                where: { userId, platform: 'facebook', platformThreadId: recipientPsid },
                             });
                             if (legacyFb && !existingFb) {
                                 await db.socialConversation.update({
@@ -550,8 +550,8 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
                             const conversation = await db.socialConversation.upsert({
                                 where: {
-                                    companyId_platform_platformThreadId: {
-                                        companyId,
+                                    userId_platform_platformThreadId: {
+                                        userId,
                                         platform: 'facebook',
                                         platformThreadId: recipientPsid,
                                     },
@@ -565,7 +565,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                                     ...(targetProjectId ? { projectId: targetProjectId } : {}),
                                 },
                                 create: {
-                                    companyId,
+                                    userId,
                                     projectId: targetProjectId ?? null,
                                     socialAccountId: acc.id,
                                     platform: 'facebook',
@@ -602,7 +602,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                             if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conversation.isHumanTakeover) {
                                 const latestIsUser = latest?.from?.id !== platformAccountId;
                                 if (latestIsUser && snippet) {
-                                    AiEngagementAgent.handleIncomingDm(conversation.id, snippet, companyId).catch((err: any) => {
+                                    AiEngagementAgent.handleIncomingDm(conversation.id, snippet, userId).catch((err: any) => {
                                         console.warn(`[SyncAiAgent] FB DM auto-reply failed for ${conversation.id}:`, err?.message);
                                     });
                                 }
@@ -637,8 +637,8 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
 
                         const conv = await db.socialConversation.upsert({
                             where: {
-                                companyId_platform_platformThreadId: {
-                                    companyId,
+                                userId_platform_platformThreadId: {
+                                    userId,
                                     platform: 'linkedin',
                                     platformThreadId: threadId,
                                 },
@@ -649,7 +649,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                                 ...(targetProjectId ? { projectId: targetProjectId } : {}),
                             },
                             create: {
-                                companyId,
+                                userId,
                                 projectId: targetProjectId ?? null,
                                 socialAccountId: acc.id,
                                 platform: 'linkedin',
@@ -693,7 +693,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
         }
 
         if (syncedCount === 0 && includeSample && accounts.length > 0) {
-            await SocialInboxService.seedTestConversation(companyId, projectId, accounts[0].id);
+            await SocialInboxService.seedTestConversation(userId, projectId, accounts[0].id);
             syncedCount++;
             notes.push('Sample conversation seeded for verification.');
         }
@@ -708,12 +708,12 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
     /**
      * Seeds a realistic incoming test conversation for local verification.
      */
-    static async seedTestConversation(companyId: string, projectId?: string | null, socialAccountId?: string) {
+    static async seedTestConversation(userId: string, projectId?: string | null, socialAccountId?: string) {
         const db = getDb();
         const account = socialAccountId
-            ? await db.socialAccount.findFirst({ where: { id: socialAccountId, companyId } })
-            : await db.socialAccount.findFirst({ where: { companyId, platform: 'instagram', isActive: true } })
-              || await db.socialAccount.findFirst({ where: { companyId, isActive: true } });
+            ? await db.socialAccount.findFirst({ where: { id: socialAccountId, userId } })
+            : await db.socialAccount.findFirst({ where: { userId, platform: 'instagram', isActive: true } })
+              || await db.socialAccount.findFirst({ where: { userId, isActive: true } });
 
         if (!account) {
             throw new SocialDomainError('ACCOUNT_NOT_FOUND', 404, 'No active social account found to connect test conversation to.');
@@ -723,7 +723,7 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
         const pid = projectId || account.projectId || undefined;
 
         return SocialInboxService.ingestMessage({
-            companyId,
+            userId,
             projectId: pid,
             socialAccountId: sid,
             platform: (account.platform as any) || 'instagram',

@@ -36,7 +36,7 @@ export interface YouTubeFullDiagnostics {
 }
 
 export class YouTubeDiagnosticsService {
-    static async runDiagnostics(companyId?: string): Promise<YouTubeFullDiagnostics> {
+    static async runDiagnostics(userId?: string): Promise<YouTubeFullDiagnostics> {
         const base = getYouTubeSafeDiagnostics();
         const redirectUriConfigured = Boolean(
             process.env.YOUTUBE_REDIRECT_URI ||
@@ -49,10 +49,10 @@ export class YouTubeDiagnosticsService {
         let validTokensCount = 0;
         let reauthCount = 0;
 
-        if (companyId) {
+        if (userId) {
             try {
                 const accounts = await (prisma as any).socialAccount.findMany({
-                    where: { companyId, platform: 'youtube', isActive: true },
+                    where: { userId, platform: 'youtube', isActive: true },
                     select: { id: true, reauthRequired: true },
                 });
                 connectedCount = accounts.length;

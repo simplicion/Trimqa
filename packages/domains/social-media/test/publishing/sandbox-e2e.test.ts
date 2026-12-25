@@ -18,7 +18,6 @@ for (const k of ['META_APP_ID', 'META_APP_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_C
 import { PublishDispatcher, SocialOAuthService, SocialPublishScheduler, isPlatformConfigured, isSimulationMode, publishingTiming, setPublishingDb, type PublishPlatform } from '../../src/publishing';
 import { FacebookPublisher, SimulatedPlatformPublisher, getPublisher } from '../../src/adapters';
 
-const COMPANY = 'comp_sandbox_e2e';
 const USER = 'user_sandbox_e2e';
 const PROJECT = 'proj_sandbox_e2e';
 const REDIRECT = 'https://app.test.example/social/connected';
@@ -32,7 +31,7 @@ beforeEach(() => {
     publishingTiming.sleep = async () => undefined;
     db = createFakeDb();
     setPublishingDb(db);
-    db.project.rows.push({ id: PROJECT, companyId: COMPANY, name: 'Sandbox', socialSettings: {} });
+    db.project.rows.push({ id: PROJECT, userId: USER, name: 'Sandbox', socialSettings: {} });
 });
 
 afterEach(() => {
@@ -52,12 +51,12 @@ const drafts: Record<PublishPlatform, { mediaType: string; mediaUrls: string[]; 
 };
 
 async function connect(platform: PublishPlatform): Promise<string> {
-    const r = await SocialOAuthService.start({ platform, companyId: COMPANY, userId: USER, projectId: PROJECT, redirectUri: REDIRECT, client: 'web' });
+    const r = await SocialOAuthService.start({ platform, userId: USER, projectId: PROJECT, redirectUri: REDIRECT, client: 'web' });
     const u = new URL(r.url);
     assert.equal(u.searchParams.get('status'), 'connected', `${platform}: sandbox connect should complete immediately`);
     const accountId = u.searchParams.get('accountId')!;
     const account = db.socialAccount.rows.find((a) => a.id === accountId)!;
-    assert.equal(account.companyId, COMPANY);
+    assert.equal(account.userId, USER);
     assert.equal(account.metadata.simulated, true, `${platform}: sandbox account must be marked simulated`);
     return accountId;
 }
@@ -65,7 +64,7 @@ async function connect(platform: PublishPlatform): Promise<string> {
 async function compose(platform: PublishPlatform, accountId: string, over: Partial<(typeof drafts)['linkedin']> = {}) {
     const d = { ...drafts[platform], ...over };
     const post = await db.socialPost.create({
-        data: { companyId: COMPANY, projectId: PROJECT, content: d.content, title: d.title, mediaType: d.mediaType, mediaUrls: d.mediaUrls, metadata: { mediaInfo: d.info || {} }, status: 'draft' },
+        data: { userId: USER, projectId: PROJECT, content: d.content, title: d.title, mediaType: d.mediaType, mediaUrls: d.mediaUrls, metadata: { mediaInfo: d.info || {} }, status: 'draft' },
     });
     await db.socialPostVariant.create({ data: { postId: post.id, platform, socialAccountId: accountId, platformMeta: { ...d.meta, ...(d.title ? { title: d.title } : {}) } } });
     return post;
@@ -79,7 +78,7 @@ for (const platform of Object.keys(drafts) as PublishPlatform[]) {
         const accountId = await connect(platform);
         const post = await compose(platform, accountId);
 
-        const preview = await PublishDispatcher.preview(post.id, COMPANY);
+        const preview = await PublishDispatcher.preview(post.id, USER);
         assert.deepEqual(preview.map((p) => p.issues).flat(), [], `${platform} draft should validate`);
 
         await db.socialPost.update({ where: { id: post.id }, data: { status: 'scheduled', scheduledFor: new Date(Date.now() - 1000) } });
@@ -108,10 +107,10 @@ test('sandbox still enforces real platform limits (each active platform rejects 
     for (const platform of Object.keys(bad) as PublishPlatform[]) {
         const accountId = await connect(platform);
         const post = await compose(platform, accountId, bad[platform]);
-        const issues = (await PublishDispatcher.preview(post.id, COMPANY)).map((p) => p.issues).flat();
+        const issues = (await PublishDispatcher.preview(post.id, USER)).map((p) => p.issues).flat();
         assert.ok(issues.length > 0, `${platform}: over-limit draft must be rejected even in sandbox`);
 
-        await PublishDispatcher.publishPost(post.id, { companyId: COMPANY, userId: USER, trigger: 'manual' } as any);
+        await PublishDispatcher.publishPost(post.id, { userId: USER, trigger: 'manual' } as any);
         const v = db.socialPostVariant.rows.find((r) => r.postId === post.id)!;
         assert.equal(v.publishStatus, 'failed', `${platform} must not "publish" an invalid draft`);
         assert.equal(v.lastErrorCode, 'VALIDATION_FAILED');
@@ -128,7 +127,7 @@ test('sandbox is impossible in production', async () => {
         (e: any) => e.code === 'PUBLISH_NOT_CONFIGURED',
     );
     await assert.rejects(
-        SocialOAuthService.start({ platform: 'facebook', companyId: COMPANY, userId: USER, projectId: PROJECT, redirectUri: REDIRECT, client: 'web' }),
+        SocialOAuthService.start({ platform: 'facebook', userId: USER, projectId: PROJECT, redirectUri: REDIRECT, client: 'web' }),
         (e: any) => e.code === 'PUBLISH_NOT_CONFIGURED',
     );
 });
@@ -137,7 +136,7 @@ test('publishing autonomy MANUAL holds unapproved AI-authored posts; ASSISTED an
     const accountId = await connect('linkedin');
     const make = async (source: string | null, autonomy: 'MANUAL' | 'ASSISTED' | null) => {
         db.brandVoiceProfile = db.brandVoiceProfile || new (db.socialPost.constructor as any)('brandVoiceProfile');
-        db.brandVoiceProfile.rows = autonomy ? [{ id: 'bv', projectId: PROJECT, companyId: COMPANY, metadata: { brand: { autonomy: { publishing: autonomy } } } }] : [];
+        db.brandVoiceProfile.rows = autonomy ? [{ id: 'bv', projectId: PROJECT, userId: USER, metadata: { brand: { autonomy: { publishing: autonomy } } } }] : [];
         const post = await compose('linkedin', accountId);
         await db.socialPost.update({ where: { id: post.id }, data: { status: 'scheduled', scheduledFor: new Date(Date.now() - 1000), metadata: source ? { source } : {} } });
         return post.id;

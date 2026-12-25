@@ -22,19 +22,6 @@ const testJwtSecret = () =>
 let server: http.Server;
 let base = '';
 
-const companies = new Map<string, any>([
-    [
-        'sec_co_1',
-        {
-            id: 'sec_co_1',
-            name: 'Security Test Studio',
-            slug: 'sec-test-studio',
-            subscriptionStatus: 'expired',
-            metadata: {},
-        },
-    ],
-]);
-
 const users = new Map<string, any>([
     [
         'creator@sec.test',
@@ -42,47 +29,17 @@ const users = new Map<string, any>([
             id: 'sec_user_1',
             email: 'creator@sec.test',
             name: 'Sec Creator',
-            role: 'creator',
-            companyId: 'sec_co_1',
+            role: 'user',
+            subscriptionStatus: 'expired',
+            billingMetadata: {},
         },
     ],
 ]);
 
-const companyState: any = companies.get('sec_co_1');
-
 const db = prisma as any;
-const origCompany = db.company;
 const origUser = db.user;
 
 function stubPrisma() {
-    db.company = {
-        findUnique: async ({ where }: any) => (where?.id ? companies.get(where.id) || null : null),
-        findFirst: async () => companies.values().next().value || null,
-        upsert: async ({ where, create, update }: any) => {
-            const key = where?.id || create?.id;
-            const existing = key ? companies.get(key) : null;
-            if (existing) {
-                Object.assign(existing, update || {});
-                return existing;
-            }
-            const next = { metadata: {}, ...create };
-            companies.set(next.id, next);
-            return next;
-        },
-        create: async ({ data }: any) => {
-            const id = data?.id || `co_auto_${companies.size + 1}`;
-            const rec = { metadata: {}, ...data, id };
-            companies.set(id, rec);
-            return rec;
-        },
-        update: async ({ where, data }: any) => {
-            const rec = (where?.id ? companies.get(where.id) : companyState) || companyState;
-            if (data.metadata !== undefined) rec.metadata = data.metadata;
-            if (data.subscriptionStatus !== undefined) rec.subscriptionStatus = data.subscriptionStatus;
-            if (data.name !== undefined) rec.name = data.name;
-            return rec;
-        },
-    };
     db.user = {
         findFirst: async ({ where }: any) => {
             if (where?.OR) {
@@ -95,6 +52,11 @@ function stubPrisma() {
                             if (u.id === cond.id) return u;
                         }
                     }
+                    if (cond.ssoId) {
+                        for (const u of users.values()) {
+                            if (u.ssoId === cond.ssoId) return u;
+                        }
+                    }
                 }
                 return null;
             }
@@ -102,6 +64,25 @@ function stubPrisma() {
             if (where?.id) {
                 for (const u of users.values()) {
                     if (u.id === where.id) return u;
+                }
+            }
+            if (where?.ssoId) {
+                for (const u of users.values()) {
+                    if (u.ssoId === where.ssoId) return u;
+                }
+            }
+            return null;
+        },
+        findUnique: async ({ where }: any) => {
+            if (where?.id) {
+                for (const u of users.values()) {
+                    if (u.id === where.id) return u;
+                }
+            }
+            if (where?.email) return users.get(String(where.email).toLowerCase()) || null;
+            if (where?.ssoId) {
+                for (const u of users.values()) {
+                    if (u.ssoId === where.ssoId) return u;
                 }
             }
             return null;
@@ -113,19 +94,27 @@ function stubPrisma() {
                 Object.assign(existing, update || {});
                 return existing;
             }
-            const next = { ...create, email };
+            const next = { billingMetadata: {}, ...create, email };
             if (email) users.set(email, next);
             return next;
         },
         create: async ({ data }: any) => {
             const email = String(data?.email || '').toLowerCase();
-            const next = { ...data, ...(email ? { email } : {}) };
+            const next = { billingMetadata: {}, ...data, ...(email ? { email } : {}) };
             if (email) users.set(email, next);
             return next;
         },
         update: async ({ where, data }: any) => {
-            const email = where?.email ? String(where.email).toLowerCase() : undefined;
-            const existing = email ? users.get(email) : users.values().next().value;
+            let existing: any = null;
+            if (where?.id) {
+                for (const u of users.values()) {
+                    if (u.id === where.id) existing = u;
+                }
+            } else if (where?.email) {
+                existing = users.get(String(where.email).toLowerCase()) || null;
+            } else {
+                existing = users.values().next().value || null;
+            }
             if (existing) Object.assign(existing, data);
             return existing;
         },
@@ -182,7 +171,7 @@ before(async () => {
     app.use('/api/v1/social-media/billing', socialBillingRoutes);
     app.use('/api/files', filesRoutes);
     app.get('/api/billing', protect, async (req: any, res) => {
-        const status = await SocialBillingService.getBillingStatus(req.user.id, req.user.companyId, req.user.email);
+        const status = await SocialBillingService.getBillingStatus(req.user.id, req.user.email);
         return res.json({
             canAccess: status.canAccess,
             isPaidPlan: status.canAccess,
@@ -236,7 +225,6 @@ before(async () => {
 });
 
 after(async () => {
-    db.company = origCompany;
     db.user = origUser;
     clearAuthTokenCache();
     await new Promise((r) => server?.close(r));
@@ -306,7 +294,7 @@ test('security: blocks unauthenticated billing mutation and unverified /activate
     assert.equal(anonActivate.status, 401);
 
     const token = jwt.sign(
-        { id: 'sec_user_1', email: 'creator@sec.test', companyId: 'sec_co_1' },
+        { id: 'sec_user_1', email: 'creator@sec.test' },
         testJwtSecret()
     );
     const bypassAttempt = await httpCall('POST', '/api/v1/social-media/billing/activate', {
@@ -361,7 +349,7 @@ test('security: upload-direct blocks unauthenticated/unsigned PUT and accepts va
     assert.equal(anonPut.status, 401);
 
     const token = jwt.sign(
-        { id: 'sec_user_1', email: 'creator@sec.test', companyId: 'sec_co_1' },
+        { id: 'sec_user_1', email: 'creator@sec.test' },
         testJwtSecret()
     );
     const presign = await httpCall('GET', '/api/files/presigned-url?key=..%2F..%2Fsim_test.txt', {
@@ -419,7 +407,7 @@ test('security: production /login and /google reject unverified credentials and 
         assert.equal(badGoogle.status, 401);
         assert.equal(badGoogle.json.code, 'INVALID_GOOGLE_TOKEN');
 
-        // Verified Google token creates isolated user + company (not sec_co_1!)
+        // Verified Google token creates isolated user (not sec_user_1)
         globalThis.fetch = (async () =>
             new Response(
                 JSON.stringify({
@@ -436,7 +424,8 @@ test('security: production /login and /google reject unverified credentials and 
         });
         assert.equal(okGoogle.status, 200);
         assert.equal(okGoogle.json.user.email, 'fresh.google@example.com');
-        assert.notEqual(okGoogle.json.company.id, 'sec_co_1');
+        assert.notEqual(okGoogle.json.user.id, 'sec_user_1');
+        assert.equal(okGoogle.json.company, undefined);
     } finally {
         globalThis.fetch = origFetch;
         process.env.NODE_ENV = origNodeEnv;
@@ -445,8 +434,8 @@ test('security: production /login and /google reject unverified credentials and 
     }
 });
 
-test('security: /api/auth/me reflects real unpaid->paid billing and isolates tenants + blocks prod free checkout fallback', async () => {
-    // Isolate a second brand-new tenant userB (has NO active subscription)
+test('security: /api/auth/me reflects real unpaid->paid billing and isolates users + blocks prod free checkout fallback', async () => {
+    // Isolate a second brand-new user userB (has NO active subscription)
     const userBToken = jwt.sign(
         { id: 'sec_user_2', email: 'tenantb@sec.test' },
         testJwtSecret()
@@ -456,15 +445,15 @@ test('security: /api/auth/me reflects real unpaid->paid billing and isolates ten
         headers: { Authorization: `Bearer ${userBToken}` },
     });
     assert.equal(meB.status, 200);
-    assert.notEqual(meB.json.company.id, 'sec_co_1');
+    assert.notEqual(meB.json.user.id, 'sec_user_1');
     assert.equal(meB.json.entitlements.isPaidPlan, false);
     assert.equal(meB.json.entitlements.canAccess, false);
     assert.equal(meB.json.entitlements.subscriptionStatus, 'expired');
     assert.deepEqual(meB.json.entitlements.enabledApps, []);
 
-    // Tenant A (sec_co_1 was activated in earlier test) reflects live active entitlement
+    // User A (sec_user_1 was activated in earlier test) reflects live active entitlement
     const userAToken = jwt.sign(
-        { id: 'sec_user_1', email: 'creator@sec.test', companyId: 'sec_co_1' },
+        { id: 'sec_user_1', email: 'creator@sec.test' },
         testJwtSecret()
     );
     const meA = await httpCall('GET', '/api/auth/me', {
@@ -505,7 +494,7 @@ test('security: /api/auth/me reflects real unpaid->paid billing and isolates ten
     try {
         await assert.rejects(
             () =>
-                SocialBillingService.createCheckout('sec_user_2', meB.json.company.id, 'tenantb@sec.test', {
+                SocialBillingService.createCheckout('sec_user_2', 'tenantb@sec.test', {
                     type: 'monthly',
                 }),
             (err: any) => err?.statusCode === 502 && err?.code === 'CHECKOUT_UNAVAILABLE'
@@ -532,7 +521,7 @@ test('competitor radar analyzer computes real benchmarks and returns 3 scripts a
             project: {
                 findFirst: async () => ({
                     id: 'p_rad_1',
-                    companyId: 'sec_co_1',
+                    userId: 'sec_user_1',
                     socialSettings: {
                         competitorRadar: {
                             instagram: {
@@ -568,7 +557,7 @@ test('competitor radar analyzer computes real benchmarks and returns 3 scripts a
         } as any,
     });
 
-    const out = await svc.analyzeRadarIdeas('instagram', { companyId: 'sec_co_1', projectId: 'p_rad_1' });
+    const out = await svc.analyzeRadarIdeas('instagram', { userId: 'sec_user_1', projectId: 'p_rad_1' });
     assert.equal(out.benchmarks.avgViews, 15000);
     assert.equal(out.benchmarks.avgLikes, 700);
     assert.equal(out.ideas.length, 3);

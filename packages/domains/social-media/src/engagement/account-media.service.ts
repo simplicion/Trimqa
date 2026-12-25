@@ -6,7 +6,7 @@
 import { getDb, providerFetch, expectOk } from '../publishing/http';
 import { metaGraphUrl } from '../publishing/config';
 import { SocialTokenVault } from '../publishing/token-vault';
-import { SocialDomainError, notFound, requireCompanyId, VAULT_ACCOUNT_SELECT } from '../tenant-scope';
+import { SocialDomainError, notFound, requireUserId, VAULT_ACCOUNT_SELECT } from '../tenant-scope';
 
 export interface AccountMediaItem {
     /** Platform media id: what comment webhooks report as `mediaId`. */
@@ -33,10 +33,10 @@ const CURSOR_RE = /^[A-Za-z0-9_\-=%.]{1,512}$/;
 export const MEDIA_LISTING_PLATFORMS = ['instagram', 'facebook'] as const;
 
 export class AccountMediaService {
-    static async listRecentMedia(companyId: string, accountId: string, opts: { cursor?: string | null } = {}): Promise<AccountMediaPage> {
-        requireCompanyId(companyId);
+    static async listRecentMedia(userId: string, accountId: string, opts: { cursor?: string | null } = {}): Promise<AccountMediaPage> {
+        requireUserId(userId);
         const account = await (getDb() as any).socialAccount.findFirst({
-            where: { id: String(accountId), companyId, isActive: true },
+            where: { id: String(accountId), userId, isActive: true },
             select: { ...VAULT_ACCOUNT_SELECT },
         });
         if (!account) throw notFound('Social account');

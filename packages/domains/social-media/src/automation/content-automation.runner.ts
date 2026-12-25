@@ -35,16 +35,15 @@ export class ContentAutomationError extends Error {
 }
 
 export interface AutomationContext {
-    companyId: string;
+    userId: string;
     projectId: string;
-    userId?: string | null;
 }
 
 export interface AutomationDeps {
     db?: any;
     assetStore?: AssetStore | null;
-    loadBrand?: (projectId: string, companyId: string) => Promise<CreativeBrand>;
-    getLlm?: (companyId: string) => Promise<CreativeLlm | null>;
+    loadBrand?: (projectId: string, userId: string) => Promise<CreativeBrand>;
+    getLlm?: (userId: string) => Promise<CreativeLlm | null>;
     now?: () => Date;
     log?: (msg: string) => void;
     /** Maximum lateness (minutes) before a missed slot is skipped instead of burst-posting stale content. */
@@ -72,23 +71,23 @@ function asObj(v: unknown): Record<string, any> {
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {};
 }
 
-function defaultLoadBrand(projectId: string, companyId: string): Promise<CreativeBrand> {
+function defaultLoadBrand(projectId: string, userId: string): Promise<CreativeBrand> {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { getProjectBrandConsciousness } = require('../brand-consciousness');
     const db = getDb();
-    return getProjectBrandConsciousness(projectId, companyId).then(async (profile: any) => {
+    return getProjectBrandConsciousness(projectId, userId).then(async (profile: any) => {
         const account = await db.socialAccount
-            .findFirst({ where: { projectId, companyId, isActive: true }, orderBy: [{ createdAt: 'asc' }], select: { username: true } })
+            .findFirst({ where: { projectId, userId, isActive: true }, orderBy: [{ createdAt: 'asc' }], select: { username: true } })
             .catch(() => null);
         return toCreativeBrand(profile, { handle: account?.username || undefined });
     });
 }
 
-async function defaultGetLlm(companyId: string): Promise<CreativeLlm | null> {
+async function defaultGetLlm(userId: string): Promise<CreativeLlm | null> {
     try {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { AICompanyConfigService, aiProviderService } = require('@workspace/ai');
-        const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
+        const { settings } = await AICompanyConfigService.getCompanyAISettings(userId);
         const probe = await aiProviderService.getClient(settings);
         if (!probe) return null;
         return {
@@ -190,9 +189,9 @@ export class ContentAutomationService {
     }
 
     private async requireProject(ctx: AutomationContext) {
-        if (!ctx.companyId) throw new ContentAutomationError(401, 'UNAUTHORIZED', 'Company context required.');
+        if (!ctx.userId) throw new ContentAutomationError(401, 'UNAUTHORIZED', 'User context required.');
         const project = await this.db().project.findFirst({
-            where: { id: ctx.projectId, companyId: ctx.companyId },
+            where: { id: ctx.projectId, userId: ctx.userId },
         });
         if (!project || project.deletedAt) {
             throw new ContentAutomationError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
@@ -203,7 +202,7 @@ export class ContentAutomationService {
     async getCapabilities(ctx: AutomationContext) {
         await this.requireProject(ctx);
         const accounts = await this.db().socialAccount.findMany({
-            where: { projectId: ctx.projectId, companyId: ctx.companyId, isActive: true },
+            where: { projectId: ctx.projectId, userId: ctx.userId, isActive: true },
             select: {
                 id: true,
                 platform: true,
@@ -224,7 +223,7 @@ export class ContentAutomationService {
     async getSettings(ctx: AutomationContext) {
         const project = await this.requireProject(ctx);
         const profile = await this.db().brandVoiceProfile.findFirst({
-            where: { projectId: ctx.projectId, companyId: ctx.companyId },
+            where: { projectId: ctx.projectId, userId: ctx.userId },
         });
         const socialSettings = asObj(project.socialSettings);
         const fallbackTz = typeof socialSettings.defaultTimezone === 'string' ? socialSettings.defaultTimezone : 'UTC';
@@ -234,7 +233,7 @@ export class ContentAutomationService {
         const startOfDayUtc = zonedTimeToUtc(localToday.dateStr, '00:00', config.timezone);
 
         const recentPosts = await this.db().socialPost.findMany({
-            where: { projectId: ctx.projectId, companyId: ctx.companyId, createdAt: { gte: startOfDayUtc } },
+            where: { projectId: ctx.projectId, userId: ctx.userId, createdAt: { gte: startOfDayUtc } },
             orderBy: [{ createdAt: 'desc' }],
             take: 500,
             select: { id: true, status: true, createdAt: true, metadata: true },
@@ -267,7 +266,7 @@ export class ContentAutomationService {
         // Clear pausedReason when user explicitly re-saves/re-enables settings.
         if (config.enabled) config.pausedReason = null;
 
-        // Validate every explicit accountId belongs to this exact (companyId, projectId), platform, and is enabled.
+        // Validate every explicit accountId belongs to this exact (userId, projectId), platform, and is enabled.
         const checkAccountMap = async (label: string, ids: Record<string, string>, selectedPlatforms: string[]) => {
             const allowedSet = new Set(selectedPlatforms.map((p) => p.toLowerCase()));
             for (const [plat, accId] of Object.entries(ids || {})) {
@@ -280,7 +279,7 @@ export class ContentAutomationService {
                     );
                 }
                 const acc = await this.db().socialAccount.findFirst({
-                    where: { id: accId, companyId: ctx.companyId, projectId: ctx.projectId, isActive: true },
+                    where: { id: accId, userId: ctx.userId, projectId: ctx.projectId, isActive: true },
                 });
                 if (!acc || String(acc.platform || '').toLowerCase() !== plat.toLowerCase()) {
                     throw new ContentAutomationError(
@@ -295,7 +294,7 @@ export class ContentAutomationService {
         await checkAccountMap('text post', config.textPost.accountIds, config.textPost.platforms);
 
         const existing = await this.db().brandVoiceProfile.findFirst({
-            where: { projectId: ctx.projectId, companyId: ctx.companyId },
+            where: { projectId: ctx.projectId, userId: ctx.userId },
         });
         const prevMeta = asObj(existing?.metadata);
         const nextMeta = { ...prevMeta, contentAutomation: config };
@@ -308,7 +307,7 @@ export class ContentAutomationService {
         } else {
             await this.db().brandVoiceProfile.create({
                 data: {
-                    companyId: ctx.companyId,
+                    userId: ctx.userId,
                     projectId: ctx.projectId,
                     tone: '',
                     targetAudience: '',
@@ -322,7 +321,7 @@ export class ContentAutomationService {
     async getHistory(ctx: AutomationContext, limit = 30) {
         await this.requireProject(ctx);
         const posts = await this.db().socialPost.findMany({
-            where: { projectId: ctx.projectId, companyId: ctx.companyId },
+            where: { projectId: ctx.projectId, userId: ctx.userId },
             include: { variants: true },
             orderBy: [{ createdAt: 'desc' }],
             take: Math.min(100, Math.max(limit * 3, 50)),
@@ -374,9 +373,8 @@ export class ContentAutomationService {
             ? { ...config, mode: 'draft_for_review' }
             : config;
         return runner.executeSlot({
-            companyId: ctx.companyId,
+            userId: ctx.userId,
             projectId: ctx.projectId,
-            userId: ctx.userId || null,
             config: effectiveConfig,
             kind: opts.kind,
             slotDateStr: local.dateStr,
@@ -468,18 +466,18 @@ export class ContentAutomationRunner {
         summary: AutomationTickSummary,
     ) {
         const db = this.db();
-        const companyId = profile.companyId;
+        const userId = profile.userId;
         const projectId = profile.projectId;
         const local = getLocalDateParts(now, config.timezone);
         if (!config.daysOfWeek.includes(local.dayOfWeek)) return;
 
         // Owner/author fallback for notifications & createdById
-        const ownerUserId = profile.project?.createdById || profile.project?.ownerId || (
-            await db.socialPost.findFirst({ where: { projectId, companyId, createdById: { not: null } }, orderBy: [{ createdAt: 'desc' }], select: { createdById: true } }).catch(() => null)
+        const ownerUserId = profile.project?.createdById || profile.project?.ownerId || userId || (
+            await db.socialPost.findFirst({ where: { projectId, userId, createdById: { not: null } }, orderBy: [{ createdAt: 'desc' }], select: { createdById: true } }).catch(() => null)
         )?.createdById || null;
 
         const existingPosts = await db.socialPost.findMany({
-            where: { projectId, companyId },
+            where: { projectId, userId },
             orderBy: [{ createdAt: 'desc' }],
             take: 500,
             select: { id: true, metadata: true, createdAt: true },
@@ -526,9 +524,9 @@ export class ContentAutomationRunner {
             }
 
             const created = await this.executeSlot({
-                companyId,
+                userId: userId || ownerUserId,
                 projectId,
-                userId: ownerUserId,
+                notifyUserId: ownerUserId,
                 config,
                 kind: slot.kind,
                 slotDateStr: local.dateStr,
@@ -546,9 +544,9 @@ export class ContentAutomationRunner {
     }
 
     async executeSlot(params: {
-        companyId: string;
+        userId: string;
         projectId: string;
-        userId: string | null;
+        notifyUserId?: string | null;
         config: ContentAutomationConfig;
         kind: 'carousel' | 'text';
         slotDateStr: string;
@@ -558,7 +556,8 @@ export class ContentAutomationRunner {
         allowEmptyCalendarFallback: boolean;
     }): Promise<{ post: any; mediaUrls: string[]; pieceId: string | null } | null> {
         const db = this.db();
-        const { companyId, projectId, config, kind } = params;
+        const { userId, projectId, config, kind } = params;
+        const notifyUserId = params.notifyUserId ?? userId;
 
         // 1. Validate platforms strictly against official capability matrix
         const requestedPlatforms = kind === 'carousel' ? config.carousel.platforms : config.textPost.platforms;
@@ -576,7 +575,7 @@ export class ContentAutomationRunner {
         const dayEnd = zonedTimeToUtc(nextDateStr, '00:00', config.timezone);
         const candidates = db.calendarContentPiece?.findMany
             ? await db.calendarContentPiece.findMany({
-                where: { companyId, calendar: { companyId, projectId }, dateScheduled: { gte: dayStart, lt: dayEnd } },
+                where: { userId, calendar: { userId, projectId }, dateScheduled: { gte: dayStart, lt: dayEnd } },
                 include: { socialPost: true },
                 take: 30,
             }).catch(() => [])
@@ -593,7 +592,7 @@ export class ContentAutomationRunner {
         }
 
         const loadBrand = this.deps.loadBrand ?? defaultLoadBrand;
-        const brandRaw = await loadBrand(projectId, companyId);
+        const brandRaw = await loadBrand(projectId, userId);
         const brand = applyDesignPreset(brandRaw, config.carousel.designPresetId);
         const getLlm = this.deps.getLlm ?? defaultGetLlm;
 
@@ -605,9 +604,9 @@ export class ContentAutomationRunner {
         if (kind === 'carousel') {
             let slides: Slide[] | null = piece ? extractSlidesFromPiece(piece, config.carousel.slideCount) : null;
             if (!slides) {
-                const llm = await getLlm(companyId);
+                const llm = await getLlm(userId);
                 if (!llm) {
-                    await this.notify(params.userId, {
+                    await this.notify(notifyUserId, {
                         type: 'auto_post_failed',
                         title: 'Auto-Carousel skipped (no AI key)',
                         message: `Add slide copy to today's calendar piece or configure an AI provider key to auto-generate ${params.slotDateStr} ${params.slotTime}.`,
@@ -639,7 +638,7 @@ export class ContentAutomationRunner {
                 format: 'portrait', // 1080×1350 (4:5) — accepted safely across IG, FB, and LI.
                 mode: 'carousel',
             });
-            const jobKey = `social-media/auto-carousel/${companyId}/${projectId}/${params.slotDateStr}_${crypto.randomUUID().slice(0, 8)}`;
+            const jobKey = `social-media/auto-carousel/${userId}/${projectId}/${params.slotDateStr}_${crypto.randomUUID().slice(0, 8)}`;
             for (const r of compiled.slides) {
                 const url = await store.put(`${jobKey}/slide-${String(r.index + 1).padStart(2, '0')}.jpg`, r.jpeg, 'image/jpeg');
                 mediaUrls.push(url);
@@ -652,9 +651,9 @@ export class ContentAutomationRunner {
                 title = String(piece.headline || 'Automated Text Post').trim();
                 caption = formatTextCaption(title, String(piece.adCopyFull || ''), piece.hashtagsResearched, piece.callToAction);
             } else {
-                const llm = await getLlm(companyId);
+                const llm = await getLlm(userId);
                 if (!llm) {
-                    await this.notify(params.userId, {
+                    await this.notify(notifyUserId, {
                         type: 'auto_post_failed',
                         title: 'Auto Text Post skipped (no AI key)',
                         message: `Add a text piece to today's calendar or configure an AI provider key to auto-generate ${params.slotDateStr} ${params.slotTime}.`,
@@ -667,7 +666,7 @@ export class ContentAutomationRunner {
                 try {
                     const { buildLanguageDirective, getProjectContentLanguages } = require('@workspace/ai');
                     const bv = db.brandVoiceProfile?.findFirst
-                        ? await db.brandVoiceProfile.findFirst({ where: { projectId, companyId } }).catch(() => null)
+                        ? await db.brandVoiceProfile.findFirst({ where: { projectId, userId } }).catch(() => null)
                         : null;
                     const textLang = getProjectContentLanguages(bv ?? {}).textPost;
                     textLangDirective = buildLanguageDirective(textLang, 'textPost');
@@ -717,11 +716,11 @@ export class ContentAutomationRunner {
             })
             : await db.socialPost.create({
                 data: {
-                    companyId,
+                    userId,
                     projectId,
                     calendarId: piece?.calendarId || null,
                     calendarPieceId: piece && !piece.socialPost ? piece.id : null,
-                    createdById: params.userId || null,
+                    createdById: notifyUserId || userId,
                     title: title.slice(0, 200),
                     content: caption,
                     mediaUrls,
@@ -755,7 +754,7 @@ export class ContentAutomationRunner {
         if (config.notifyOnAutoPost) {
             const label = kind === 'carousel' ? 'Carousel' : 'Text Post';
             const platList = allowedPlatforms.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ');
-            await this.notify(params.userId, {
+            await this.notify(notifyUserId, {
                 type: targetStatus === 'scheduled' ? 'auto_post_scheduled' : 'auto_post_ready',
                 title: targetStatus === 'scheduled'
                     ? `Auto-${label} scheduled (${params.slotTime})`

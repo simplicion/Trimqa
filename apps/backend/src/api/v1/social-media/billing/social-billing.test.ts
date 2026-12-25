@@ -4,42 +4,41 @@ import crypto from 'crypto';
 import { prisma } from '@workspace/db';
 import { SocialBillingService } from './social-billing.service';
 
-function stubCompanyDb() {
+function stubUserDb() {
     const db = prisma as any;
-    const saved = {
-        findUnique: db.company?.findUnique,
-        findFirst: db.company?.findFirst,
-        create: db.company?.create,
-        update: db.company?.update,
-    };
+    const saved = { ...db.user };
 
-    const companyRecord: any = {
-        id: 'test_company_1',
+    const userRecord: any = {
+        id: 'user_1',
+        email: 'u@example.com',
         name: 'Test Creator Studio',
-        metadata: {},
+        subscriptionStatus: 'expired',
+        billingMetadata: {},
     };
 
-    db.company = {
-        findUnique: async () => companyRecord,
-        findFirst: async () => companyRecord,
-        create: async ({ data }: any) => ({ ...companyRecord, ...data }),
+    db.user = {
+        findUnique: async () => userRecord,
+        findFirst: async () => userRecord,
+        upsert: async ({ data, create }: any) => ({ ...userRecord, ...(data || create) }),
+        create: async ({ data }: any) => ({ ...userRecord, ...data }),
         update: async ({ data }: any) => {
-            companyRecord.metadata = data.metadata;
-            companyRecord.subscriptionStatus = data.subscriptionStatus;
-            return companyRecord;
+            if (data.billingMetadata !== undefined) userRecord.billingMetadata = data.billingMetadata;
+            if (data.subscriptionStatus !== undefined) userRecord.subscriptionStatus = data.subscriptionStatus;
+            if (data.trialEndDate !== undefined) userRecord.trialEndDate = data.trialEndDate;
+            return userRecord;
         },
     };
 
     return {
-        companyRecord,
+        userRecord,
         restore: () => {
-            db.company = saved;
+            db.user = saved;
         },
     };
 }
 
 test('createCheckout calls 180 Core /api/v1/checkout/sessions when credentials exist', async () => {
-    const dbStub = stubCompanyDb();
+    const dbStub = stubUserDb();
     const origFetch = globalThis.fetch;
     const origId = process.env['180_CLIENT_ID'];
     const origSecret = process.env['180_CLIENT_SECRET'];
@@ -59,7 +58,7 @@ test('createCheckout calls 180 Core /api/v1/checkout/sessions when credentials e
     }) as any;
 
     try {
-        const res = await SocialBillingService.createCheckout('user_1', 'test_company_1', 'u@example.com', {
+        const res = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
             type: 'monthly',
             returnUrl: '180social://oauth-callback',
         });
@@ -80,7 +79,7 @@ test('createCheckout calls 180 Core /api/v1/checkout/sessions when credentials e
 });
 
 test('handleWebhook verifies X-180-Signature HMAC SHA-256 and rejects invalid signatures', async () => {
-    const dbStub = stubCompanyDb();
+    const dbStub = stubUserDb();
     const origWebhookSecret = process.env['180_WEBHOOK_SECRET'];
     const origClientSecret = process.env['180_CLIENT_SECRET'];
     process.env['180_WEBHOOK_SECRET'] = 'synthetic_webhook_signing_key';
@@ -89,7 +88,7 @@ test('handleWebhook verifies X-180-Signature HMAC SHA-256 and rejects invalid si
         type: 'payment.succeeded',
         data: {
             amount: 20,
-            metadata: { userId: 'user_1', companyId: 'test_company_1', type: 'monthly' },
+            metadata: { userId: 'user_1', type: 'monthly' },
         },
     };
     const rawBuf = Buffer.from(JSON.stringify(payloadObj), 'utf8');
@@ -107,8 +106,8 @@ test('handleWebhook verifies X-180-Signature HMAC SHA-256 and rejects invalid si
         const ok = await SocialBillingService.handleWebhook(rawBuf, { 'x-180-signature': validSig });
         assert.equal(ok.received, true);
         assert.equal(ok.status, 'processed');
-        assert.equal(dbStub.companyRecord.metadata.creatorPass.type, 'monthly');
-        assert.equal(dbStub.companyRecord.metadata.creatorPass.status, 'ACTIVE');
+        assert.equal(dbStub.userRecord.billingMetadata.creatorPass.type, 'monthly');
+        assert.equal(dbStub.userRecord.billingMetadata.creatorPass.status, 'ACTIVE');
     } finally {
         process.env['180_WEBHOOK_SECRET'] = origWebhookSecret;
         process.env['180_CLIENT_SECRET'] = origClientSecret;
@@ -117,7 +116,7 @@ test('handleWebhook verifies X-180-Signature HMAC SHA-256 and rejects invalid si
 });
 
 test('verifyCheckoutSession polls 180 Core and activates pass once settled (including CAPTURED / isPaid)', async () => {
-    const dbStub = stubCompanyDb();
+    const dbStub = stubUserDb();
     const origFetch = globalThis.fetch;
 
     globalThis.fetch = (async () =>
@@ -133,14 +132,14 @@ test('verifyCheckoutSession polls 180 Core and activates pass once settled (incl
         )) as any;
 
     try {
-        const res = await SocialBillingService.verifyCheckoutSession('cs_test_99', 'user_1', 'test_company_1');
+        const res = await SocialBillingService.verifyCheckoutSession('cs_test_99', 'user_1');
         assert.equal(res.settled, true);
         assert.equal(res.pass.type, 'monthly');
         assert.equal(res.pass.days, 30);
 
         // Idempotent second call with same sessionId must NOT stack another 30 days
         const prevExpiry = res.pass.expiresAt;
-        const res2 = await SocialBillingService.verifyCheckoutSession('cs_test_99', 'user_1', 'test_company_1');
+        const res2 = await SocialBillingService.verifyCheckoutSession('cs_test_99', 'user_1');
         assert.equal(res2.settled, true);
         assert.equal(res2.pass.expiresAt, prevExpiry);
     } finally {
@@ -150,13 +149,12 @@ test('verifyCheckoutSession polls 180 Core and activates pass once settled (incl
 });
 
 test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', async () => {
-    const dbStub = stubCompanyDb();
-    dbStub.companyRecord.metadata = {
+    const dbStub = stubUserDb();
+    dbStub.userRecord.billingMetadata = {
         pendingCheckoutSessions: [
             {
                 sessionId: 'cs_pending_abc',
                 userId: 'user_1',
-                companyId: 'test_company_1',
                 type: 'monthly',
                 days: 30,
                 amount: 20,
@@ -172,10 +170,10 @@ test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', as
         )) as any;
 
     try {
-        const st = await SocialBillingService.getBillingStatus('user_1', 'test_company_1');
+        const st = await SocialBillingService.getBillingStatus('user_1');
         assert.equal(st.canAccess, true);
         assert.equal(st.hasActiveSubscription, true);
-        assert.equal(dbStub.companyRecord.metadata.pendingCheckoutSessions.length, 0);
+        assert.equal(dbStub.userRecord.billingMetadata.pendingCheckoutSessions.length, 0);
     } finally {
         globalThis.fetch = origFetch;
         dbStub.restore();
@@ -183,7 +181,7 @@ test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', as
 });
 
 test('createCheckout converts >= 28 days automatically to $20 monthly plan', async () => {
-    const dbStub = stubCompanyDb();
+    const dbStub = stubUserDb();
     const origFetch = globalThis.fetch;
     const origNodeEnv = process.env.NODE_ENV;
     const origStrict = process.env.STRICT_BILLING_CHECKOUT;
@@ -195,7 +193,7 @@ test('createCheckout converts >= 28 days automatically to $20 monthly plan', asy
     delete process.env['180_CLIENT_SECRET'];
 
     try {
-        const co = await SocialBillingService.createCheckout('user_1', 'test_company_1', 'u@example.com', {
+        const co = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
             type: 'recharge',
             days: 30,
         });

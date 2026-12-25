@@ -1,7 +1,7 @@
 import { getDb } from '../publishing/http';
 import { fenceUntrusted, UNTRUSTED_DATA_POLICY } from '@workspace/ai/agent-runs';
 import { VideoTraitAnalysis } from './types';
-import { requireCompanyId, SocialDomainError, notFound } from '../tenant-scope';
+import { requireUserId, SocialDomainError, notFound } from '../tenant-scope';
 import { requireEngagementLlm, generateWithTimeout, parseLlmJson } from '../engagement/engagement-ai';
 
 const ENERGY = ['high', 'medium', 'calm'] as const;
@@ -56,7 +56,7 @@ export class VideoIntelligenceService {
      * reaches the server (desktop/device-only processing rule), so the analysis is labelled with its `basis`.
      */
     static async analyzeVideoTraits(
-        companyId: string,
+        userId: string,
         projectId: string,
         input: {
             postId?: string;
@@ -67,12 +67,12 @@ export class VideoIntelligenceService {
             cutsPerMinute?: number;
         }
     ): Promise<VideoTraitAnalysis> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const db = getDb() as any;
-        const project = await db.project.findFirst({ where: { id: projectId, companyId }, select: { id: true } });
+        const project = await db.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
         if (!project) throw notFound('Project');
         if (input.postId) {
-            const post = await db.socialPost.findFirst({ where: { id: input.postId, companyId }, select: { id: true } });
+            const post = await db.socialPost.findFirst({ where: { id: input.postId, userId }, select: { id: true } });
             if (!post) throw notFound('Post');
         }
         const transcript = text(input.speechTranscript, 12_000);
@@ -92,7 +92,7 @@ DURATION_SEC: ${durationSec ?? 'unknown'}${input.cutsPerMinute != null ? `\nMEAS
 Return ONLY JSON:
 {"hookScore": 0-100, "visualHookAnalysis": "...", "audioHookTranscript": "first spoken line", "pacingScore": 0-100, "cutsPerMinute": number|null, "energyLevel": "high|medium|calm", "detectedFormat": "${FORMATS.join('|')}", "viralityHypothesis": "..."}`;
 
-        const llm = await requireEngagementLlm(companyId);
+        const llm = await requireEngagementLlm(userId);
         const { traits, problems } = validateVideoTraits(parseLlmJson(await generateWithTimeout(llm, prompt, 600)));
         if (!traits) throw new SocialDomainError('AI_INVALID_OUTPUT', 502, 'The AI returned an incomplete video analysis. Try again.', { problems });
 
@@ -119,14 +119,14 @@ Return ONLY JSON:
             speechTranscript: analysis.speechTranscript || null,
             viralityHypothesis: analysis.viralityHypothesis,
         };
-        // Tenant-scoped write: a post's analysis is replaced in place; standalone analyses always get their own row.
+        // User-scoped write: a post's analysis is replaced in place; standalone analyses always get their own row.
         const existing = input.postId
-            ? await db.postVideoIntelligence.findFirst({ where: { postId: input.postId, companyId }, select: { id: true } })
+            ? await db.postVideoIntelligence.findFirst({ where: { postId: input.postId, userId }, select: { id: true } })
             : null;
         if (existing) {
-            await db.postVideoIntelligence.updateMany({ where: { id: existing.id, companyId }, data });
+            await db.postVideoIntelligence.updateMany({ where: { id: existing.id, userId }, data });
         } else {
-            await db.postVideoIntelligence.create({ data: { ...data, companyId, projectId, postId: input.postId ?? null } });
+            await db.postVideoIntelligence.create({ data: { ...data, userId, projectId, postId: input.postId ?? null } });
         }
         return analysis;
     }
@@ -135,10 +135,10 @@ Return ONLY JSON:
      * Cross-platform summary of published videos, viral outliers, view milestones and video intelligence traits.
      * Grounded only in real workspace posts and video intelligence rows; nothing is invented.
      */
-    static async getVideoIntelSummary(companyId: string, projectId?: string) {
-        requireCompanyId(companyId);
+    static async getVideoIntelSummary(userId: string, projectId?: string) {
+        requireUserId(userId);
         const db = getDb() as any;
-        const wherePost: any = { companyId };
+        const wherePost: any = { userId };
         if (projectId) wherePost.projectId = projectId;
 
         const posts = await db.socialPost.findMany({

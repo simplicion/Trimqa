@@ -5,18 +5,18 @@ async function runTests() {
   console.log('--- STARTING AI CREDIT METER & REVISION ARCHITECTURE VERIFICATION ---');
 
   const db = prisma as any;
-  const origCompany = db.company;
-  const memCompany: any = {
-    id: `test_comp_${Date.now()}`,
-    name: 'Credit Meter Test Co',
-    metadata: {},
+  const origUser = db.user;
+  const memUser: any = {
+    id: `test_user_${Date.now()}`,
+    name: 'Credit Meter Test User',
+    billingMetadata: {},
   };
-  db.company = {
-    findUnique: async ({ where }: any) => (where?.id === memCompany.id ? memCompany : null),
-    findFirst: async () => memCompany,
+  db.user = {
+    findUnique: async ({ where }: any) => (where?.id === memUser.id ? memUser : null),
+    findFirst: async () => memUser,
     update: async ({ data }: any) => {
-      if (data?.metadata !== undefined) memCompany.metadata = data.metadata;
-      return memCompany;
+      if (data?.billingMetadata !== undefined) memUser.billingMetadata = data.billingMetadata;
+      return memUser;
     },
   };
 
@@ -33,8 +33,8 @@ async function runTests() {
 
     // Test 2: Calculate $5.00 top-up
     console.log('[Test 2] Test $5.00 wallet recharge (+5,000 credits)');
-    const testCompanyId = memCompany.id;
-    const recharge5Res = await AICreditMeterService.rechargeCredits(testCompanyId, 5, 'sim_stripe_5');
+    const testUserId = memUser.id;
+    const recharge5Res = await AICreditMeterService.rechargeCredits(testUserId, 5, 'sim_stripe_5');
     console.log('Recharge $5 result:', recharge5Res);
     if (recharge5Res.creditsAdded !== 5000) {
       throw new Error(`Expected 5,000 credits for $5, got ${recharge5Res.creditsAdded}`);
@@ -43,13 +43,13 @@ async function runTests() {
 
     // Test 3: Test $25 (+10% bonus = 27,500) and $50 (+20% bonus = 60,000)
     console.log('[Test 3] Test tier volume bonuses ($25 and $50)');
-    const recharge25Res = await AICreditMeterService.rechargeCredits(testCompanyId, 25, 'sim_stripe_25');
+    const recharge25Res = await AICreditMeterService.rechargeCredits(testUserId, 25, 'sim_stripe_25');
     if (recharge25Res.creditsAdded !== 27500) {
       throw new Error(`Expected 27,500 credits for $25 (+10% bonus), got ${recharge25Res.creditsAdded}`);
     }
     console.log(`✓ $25 recharge correctly granted ${recharge25Res.creditsAdded} credits (10% bonus)!`);
 
-    const recharge50Res = await AICreditMeterService.rechargeCredits(testCompanyId, 50, 'sim_stripe_50');
+    const recharge50Res = await AICreditMeterService.rechargeCredits(testUserId, 50, 'sim_stripe_50');
     if (recharge50Res.creditsAdded !== 60000) {
       throw new Error(`Expected 60,000 credits for $50 (+20% bonus), got ${recharge50Res.creditsAdded}`);
     }
@@ -58,7 +58,7 @@ async function runTests() {
     // Test 4: Document creation (10 credits)
     console.log('[Test 4] Document initial creation deduction (10 credits)');
     const docCreateRes = await AICreditMeterService.settleCredits({
-      companyId: testCompanyId,
+      companyId: testUserId,
       actualCredits: AICreditOperationRates.DOCUMENT_FULL,
       appId: 'documents',
       featureKey: 'DOCUMENT_FULL',
@@ -72,7 +72,7 @@ async function runTests() {
     console.log('[Test 5] Simulating 10 iterative document revisions (1 credit each)');
     for (let i = 1; i <= 10; i++) {
       const revRes = await AICreditMeterService.settleCredits({
-        companyId: testCompanyId,
+        companyId: testUserId,
         actualCredits: AICreditOperationRates.DOCUMENT_REVISION,
         appId: 'documents',
         featureKey: 'DOCUMENT_REVISION',
@@ -86,7 +86,7 @@ async function runTests() {
     console.log('ALL AI CREDIT & REVISION TESTS PASSED!');
     console.log('========================================');
   } finally {
-    db.company = origCompany;
+    db.user = origUser;
   }
 }
 

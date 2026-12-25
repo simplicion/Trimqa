@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { SocialPostService, PublishDispatcher } from '@workspace/social-media';
-import { companyOfUser, sendRouteError } from '../route-errors';
+import { userOfRequest, sendRouteError } from '../route-errors';
 import { deliverableMultipart, attachFinalVideo } from './deliverable-upload';
 import { requireNativeDevice } from '../../desktop/desktop-device';
 
@@ -9,10 +9,9 @@ const router = Router();
 // List posts
 router.get('/', async (req: Request, res: Response) => {
     try {
-        const { projectId, clientId, status, calendarId, isEvergreen, limit, offset } = req.query;
+        const { projectId, status, calendarId, isEvergreen, limit, offset } = req.query;
         const posts = await SocialPostService.listPosts({
             projectId: projectId as string,
-            clientId: clientId as string,
             status: status as string,
             calendarId: calendarId as string,
             isEvergreen: isEvergreen === 'true' ? true : isEvergreen === 'false' ? false : undefined,
@@ -99,7 +98,7 @@ router.patch('/:id/variants/:variantId/account', async (req: Request, res: Respo
             String(req.params.id),
             String(req.params.variantId),
             socialAccountId ? String(socialAccountId) : null,
-            user?.companyId
+            user?.id
         );
         res.json({ success: true, variant });
     } catch (error: any) {
@@ -110,14 +109,14 @@ router.patch('/:id/variants/:variantId/account', async (req: Request, res: Respo
 // Sync video rendered from 180 Media Studio (web or native desktop)
 router.post('/sync-studio-render', async (req: Request, res: Response) => {
     try {
-        // Tenant = the caller's JWT company only: another company's piece id is a 404 and nothing is written.
-        const companyId = companyOfUser(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        // User = the caller's JWT user only: another user's piece id is a 404 and nothing is written.
+        const userId = userOfRequest(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
         const { calendarPieceId, finalVideoUrl, thumbnailUrl } = req.body || {};
         if (!calendarPieceId || !finalVideoUrl) {
             return res.status(400).json({ success: false, error: 'calendarPieceId and finalVideoUrl are required' });
         }
-        const result = await SocialPostService.syncVideoFromStudio(String(calendarPieceId), String(finalVideoUrl), thumbnailUrl ? String(thumbnailUrl) : undefined, companyId);
+        const result = await SocialPostService.syncVideoFromStudio(String(calendarPieceId), String(finalVideoUrl), thumbnailUrl ? String(thumbnailUrl) : undefined, userId);
         res.json(result);
     } catch (error: any) {
         sendRouteError(res, error, 'posts');
@@ -131,7 +130,7 @@ const sendPublishError = (res: Response, error: any) => sendRouteError(res, erro
 router.post('/:id/publish', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
-        const result = await PublishDispatcher.publishPost(String(req.params.id), { companyId: user?.companyId, userId: user?.id, trigger: 'manual' });
+        const result = await PublishDispatcher.publishPost(String(req.params.id), { userId: user?.id, trigger: 'manual' });
         res.json(result);
     } catch (error: any) {
         sendPublishError(res, error);
@@ -144,7 +143,7 @@ router.post('/:id/retry-variant', async (req: Request, res: Response) => {
         const { platform } = req.body || {};
         if (!platform) return res.status(400).json({ success: false, error: 'platform is required' });
         const user = (req as any).user;
-        const result = await PublishDispatcher.publishPost(String(req.params.id), { companyId: user?.companyId, userId: user?.id, trigger: 'retry', platform: String(platform) });
+        const result = await PublishDispatcher.publishPost(String(req.params.id), { userId: user?.id, trigger: 'retry', platform: String(platform) });
         const v = result.variants.find((x) => x.platform === platform) || result.variants.find((x) => x.publishStatus === 'failed');
         const ok = Boolean(v && (v.publishStatus === 'published' || v.publishStatus === 'processing'));
         res.json({ ...result, success: ok, message: ok ? `Published to ${platform}.` : `Retry failed for ${platform}: ${v?.error || 'unknown error'}` });
@@ -177,8 +176,8 @@ router.post('/:id/repurpose', async (req: Request, res: Response) => {
 router.post('/:id/assisted-status', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
-        const companyId = user?.companyId || companyOfUser(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const userId = user?.id || userOfRequest(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
         const { platform, status, platformMeta, externalUrl } = req.body || {};
         if (!platform || !status) {
             return res.status(400).json({ success: false, error: 'platform and status are required' });
@@ -192,7 +191,7 @@ router.post('/:id/assisted-status', async (req: Request, res: Response) => {
                 externalUrl: externalUrl ? String(externalUrl) : undefined,
                 userId: user?.id,
             },
-            companyId
+            userId
         );
         res.json({ success: true, ...result });
     } catch (error: any) {

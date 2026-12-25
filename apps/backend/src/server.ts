@@ -85,8 +85,6 @@ app.use(
         allowedHeaders: [
             'Content-Type',
             'Authorization',
-            'x-company-id',
-            'x-workspace-id',
             'x-requested-with',
             'Accept',
             'Origin',
@@ -275,8 +273,7 @@ app.get('/api/feature-flags', (req: Request, res: Response) => {
 app.get('/api/billing', protect, async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = req.user?.id || 'creator_user';
-        const companyId = req.user?.companyId || req.companyId;
-        const status = await SocialBillingService.getBillingStatus(userId, companyId, req.user?.email);
+        const status = await SocialBillingService.getBillingStatus(userId, req.user?.email);
         return res.json({
             status: status.canAccess ? 'active' : 'expired',
             plan: status.hasActiveSubscription ? 'pro_monthly' : status.hasActivePass ? 'daily_pass' : 'none',

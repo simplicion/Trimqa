@@ -27,20 +27,7 @@ class SessionUser {
       );
 }
 
-class SessionCompany {
-  SessionCompany({required this.id, required this.name, this.logoUrl});
-  final String id;
-  final String name;
-  final String? logoUrl;
-
-  factory SessionCompany.fromJson(Json j) => SessionCompany(
-        id: jStr(j['_id']) ?? jStrOr(j['id'], ''),
-        name: jStr(j['companyName']) ?? jStr(j['name']) ?? 'Workspace',
-        logoUrl: jStr(j['logoUrl']),
-      );
-}
-
-enum LockReason { appNotEnabled, adminDisabled, subscriptionExpired, companySuspended }
+enum LockReason { appNotEnabled, adminDisabled, subscriptionExpired, accountSuspended }
 
 class Entitlement {
   Entitlement({
@@ -217,7 +204,7 @@ class AuthRepository {
       final disabled = jStrList(ent['disabledByAdmin']);
       LockReason? reason;
       if (status == 'suspended') {
-        reason = LockReason.companySuspended;
+        reason = LockReason.accountSuspended;
       } else if (status == 'expired' || status == 'trial_expired') {
         reason = LockReason.subscriptionExpired;
       } else if (disabled.contains(app) || disabled.contains('social_media')) {
@@ -260,7 +247,7 @@ class AuthRepository {
   }
 
   static LockReason _lockFor(ApiException e) => switch (e.kind) {
-        ApiErrorKind.companySuspended => LockReason.companySuspended,
+        ApiErrorKind.accountSuspended => LockReason.accountSuspended,
         ApiErrorKind.subscriptionExpired => LockReason.subscriptionExpired,
         _ => LockReason.appNotEnabled,
       };

@@ -21,7 +21,6 @@ function getAdapter(provider: AgentProviderId) {
 export interface RunRenderJobInput {
     job: {
         id: string;
-        companyId: string;
         userId: string;
         agentAccountId: string;
         provider: AgentProviderId;
@@ -32,7 +31,6 @@ export interface RunRenderJobInput {
     };
     account: {
         id: string;
-        companyId: string;
         userId: string;
         provider: AgentProviderId;
         authMode: string;
@@ -231,7 +229,7 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
 
 /**
  * Executes a single 2D/3D video render job inside a strictly isolated ephemeral container.
- * - Verifies userId/companyId ownership before decrypting credentials.
+ * - Verifies userId and provider ownership before decrypting credentials.
  * - Never passes DB, Redis, JWT, or R2 secrets into the container.
  * - Always deletes temporary workspace and decrypted home directory in `finally`.
  */
@@ -239,7 +237,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
     const { job, account } = input;
 
     // Strict ownership enforcement (defense in depth)
-    if (job.userId !== account.userId || job.companyId !== account.companyId || job.provider !== account.provider) {
+    if (job.userId !== account.userId || job.provider !== account.provider) {
         throw new Error('ACCOUNT_OWNERSHIP_MISMATCH: Refusing to run job with another user or provider account.');
     }
     if (!account.credentialBundleEnc) {
@@ -260,8 +258,8 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         await fs.promises.mkdir(homeDir, { recursive: true, mode: 0o700 });
         ttsProxy = await startHostGeminiTtsProxy(path.join(workspaceDir, '.tts.sock'));
 
-        // Decrypt ONLY this user's credentials (AAD-bound to companyId:userId:provider)
-        const aad = { companyId: job.companyId, userId: job.userId, provider: job.provider };
+        // Decrypt ONLY this user's credentials (AAD-bound to userId:provider)
+        const aad = { userId: job.userId, provider: job.provider };
         const bundle = decryptCredentialBundle(account.credentialBundleEnc, aad);
         const adapter = getAdapter(job.provider);
         const credMaterial = await adapter.prepareCredentials(homeDir, bundle, account.authMode);
@@ -309,7 +307,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                   sizeBytes?: number;
               }>)
             : [];
-        const expectedAssetPrefix = `video-agent-uploads/${job.companyId}/${job.userId}/`;
+        const expectedAssetPrefix = `video-agent-uploads/${job.userId}/`;
         const downloadedAssets: Array<{
             path: string;
             category: string;
@@ -472,7 +470,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             throw new Error('JOB_CANCELLED: Render job was cancelled by user.');
         }
 
-        const r2Prefix = `video-agent/${job.companyId}/${job.userId}/${job.id}`;
+        const r2Prefix = `video-agent/${job.userId}/${job.id}`;
         const videoPath = path.join(outDir, 'final.mp4');
         const thumbPath = path.join(outDir, 'thumb.jpg');
         const sourcePath = path.join(outDir, 'source.tar.gz');

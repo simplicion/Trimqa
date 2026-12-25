@@ -15,11 +15,11 @@ export class AIContentCalendarService {
     /**
      * Get the company-specific AI settings
      */
-    static async getAiSettings(companyIdParam?: string) {
-        const companyId = companyIdParam || (requestContext.getStore()?.companyId as string);
-        if (!companyId) return null;
+    static async getAiSettings(userIdParam?: string) {
+        const userId = userIdParam || (requestContext.getStore()?.userId as string);
+        if (!userId) return null;
 
-        const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
+        const { settings } = await AICompanyConfigService.getCompanyAISettings(userId);
         if (!settings || !settings.aiProvider || settings.aiProvider === 'none') {
             return null;
         }
@@ -158,14 +158,14 @@ JSON SCHEMA PER ITEM:
      * { success:false, code:'AI_NOT_CONFIGURED' } and a provider/parse failure returns a typed error.
      * The multi-agent autopilot lives in ./autopilot.
      */
-    static async generateContentCalendar(config: any, userId: string, companyIdParam?: string) {
+    static async generateContentCalendar(config: any, userId: string, _legacyCompanyIdParam?: string) {
         const startTime = Date.now();
-        const companyId = companyIdParam || (requestContext.getStore()?.companyId as string);
+        const effectiveUserId = userId || _legacyCompanyIdParam || (requestContext.getStore()?.userId as string);
         const promptContent = this.buildMasterPrompt(config);
 
         let llm;
         try {
-            llm = await createCompanyAutopilotLLM(companyId);
+            llm = await createCompanyAutopilotLLM(effectiveUserId);
         } catch (err: any) {
             if (err instanceof AutopilotError) return { success: false, code: err.code, statusCode: err.statusCode, error: err.message };
             throw err;
@@ -230,19 +230,9 @@ JSON SCHEMA PER ITEM:
     /**
      * Log an AI request to the database
      */
-    static async logAiRequest(data: any) {
-        try {
-            const companyId = data.companyId || requestContext.getStore()?.companyId;
-            if (!companyId || !(prisma as any).aiRequestLog) return;
-            await (prisma as any).aiRequestLog.create({
-                data: {
-                    ...data,
-                    companyId
-                }
-            });
-        } catch (err: any) {
-            console.error('[AIContentCalendarService] Failed to log AI request:', err.message);
-        }
+    static async logAiRequest(_data: any) {
+        // AiRequestLog table removed in user-only schema refactor.
+        return;
     }
 }
 

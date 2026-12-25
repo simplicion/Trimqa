@@ -5,21 +5,21 @@ import { sendRouteError } from '../route-errors';
 
 const router = Router();
 
-function getCompanyId(req: Request): string {
-    const fromContext = requestContext.getStore()?.companyId;
+function getUserId(req: Request): string {
+    const fromContext = requestContext.getStore()?.userId;
     if (fromContext) return String(fromContext);
-    const fromUser = (req as any).user?.companyId;
+    const fromUser = (req as any).user?.id;
     if (fromUser) return String(fromUser);
-    throw Object.assign(new Error('Authentication / Company context required'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+    throw Object.assign(new Error('Authentication required'), { code: 'UNAUTHENTICATED', statusCode: 401 });
 }
 
 // List conversations
 router.get('/conversations', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, platform, isRead, search } = req.query;
         const conversations = await SocialInboxService.listConversations({
-            companyId,
+            userId,
             projectId: projectId as string,
             platform: platform as string,
             isRead: isRead !== undefined ? isRead === 'true' : undefined,
@@ -44,9 +44,9 @@ router.get('/conversations/:id', async (req: Request, res: Response) => {
 // Send message / reply
 router.post('/conversations/:id/messages', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { content, senderType } = req.body;
-        const message = await SocialInboxService.sendMessage(String(req.params.id), content, senderType, companyId);
+        const message = await SocialInboxService.sendMessage(String(req.params.id), content, senderType, userId);
         res.status(201).json({ success: true, message });
     } catch (error: any) {
         sendRouteError(res, error, 'inbox');
@@ -66,7 +66,7 @@ router.get('/conversations/:id/ai-suggestions', async (req: Request, res: Respon
 // 1-Click "Convert to CRM Lead"
 router.post('/conversations/:id/convert-to-lead', async (req: Request, res: Response) => {
     try {
-        const result = await SocialInboxService.convertToCrmLead(String(req.params.id), getCompanyId(req));
+        const result = await SocialInboxService.convertToCrmLead(String(req.params.id), getUserId(req));
         res.json(result);
     } catch (error: any) {
         sendRouteError(res, error, 'inbox');
@@ -79,9 +79,9 @@ router.post('/conversations/:id/convert-to-lead', async (req: Request, res: Resp
  */
 router.post('/ai-reply-all/suggestions', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, platform, limit, conversationIds } = req.body || {};
-        const suggestions = await AiReplyAllService.generateBatchSuggestions(companyId, {
+        const suggestions = await AiReplyAllService.generateBatchSuggestions(userId, {
             projectId,
             platform,
             limit: limit ? parseInt(String(limit), 10) : 20,
@@ -99,12 +99,12 @@ router.post('/ai-reply-all/suggestions', async (req: Request, res: Response) => 
  */
 router.post('/ai-reply-all/dispatch', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { replies } = req.body;
         if (!Array.isArray(replies)) {
             return res.status(400).json({ success: false, error: 'Replies array required' });
         }
-        const result = await AiReplyAllService.executeBatchReply(companyId, replies);
+        const result = await AiReplyAllService.executeBatchReply(userId, replies);
         res.json({ success: true, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'inbox');
@@ -117,15 +117,15 @@ router.post('/ai-reply-all/dispatch', async (req: Request, res: Response) => {
  */
 router.post('/conversations/:id/toggle-agent', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const conv = await (prisma as any).socialConversation.findFirst({ where: { id: String(req.params.id), companyId } });
+        const userId = getUserId(req);
+        const conv = await (prisma as any).socialConversation.findFirst({ where: { id: String(req.params.id), userId } });
         if (!conv) {
             return res.status(404).json({ success: false, error: 'Conversation not found' });
         }
         const on = req.body.active !== undefined ? Boolean(req.body.active) : !(conv.aiAgentActive && !conv.isHumanTakeover);
         // Off means a person handles this thread: it must stay off even when the account's AI inbox mode is on.
         const data = on ? { aiAgentActive: true, isHumanTakeover: false } : { aiAgentActive: false, isHumanTakeover: true };
-        await (prisma as any).socialConversation.updateMany({ where: { id: String(req.params.id), companyId }, data });
+        await (prisma as any).socialConversation.updateMany({ where: { id: String(req.params.id), userId }, data });
         const updated = { ...conv, ...data };
         res.json({ success: true, aiAgentActive: updated.aiAgentActive, isHumanTakeover: updated.isHumanTakeover });
     } catch (error: any) {
@@ -139,15 +139,15 @@ router.post('/conversations/:id/toggle-agent', async (req: Request, res: Respons
  */
 router.post('/conversations/:id/takeover', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
-        const conv = await (prisma as any).socialConversation.findFirst({ where: { id: String(req.params.id), companyId } });
+        const userId = getUserId(req);
+        const conv = await (prisma as any).socialConversation.findFirst({ where: { id: String(req.params.id), userId } });
         if (!conv) {
             return res.status(404).json({ success: false, error: 'Conversation not found' });
         }
         const data = {
             isHumanTakeover: true,
         };
-        await (prisma as any).socialConversation.updateMany({ where: { id: String(req.params.id), companyId }, data });
+        await (prisma as any).socialConversation.updateMany({ where: { id: String(req.params.id), userId }, data });
         const updated = { ...conv, ...data };
         res.json({ success: true, isHumanTakeover: updated.isHumanTakeover });
     } catch (error: any) {
@@ -162,7 +162,7 @@ router.post('/conversations/:id/takeover', async (req: Request, res: Response) =
 router.get('/ai-settings', async (req: Request, res: Response) => {
     try {
         const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-        res.json({ success: true, accounts: await AiInboxService.listSettings(getCompanyId(req), projectId) });
+        res.json({ success: true, accounts: await AiInboxService.listSettings(getUserId(req), projectId) });
     } catch (error: any) {
         sendRouteError(res, error, 'inbox');
     }
@@ -170,7 +170,7 @@ router.get('/ai-settings', async (req: Request, res: Response) => {
 
 router.put('/ai-settings/bulk', async (req: Request, res: Response) => {
     try {
-        res.json({ success: true, ...(await AiInboxService.setModeBulk(getCompanyId(req), req.body || {})) });
+        res.json({ success: true, ...(await AiInboxService.setModeBulk(getUserId(req), req.body || {})) });
     } catch (error: any) {
         sendRouteError(res, error, 'inbox');
     }
@@ -178,7 +178,7 @@ router.put('/ai-settings/bulk', async (req: Request, res: Response) => {
 
 router.put('/ai-settings/accounts/:id', async (req: Request, res: Response) => {
     try {
-        res.json({ success: true, account: await AiInboxService.setAccountMode(getCompanyId(req), String(req.params.id), req.body || {}) });
+        res.json({ success: true, account: await AiInboxService.setAccountMode(getUserId(req), String(req.params.id), req.body || {}) });
     } catch (error: any) {
         sendRouteError(res, error, 'inbox');
     }
@@ -190,11 +190,11 @@ router.put('/ai-settings/accounts/:id', async (req: Request, res: Response) => {
  */
 router.post('/sync', async (req: Request, res: Response) => {
     try {
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, platform, includeSample } = req.body || {};
         const allowSample = process.env.NODE_ENV === 'test' && Boolean(includeSample);
         const result = await SocialInboxService.syncConversations({
-            companyId,
+            userId,
             projectId: projectId ? String(projectId) : undefined,
             platform: platform ? String(platform) : undefined,
             includeSample: allowSample,
@@ -214,10 +214,10 @@ router.post('/test-conversation', async (req: Request, res: Response) => {
         if (process.env.NODE_ENV !== 'test') {
             return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Sample/test conversation seeding is disabled.' });
         }
-        const companyId = getCompanyId(req);
+        const userId = getUserId(req);
         const { projectId, socialAccountId } = req.body || {};
         const result = await SocialInboxService.seedTestConversation(
-            companyId,
+            userId,
             projectId ? String(projectId) : undefined,
             socialAccountId ? String(socialAccountId) : undefined
         );

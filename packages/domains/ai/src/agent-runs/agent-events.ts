@@ -40,9 +40,9 @@ export interface AgentRunEvent {
   payload: Record<string, unknown>;
 }
 
-/** Stored row (tenant columns included). */
+/** Stored row (user-scoped). */
 export interface AgentRunEventRecord extends AgentRunEvent {
-  companyId: string;
+  userId: string;
   projectId: string;
   agent: AgentName;
   seq: number;
@@ -59,8 +59,13 @@ export interface AgentRunSummary {
 }
 
 export interface AgentRunScope {
-  companyId: string;
+  userId?: string;
+  companyId?: string;
   projectId: string;
+}
+
+export function resolveScopeUserId(scope?: { userId?: string; companyId?: string } | null): string {
+  return String(scope?.userId || scope?.companyId || "");
 }
 
 export interface AgentEventStore {
@@ -138,7 +143,8 @@ export function createAgentRunEmitter(params: {
   const events: AgentRunEvent[] = [];
   let chain: Promise<void> = Promise.resolve();
   let seq = 0;
-  const persist = !!(params.store && params.scope?.companyId && params.scope?.projectId);
+  const scopeUserId = resolveScopeUserId(params.scope);
+  const persist = !!(params.store && scopeUserId && params.scope?.projectId);
   return {
     runId,
     events,
@@ -148,7 +154,7 @@ export function createAgentRunEmitter(params: {
         const event: AgentRunEvent = { id: randomUUID(), runId, type, ts: now().toISOString(), payload: sanitizeEventPayload(payload) || {} };
         events.push(event);
         if (persist) {
-          const record: AgentRunEventRecord = { ...event, companyId: params.scope!.companyId, projectId: params.scope!.projectId, agent: params.agent, seq: seq++ };
+          const record: AgentRunEventRecord = { ...event, userId: scopeUserId, projectId: params.scope!.projectId, agent: params.agent, seq: seq++ };
           chain = chain.then(() => params.store!.append(record)).catch((err) => log(`could not store ${type} for run ${runId}`, err));
         }
       } catch (err) {
@@ -185,14 +191,16 @@ export class InMemoryAgentEventStore implements AgentEventStore {
     this.rows.push(event);
   }
   async listEvents(scope: AgentRunScope, runId: string) {
+    const uid = resolveScopeUserId(scope);
     return this.rows
-      .filter((r) => r.companyId === scope.companyId && r.projectId === scope.projectId && r.runId === runId)
+      .filter((r) => r.userId === uid && r.projectId === scope.projectId && r.runId === runId)
       .sort((a, b) => a.ts.localeCompare(b.ts) || a.seq - b.seq);
   }
   async listRuns(scope: AgentRunScope, limit: number) {
+    const uid = resolveScopeUserId(scope);
     const byRun = new Map<string, AgentRunEventRecord[]>();
     for (const r of this.rows) {
-      if (r.companyId !== scope.companyId || r.projectId !== scope.projectId) continue;
+      if (r.userId !== uid || r.projectId !== scope.projectId) continue;
       if (!byRun.has(r.runId)) byRun.set(r.runId, []);
       byRun.get(r.runId)!.push(r);
     }
@@ -200,7 +208,7 @@ export class InMemoryAgentEventStore implements AgentEventStore {
   }
 }
 
-/** Prisma-backed store (`AgentRunEvent` model). Every query filters by companyId AND projectId. */
+/** Prisma-backed store (`AgentRunEvent` model). Every query filters by userId AND projectId. */
 export class PrismaAgentEventStore implements AgentEventStore {
   constructor(private readonly db: { agentRunEvent: { create(a: any): Promise<any>; findMany(a: any): Promise<any[]> } }) {}
 
@@ -211,7 +219,7 @@ export class PrismaAgentEventStore implements AgentEventStore {
       type: row.type,
       ts: new Date(row.ts).toISOString(),
       payload: row.payload && typeof row.payload === "object" ? row.payload : {},
-      companyId: row.companyId,
+      userId: row.userId,
       projectId: row.projectId,
       agent: row.agent,
       seq: row.seq ?? 0,
@@ -220,13 +228,14 @@ export class PrismaAgentEventStore implements AgentEventStore {
 
   async append(e: AgentRunEventRecord) {
     await this.db.agentRunEvent.create({
-      data: { id: e.id, runId: e.runId, type: e.type, ts: new Date(e.ts), payload: e.payload as any, companyId: e.companyId, projectId: e.projectId, agent: e.agent, seq: e.seq },
+      data: { id: e.id, runId: e.runId, type: e.type, ts: new Date(e.ts), payload: e.payload as any, userId: e.userId, projectId: e.projectId, agent: e.agent, seq: e.seq },
     });
   }
 
   async listEvents(scope: AgentRunScope, runId: string) {
+    const userId = resolveScopeUserId(scope);
     const rows = await this.db.agentRunEvent.findMany({
-      where: { companyId: scope.companyId, projectId: scope.projectId, runId },
+      where: { userId, projectId: scope.projectId, runId },
       orderBy: [{ ts: "asc" }, { seq: "asc" }],
       take: 2000,
     });
@@ -234,8 +243,9 @@ export class PrismaAgentEventStore implements AgentEventStore {
   }
 
   async listRuns(scope: AgentRunScope, limit: number) {
+    const userId = resolveScopeUserId(scope);
     const starts = await this.db.agentRunEvent.findMany({
-      where: { companyId: scope.companyId, projectId: scope.projectId, type: "AgentStarted" },
+      where: { userId, projectId: scope.projectId, type: "AgentStarted" },
       orderBy: { ts: "desc" },
       take: limit,
       select: { runId: true },
@@ -243,7 +253,7 @@ export class PrismaAgentEventStore implements AgentEventStore {
     const runIds = Array.from(new Set(starts.map((r: any) => r.runId)));
     if (!runIds.length) return [];
     const rows = await this.db.agentRunEvent.findMany({
-      where: { companyId: scope.companyId, projectId: scope.projectId, runId: { in: runIds } },
+      where: { userId, projectId: scope.projectId, runId: { in: runIds } },
       orderBy: [{ ts: "asc" }, { seq: "asc" }],
       take: 5000,
     });

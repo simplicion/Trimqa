@@ -77,25 +77,25 @@ export class AiEngagementAgent {
 
     /**
      * One turn of the AI DM agent for an inbound message. Only runs when the conversation has the agent on and no human
-     * took over. Tenant-scoped by `companyId`. Never sends canned text: every reply comes from the company's AI with the
+     * took over. User-scoped by `userId`. Never sends canned text: every reply comes from the user's AI with the
      * project's brand profile; failures leave the message for a human (typed error on the outcome).
      */
-    static async handleIncomingDm(conversationId: string, incomingText: string, companyId?: string): Promise<AiAgentTurnOutcome> {
+    static async handleIncomingDm(conversationId: string, incomingText: string, userId?: string): Promise<AiAgentTurnOutcome> {
         const db = getDb();
         const outcome: AiAgentTurnOutcome = { replied: false, leadConverted: false, humanEscalated: false };
 
-        const conversation = await db.socialConversation.findFirst({ where: companyId ? { id: conversationId, companyId } : { id: conversationId } });
+        const conversation = await db.socialConversation.findFirst({ where: userId ? { id: conversationId, userId } : { id: conversationId } });
         if (!conversation) {
             outcome.error = `Conversation ${conversationId} not found`;
             outcome.errorCode = 'NOT_FOUND';
             return outcome;
         }
-        const tenant = conversation.companyId as string;
+        const ownerUserId = conversation.userId as string;
         // A thread a human took over is never answered. Otherwise the thread's own switch or the account's AI inbox mode
         // turns the agent on.
         if (conversation.isHumanTakeover) return outcome;
         const account = await db.socialAccount.findFirst({
-            where: { id: conversation.socialAccountId, companyId: tenant },
+            where: { id: conversation.socialAccountId, userId: ownerUserId },
             select: { aiInboxMode: true, aiInboxInstructions: true },
         });
         const accountMode: AiInboxMode = AI_INBOX_MODES.includes(account?.aiInboxMode) ? account.aiInboxMode : 'off';
@@ -103,7 +103,7 @@ export class AiEngagementAgent {
 
         const normalized = String(incomingText || '').toLowerCase();
         if (this.HUMAN_ESCALATION_KEYWORDS.some((kw) => normalized.includes(kw))) {
-            await db.socialConversation.updateMany({ where: { id: conversationId, companyId: tenant }, data: { isHumanTakeover: true, isRead: false } });
+            await db.socialConversation.updateMany({ where: { id: conversationId, userId: ownerUserId }, data: { isHumanTakeover: true, isRead: false } });
             outcome.humanEscalated = true;
             return outcome;
         }
@@ -111,7 +111,7 @@ export class AiEngagementAgent {
         // Lead capture: an email or phone in the message converts the thread to a CRM lead once.
         if (this.EMAIL_REGEX.test(incomingText) || this.PHONE_REGEX.test(incomingText)) {
             try {
-                const r = await SocialInboxService.convertToCrmLead(conversationId, tenant, {
+                const r = await SocialInboxService.convertToCrmLead(conversationId, ownerUserId, {
                     email: incomingText.match(this.EMAIL_REGEX)?.[0],
                     phone: incomingText.match(this.PHONE_REGEX)?.[0],
                 });
@@ -122,14 +122,14 @@ export class AiEngagementAgent {
         }
 
         try {
-            const llm = await requireEngagementLlm(tenant);
-            const brand = await loadBrandForReplies(conversation.projectId, tenant);
+            const llm = await requireEngagementLlm(ownerUserId);
+            const brand = await loadBrandForReplies(conversation.projectId, ownerUserId);
             const history = await db.socialMessage.findMany({ where: { conversationId }, orderBy: { createdAt: 'desc' }, take: 10 });
             const transcript = history
                 .reverse()
                 .map((m: any) => `${m.senderType === 'participant' ? 'USER' : 'BRAND'}: ${String(m.content).slice(0, 500)}`)
                 .join('\n');
-            const rule = await db.socialEngagementRule.findFirst({ where: { companyId: tenant, socialAccountId: conversation.socialAccountId, status: 'active', actionEnableAiAgent: true } });
+            const rule = await db.socialEngagementRule.findFirst({ where: { userId: ownerUserId, socialAccountId: conversation.socialAccountId, status: 'active', actionEnableAiAgent: true } });
             // A funnel rule's goal wins; otherwise the account's AI inbox mode decides.
             const goalKey = rule?.aiAgentGoal || (accountMode === 'reply' ? 'answer_questions' : 'qualify_lead');
             const goal = GOALS[goalKey] || GOALS.qualify_lead;
@@ -155,7 +155,7 @@ Return ONLY JSON: {"reply": "...", "intent": "lead|question|support|praise|compl
                 }
             }
             if (parsed?.escalate === true) {
-                await db.socialConversation.updateMany({ where: { id: conversationId, companyId: tenant }, data: { isHumanTakeover: true, isRead: false } });
+                await db.socialConversation.updateMany({ where: { id: conversationId, userId: ownerUserId }, data: { isHumanTakeover: true, isRead: false } });
                 outcome.humanEscalated = true;
                 return outcome;
             }
@@ -165,7 +165,7 @@ Return ONLY JSON: {"reply": "...", "intent": "lead|question|support|praise|compl
                 return outcome;
             }
 
-            const sent = await sendToConversation(tenant, conversationId, reply, 'ai_bot');
+            const sent = await sendToConversation(ownerUserId, conversationId, reply, 'ai_bot');
             if (sent.status === 'rate_limited') {
                 outcome.errorCode = 'RATE_LIMITED';
                 outcome.error = `Rate limited; the conversation stays unread for a human (retry in ${Math.ceil(sent.retryAfterMs / 1000)}s).`;
@@ -206,11 +206,11 @@ Return ONLY JSON: {"reply": "...", "intent": "lead|question|support|praise|compl
      */
     static async recordQualification(conversation: any, q: LeadQualification) {
         const db = getDb();
-        const tenant = conversation.companyId as string;
+        const ownerUserId = conversation.userId as string;
         const hot = q.stage === 'qualified' || q.stage === 'handoff';
         const firstTime = hot && !conversation.leadQualifiedAt;
         await db.socialConversation.updateMany({
-            where: { id: conversation.id, companyId: tenant },
+            where: { id: conversation.id, userId: ownerUserId },
             data: {
                 leadScore: q.score,
                 leadStage: q.stage,
@@ -220,12 +220,13 @@ Return ONLY JSON: {"reply": "...", "intent": "lead|question|support|praise|compl
             },
         });
         if (!firstTime || !conversation.projectId) return;
-        const project = await db.project.findFirst({ where: { id: conversation.projectId, companyId: tenant }, select: { ownerId: true } });
-        if (!project?.ownerId) return;
+        const project = await db.project.findFirst({ where: { id: conversation.projectId, userId: ownerUserId }, select: { ownerId: true, userId: true } });
+        const notifyUserId = project?.ownerId || project?.userId || ownerUserId;
+        if (!notifyUserId) return;
         await db.notification
             .create({
                 data: {
-                    userId: project.ownerId,
+                    userId: notifyUserId,
                     type: 'social_lead_qualified',
                     title: q.stage === 'handoff' ? `@${conversation.participantHandle} wants to talk to you` : `Qualified lead: @${conversation.participantHandle}`,
                     message: `${q.need ? `Needs: ${q.need}. ` : ''}${q.budget ? `Budget: ${q.budget}. ` : ''}${q.timeline ? `Timeline: ${q.timeline}. ` : ''}Score ${q.score}/100 on ${conversation.platform}.`.slice(0, 1000),

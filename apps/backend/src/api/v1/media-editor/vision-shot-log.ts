@@ -80,13 +80,13 @@ const isJpeg = (b: Buffer) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && 
 
 export function cachedShotLogHandler(deps: () => VisionDeps = defaultVisionDeps) {
     return (req: Request, res: Response) => {
-        const companyId = (req as any).user?.companyId;
-        if (!companyId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
+        const userId = (req as any).user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
         const assetId = String(req.query.assetId ?? '');
         const sourceHash = String(req.query.sourceHash ?? '');
         if (!ID.test(assetId) || !HASH.test(sourceHash)) return res.status(400).json({ success: false, error: 'INVALID_REQUEST' });
         const d = deps();
-        const log = d.cache.get(d.cache.key(companyId, sourceHash));
+        const log = d.cache.get(d.cache.key(String(userId), sourceHash));
         if (!log) return res.status(404).json({ success: false, error: 'NOT_CACHED' });
         return res.status(200).json({ success: true, data: { ...log, assetId }, cached: true });
     };
@@ -94,8 +94,8 @@ export function cachedShotLogHandler(deps: () => VisionDeps = defaultVisionDeps)
 
 export function shotLogHandler(deps: () => VisionDeps = defaultVisionDeps) {
     return async (req: Request, res: Response) => {
-        const companyId = (req as any).user?.companyId;
-        if (!companyId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
+        const userId = (req as any).user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
         const files = ((req as any).files || []) as Array<{ buffer: Buffer }>;
         const b = req.body || {};
         if (b.consent !== 'granted') {
@@ -117,13 +117,13 @@ export function shotLogHandler(deps: () => VisionDeps = defaultVisionDeps) {
         if (timesMs.some((t) => t > durationMs)) return res.status(400).json({ success: false, error: 'INVALID_REQUEST', message: 'A frame time is past the end of the clip.' });
 
         const d = deps();
-        const key = d.cache.key(companyId, sourceHash);
+        const key = d.cache.key(String(userId), sourceHash);
         const hit = d.cache.get(key);
         if (hit) return res.status(200).json({ success: true, data: { ...hit, assetId }, cached: true });
 
         let resolved: Awaited<ReturnType<VisionDeps['resolveClient']>>;
         try {
-            resolved = await d.resolveClient(companyId);
+            resolved = await d.resolveClient(String(userId));
         } catch (err: any) {
             console.error('[vision] could not load AI settings:', err?.message || err);
             resolved = null;

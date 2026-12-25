@@ -112,7 +112,7 @@ export async function sampleKeyframes(params: {
 }
 
 export async function analyzeVisuals(params: {
-  companyId: string;
+  userId: string;
   itemId: string;
   frames: Array<{ tMs: number; path: string }>;
   contextNote?: string;
@@ -160,7 +160,7 @@ export async function analyzeVisuals(params: {
     return null;
   };
 
-  const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "director" }).catch(
+  const { settings } = await AICompanyConfigService.getCompanyAISettings(params.userId, { purpose: "director" }).catch(
     () => ({ settings: null as any })
   );
   if (!settings) {

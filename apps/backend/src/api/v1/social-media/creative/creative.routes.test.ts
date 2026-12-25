@@ -32,15 +32,15 @@ function photo() {
 }
 
 function build(opts: { generative?: boolean } = {}) {
-    const posts: any[] = [{ id: 'post-1', companyId: 'co-1', projectId: 'p1', status: 'draft', title: 'Coffee myths', content: 'Five coffee myths, busted.', mediaUrls: [], metadata: {} }];
+    const posts: any[] = [{ id: 'post-1', userId: 'co-1', projectId: 'p1', status: 'draft', title: 'Coffee myths', content: 'Five coffee myths, busted.', mediaUrls: [], metadata: {} }];
     const projects = [
-        { id: 'p1', companyId: 'co-1' },
-        { id: 'p2', companyId: 'co-2' },
+        { id: 'p1', userId: 'co-1' },
+        { id: 'p2', userId: 'co-2' },
     ];
     const eq = (row: any, where: any) => Object.entries(where).every(([k, v]) => (typeof v === 'object' && v !== null ? true : (row[k] ?? null) === v));
     const service = new CreativeService({
         db: {
-            project: { findFirst: async (a: any) => projects.find((p) => p.id === a.where.id && p.companyId === a.where.companyId) ?? null },
+            project: { findFirst: async (a: any) => projects.find((p) => p.id === a.where.id && p.userId === a.where.userId) ?? null },
             calendarContentPiece: { findFirst: async () => null, updateMany: async () => ({ count: 0 }) },
             socialPost: {
                 findFirst: async (a: any) => posts.find((p) => eq(p, a.where)) ?? null,
@@ -71,8 +71,8 @@ function build(opts: { generative?: boolean } = {}) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-        const co = req.header('x-test-company');
-        if (co) (req as any).user = { id: 'u1', companyId: co };
+        const uid = req.header('x-test-user') || req.header('x-test-company');
+        if (uid) (req as any).user = { id: uid };
         next();
     });
     app.use('/projects/:id/creative', createCreativeRouter(() => service));
@@ -165,7 +165,7 @@ test('allowStockFallback falls back from failing generative model to stock photo
     };
     const service = new CreativeService({
         db: {
-            project: { findFirst: async (a: any) => (a.where.id === 'p1' && a.where.companyId === 'co-1' ? { id: 'p1', companyId: 'co-1' } : null) },
+            project: { findFirst: async (a: any) => (a.where.id === 'p1' && a.where.userId === 'co-1' ? { id: 'p1', userId: 'co-1' } : null) },
             calendarContentPiece: {
                 findFirst: async (a: any) => (a.where.id === 'piece-car-1' ? piece : null),
                 updateMany: async () => ({ count: 1 }),
@@ -200,7 +200,7 @@ test('allowStockFallback falls back from failing generative model to stock photo
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-        (req as any).user = { id: 'u1', companyId: 'co-1' };
+        (req as any).user = { id: 'co-1' };
         next();
     });
     app.use('/projects/:id/creative', createCreativeRouter(() => service));

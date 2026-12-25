@@ -23,7 +23,7 @@ export interface LinkedInFullDiagnostics extends LinkedInConfigDiagnostics {
 }
 
 export class LinkedInDiagnosticsService {
-    static async runDiagnostics(companyId?: string): Promise<LinkedInFullDiagnostics> {
+    static async runDiagnostics(userId?: string): Promise<LinkedInFullDiagnostics> {
         const base = getLinkedInDiagnostics();
         const provider = LinkedInProviderFactory.getProvider();
 
@@ -31,9 +31,9 @@ export class LinkedInDiagnosticsService {
         let validTokensCount = 0;
         let reauthCount = 0;
 
-        if (companyId) {
+        if (userId) {
             const accounts = await (prisma as any).socialAccount.findMany({
-                where: { companyId, platform: 'linkedin', isActive: true },
+                where: { userId, platform: 'linkedin', isActive: true },
                 select: { id: true, reauthRequired: true },
             });
             connectedCount = accounts.length;

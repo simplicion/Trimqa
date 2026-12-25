@@ -8,7 +8,7 @@
  *   POST /jobs/:jobId/slides/:index/regenerate     redo one slide                  -> 202 {job}
  *   POST /thumbnails                               AI thumbnail team (real frames) -> 200 {variants, hooks}
  *
- * Tenant = the authenticated user's company; every lookup is scoped to (companyId, projectId).
+ * User = the authenticated user; every lookup is scoped to (userId, projectId).
  * See docs/social-studio-mobile/CREATIVE_ENGINE.md.
  */
 import crypto from 'node:crypto';
@@ -57,9 +57,8 @@ function sendError(res: Response, err: any) {
 }
 
 const ctxOf = (req: Request) => ({
-    companyId: (req as any).user?.companyId || (req as any).companyId,
+    userId: String((req as any).user?.id || ''),
     projectId: String(req.params.id),
-    userId: (req as any).user?.id || null,
 });
 
 export function createCreativeRouter(getService: () => CreativeService = defaultService) {
@@ -68,7 +67,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
     const guard = (fn: (req: Request, res: Response, ctx: ReturnType<typeof ctxOf>) => Promise<any>) => async (req: Request, res: Response) => {
         try {
             const ctx = ctxOf(req);
-            if (!ctx.companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            if (!ctx.userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             await fn(req, res, ctx);
         } catch (err) {
             sendError(res, err);

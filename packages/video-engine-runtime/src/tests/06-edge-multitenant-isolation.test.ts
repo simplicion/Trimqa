@@ -5,7 +5,7 @@ import { EditIR, RationalTimeMath } from "@workspace/video-contracts";
  */
 interface TenantProjectRecord {
   id: string;
-  companyId: string;
+  userId: string;
   name: string;
   editIR: EditIR;
 }
@@ -13,34 +13,34 @@ interface TenantProjectRecord {
 class MockTenantProjectManager {
   private store: Map<string, TenantProjectRecord> = new Map();
 
-  async saveProject(companyId: string, id: string, name: string, editIR: EditIR): Promise<TenantProjectRecord> {
+  async saveProject(userId: string, id: string, name: string, editIR: EditIR): Promise<TenantProjectRecord> {
     const existing = this.store.get(id);
-    if (existing && existing.companyId !== companyId) {
-      throw new Error(`SECURITY VIOLATION: Cross-tenant modification forbidden for company ${companyId}`);
+    if (existing && existing.userId !== userId) {
+      throw new Error(`SECURITY VIOLATION: Cross-user modification forbidden for user ${userId}`);
     }
-    const record: TenantProjectRecord = { id, companyId, name, editIR };
+    const record: TenantProjectRecord = { id, userId, name, editIR };
     this.store.set(id, record);
     return record;
   }
 
-  async listProjects(companyId: string): Promise<TenantProjectRecord[]> {
-    return Array.from(this.store.values()).filter((p) => p.companyId === companyId);
+  async listProjects(userId: string): Promise<TenantProjectRecord[]> {
+    return Array.from(this.store.values()).filter((p) => p.userId === userId);
   }
 
-  async getProject(id: string, companyId: string): Promise<TenantProjectRecord | null> {
+  async getProject(id: string, userId: string): Promise<TenantProjectRecord | null> {
     const proj = this.store.get(id);
-    if (!proj || proj.companyId !== companyId) return null;
+    if (!proj || proj.userId !== userId) return null;
     return proj;
   }
 }
 
 /**
- * EDGE CASE TEST 6: Multi-Tenant Data Isolation & Security Guardrails
+ * EDGE CASE TEST 6: User Data Isolation & Security Guardrails
  * Validates that video projects, telemetry indexes, and asset descriptors are strictly
- * segmented by companyId, preventing cross-tenant leakage.
+ * segmented by userId, preventing cross-user leakage.
  */
 export async function runTest(): Promise<boolean> {
-  console.log("\n[Edge Test 6/10] Multi-Tenant Data Isolation & Security Guardrails...");
+  console.log("\n[Edge Test 6/10] User Data Isolation & Security Guardrails...");
 
   const manager = new MockTenantProjectManager();
 
@@ -48,7 +48,7 @@ export async function runTest(): Promise<boolean> {
     version: "1.0.0",
     meta: {
       projectId: "proj_tenant_a_01",
-      title: "Company A Confidential Video",
+      title: "User Alpha Confidential Video",
       targetAspect: "16:9",
       resolution: { width: 1920, height: 1080 },
       fps: { numerator: 30, denominator: 1 },
@@ -58,32 +58,32 @@ export async function runTest(): Promise<boolean> {
     tracks: { videoTracks: [], cameraTrack: [], captionTrack: [], audioTracks: [] },
   };
 
-  // 1. Company A saves project
-  await manager.saveProject("company_alpha", "proj_tenant_a_01", "Company A Promo", dummyIR);
+  // 1. User Alpha saves project
+  await manager.saveProject("user_alpha", "proj_tenant_a_01", "User Alpha Promo", dummyIR);
 
-  // 2. Company B saves their own project
-  await manager.saveProject("company_beta", "proj_tenant_b_01", "Company B Demo", {
+  // 2. User Beta saves their own project
+  await manager.saveProject("user_beta", "proj_tenant_b_01", "User Beta Demo", {
     ...dummyIR,
-    meta: { ...dummyIR.meta, projectId: "proj_tenant_b_01", title: "Company B Demo" },
+    meta: { ...dummyIR.meta, projectId: "proj_tenant_b_01", title: "User Beta Demo" },
   });
 
-  // 3. Verify Company A can only see Company A projects
-  const alphaProjects = await manager.listProjects("company_alpha");
+  // 3. Verify User Alpha can only see User Alpha projects
+  const alphaProjects = await manager.listProjects("user_alpha");
   if (alphaProjects.length !== 1 || alphaProjects[0].id !== "proj_tenant_a_01") {
-    throw new Error("Company Alpha list returned incorrect or leaked projects");
+    throw new Error("User Alpha list returned incorrect or leaked projects");
   }
 
-  // 4. Verify Company B cannot retrieve Company A's project by ID
-  const forbiddenAccess = await manager.getProject("proj_tenant_a_01", "company_beta");
+  // 4. Verify User Beta cannot retrieve User Alpha's project by ID
+  const forbiddenAccess = await manager.getProject("proj_tenant_a_01", "user_beta");
   if (forbiddenAccess !== null) {
-    throw new Error("SECURITY BREACH: Company Beta accessed Company Alpha project!");
+    throw new Error("SECURITY BREACH: User Beta accessed User Alpha project!");
   }
-  console.log("  ✓ Cross-tenant read access denied (returns null)");
+  console.log("  ✓ Cross-user read access denied (returns null)");
 
-  // 5. Verify Company B cannot overwrite Company A's project
+  // 5. Verify User Beta cannot overwrite User Alpha's project
   let securityExceptionCaught = false;
   try {
-    await manager.saveProject("company_beta", "proj_tenant_a_01", "Hacked Title", dummyIR);
+    await manager.saveProject("user_beta", "proj_tenant_a_01", "Hacked Title", dummyIR);
   } catch (err: any) {
     if (err.message.includes("SECURITY VIOLATION")) {
       securityExceptionCaught = true;
@@ -91,9 +91,9 @@ export async function runTest(): Promise<boolean> {
   }
 
   if (!securityExceptionCaught) {
-    throw new Error("SECURITY BREACH: Cross-tenant overwrite was not blocked!");
+    throw new Error("SECURITY BREACH: Cross-user overwrite was not blocked!");
   }
-  console.log("  ✓ Cross-tenant write access blocked with Security Violation");
+  console.log("  ✓ Cross-user write access blocked with Security Violation");
 
   return true;
 }

@@ -50,7 +50,7 @@ test('POST /complete routes general tasks to OpenAI first, director2d to Gemini 
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-        (req as any).user = { id: 'u1', companyId: 'c1', email: 'creator@example.com' };
+        (req as any).user = { id: 'u1', email: 'creator@example.com' };
         next();
     });
     app.use('/ai', router);
@@ -109,7 +109,7 @@ test('POST /complete enforces per-user monthly budget cap and trial cap', async 
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-        (req as any).user = { id: 'trial1', companyId: 'c1' };
+        (req as any).user = { id: 'trial1' };
         next();
     });
     app.use('/ai', router);

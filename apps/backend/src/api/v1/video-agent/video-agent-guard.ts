@@ -126,7 +126,6 @@ export function classifyAndValidateUpload(params: {
 
 export function validateJobInstructionsAndAssets(params: {
     userId: string;
-    companyId: string;
     instructions?: Record<string, unknown>;
     sourceAssets?: unknown[];
 }): { instructions: Record<string, unknown>; assets: ValidatedAttachment[] } {
@@ -165,7 +164,7 @@ export function validateJobInstructionsAndAssets(params: {
         raw.voiceStyle = String(raw.voiceStyle || '').trim().slice(0, 120);
     }
 
-    const expectedPrefix = `video-agent-uploads/${params.companyId}/${params.userId}/`;
+    const expectedPrefix = `video-agent-uploads/${params.userId}/`;
     const validated = validateAttachmentList({
         rawAssets: params.sourceAssets,
         expectedPrefix,
@@ -246,12 +245,11 @@ export function validateAttachmentList(params: {
 
 export function validateStyleReferenceAssets(params: {
     userId: string;
-    companyId: string;
     rawAssets?: unknown[];
 }): ValidatedAttachment[] {
     return validateAttachmentList({
         rawAssets: params.rawAssets,
-        expectedPrefix: `video-agent-uploads/${params.companyId}/${params.userId}/`,
+        expectedPrefix: `video-agent-uploads/${params.userId}/`,
         maxCount: 6,
         ownershipErrorCode: 'STYLE_REFERENCE_OWNERSHIP_DENIED',
         ownershipErrorMessage: 'Style reference asset does not belong to your account.',

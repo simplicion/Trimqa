@@ -1,4 +1,5 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { redis } from '../../../config/redis';
 import assert from 'node:assert/strict';
 import express from 'express';
 import jwt from 'jsonwebtoken';
@@ -38,15 +39,11 @@ async function withServer(app: express.Express, fn: (baseUrl: string) => Promise
 
 test('Phase 1: /sso-exchange mints durable Studio refreshToken & /refresh rotates it', async () => {
     const origFetch = globalThis.fetch;
-    const origDb = { user: (prisma as any).user, company: (prisma as any).company };
-    (prisma as any).company = {
-        findUnique: async () => ({ id: 'co_sso_1', name: 'Test Studio', slug: 'test-studio' }),
-        create: async (args: any) => args.data,
-        update: async (args: any) => args.data,
-    };
+    const origDb = { user: (prisma as any).user };
     (prisma as any).user = {
-        findFirst: async () => ({ id: 'u_sso_1', email: 'sso@example.com', name: 'Alex', companyId: 'co_sso_1', role: 'creator' }),
-        upsert: async () => ({}),
+        findFirst: async () => ({ id: 'u_sso_1', ssoId: 'u_sso_1', email: 'sso@example.com', name: 'Alex', role: 'user' }),
+        findUnique: async () => ({ id: 'u_sso_1', ssoId: 'u_sso_1', email: 'sso@example.com', name: 'Alex', role: 'user' }),
+        upsert: async () => ({ id: 'u_sso_1', ssoId: 'u_sso_1', email: 'sso@example.com', name: 'Alex', role: 'user' }),
     };
 
     const app = express();
@@ -97,15 +94,14 @@ test('Phase 1: /sso-exchange mints durable Studio refreshToken & /refresh rotate
             assert.ok(refJson.accessToken);
             assert.ok(refJson.refreshToken);
 
-            // 4. Verify minted accessToken decodes with user/company claims
+            // 4. Verify minted accessToken decodes with canonical user claims
             const decoded: any = jwt.decode(refJson.accessToken);
             assert.equal(decoded.email, 'sso@example.com');
-            assert.equal(decoded.companyId, 'co_sso_1');
+            assert.equal(decoded.id, 'u_sso_1');
         });
     } finally {
         globalThis.fetch = origFetch;
         (prisma as any).user = origDb.user;
-        (prisma as any).company = origDb.company;
     }
 });
 
@@ -187,7 +183,7 @@ test('Phase 5: Providers never silently default to mock mode & test-conversation
         const app = express();
         app.use(express.json());
         app.use((req: any, _res, next) => {
-            req.user = { id: 'u1', companyId: 'co_1' };
+            req.user = { id: 'co_1' };
             next();
         });
         app.use('/inbox', inboxRoutes);
@@ -259,7 +255,7 @@ test('Phase 6: PlatformTeamService improveHook & discoverIdeas return real struc
     });
 
     const imp = await svc.improveHook('instagram', {
-        companyId: 'co_1',
+        userId: 'co_1',
         projectId: 'p1',
         body: { hook: 'Here is a tip about video editing', spoken: true },
     });
@@ -269,7 +265,7 @@ test('Phase 6: PlatformTeamService improveHook & discoverIdeas return real struc
     assert.equal(imp.whatChanged.length, 1);
 
     const disc = await svc.discoverIdeas('instagram', {
-        companyId: 'co_1',
+        userId: 'co_1',
         projectId: 'p1',
         body: { input: 'New AI video editor release for creators wanting faster captions' },
     });
@@ -288,22 +284,22 @@ test('V2 Phase 3: MilestoneService enforces max 3 active milestones & auto-count
         socialPost: (prisma as any).socialPost,
     };
     const rows: any[] = [
-        { id: 'm1', companyId: 'co_1', projectId: 'p1', title: 'M1', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
-        { id: 'm2', companyId: 'co_1', projectId: 'p1', title: 'M2', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
-        { id: 'm3', companyId: 'co_1', projectId: 'p1', title: 'M3', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
+        { id: 'm1', userId: 'co_1', projectId: 'p1', title: 'M1', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
+        { id: 'm2', userId: 'co_1', projectId: 'p1', title: 'M2', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
+        { id: 'm3', userId: 'co_1', projectId: 'p1', title: 'M3', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
     ];
     (prisma as any).project = {
-        findFirst: async () => ({ id: 'p1', companyId: 'co_1' }),
+        findFirst: async () => ({ id: 'p1', userId: 'co_1' }),
     };
     (prisma as any).milestone = {
-        findMany: async ({ where }: any) => rows.filter((r) => r.companyId === where.companyId && r.projectId === where.projectId && (where.completed === undefined || r.completed === where.completed)),
-        count: async ({ where }: any) => rows.filter((r) => r.companyId === where.companyId && r.projectId === where.projectId && (where.completed === undefined || r.completed === where.completed)).length,
+        findMany: async ({ where }: any) => rows.filter((r) => r.userId === where.userId && r.projectId === where.projectId && (where.completed === undefined || r.completed === where.completed)),
+        count: async ({ where }: any) => rows.filter((r) => r.userId === where.userId && r.projectId === where.projectId && (where.completed === undefined || r.completed === where.completed)).length,
         create: async ({ data }: any) => {
             const item = { id: `m_${rows.length + 1}`, ...data, createdAt: new Date() };
             rows.push(item);
             return item;
         },
-        findFirst: async ({ where }: any) => rows.find((r) => r.id === where.id && r.companyId === where.companyId) || null,
+        findFirst: async ({ where }: any) => rows.find((r) => r.id === where.id && r.userId === where.userId) || null,
         delete: async ({ where }: any) => {
             const idx = rows.findIndex((r) => r.id === where.id);
             if (idx >= 0) rows.splice(idx, 1);
@@ -392,7 +388,7 @@ test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomati
         findMany: async () => [
             {
                 id: 'conv_1',
-                companyId: 'co_1',
+                userId: 'co_1',
                 projectId: 'p1',
                 platform: 'instagram',
                 platformThreadId: 'ig_user_1',
@@ -408,7 +404,7 @@ test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomati
             },
             {
                 id: 'conv_2',
-                companyId: 'co_1',
+                userId: 'co_1',
                 projectId: 'p1',
                 platform: 'linkedin',
                 platformThreadId: 'li_user_2',
@@ -445,7 +441,7 @@ test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomati
         const searched = await EngagementRuleService.getLeads('co_1', { projectId: 'p1', search: '9876543210' });
         assert.equal(searched.length, 1);
         assert.equal(searched[0].handle, 'rohan_creates');
-        assert.equal(searched[0].profileUrl, 'https://instagram.com/rohan_creates');
+        assert.equal(searched[0].profileUrl, 'https://www.instagram.com/rohan_creates/');
 
         const byPost = await EngagementRuleService.getLeads('co_1', { projectId: 'p1', postId: 'post_1' });
         assert.equal(byPost.length, 1);
@@ -470,7 +466,7 @@ test('V3: SocialInboxService.listConversations filters out comments and tags (DM
         },
     };
     try {
-        const res = await SocialInboxService.listConversations({ companyId: 'co_1', projectId: 'p1' });
+        const res = await SocialInboxService.listConversations({ userId: 'co_1', projectId: 'p1' });
         assert.equal(res.length, 1);
         assert.ok(Array.isArray(capturedWhere?.NOT));
         assert.ok(capturedWhere.NOT.some((c: any) => c.platformThreadId?.startsWith === 'comment:'));
@@ -487,12 +483,12 @@ test('V3: PublishDispatcher blocks republishing same video on already-published 
     const origVariant = (prisma as any).socialPostVariant;
     const origProject = (prisma as any).project;
     (prisma as any).project = {
-        findFirst: async () => ({ id: 'p1', companyId: 'co_1', socialSettings: {} }),
+        findFirst: async () => ({ id: 'p1', userId: 'co_1', socialSettings: {} }),
     };
     (prisma as any).socialPost = {
         findFirst: async () => ({
             id: 'post_new',
-            companyId: 'co_1',
+            userId: 'co_1',
             projectId: 'p1',
             status: 'draft',
             finalVideoUrl: 'https://cdn.example.com/same.mp4',
@@ -514,7 +510,7 @@ test('V3: PublishDispatcher blocks republishing same video on already-published 
     };
     try {
         await assert.rejects(
-            () => PublishDispatcher.publishPost('post_new', { companyId: 'co_1', trigger: 'manual' }),
+            () => PublishDispatcher.publishPost('post_new', { userId: 'co_1', trigger: 'manual' }),
             (err: any) => err?.code === 'ALREADY_PUBLISHED_ON_PLATFORM',
         );
     } finally {
@@ -529,7 +525,6 @@ test('V3: PlatformVideosService aggregates Home platform summaries & video hub c
         project: (prisma as any).project,
         socialAccount: (prisma as any).socialAccount,
         socialPost: (prisma as any).socialPost,
-        task: (prisma as any).task,
         socialEngagementRule: (prisma as any).socialEngagementRule,
         socialInteractionLog: (prisma as any).socialInteractionLog,
     };
@@ -563,18 +558,17 @@ test('V3: PlatformVideosService aggregates Home platform summaries & video hub c
             },
         ],
     };
-    (prisma as any).task = { count: async () => 1 };
     (prisma as any).socialEngagementRule = { findMany: async () => [] };
     (prisma as any).socialInteractionLog = { findMany: async () => [] };
     try {
-        const list = await PlatformVideosService.listPlatformVideos('instagram', { companyId: 'co_1', projectId: 'p1' });
+        const list = await PlatformVideosService.listPlatformVideos('instagram', { userId: 'co_1', projectId: 'p1' });
         assert.equal(list.totalPosts, 5);
         assert.equal(list.publishedCount, 2);
         assert.equal(list.totalViews, 5900);
         assert.equal(list.totalVideosUploaded, 1);
         assert.equal(list.latestVideo?.title, 'Viral Reel');
 
-        const summaries = await PlatformVideosService.getHomePlatformSummaries({ companyId: 'co_1', projectId: 'p1' });
+        const summaries = await PlatformVideosService.getHomePlatformSummaries({ userId: 'co_1', projectId: 'p1' });
         assert.deepEqual(
             summaries.map((s) => s.platform),
             ['facebook', 'instagram', 'linkedin', 'youtube'],
@@ -583,7 +577,6 @@ test('V3: PlatformVideosService aggregates Home platform summaries & video hub c
         (prisma as any).project = origDb.project;
         (prisma as any).socialAccount = origDb.socialAccount;
         (prisma as any).socialPost = origDb.socialPost;
-        (prisma as any).task = origDb.task;
         (prisma as any).socialEngagementRule = origDb.socialEngagementRule;
         (prisma as any).socialInteractionLog = origDb.socialInteractionLog;
     }
@@ -591,30 +584,38 @@ test('V3: PlatformVideosService aggregates Home platform summaries & video hub c
 
 test('V4: Single active session per User ID rejects superseded JWT with 401 SESSION_REPLACED', async () => {
     __clearActiveSessionsForTest();
+    const origUser = (prisma as any).user;
+    (prisma as any).user = {
+        findFirst: async () => ({ id: 'u_single_1', email: 'u@test.dev', name: 'Test User', role: 'user' }),
+    };
     const secret = process.env.JWT_SECRET || '180_social_studio_jwt_secret_dev';
-    const token1 = jwt.sign({ id: 'u_single_1', companyId: 'co_1', email: 'u@test.dev', sid: 'sid_1' }, secret, { expiresIn: '1h' });
-    const token2 = jwt.sign({ id: 'u_single_1', companyId: 'co_1', email: 'u@test.dev', sid: 'sid_2' }, secret, { expiresIn: '1h' });
+    const token1 = jwt.sign({ id: 'u_single_1', email: 'u@test.dev', sid: 'sid_1' }, secret, { expiresIn: '1h' });
+    const token2 = jwt.sign({ id: 'u_single_1', email: 'u@test.dev', sid: 'sid_2' }, secret, { expiresIn: '1h' });
 
     await setActiveSession('u_single_1', 'sid_1');
 
     const app = express();
     app.get('/ping', protect, (_req, res) => res.json({ ok: true }));
 
-    await withServer(app, async (base) => {
-        const res1 = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
-        assert.equal(res1.status, 200);
+    try {
+        await withServer(app, async (base) => {
+            const res1 = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
+            assert.equal(res1.status, 200);
 
-        // New login supersedes sid_1 with sid_2
-        await setActiveSession('u_single_1', 'sid_2');
+            // New login supersedes sid_1 with sid_2
+            await setActiveSession('u_single_1', 'sid_2');
 
-        const resOld = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
-        assert.equal(resOld.status, 401);
-        const oldBody: any = await resOld.json();
-        assert.equal(oldBody.code, 'SESSION_REPLACED');
+            const resOld = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token1}` } });
+            assert.equal(resOld.status, 401);
+            const oldBody: any = await resOld.json();
+            assert.equal(oldBody.code, 'SESSION_REPLACED');
 
-        const resNew = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token2}` } });
-        assert.equal(resNew.status, 200);
-    });
+            const resNew = await fetch(`${base}/ping`, { headers: { Authorization: `Bearer ${token2}` } });
+            assert.equal(resNew.status, 200);
+        });
+    } finally {
+        (prisma as any).user = origUser;
+    }
 });
 
 test('V4: SocialProjectService.updateProjectSettings renames project only and desktop push routes validate cleanly', async () => {
@@ -623,7 +624,7 @@ test('V4: SocialProjectService.updateProjectSettings renames project only and de
     (prisma as any).project = {
         findUnique: async () => ({
             id: 'p_ren_1',
-            companyId: 'co_1',
+            userId: 'co_1',
             projectType: 'social_media',
             name: 'Old Project Name',
             status: 'in_progress',
@@ -648,7 +649,7 @@ test('V4: SocialProjectService.updateProjectSettings renames project only and de
     const app = express();
     app.use(express.json());
     app.use('/api/desktop', (req: any, _res, next) => {
-        req.user = { id: 'u_push_1', companyId: 'co_1' };
+        req.user = { id: 'u_push_1' };
         next();
     }, desktopRoutes);
 
@@ -662,4 +663,10 @@ test('V4: SocialProjectService.updateProjectSettings renames project only and de
         const tBody: any = await tRes.json();
         assert.equal(tBody.error, 'NO_REGISTERED_DEVICE');
     });
+});
+
+after(() => {
+    try {
+        redis?.disconnect();
+    } catch {}
 });

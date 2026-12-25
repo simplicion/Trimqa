@@ -38,7 +38,7 @@ export interface UpdateEngagementRuleDTO extends Partial<CreateEngagementRuleDTO
 }
 
 export interface InboundEngagementEvent {
-    companyId: string;
+    userId: string;
     socialAccountId: string;
     platform: 'instagram' | 'facebook' | 'youtube' | 'linkedin' | string;
     eventType: 'comment' | 'dm' | 'mention';

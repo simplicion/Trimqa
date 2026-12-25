@@ -22,7 +22,6 @@ const SESSION_TTL_MS = 15 * 60 * 1000;
 interface StatePayload {
     sid: string;
     pf: PublishPlatform;
-    c: string; // companyId
     u: string; // userId
     p: string | null; // projectId
     r: string; // redirectUri
@@ -101,7 +100,6 @@ export function withParams(redirectUri: string, params: Record<string, string | 
 
 export interface StartOAuthInput {
     platform: string;
-    companyId: string;
     userId: string;
     projectId?: string | null;
     redirectUri: string;
@@ -134,14 +132,14 @@ export class SocialOAuthService {
     static async start(input: StartOAuthInput): Promise<{ url: string; state: string; expiresAt: string }> {
         const platform = normalizePlatform(input.platform);
         if (!platform) throw new PublishError('UNSUPPORTED_PLATFORM', `Unsupported platform "${input.platform}".`);
-        if (!input.companyId || !input.userId) throw new PublishError('OAUTH_STATE_INVALID', 'Authenticated user and company are required.');
+        if (!input.userId) throw new PublishError('OAUTH_STATE_INVALID', 'Authenticated user is required.');
         const client = input.client === 'mobile' ? 'mobile' : 'web';
         const redirectUri = assertRedirectAllowed(String(input.redirectUri || ''), client);
 
         const db = getDb();
         const projectId = input.projectId ? String(input.projectId) : null;
         if (projectId) {
-            const project = await db.project.findFirst({ where: { id: projectId, companyId: input.companyId }, select: { id: true } });
+            const project = await db.project.findFirst({ where: { id: projectId, userId: input.userId }, select: { id: true } });
             if (!project) throw new PublishError('NOT_FOUND', 'Project not found.');
         }
 
@@ -194,7 +192,7 @@ export class SocialOAuthService {
                     candidateId: `sandbox:${platform}`,
                     platform,
                     kind: 'user',
-                    platformAccountId: `sandbox_${platform}_${input.companyId.slice(0, 8)}`,
+                    platformAccountId: `sandbox_${platform}_${input.userId.slice(0, 8)}`,
                     accountName: `${platform.charAt(0).toUpperCase() + platform.slice(1)} (Sandbox)`,
                     username: `sandbox_${platform}`,
                     profileImageUrl: `https://api.dicebear.com/7.x/identicon/png?seed=${platform}`,
@@ -205,7 +203,7 @@ export class SocialOAuthService {
                     },
                 };
             }
-            const account = await this.connectCandidate(input.companyId, projectId, candidate);
+            const account = await this.connectCandidate(input.userId, projectId, candidate);
             const targetUrl = withParams(redirectUri, {
                 status: 'connected',
                 platform,
@@ -230,7 +228,6 @@ export class SocialOAuthService {
         await db.socialOAuthSession.create({
             data: {
                 id: sid,
-                companyId: input.companyId,
                 userId: input.userId,
                 projectId,
                 platform,
@@ -241,7 +238,7 @@ export class SocialOAuthService {
                 expiresAt,
             },
         });
-        const state = signState({ sid, pf: platform, c: input.companyId, u: input.userId, p: projectId, r: redirectUri, exp: expiresAt.getTime() });
+        const state = signState({ sid, pf: platform, u: input.userId, p: projectId, r: redirectUri, exp: expiresAt.getTime() });
         const url = provider.authorizeUrl({ state, redirectUri: callback, codeChallenge: challenge });
         return { url, state, expiresAt: expiresAt.toISOString() };
     }
@@ -257,7 +254,7 @@ export class SocialOAuthService {
 
         const db = getDb();
         const session = await db.socialOAuthSession.findUnique({ where: { id: st.sid } });
-        if (!session || session.companyId !== st.c || session.userId !== st.u || session.redirectUri !== st.r || session.platform !== platform) {
+        if (!session || session.userId !== st.u || session.redirectUri !== st.r || session.platform !== platform) {
             throw new PublishError('OAUTH_STATE_INVALID', 'OAuth session not found for this state.');
         }
         if (new Date(session.expiresAt).getTime() < timing.now()) throw new PublishError('OAUTH_STATE_INVALID', 'OAuth session expired; start again.');
@@ -305,7 +302,7 @@ export class SocialOAuthService {
             }
 
             const accounts = [];
-            for (const c of candidates) accounts.push(await this.connectCandidate(session.companyId, session.projectId, c));
+            for (const c of candidates) accounts.push(await this.connectCandidate(session.userId, session.projectId, c));
             await db.socialOAuthSession.update({ where: { id: session.id }, data: { status: 'completed', codeVerifierEnc: null } });
             const ids = accounts.map((a: any) => a.id);
             return {
@@ -319,37 +316,37 @@ export class SocialOAuthService {
         }
     }
 
-    private static async loadSelection(selectionId: string, companyId: string, userId: string) {
+    private static async loadSelection(selectionId: string, userId: string) {
         const db = getDb();
         const s = await db.socialOAuthSession.findUnique({ where: { id: selectionId } });
-        if (!s || s.companyId !== companyId || s.userId !== userId) throw new PublishError('NOT_FOUND', 'Selection not found.');
+        if (!s || s.userId !== userId) throw new PublishError('NOT_FOUND', 'Selection not found.');
         if (s.status !== 'awaiting_selection' || !s.candidatesEnc) throw new PublishError('NOT_FOUND', 'This selection is no longer pending.');
         if (new Date(s.expiresAt).getTime() + SESSION_TTL_MS < timing.now()) throw new PublishError('OAUTH_STATE_INVALID', 'Selection expired; connect again.');
         const candidates: CandidateAccount[] = JSON.parse(decryptSecret(s.candidatesEnc, `oauth-candidates:${s.id}`));
         return { session: s, candidates };
     }
 
-    static async getSelection(selectionId: string, companyId: string, userId: string) {
-        const { session, candidates } = await this.loadSelection(selectionId, companyId, userId);
+    static async getSelection(selectionId: string, userId: string) {
+        const { session, candidates } = await this.loadSelection(selectionId, userId);
         return { selectionId: session.id, platform: session.platform, projectId: session.projectId, candidates: candidates.map(view) };
     }
 
-    static async completeSelection(selectionId: string, companyId: string, userId: string, candidateIds: string[]) {
-        const { session, candidates } = await this.loadSelection(selectionId, companyId, userId);
+    static async completeSelection(selectionId: string, userId: string, candidateIds: string[]) {
+        const { session, candidates } = await this.loadSelection(selectionId, userId);
         const chosen = candidates.filter((c) => candidateIds.includes(c.candidateId));
         if (!chosen.length) throw new PublishError('VALIDATION_FAILED', 'Pick at least one account to connect.');
         const db = getDb();
         const claimed = await db.socialOAuthSession.updateMany({ where: { id: session.id, status: 'awaiting_selection' }, data: { status: 'completed', candidatesEnc: null } });
         if (claimed.count !== 1) throw new PublishError('NOT_FOUND', 'This selection is no longer pending.');
         const accounts = [];
-        for (const c of chosen) accounts.push(await this.connectCandidate(session.companyId, session.projectId, c));
+        for (const c of chosen) accounts.push(await this.connectCandidate(session.userId, session.projectId, c));
         return accounts;
     }
 
     /** Upserts the account row (no tokens on it) and stores the tokens in the vault. */
-    static async connectCandidate(companyId: string, projectId: string | null, c: CandidateAccount) {
+    static async connectCandidate(userId: string, projectId: string | null, c: CandidateAccount) {
         const db = getDb();
-        const existing = await db.socialAccount.findFirst({ where: { companyId, platform: c.platform, platformAccountId: c.platformAccountId } });
+        const existing = await db.socialAccount.findFirst({ where: { userId, platform: c.platform, platformAccountId: c.platformAccountId } });
         const base = {
             accountName: c.accountName,
             username: c.username,
@@ -362,8 +359,8 @@ export class SocialOAuthService {
         };
         const account = existing
             ? await db.socialAccount.update({ where: { id: existing.id }, data: base })
-            : await db.socialAccount.create({ data: { companyId, platform: c.platform, platformAccountId: c.platformAccountId, scopes: c.tokens.scopes || [], ...base } });
-        await SocialTokenVault.saveTokens(account.id, companyId, c.tokens);
+            : await db.socialAccount.create({ data: { userId, platform: c.platform, platformAccountId: c.platformAccountId, scopes: c.tokens.scopes || [], ...base } });
+        await SocialTokenVault.saveTokens(account.id, userId, c.tokens);
         // Best-effort Meta webhook subscription & IG messaging user_id capture so automations and DMs receive real-time events.
         if (c.platform === 'instagram' || c.platform === 'facebook') {
             this.subscribeMetaWebhooks(account, c.tokens.accessToken).catch((err: any) => {

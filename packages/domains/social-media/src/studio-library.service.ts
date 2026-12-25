@@ -7,7 +7,7 @@
  * never overwritten. Deletes are soft (`deletedAt`) so other devices learn about them on their next pull.
  */
 import { getDb } from './publishing/http';
-import { SocialDomainError, notFound, requireCompanyId } from './tenant-scope';
+import { SocialDomainError, notFound, requireUserId } from './tenant-scope';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ITEM_TYPES = ['video', 'image', 'audio', 'note', 'document', 'other'];
@@ -38,20 +38,19 @@ export interface LibrarySyncInput {
 const plain = (row: any) => (row ? { ...row, ...(row.colorValue != null ? { colorValue: Number(row.colorValue) } : {}), ...(row.fileSizeBytes != null ? { fileSizeBytes: Number(row.fileSizeBytes) } : {}) } : row);
 
 export class StudioLibraryService {
-    private static async requireProject(companyId: string, projectId: string | null) {
+    private static async requireProject(userId: string, projectId: string | null) {
         if (!projectId) return null;
-        const p = await (getDb() as any).project.findFirst({ where: { id: projectId, companyId }, select: { id: true } });
+        const p = await (getDb() as any).project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
         if (!p) throw notFound('Project');
         return p.id as string;
     }
 
-    /** Everything changed since [since] (or everything), including soft-deleted rows so devices can drop them. */
-    static async pull(companyId: string, opts: { projectId?: string | null; since?: string | null } = {}) {
-        requireCompanyId(companyId);
-        const projectId = await this.requireProject(companyId, opts.projectId ?? null);
+    static async pull(userId: string, opts: { projectId?: string | null; since?: string | null } = {}) {
+        requireUserId(userId);
+        const projectId = await this.requireProject(userId, opts.projectId ?? null);
         const since = opts.since ? new Date(opts.since) : null;
         if (since && Number.isNaN(since.getTime())) throw invalid('since must be an ISO date');
-        const where: any = { companyId, ...(projectId ? { projectId } : {}), ...(since ? { updatedAt: { gt: since } } : {}) };
+        const where: any = { userId, ...(projectId ? { projectId } : {}), ...(since ? { updatedAt: { gt: since } } : {}) };
         const db = getDb() as any;
         const [folders, items] = await Promise.all([
             db.studioMediaFolder.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
@@ -60,9 +59,9 @@ export class StudioLibraryService {
         return { folders: folders.map(plain), items: items.map(plain), serverTime: new Date().toISOString() };
     }
 
-    static async push(companyId: string, input: LibrarySyncInput) {
-        requireCompanyId(companyId);
-        const projectId = await this.requireProject(companyId, input?.projectId ? String(input.projectId) : null);
+    static async push(userId: string, input: LibrarySyncInput) {
+        requireUserId(userId);
+        const projectId = await this.requireProject(userId, input?.projectId ? String(input.projectId) : null);
         const deviceId = input?.deviceId == null ? null : str(input.deviceId, 128);
         const folders = Array.isArray(input?.folders) ? input.folders : [];
         const items = Array.isArray(input?.items) ? input.items : [];
@@ -96,29 +95,28 @@ export class StudioLibraryService {
         });
 
         const db = getDb() as any;
-        // Refuse ids that another company already owns (ids are global primary keys).
         const allIds = [...folderRows.map((f) => f.id), ...delF];
         const allItemIds = [...itemRows.map((i) => i.id), ...delI];
         const [foreignF, foreignI] = await Promise.all([
-            allIds.length ? db.studioMediaFolder.findMany({ where: { id: { in: allIds }, NOT: { companyId } }, select: { id: true } }) : [],
-            allItemIds.length ? db.studioMediaAsset.findMany({ where: { id: { in: allItemIds }, NOT: { companyId } }, select: { id: true } }) : [],
+            allIds.length ? db.studioMediaFolder.findMany({ where: { id: { in: allIds }, NOT: { userId } }, select: { id: true } }) : [],
+            allItemIds.length ? db.studioMediaAsset.findMany({ where: { id: { in: allItemIds }, NOT: { userId } }, select: { id: true } }) : [],
         ]);
-        if (foreignF.length || foreignI.length) throw new SocialDomainError('ID_CONFLICT', 409, 'Some library ids belong to another workspace.');
+        if (foreignF.length || foreignI.length) throw new SocialDomainError('ID_CONFLICT', 409, 'Some library ids belong to another account.');
 
         const now = new Date();
         for (const f of folderRows) {
-            const existing = await db.studioMediaFolder.findFirst({ where: { id: f.id, companyId }, select: { id: true } });
-            if (existing) await db.studioMediaFolder.updateMany({ where: { id: f.id, companyId }, data: { ...f, deletedAt: null } });
-            else await db.studioMediaFolder.create({ data: { ...f, companyId, projectId } });
+            const existing = await db.studioMediaFolder.findFirst({ where: { id: f.id, userId }, select: { id: true } });
+            if (existing) await db.studioMediaFolder.updateMany({ where: { id: f.id, userId }, data: { ...f, deletedAt: null } });
+            else await db.studioMediaFolder.create({ data: { ...f, userId, projectId } });
         }
         for (const i of itemRows) {
-            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, companyId }, select: { id: true } });
+            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, userId }, select: { id: true } });
             const data = { ...i, ...(deviceId ? { deviceId } : {}), deletedAt: null };
-            if (existing) await db.studioMediaAsset.updateMany({ where: { id: i.id, companyId }, data });
-            else await db.studioMediaAsset.create({ data: { ...data, companyId, projectId } });
+            if (existing) await db.studioMediaAsset.updateMany({ where: { id: i.id, userId }, data });
+            else await db.studioMediaAsset.create({ data: { ...data, userId, projectId } });
         }
-        if (delF.length) await db.studioMediaFolder.updateMany({ where: { id: { in: delF }, companyId }, data: { deletedAt: now } });
-        if (delI.length) await db.studioMediaAsset.updateMany({ where: { id: { in: delI }, companyId }, data: { deletedAt: now } });
+        if (delF.length) await db.studioMediaFolder.updateMany({ where: { id: { in: delF }, userId }, data: { deletedAt: now } });
+        if (delI.length) await db.studioMediaAsset.updateMany({ where: { id: { in: delI }, userId }, data: { deletedAt: now } });
         return { folders: folderRows.length, items: itemRows.length, deleted: delF.length + delI.length };
     }
 }

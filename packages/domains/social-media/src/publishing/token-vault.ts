@@ -15,16 +15,16 @@ const inflight = new Map<string, Promise<string>>();
 
 export interface VaultAccountRef {
     id: string;
-    companyId: string;
+    userId: string;
     platform: string;
     reauthRequired?: boolean;
 }
 
 export class SocialTokenVault {
-    static async saveTokens(accountId: string, companyId: string, tokens: TokenSet) {
+    static async saveTokens(accountId: string, userId: string, tokens: TokenSet) {
         if (!tokens.accessToken) throw new PublishError('OAUTH_PROVIDER_ERROR', 'Provider returned no access token.');
         const data = {
-            companyId,
+            userId,
             accessTokenEnc: encryptSecret(tokens.accessToken, aad(accountId, 'access')),
             refreshTokenEnc: tokens.refreshToken ? encryptSecret(tokens.refreshToken, aad(accountId, 'refresh')) : null,
             accessTokenExpiresAt: tokens.expiresAt ?? null,
@@ -69,7 +69,7 @@ export class SocialTokenVault {
         if (account.reauthRequired) throw new PublishError('REAUTH_REQUIRED', 'This account must be reconnected.', { platform });
         const db = getDb();
         const cred = await db.socialAccountCredential.findUnique({ where: { socialAccountId: account.id } });
-        if (!cred || cred.companyId !== account.companyId) {
+        if (!cred || cred.userId !== account.userId) {
             throw new PublishError('REAUTH_REQUIRED', 'No stored credentials for this account; connect it again.', { platform });
         }
         const skew = intEnv('SOCIAL_TOKEN_REFRESH_SKEW_SEC', 300) * 1000;
@@ -95,7 +95,7 @@ export class SocialTokenVault {
         try {
             const refreshToken = decryptSecret(cred.refreshTokenEnc, aad(account.id, 'refresh'));
             const next = await provider.refresh(refreshToken);
-            await this.saveTokens(account.id, account.companyId, { ...next, refreshToken: next.refreshToken ?? refreshToken });
+            await this.saveTokens(account.id, account.userId, { ...next, refreshToken: next.refreshToken ?? refreshToken });
             return next.accessToken;
         } catch (e: any) {
             // Another worker may have refreshed (and rotated) the token meanwhile: use theirs.
@@ -128,7 +128,7 @@ export class SocialTokenVault {
             const rows = await db.socialAccount.findMany({ where: { accessToken: { not: null } }, take: 100 });
             if (!rows.length) break;
             for (const a of rows) {
-                await this.saveTokens(a.id, a.companyId, { accessToken: a.accessToken, refreshToken: a.refreshToken, expiresAt: a.tokenExpiresAt, scopes: a.scopes || [] });
+                await this.saveTokens(a.id, a.userId, { accessToken: a.accessToken, refreshToken: a.refreshToken, expiresAt: a.tokenExpiresAt, scopes: a.scopes || [] });
                 migrated++;
             }
         }
@@ -162,7 +162,7 @@ export class SocialTokenVault {
                 const account = await db.socialAccount.findUnique({
                     where: { id: cred.socialAccountId },
                 });
-                if (!account || !account.isActive || account.reauthRequired || account.companyId !== cred.companyId) continue;
+                if (!account || !account.isActive || account.reauthRequired || account.userId !== cred.userId) continue;
                 await this.getAccessToken(account, { forceRefresh: true });
                 refreshed++;
             } catch {

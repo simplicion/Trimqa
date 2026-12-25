@@ -53,13 +53,13 @@ export function isVaultConfigured(): boolean {
  */
 export function encryptCredentialBundle(
     payload: Record<string, unknown>,
-    aadContext: { userId: string; companyId: string; provider: string }
+    aadContext: { userId: string; provider: string }
 ): { encrypted: string; keyId: string } {
     const { key, keyId } = getVaultKey();
     const iv = crypto.randomBytes(IV_LENGTH);
     const cipher = crypto.createCipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
-    // Bind ciphertext to the owning user, company, and provider so rows cannot be swapped.
-    const aad = Buffer.from(`${aadContext.companyId}:${aadContext.userId}:${aadContext.provider}`, 'utf8');
+    // Bind ciphertext to the owning user and provider so rows cannot be swapped.
+    const aad = Buffer.from(`${aadContext.userId}:${aadContext.provider}`, 'utf8');
     cipher.setAAD(aad);
 
     const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
@@ -82,7 +82,7 @@ export function encryptCredentialBundle(
  */
 export function decryptCredentialBundle(
     encrypted: string,
-    aadContext: { userId: string; companyId: string; provider: string }
+    aadContext: { userId: string; provider: string }
 ): Record<string, unknown> {
     const { key } = getVaultKey();
     const parts = String(encrypted || '').split(':');
@@ -96,7 +96,7 @@ export function decryptCredentialBundle(
         const ciphertext = Buffer.from(dataB64, 'base64');
 
         const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
-        const aad = Buffer.from(`${aadContext.companyId}:${aadContext.userId}:${aadContext.provider}`, 'utf8');
+        const aad = Buffer.from(`${aadContext.userId}:${aadContext.provider}`, 'utf8');
         decipher.setAAD(aad);
         decipher.setAuthTag(authTag);
 

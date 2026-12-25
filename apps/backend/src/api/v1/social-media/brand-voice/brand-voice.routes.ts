@@ -26,8 +26,8 @@ router.post('/:projectId', async (req: Request, res: Response) => {
 // Content ideas grounded in the project's saved brand voice, from the workspace's configured AI provider
 router.post('/:projectId/ideas', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
-        const ideas = await generateContentIdeas({ projectId: String(req.params.projectId), companyId, count: req.body?.count });
+        const userId = (req as any).user?.id;
+        const ideas = await generateContentIdeas({ projectId: String(req.params.projectId), userId, count: req.body?.count });
         res.json({ success: true, ideas });
     } catch (error: any) {
         if (error instanceof SocialInsightsError) {

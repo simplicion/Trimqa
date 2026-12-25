@@ -613,9 +613,9 @@ export async function transcribeHandler(req: Request, res: Response) {
   let resolvedGeminiKey: string | undefined = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   try {
     const { PlatformAiVaultService, AICompanyConfigService } = require("@workspace/ai");
-    const companyId = (req as any).user?.companyId || (req as any).companyId;
-    if (companyId) {
-      const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
+    const userId = (req as any).user?.id;
+    if (userId) {
+      const { settings } = await AICompanyConfigService.getCompanyAISettings(String(userId));
       if (settings?.openaiKey) resolvedOpenaiKey = settings.openaiKey;
       if (settings?.groqKey) resolvedGroqKey = settings.groqKey;
       if (settings?.geminiKey) resolvedGeminiKey = settings.geminiKey;

@@ -5,7 +5,7 @@
  * `SocialConversation` so users can view, filter (Leads / Converted / All), and bulk-convert leads.
  */
 import { getDb } from '../publishing/http';
-import { requireCompanyId } from '../tenant-scope';
+import { requireUserId } from '../tenant-scope';
 
 export interface LeadSignal {
     email: string | null;
@@ -128,10 +128,10 @@ export class LeadScannerService {
      * Safe & bounded: errors on one platform or video are recorded without aborting the entire scan.
      */
     static async scanProjectLeads(
-        companyId: string,
+        userId: string,
         opts: { projectId?: string; platform?: string; maxVideosPerPlatform?: number } = {},
     ): Promise<LeadScanResult> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const db = getDb();
         const result: LeadScanResult = {
             scannedDms: 0,
@@ -146,7 +146,7 @@ export class LeadScannerService {
         const maxVideos = Math.max(1, Math.min(20, opts.maxVideosPerPlatform ?? 10));
 
         // 1. Scan DMs / socialConversation messages
-        const convWhere: any = { companyId };
+        const convWhere: any = { userId };
         if (opts.projectId) convWhere.projectId = opts.projectId;
         if (platformFilter) convWhere.platform = platformFilter;
 
@@ -203,7 +203,7 @@ export class LeadScannerService {
         }
 
         // 2. Scan comments across connected accounts (Instagram, Facebook, YouTube, LinkedIn)
-        const acctWhere: any = { companyId, isActive: true };
+        const acctWhere: any = { userId, isActive: true };
         if (opts.projectId) acctWhere.projectId = opts.projectId;
         if (platformFilter) acctWhere.platform = platformFilter;
         const accounts = await db.socialAccount.findMany({
@@ -226,14 +226,14 @@ export class LeadScannerService {
         for (const plat of platformsToCheck) {
             if (!opts.projectId) continue;
             try {
-                const listed = await PlatformVideosService.listPlatformVideos(plat, { companyId, projectId: opts.projectId });
+                const listed = await PlatformVideosService.listPlatformVideos(plat, { userId, projectId: opts.projectId });
                 const videos: any[] = Array.isArray(listed?.videos) ? listed.videos : (Array.isArray(listed) ? listed : []);
                 for (const video of videos.slice(0, maxVideos)) {
                     const videoId = String(video?.id || video?.platformMediaId || '').trim();
                     if (!videoId) continue;
                     try {
                         const commentsRes = await PlatformVideosService.getVideoComments(plat, videoId, {
-                            companyId,
+                            userId,
                             projectId: opts.projectId,
                             socialAccountId: video?.socialAccountId || undefined,
                             postId: video?.postId || undefined,
@@ -257,7 +257,7 @@ export class LeadScannerService {
                             const sourceTag = `social_comment:${plat}`;
                             const existingLead = await db.lead.findFirst({
                                 where: {
-                                    companyId,
+                                    userId,
                                     source: sourceTag,
                                     deletedAt: null,
                                     OR: [
@@ -299,7 +299,7 @@ export class LeadScannerService {
                             } else {
                                 await db.lead.create({
                                     data: {
-                                        companyId,
+                                        userId,
                                         name: authorName,
                                         email: signal.email,
                                         phone: signal.phone,
@@ -328,11 +328,11 @@ export class LeadScannerService {
      * Bulk marks lead IDs (either `Lead.id` or `SocialConversation.id`) as converted or back to leads.
      */
     static async setLeadsStatus(
-        companyId: string,
+        userId: string,
         ids: string[],
         targetStatus: 'converted' | 'new',
     ): Promise<{ updated: number }> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const cleanIds = Array.from(new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean)));
         if (!cleanIds.length) return { updated: 0 };
 
@@ -341,7 +341,7 @@ export class LeadScannerService {
 
         // Update matching CRM Lead rows
         const leadRes = await db.lead.updateMany({
-            where: { id: { in: cleanIds }, companyId, deletedAt: null },
+            where: { id: { in: cleanIds }, userId, deletedAt: null },
             data: { status: targetStatus },
         });
         updated += leadRes.count || 0;
@@ -349,7 +349,7 @@ export class LeadScannerService {
         // Update matching SocialConversation rows (by id OR convertedLeadId)
         const convRes = await db.socialConversation.updateMany({
             where: {
-                companyId,
+                userId,
                 OR: [{ id: { in: cleanIds } }, { convertedLeadId: { in: cleanIds } }],
             },
             data: {
@@ -360,13 +360,13 @@ export class LeadScannerService {
 
         // Also update Lead rows linked via SocialConversation.convertedLeadId
         const convs = await db.socialConversation.findMany({
-            where: { id: { in: cleanIds }, companyId, convertedLeadId: { not: null } },
+            where: { id: { in: cleanIds }, userId, convertedLeadId: { not: null } },
             select: { convertedLeadId: true },
         });
         const linkedLeadIds = convs.map((c: any) => c.convertedLeadId).filter(Boolean);
         if (linkedLeadIds.length) {
             const linkedRes = await db.lead.updateMany({
-                where: { id: { in: linkedLeadIds }, companyId, deletedAt: null },
+                where: { id: { in: linkedLeadIds }, userId, deletedAt: null },
                 data: { status: targetStatus },
             });
             updated += linkedRes.count || 0;

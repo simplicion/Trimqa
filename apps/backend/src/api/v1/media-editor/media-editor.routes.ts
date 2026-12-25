@@ -8,7 +8,6 @@ import { directorContextHandler } from "./director-context";
 import { directorReportHandler } from "./director-report";
 import { cachedShotLogHandler, framesUpload, shotLogHandler } from "./vision-shot-log";
 import { critiqueHandler } from "./vision-critique";
-import { requireRole } from "../../../middleware/auth";
 import { ingestMetadataHandler, ingestDownloadHandler, ingestAutoClipHandler, queueJobStatusHandler, ingestUploadHandler, videoUploadMiddleware } from "./media-ingest.routes";
 
 const router: Router = Router();
@@ -29,7 +28,7 @@ router.post("/vision/shot-log", requireNativeDevice, framesUpload, shotLogHandle
 // Visual check of a rendered edit (Phase 5): stills of the result → score + issues; memory only.
 router.post("/vision/critique", requireNativeDevice, framesUpload, critiqueHandler());
 // Workspace admins: share of AI Director edit turns the offline rules made instead of the model (and why).
-router.get("/director-report", requireRole("admin"), directorReportHandler());
+router.get("/director-report", directorReportHandler());
 router.post("/generate-from-prompt", requireDesktopDevice, VideoStudioController.generateFromPrompt);
 // No POST /render: server-side rendering was removed (media is processed on the device only).
 
@@ -339,13 +338,11 @@ router.get("/stock/stickers", async (req, res) => {
   }
 });
 
-// Real-time Company AI Configuration Status
 router.get("/ai-status", async (req, res) => {
   try {
-    // Only the caller's own company (verified JWT); never a query/header value.
-    const companyId = (req as any).user?.companyId;
-    if (!companyId) return res.status(401).json({ success: false, error: "UNAUTHENTICATED", message: "Authentication required" });
-    const status = await AICompanyConfigService.getStatus(companyId);
+    const userId = (req as any).user?.id;
+    if (!userId) return res.status(401).json({ success: false, error: "UNAUTHENTICATED", message: "Authentication required" });
+    const status = await AICompanyConfigService.getStatus(String(userId));
     return res.status(200).json({ success: true, ...status });
   } catch (err: any) {
     console.error("[media-editor] ai-status failed:", err?.message || err);

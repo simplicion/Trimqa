@@ -13,7 +13,7 @@ process.env.VIDEO_AGENT_VAULT_KEY = crypto.randomBytes(32).toString('hex');
 process.env.VIDEO_AGENT_VAULT_KEY_ID = 'test-v1';
 
 test('encrypt/decrypt round-trip succeeds for owning user', () => {
-    const aad = { companyId: 'co_1', userId: 'user_alice', provider: 'ANTIGRAVITY' };
+    const aad = { userId: 'user_alice', provider: 'ANTIGRAVITY' };
     const payload = { sessionJson: '{"ok":true}', linkedAt: '2026-12-25T00:00:00Z' };
     const { encrypted, keyId } = encryptCredentialBundle(payload, aad);
 
@@ -24,20 +24,16 @@ test('encrypt/decrypt round-trip succeeds for owning user', () => {
     assert.deepEqual(decrypted, payload);
 });
 
-test('cross-user, cross-company, and cross-provider decryption fails', () => {
-    const aliceAad = { companyId: 'co_1', userId: 'user_alice', provider: 'CLAUDE_CODE' };
+test('cross-user and cross-provider decryption fails', () => {
+    const aliceAad = { userId: 'user_alice', provider: 'CLAUDE_CODE' };
     const { encrypted } = encryptCredentialBundle({ authCode: 'one-time-code' }, aliceAad);
 
     assert.throws(
-        () => decryptCredentialBundle(encrypted, { companyId: 'co_1', userId: 'user_bob', provider: 'CLAUDE_CODE' }),
+        () => decryptCredentialBundle(encrypted, { userId: 'user_bob', provider: 'CLAUDE_CODE' }),
         VaultDecryptionError
     );
     assert.throws(
-        () => decryptCredentialBundle(encrypted, { companyId: 'co_2', userId: 'user_alice', provider: 'CLAUDE_CODE' }),
-        VaultDecryptionError
-    );
-    assert.throws(
-        () => decryptCredentialBundle(encrypted, { companyId: 'co_1', userId: 'user_alice', provider: 'ANTIGRAVITY' }),
+        () => decryptCredentialBundle(encrypted, { userId: 'user_alice', provider: 'ANTIGRAVITY' }),
         VaultDecryptionError
     );
 });

@@ -11,8 +11,8 @@
  *       (SocialPostService.createPost with calendarPieceId), uploads the export, sets finalVideoUrl/thumbnailUrl,
  *       moves the post to in_review and the piece to pending_review. Publishing is not touched.
  *
- * Tenant scoping: every lookup and update repeats the caller's companyId from the verified JWT. A piece of another
- * company is a 404, exactly like a missing one, and nothing is uploaded for it.
+ * User scoping: every lookup and update repeats the caller's userId from the verified JWT. A piece of another
+ * user is a 404, exactly like a missing one, and nothing is uploaded for it.
  */
 import crypto from 'crypto';
 import fs from 'fs';
@@ -86,31 +86,30 @@ async function looksLikeWebm(filePath: string): Promise<boolean> {
 
 /** Data access + storage, injectable for tests. */
 export interface CalendarPieceMediaDeps {
-    findPiece(pieceId: string, companyId: string): Promise<any | null>;
-    findPostForPiece(pieceId: string, companyId: string): Promise<any | null>;
-    createPostForPiece(piece: any, companyId: string, userId: string, media: { finalVideoUrl?: string; thumbnailUrl?: string }): Promise<any>;
-    updatePiece(pieceId: string, companyId: string, data: Record<string, any>): Promise<number>;
-    updatePost(postId: string, companyId: string, data: Record<string, any>): Promise<number>;
-    findPost(postId: string, companyId: string): Promise<any | null>;
+    findPiece(pieceId: string, userId: string): Promise<any | null>;
+    findPostForPiece(pieceId: string, userId: string): Promise<any | null>;
+    createPostForPiece(piece: any, userId: string, media: { finalVideoUrl?: string; thumbnailUrl?: string }): Promise<any>;
+    updatePiece(pieceId: string, userId: string, data: Record<string, any>): Promise<number>;
+    updatePost(postId: string, userId: string, data: Record<string, any>): Promise<number>;
+    findPost(postId: string, userId: string): Promise<any | null>;
     upload(filePath: string, key: string, contentType: string): Promise<string>;
 }
 
-const pieceScope = (id: string, companyId: string) => ({ id, OR: [{ companyId }, { companyId: null, calendar: { companyId } }] });
+const pieceScope = (id: string, userId: string) => ({ id, OR: [{ userId }, { userId: null, calendar: { userId } }] });
 
 export function defaultCalendarPieceMediaDeps(): CalendarPieceMediaDeps {
     const db = () => require('@workspace/db').prisma;
     return {
-        findPiece: (id, companyId) => db().calendarContentPiece.findFirst({ where: pieceScope(id, companyId), include: { calendar: { select: { id: true, projectId: true, clientId: true } } } }),
-        findPostForPiece: (pieceId, companyId) => db().socialPost.findFirst({ where: { calendarPieceId: pieceId, companyId } }),
-        createPostForPiece: async (piece, companyId, userId, media) => {
-            // Reuse the existing post creation service; it reads the tenant from the request context.
+        findPiece: (id, userId) => db().calendarContentPiece.findFirst({ where: pieceScope(id, userId), include: { calendar: { select: { id: true, projectId: true } } } }),
+        findPostForPiece: (pieceId, userId) => db().socialPost.findFirst({ where: { calendarPieceId: pieceId, userId } }),
+        createPostForPiece: async (piece, userId, media) => {
+            // Reuse the existing post creation service; it reads the user from the request context.
             const { requestContext } = require('@workspace/db');
             const { SocialPostService } = require('@workspace/social-media');
-            return requestContext.run({ companyId }, () =>
+            return requestContext.run({ userId }, () =>
                 SocialPostService.createPost(
                     {
                         projectId: piece.calendar?.projectId || undefined,
-                        clientId: piece.calendar?.clientId || undefined,
                         calendarId: piece.calendarId,
                         calendarPieceId: piece.id,
                         title: piece.headline || undefined,
@@ -125,9 +124,9 @@ export function defaultCalendarPieceMediaDeps(): CalendarPieceMediaDeps {
                 ),
             );
         },
-        updatePiece: async (id, companyId, data) => (await db().calendarContentPiece.updateMany({ where: pieceScope(id, companyId), data })).count,
-        updatePost: async (id, companyId, data) => (await db().socialPost.updateMany({ where: { id, companyId }, data })).count,
-        findPost: (id, companyId) => db().socialPost.findFirst({ where: { id, companyId } }),
+        updatePiece: async (id, userId, data) => (await db().calendarContentPiece.updateMany({ where: pieceScope(id, userId), data })).count,
+        updatePost: async (id, userId, data) => (await db().socialPost.updateMany({ where: { id, userId }, data })).count,
+        findPost: (id, userId) => db().socialPost.findFirst({ where: { id, userId } }),
         upload: (filePath, key, contentType) => streamToR2(filePath, key, contentType),
     };
 }
@@ -154,29 +153,29 @@ const extFor = (mime: string) => (mime === 'video/quicktime' ? 'mov' : mime === 
 export function rawFootageHandler(deps: CalendarPieceMediaDeps = defaultCalendarPieceMediaDeps()) {
     return async (req: Request, res: Response) => {
         const user = (req as any).user;
-        const companyId: string | undefined = user?.companyId;
+        const userId: string | undefined = user?.id;
         const video: any = (req as any).file;
         try {
-            if (!user?.id || !companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+            if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
             if (!video) return res.status(400).json({ success: false, error: 'VIDEO_REQUIRED', message: 'Attach the footage as multipart field "video".' });
-            const piece = await deps.findPiece(String(req.params.pieceId), companyId);
+            const piece = await deps.findPiece(String(req.params.pieceId), userId);
             if (!piece) return res.status(404).json({ success: false, error: 'PIECE_NOT_FOUND', message: 'Calendar piece not found' });
             const okSig = video.mimetype === 'video/webm' ? await looksLikeWebm(video.path) : await looksLikeIsoBmff(video.path);
             if (!okSig) return res.status(415).json({ success: false, error: 'UNSUPPORTED_MEDIA', message: 'The uploaded file is not a playable MP4/MOV/WebM video.' });
             if ((piece.rawMediaUrls || []).length >= MAX_RAW_URLS) {
                 return res.status(409).json({ success: false, error: 'TOO_MANY_RAW_FILES', message: `A piece can hold at most ${MAX_RAW_URLS} raw footage files.` });
             }
-            const key = `social-media/raw-footage/${companyId}/${piece.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${extFor(video.mimetype)}`;
+            const key = `social-media/raw-footage/${userId}/${piece.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${extFor(video.mimetype)}`;
             const url = await deps.upload(video.path, key, video.mimetype);
             const rawMediaUrls = [...(piece.rawMediaUrls || []), url];
-            const count = await deps.updatePiece(piece.id, companyId, {
+            const count = await deps.updatePiece(piece.id, userId, {
                 rawMediaUrls,
                 // Footage is in: the piece is now being worked on (never moves a reviewed/published piece back).
                 ...(['ready', 'draft', 'planned', 'idea', ''].includes(piece.status || '') ? { status: 'in_progress' } : {}),
             });
             if (count !== 1) return res.status(404).json({ success: false, error: 'PIECE_NOT_FOUND', message: 'Calendar piece not found' });
-            const post = await deps.findPostForPiece(piece.id, companyId);
-            if (post) await deps.updatePost(post.id, companyId, { rawMediaUrls: [...(post.rawMediaUrls || []), url].slice(-MAX_RAW_URLS) });
+            const post = await deps.findPostForPiece(piece.id, userId);
+            if (post) await deps.updatePost(post.id, userId, { rawMediaUrls: [...(post.rawMediaUrls || []), url].slice(-MAX_RAW_URLS) });
             return res.status(201).json({
                 success: true,
                 data: { pieceId: piece.id, url, rawMediaUrls, bytes: video.size, contentType: video.mimetype, postId: post?.id || null },
@@ -192,16 +191,16 @@ export function rawFootageHandler(deps: CalendarPieceMediaDeps = defaultCalendar
 export function finalVideoHandler(deps: CalendarPieceMediaDeps = defaultCalendarPieceMediaDeps()) {
     return async (req: Request, res: Response) => {
         const user = (req as any).user;
-        const companyId: string | undefined = user?.companyId;
+        const userId: string | undefined = user?.id;
         const files: any = (req as any).files || {};
         const video = files.video?.[0];
         const thumbnail = files.thumbnail?.[0];
         try {
-            if (!user?.id || !companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+            if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
             if (!video) return res.status(400).json({ success: false, error: 'VIDEO_REQUIRED', message: 'Attach the rendered MP4 as multipart field "video".' });
-            const piece = await deps.findPiece(String(req.params.pieceId), companyId);
+            const piece = await deps.findPiece(String(req.params.pieceId), userId);
             if (!piece) return res.status(404).json({ success: false, error: 'PIECE_NOT_FOUND', message: 'Calendar piece not found' });
-            let post = await deps.findPostForPiece(piece.id, companyId);
+            let post = await deps.findPostForPiece(piece.id, userId);
             if (post && TERMINAL_POST.includes(post.status)) {
                 return res.status(409).json({ success: false, error: 'POST_ALREADY_PUBLISHED', message: `This piece's post is ${post.status}; repurpose it instead.` });
             }
@@ -212,7 +211,7 @@ export function finalVideoHandler(deps: CalendarPieceMediaDeps = defaultCalendar
                 return res.status(415).json({ success: false, error: 'UNSUPPORTED_MEDIA', message: 'The thumbnail must be a JPEG/PNG/WebP image under 5 MB.' });
             }
 
-            const base = `social-media/deliverables/${companyId}/pieces/${piece.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+            const base = `social-media/deliverables/${userId}/pieces/${piece.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
             const finalVideoUrl = await deps.upload(video.path, `${base}.${extFor(video.mimetype)}`, video.mimetype);
             const thumbnailUrl = thumbnail
                 ? await deps.upload(thumbnail.path, `${base}-thumb.${thumbnail.mimetype.split('/')[1].replace('jpeg', 'jpg')}`, thumbnail.mimetype)
@@ -221,11 +220,11 @@ export function finalVideoHandler(deps: CalendarPieceMediaDeps = defaultCalendar
             let createdPost = false;
             if (!post) {
                 try {
-                    post = await deps.createPostForPiece(piece, companyId, user.id, { finalVideoUrl, thumbnailUrl });
+                    post = await deps.createPostForPiece(piece, userId, { finalVideoUrl, thumbnailUrl });
                     createdPost = true;
                 } catch (err: any) {
                     // A concurrent upload created it first (calendarPieceId is unique): use that one.
-                    post = await deps.findPostForPiece(piece.id, companyId);
+                    post = await deps.findPostForPiece(piece.id, userId);
                     if (!post) throw err;
                 }
             }
@@ -240,14 +239,14 @@ export function finalVideoHandler(deps: CalendarPieceMediaDeps = defaultCalendar
                 thumbnailUrl: thumbnailUrl || null,
                 bytes: video.size,
                 contentType: video.mimetype,
-                uploadedById: user.id,
+                uploadedById: userId,
                 uploadedAt: new Date().toISOString(),
                 source: typeof (req as any).body?.source === 'string' ? (req as any).body.source.slice(0, 40) : 'studio',
                 deviceId: (req as any).desktopDeviceId || null,
                 calendarPieceId: piece.id,
             };
             const wasApproved = post.status === 'approved';
-            const updated = await deps.updatePost(post.id, companyId, {
+            const updated = await deps.updatePost(post.id, userId, {
                 finalVideoUrl,
                 ...(thumbnailUrl ? { thumbnailUrl } : {}),
                 mediaType: 'video',
@@ -257,9 +256,9 @@ export function finalVideoHandler(deps: CalendarPieceMediaDeps = defaultCalendar
                 metadata: { ...metadata, lastDeliverable: deliverable, deliverableHistory: [...(metadata.deliverableHistory || []).slice(-19), deliverable] },
             });
             if (updated !== 1) return res.status(404).json({ success: false, error: 'POST_NOT_FOUND', message: 'The linked post could not be updated.' });
-            await deps.updatePiece(piece.id, companyId, { finalVideoUrl, ...(thumbnailUrl ? { thumbnailUrl } : {}), status: 'pending_review' });
+            await deps.updatePiece(piece.id, userId, { finalVideoUrl, ...(thumbnailUrl ? { thumbnailUrl } : {}), status: 'pending_review' });
 
-            const fresh = await deps.findPost(post.id, companyId);
+            const fresh = await deps.findPost(post.id, userId);
             return res.status(201).json({ success: true, data: { post: fresh, createdPost, pieceId: piece.id, pieceStatus: 'pending_review', deliverable } });
         } catch (err: any) {
             return storageError(res, err, 'PieceFinalVideo');

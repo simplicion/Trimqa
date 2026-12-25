@@ -26,19 +26,19 @@ let fetchMock: FetchMock;
 let calls: string[] = [];
 let failPaths: RegExp[] = [];
 
-async function seedAccount(id: string, companyId: string, platform: string, platformAccountId = `${id}-pid`, projectId: string | null = null) {
-    await db.socialAccount.create({ data: { id, companyId, platform, platformAccountId, accountName: id, username: id, projectId } });
-    await SocialTokenVault.saveTokens(id, companyId, { accessToken: `tok-${id}` } as any);
+async function seedAccount(id: string, userId: string, platform: string, platformAccountId = `${id}-pid`, projectId: string | null = null) {
+    await db.socialAccount.create({ data: { id, userId, platform, platformAccountId, accountName: id, username: id, projectId } });
+    await SocialTokenVault.saveTokens(id, userId, { accessToken: `tok-${id}` } as any);
 }
 
 const rule = (over: any = {}) => ({
-    id: 'rule-1', companyId: 'co-1', name: 'Blueprint', status: 'active', triggerType: 'comment_keyword', triggerKeywords: ['BLUEPRINT'], matchMode: 'contains',
+    id: 'rule-1', userId: 'co-1', name: 'Blueprint', status: 'active', triggerType: 'comment_keyword', triggerKeywords: ['BLUEPRINT'], matchMode: 'contains',
     actionAutoLike: true, actionPublicReplies: ['Sent to your DMs {handle}'], actionSendDm: true, actionDmTemplate: 'Hi {name}, here it is: {deliverable_link}',
     actionDmDeliverableUrl: 'https://example.com/bp', actionEnableAiAgent: true, projectId: null, socialAccountId: null, postId: null, ...over,
 });
 
 const comment = (over: any = {}) => ({
-    companyId: 'co-1', socialAccountId: 'acc-ig', platform: 'instagram', eventType: 'comment' as const, commentId: 'c-1', mediaId: 'media-1',
+    userId: 'co-1', socialAccountId: 'acc-ig', platform: 'instagram', eventType: 'comment' as const, commentId: 'c-1', mediaId: 'media-1',
     senderId: 'user-9', senderHandle: 'jane', senderName: 'Jane', text: 'send the blueprint please', ...over,
 });
 
@@ -232,7 +232,7 @@ test('webhook: comment triggers the rule once; re-delivery and our own comments 
 
 // ── AI agent ─────────────────────────────────────────────────────────────────────────────────────────────────
 async function dmThread(over: any = {}) {
-    const conv = await db.socialConversation.create({ data: { companyId: 'co-1', socialAccountId: 'acc-ig', platform: 'instagram', platformThreadId: 'user-1', participantName: 'Rob', participantHandle: 'rob', aiAgentActive: true, isHumanTakeover: false, projectId: 'proj-1', ...over } });
+    const conv = await db.socialConversation.create({ data: { userId: 'co-1', socialAccountId: 'acc-ig', platform: 'instagram', platformThreadId: 'user-1', participantName: 'Rob', participantHandle: 'rob', aiAgentActive: true, isHumanTakeover: false, projectId: 'proj-1', ...over } });
     await db.socialMessage.create({ data: { conversationId: conv.id, senderType: 'participant', content: 'hello' } });
     return conv;
 }
@@ -247,8 +247,8 @@ test('AI agent: no AI provider → AI_NOT_CONFIGURED and nothing is sent (no can
 });
 
 test('AI agent: brand voice in the prompt, forbidden words rejected, lead created once, takeover stops replies', async () => {
-    db.project.rows.push({ id: 'proj-1', companyId: 'co-1', name: 'Acme', projectType: 'social_media', deletedAt: null });
-    db.brandVoiceProfile.rows.push({ id: 'bv', companyId: 'co-1', projectId: 'proj-1', tone: 'Warm and direct', forbiddenWords: ['cheap'], metadata: {} });
+    db.project.rows.push({ id: 'proj-1', userId: 'co-1', name: 'Acme', projectType: 'social_media', deletedAt: null });
+    db.brandVoiceProfile.rows.push({ id: 'bv', userId: 'co-1', projectId: 'proj-1', tone: 'Warm and direct', forbiddenWords: ['cheap'], metadata: {} });
     const prompts: string[] = [];
     let answer = { reply: 'Thanks Rob, the team will email you shortly.', intent: 'lead', escalate: false };
     setEngagementLlmResolver(async () => ({ generate: async (p: string) => { prompts.push(p); return JSON.stringify(answer); } }));
@@ -282,9 +282,9 @@ test('AI agent: brand voice in the prompt, forbidden words rejected, lead create
 test('reply-all: suggestions classified by intent, only unanswered threads, blocked items flagged; tenant-isolated', async () => {
     setEngagementLlmResolver(async () => ({ generate: async () => JSON.stringify([{ index: 0, intent: 'question', reply: 'Yes, it ships Monday.', confidence: 0.9 }, { index: 1, intent: 'praise', reply: 'Thank you!', confidence: 0.8 }]) }));
     const a = await dmThread({ platformThreadId: 'u-a' });
-    const yt = await db.socialConversation.create({ data: { companyId: 'co-1', socialAccountId: 'acc-yt', platform: 'youtube', platformThreadId: 'u-yt', participantHandle: 'v', participantName: 'v' } });
+    const yt = await db.socialConversation.create({ data: { userId: 'co-1', socialAccountId: 'acc-yt', platform: 'youtube', platformThreadId: 'u-yt', participantHandle: 'v', participantName: 'v' } });
     await db.socialMessage.create({ data: { conversationId: yt.id, senderType: 'participant', content: 'love it' } });
-    await db.socialConversation.create({ data: { companyId: 'co-2', socialAccountId: 'acc-2', platform: 'instagram', platformThreadId: 'u-x', participantHandle: 'x', participantName: 'x' } });
+    await db.socialConversation.create({ data: { userId: 'co-2', socialAccountId: 'acc-2', platform: 'instagram', platformThreadId: 'u-x', participantHandle: 'x', participantName: 'x' } });
 
     const items = await AiReplyAllService.generateBatchSuggestions('co-1', {});
     assert.equal(items.length, 2);
@@ -301,7 +301,7 @@ test('reply-all: suggestions classified by intent, only unanswered threads, bloc
 test('reply-all dispatch: sends edited text, other company\'s conversation fails, rate-limited items come back (not dropped)', async () => {
     const a = await dmThread({ platformThreadId: 'u-a' });
     const b = await dmThread({ platformThreadId: 'u-b' });
-    const foreign = await db.socialConversation.create({ data: { companyId: 'co-2', socialAccountId: 'acc-2', platform: 'instagram', platformThreadId: 'u-x' } });
+    const foreign = await db.socialConversation.create({ data: { userId: 'co-2', socialAccountId: 'acc-2', platform: 'instagram', platformThreadId: 'u-x' } });
     process.env.SOCIAL_ENGAGEMENT_RATE_LIMIT_PER_MIN = '1';
     const r = await AiReplyAllService.executeBatchReplies('co-1', [
         { conversationId: a.id, replyText: 'Edited reply' },
@@ -328,10 +328,10 @@ test('inbox convert-to-lead is idempotent and tenant-scoped', async () => {
 
 // ── metrics honesty ──────────────────────────────────────────────────────────────────────────────────────────
 test('platform metrics: live values come from the provider, failures are PLATFORM_METRICS_UNAVAILABLE, nothing invented', async () => {
-    db.project.rows.push({ id: 'proj-m', companyId: 'co-1' });
+    db.project.rows.push({ id: 'proj-m', userId: 'co-1' });
     await seedAccount('m-ig', 'co-1', 'instagram', 'ig-m', 'proj-m');
     await seedAccount('m-fb', 'co-1', 'facebook', 'fb-m', 'proj-m');
-    await db.socialAccount.create({ data: { id: 'm-th', companyId: 'co-1', platform: 'threads', platformAccountId: 'mock_th', accountName: 't', projectId: 'proj-m', followersCount: 42, metadata: { followersCount: 42 } } });
+    await db.socialAccount.create({ data: { id: 'm-th', userId: 'co-1', platform: 'threads', platformAccountId: 'mock_th', accountName: 't', projectId: 'proj-m', followersCount: 42, metadata: { followersCount: 42 } } });
     fetchMock.restore();
     fetchMock = new FetchMock((c) => {
         if (c.url.includes('/ig-m?')) return json(200, { followers_count: 1200 });
@@ -339,7 +339,7 @@ test('platform metrics: live values come from the provider, failures are PLATFOR
         if (c.url.includes('fb-m')) return json(403, { error: { message: 'Requires pages_read_engagement permission' } });
         return json(404, {});
     }).install();
-    const out = await fetchLivePlatformMetrics({ projectId: 'proj-m', companyId: 'co-1' });
+    const out = await fetchLivePlatformMetrics({ projectId: 'proj-m', userId: 'co-1' });
     const ig = out.find((m) => m.platform === 'instagram')!;
     assert.equal(ig.source, 'live');
     assert.equal(ig.followersCount, 1200);
@@ -353,7 +353,7 @@ test('platform metrics: live values come from the provider, failures are PLATFOR
     assert.equal(th.source, 'stored');
     assert.equal(th.followersCount, 42);
     assert.equal(th.reach, null, 'no invented numbers for mock_ accounts');
-    await assert.rejects(fetchLivePlatformMetrics({ projectId: 'proj-m', companyId: 'co-2' }), (e: any) => e.status === 404);
+    await assert.rejects(fetchLivePlatformMetrics({ projectId: 'proj-m', userId: 'co-2' }), (e: any) => e.status === 404);
 });
 
 // ── follow-gate: 2-step reward funnel ────────────────────────────────────────────────────────────────────────
@@ -399,7 +399,7 @@ test('follow-gate: when user replies to confirm following, resolveFollowGate del
 
     // Step 2: User follows and replies "DONE" via inbound DM
     const dmEvent = {
-        companyId: 'co-1',
+        userId: 'co-1',
         socialAccountId: 'acc-ig',
         platform: 'instagram',
         eventType: 'dm' as const,

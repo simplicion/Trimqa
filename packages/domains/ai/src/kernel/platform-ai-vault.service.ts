@@ -210,41 +210,10 @@ export class PlatformAiVaultService {
      * Fetches raw stored PlatformSettings.aiConfig JSON from database.
      */
     public static async getStoredAiConfig(): Promise<PlatformAiConfigStorage> {
-        try {
-            const settings = await (prisma as any).platformSettings.findFirst({
-                select: { aiConfig: true }
-            });
-            let cfg: any = settings?.aiConfig || {};
-            if (typeof cfg === 'string') {
-                try { cfg = JSON.parse(cfg); } catch { cfg = {}; }
-            }
-            if (!cfg || typeof cfg !== 'object') cfg = {};
-            if (!cfg.providers || typeof cfg.providers !== 'object') cfg.providers = {};
-            return cfg as PlatformAiConfigStorage;
-        } catch (err) {
-            console.error('[PlatformAiVault] Error loading stored AI config:', err);
-            return { providers: {} };
-        }
+        return { providers: {} };
     }
 
-    /**
-     * Saves updated PlatformAiConfigStorage back to PlatformSettings in database.
-     */
     public static async saveAiConfig(config: PlatformAiConfigStorage): Promise<void> {
-        const settings = await (prisma as any).platformSettings.findFirst({ select: { id: true } });
-        if (!settings) {
-            await (prisma as any).platformSettings.create({
-                data: {
-                    platformName: '180workspace',
-                    aiConfig: config as any
-                }
-            });
-        } else {
-            await (prisma as any).platformSettings.update({
-                where: { id: settings.id },
-                data: { aiConfig: config as any }
-            });
-        }
         this.invalidateCache();
     }
 

@@ -9,8 +9,8 @@ export class EngagementMatcher {
      * Builds a deduplication key to ensure a user only receives ONE automated DM
      * per Reel / Post, avoiding spamming the user on repeated comments.
      */
-    static buildDedupKey(companyId: string, ruleId: string, senderId: string, mediaId?: string): string {
-        return `dedup:eng:${companyId}:${ruleId}:${senderId}:${mediaId || 'global'}`;
+    static buildDedupKey(userId: string, ruleId: string, senderId: string, mediaId?: string): string {
+        return `dedup:eng:${userId}:${ruleId}:${senderId}:${mediaId || 'global'}`;
     }
 
     /** Test hook: forget the in-process dedup hints (the database stays authoritative). */
@@ -21,8 +21,8 @@ export class EngagementMatcher {
     /**
      * Checks if this interaction has already been triggered for the recipient on this post.
      */
-    static async isDuplicate(companyId: string, ruleId: string, senderId: string, mediaId?: string): Promise<boolean> {
-        const key = this.buildDedupKey(companyId, ruleId, senderId, mediaId);
+    static async isDuplicate(userId: string, ruleId: string, senderId: string, mediaId?: string): Promise<boolean> {
+        const key = this.buildDedupKey(userId, ruleId, senderId, mediaId);
         if (dedupMemoryCache.has(key)) {
             return true;
         }
@@ -30,7 +30,7 @@ export class EngagementMatcher {
         const db = getDb();
         const existing = await db.socialInteractionLog.findFirst({
             where: {
-                companyId,
+                userId,
                 ruleId,
                 recipientId: senderId,
                 // One DM per user per post: any earlier successful/partial run of this rule for this post.
@@ -51,8 +51,8 @@ export class EngagementMatcher {
     /**
      * Records interaction key in deduplication cache.
      */
-    static recordDeduplication(companyId: string, ruleId: string, senderId: string, mediaId?: string): void {
-        const key = this.buildDedupKey(companyId, ruleId, senderId, mediaId);
+    static recordDeduplication(userId: string, ruleId: string, senderId: string, mediaId?: string): void {
+        const key = this.buildDedupKey(userId, ruleId, senderId, mediaId);
         dedupMemoryCache.add(key);
         // Evict after 24 hours to prevent memory leaks
         setTimeout(() => dedupMemoryCache.delete(key), 24 * 60 * 60 * 1000).unref();
@@ -106,7 +106,7 @@ export class EngagementMatcher {
     }
 
     /**
-     * Evaluates an inbound event against all active rules in the company.
+     * Evaluates an inbound event against all active rules for the user.
      * Returns the highest-priority matching rule, or null if no rule applies.
      */
     static async findMatchingRule(
@@ -119,7 +119,7 @@ export class EngagementMatcher {
         const expectedTriggerType: EngagementTriggerType = eventType === 'dm' ? 'dm_inbound' : 'comment_keyword';
 
         const where: any = {
-            companyId: event.companyId,
+            userId: event.userId,
             status: 'active',
             OR: [
                 { triggerType: expectedTriggerType },
@@ -152,7 +152,7 @@ export class EngagementMatcher {
             ];
         }
 
-        // Find candidate active rules for this company and account
+        // Find candidate active rules for this user and account
         const candidateRules = await db.socialEngagementRule.findMany({
             where,
             include: isSim

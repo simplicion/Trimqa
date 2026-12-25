@@ -12,6 +12,7 @@ import 'package:social_studio_mobile/features/director/ai_2d_director_service.da
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
 import 'package:social_studio_mobile/features/director/local_director_planner.dart';
 import 'package:social_studio_mobile/features/studio/scene_2d_painter.dart';
+import 'package:social_studio_mobile/features/studio/ai_2d_creator_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
 
 import '../support/app_harness.dart';
@@ -245,7 +246,7 @@ void main() {
     expect((beats.first as Map)['headline'], 'Why Ads Fail');
   });
 
-  appTest('Studio tab shows AI 2D Video action and searchable 20-template sheet filters cleanly', (tester) async {
+  appTest('Studio tab opens 2D engine picker and Ai2dCreatorSheet 20-template search filters cleanly', (tester) async {
     StudioFeatureFlags.ai2dVideo = true;
     addTearDown(StudioFeatureFlags.resetDefaults);
     await pumpApp(tester, seededBackend(), location: '/studio');
@@ -253,6 +254,16 @@ void main() {
 
     expect(find.text('AI 2D Video'), findsOneWidget);
     await tester.tap(find.text('AI 2D Video'));
+    await settle(tester);
+
+    expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('Google Antigravity'), findsOneWidget);
+
+    Navigator.of(tester.element(find.text('Choose your 2D Video Engine'))).pop();
+    await settle(tester);
+
+    showAi2dCreatorSheet(tester.element(find.text('AI 2D Video')));
     await settle(tester);
 
     expect(find.text('Pro Templates (20)'), findsOneWidget);

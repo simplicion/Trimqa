@@ -62,7 +62,7 @@ async function processJob(job: any): Promise<void> {
         let parentSourceBundleKey: string | null = null;
         if (job.parentJobId) {
             const parent = await prisma.videoRenderJob.findFirst({
-                where: { id: job.parentJobId, userId: job.userId, companyId: job.companyId },
+                where: { id: job.parentJobId, userId: job.userId },
                 select: { sourceBundleKey: true },
             });
             parentSourceBundleKey = parent?.sourceBundleKey || null;
@@ -128,7 +128,7 @@ async function processJob(job: any): Promise<void> {
         if (job.styleId) {
             await prisma.videoAgentStyle
                 .updateMany({
-                    where: { id: job.styleId, userId: job.userId, companyId: job.companyId },
+                    where: { id: job.styleId, userId: job.userId },
                     data: {
                         usageCount: { increment: 1 },
                         lastUsedAt: new Date(),
@@ -144,7 +144,7 @@ async function processJob(job: any): Promise<void> {
             try {
                 const autoName = 'My Personal Style (Auto)';
                 const existingAuto = await prisma.videoAgentStyle.findFirst({
-                    where: { companyId: job.companyId, userId: job.userId, name: autoName },
+                    where: { userId: job.userId, name: autoName },
                 });
                 if (existingAuto) {
                     await prisma.videoAgentStyle.update({
@@ -160,11 +160,10 @@ async function processJob(job: any): Promise<void> {
                     });
                 } else {
                     const existingCount = await prisma.videoAgentStyle.count({
-                        where: { companyId: job.companyId, userId: job.userId },
+                        where: { userId: job.userId },
                     });
                     await prisma.videoAgentStyle.create({
                         data: {
-                            companyId: job.companyId,
                             userId: job.userId,
                             name: autoName,
                             description: 'Automatically learned from your past 2D renders and preferences.',

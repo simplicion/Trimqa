@@ -3,7 +3,7 @@
  * Routes map `status` + `code` straight to the HTTP response, so clients can branch on `code`.
  */
 export type CreativeErrorCode =
-    | 'COMPANY_REQUIRED'
+    | 'USER_REQUIRED'
     | 'PROJECT_NOT_FOUND'
     | 'PIECE_NOT_FOUND'
     | 'POST_NOT_FOUND'

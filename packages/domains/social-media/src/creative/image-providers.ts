@@ -5,7 +5,7 @@ import { withInlineNegative, type PhotoPrompt } from './photo-prompt';
  * Image providers behind one interface. Generative: Black Forest Labs FLUX.2 (primary), Google Gemini image
  * ("Nano Banana Pro"), OpenAI GPT Image. Stock (no generation): Pexels, Pixabay.
  *
- * Keys come from the company's own AI settings (Company.metadata, the same place Settings > AI stores them) or the
+ * Keys come from the user's own AI settings (User.billingMetadata, the same place Settings > AI stores them) or the
  * platform environment. There are no literal fallbacks: a provider without a key is simply not in the chain, and the
  * caller turns an empty chain into IMAGE_MODEL_NOT_CONFIGURED.
  */
@@ -287,7 +287,8 @@ export interface ImageProviderChain {
 }
 
 export interface ResolveOptions {
-    /** Company.metadata (Settings > AI). Keys here win over platform env keys. */
+    /** User.billingMetadata (Settings > AI). Keys here win over platform env keys. */
+    userMetadata?: Record<string, any> | null;
     companyMetadata?: Record<string, any> | null;
     env?: NodeJS.ProcessEnv;
     fetchImpl?: FetchLike;
@@ -298,7 +299,7 @@ const first = (...vals: any[]) => vals.map((v) => (typeof v === 'string' ? v.tri
 /** Builds the provider chain from configured keys. Order is `CREATIVE_IMAGE_PROVIDERS` (default "bfl,gemini,openai"). */
 export function resolveImageProviders(opts: ResolveOptions = {}): ImageProviderChain {
     const env = opts.env || process.env;
-    const m = opts.companyMetadata || {};
+    const m = opts.userMetadata || opts.companyMetadata || {};
     const f = opts.fetchImpl || fetch;
     const keys: Record<string, string> = {
         bfl: first(env.BFL_API_KEY, m.bflKey, m.bflApiKey),

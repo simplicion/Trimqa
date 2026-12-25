@@ -108,7 +108,7 @@ void main() {
     final sanitized = errorText(leaked);
     expect(sanitized.contains('sk-proj'), isFalse);
     expect(sanitized.contains('Secret') || sanitized.contains('Di0A'), isFalse);
-    expect(sanitized, contains('Cloud AI key is missing or expired'));
+    expect(sanitized, contains('Cloud AI is temporarily unavailable'));
 
     await tester.pumpWidget(
       const MaterialApp(

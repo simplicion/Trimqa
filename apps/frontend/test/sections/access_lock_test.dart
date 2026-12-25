@@ -65,22 +65,23 @@ void main() {
     expect(find.byType(FeatureLockView), findsOneWidget);
   });
 
-  appTest('company-suspended on a media-editor route still locks the app', (tester) async {
+  appTest('account-suspended on a media-editor route still locks the app', (tester) async {
     final b = seededBackend()
       ..json('GET', '/api/v1/media-editor/stock/unified',
-          {'companySuspended': true, 'status': 'suspended', 'message': 'Your company workspace has been suspended.'},
+          {'accountSuspended': true, 'status': 'suspended', 'message': 'Your account has been suspended.'},
           status: 403);
     final h = await pumpApp(tester, b);
     expect(await driveError(tester, h.container.read(aiDirectorServiceProvider).resolveStockVideo('beach')), isA<ApiException>());
     await settle(tester);
-    expect(h.container.read(sessionProvider).value!.entitlement.lockReason, LockReason.companySuspended);
+    expect(h.container.read(sessionProvider).value!.entitlement.lockReason, LockReason.accountSuspended);
     expect(find.byType(FeatureLockView), findsOneWidget);
   });
 
   test('guard bodies map to the right error kinds', () {
     expect(ApiException.fromResponse(403, appDisabled('x')).kind, ApiErrorKind.appDisabled);
     expect(ApiException.fromResponse(403, {'subscriptionExpired': true}).kind, ApiErrorKind.subscriptionExpired);
-    expect(ApiException.fromResponse(403, {'companySuspended': true}).kind, ApiErrorKind.companySuspended);
+    expect(ApiException.fromResponse(403, {'accountSuspended': true}).kind, ApiErrorKind.accountSuspended);
+    expect(ApiException.fromResponse(403, {'companySuspended': true}).kind, ApiErrorKind.accountSuspended);
     expect(FakeResponse.error(403, 'Forbidden').status, 403);
   });
 

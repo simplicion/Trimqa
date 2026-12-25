@@ -111,13 +111,13 @@ const TERMINAL = ['publishing', 'published'];
 
 export async function attachFinalVideo(req: Request, res: Response) {
     const user = (req as any).user;
-    const companyId: string | undefined = user?.companyId;
+    const userId: string | undefined = user?.id;
     const { video, thumbnail } = filesOf(req);
     try {
-        if (!user?.id || !companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
         if (!video) return res.status(400).json({ success: false, error: 'VIDEO_REQUIRED', message: 'Attach the rendered MP4 as multipart field "video".' });
 
-        const post = await db().socialPost.findFirst({ where: { id: String(req.params.id), companyId } });
+        const post = await db().socialPost.findFirst({ where: { id: String(req.params.id), userId } });
         if (!post) return res.status(404).json({ success: false, error: 'Post not found' });
         if (TERMINAL.includes(post.status)) {
             return res.status(409).json({ success: false, error: 'POST_ALREADY_PUBLISHED', message: `This post is ${post.status}; create a new version or repurpose it instead.` });
@@ -130,7 +130,7 @@ export async function attachFinalVideo(req: Request, res: Response) {
             return res.status(415).json({ success: false, error: 'UNSUPPORTED_MEDIA', message: 'The thumbnail must be a JPEG/PNG/WebP image under 5 MB.' });
         }
 
-        const base = `social-media/deliverables/${companyId}/${post.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+        const base = `social-media/deliverables/${userId}/${post.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         const ext = video.mimetype === 'video/quicktime' ? 'mov' : 'mp4';
         const finalVideoUrl = await streamToR2(video.path, `${base}.${ext}`, video.mimetype);
         const thumbnailUrl = thumbnail
@@ -146,15 +146,15 @@ export async function attachFinalVideo(req: Request, res: Response) {
             thumbnailUrl: thumbnailUrl || null,
             bytes: video.size,
             contentType: video.mimetype,
-            uploadedById: user.id,
+            uploadedById: userId,
             uploadedAt: new Date().toISOString(),
             source: typeof req.body?.source === 'string' ? req.body.source.slice(0, 40) : 'native-app',
             deviceId: (req as any).desktopDeviceId || null,
         };
 
-        // Scoped update: the where clause repeats companyId so this can never touch another tenant's row.
+        // Scoped update: the where clause repeats userId so this can never touch another user's row.
         const updated = await db().socialPost.updateMany({
-            where: { id: post.id, companyId },
+            where: { id: post.id, userId },
             data: {
                 finalVideoUrl,
                 ...(thumbnailUrl ? { thumbnailUrl } : {}),
@@ -170,13 +170,13 @@ export async function attachFinalVideo(req: Request, res: Response) {
 
         if (post.calendarPieceId) {
             await db().calendarContentPiece.updateMany({
-                // Legacy pieces may have a null companyId; they are still scoped through their calendar's company.
-                where: { id: post.calendarPieceId, OR: [{ companyId }, { companyId: null, calendar: { companyId } }] },
+                // Legacy pieces may have a null userId; they are still scoped through their calendar's owner.
+                where: { id: post.calendarPieceId, OR: [{ userId }, { userId: null, calendar: { userId } }] },
                 data: { finalVideoUrl, ...(thumbnailUrl ? { thumbnailUrl } : {}), status: 'ready' },
             });
         }
 
-        const fresh = await db().socialPost.findFirst({ where: { id: post.id, companyId } });
+        const fresh = await db().socialPost.findFirst({ where: { id: post.id, userId } });
         return res.status(201).json({ success: true, post: fresh, deliverable });
     } catch (err: any) {
         if (err instanceof StorageNotConfiguredError || err?.name === 'StorageNotConfigured') {

@@ -42,13 +42,13 @@ function makeFakeDb(seed: {
     accounts?: any[];
     posts?: any[];
 } = {}) {
-    const projects = seed.projects ?? [{ id: 'p1', companyId: 'co-1', name: 'Trimqa Labs', createdById: 'u1', deletedAt: null, socialSettings: { defaultTimezone: 'Asia/Kolkata' } }];
+    const projects = seed.projects ?? [{ id: 'p1', userId: 'co-1', name: 'Trimqa Labs', createdById: 'u1', deletedAt: null, socialSettings: { defaultTimezone: 'Asia/Kolkata' } }];
     const profiles = seed.profiles ?? [];
     const pieces = seed.pieces ?? [];
     const accounts = seed.accounts ?? [
-        { id: 'acc-ig', companyId: 'co-1', projectId: 'p1', platform: 'instagram', accountName: '@trimqa', isActive: true },
-        { id: 'acc-fb', companyId: 'co-1', projectId: 'p1', platform: 'facebook', accountName: 'Trimqa Page', isActive: true },
-        { id: 'acc-li', companyId: 'co-1', projectId: 'p1', platform: 'linkedin', accountName: 'Trimqa Co', isActive: true },
+        { id: 'acc-ig', userId: 'co-1', projectId: 'p1', platform: 'instagram', accountName: '@trimqa', isActive: true },
+        { id: 'acc-fb', userId: 'co-1', projectId: 'p1', platform: 'facebook', accountName: 'Trimqa Page', isActive: true },
+        { id: 'acc-li', userId: 'co-1', projectId: 'p1', platform: 'linkedin', accountName: 'Trimqa Co', isActive: true },
     ];
     const posts = seed.posts ?? [];
     const variants: any[] = [];
@@ -56,23 +56,23 @@ function makeFakeDb(seed: {
 
     const db: any = {
         project: {
-            findFirst: async (a: any) => projects.find((p) => (!a.where.id || p.id === a.where.id) && (!a.where.companyId || p.companyId === a.where.companyId)) ?? null,
+            findFirst: async (a: any) => projects.find((p) => (!a.where.id || p.id === a.where.id) && (!a.where.userId || p.userId === a.where.userId)) ?? null,
         },
         brandVoiceProfile: {
-            findFirst: async (a: any) => profiles.find((p) => (!a.where.projectId || p.projectId === a.where.projectId) && (!a.where.companyId || p.companyId === a.where.companyId)) ?? null,
+            findFirst: async (a: any) => profiles.find((p) => (!a.where.projectId || p.projectId === a.where.projectId) && (!a.where.userId || p.userId === a.where.userId)) ?? null,
             findMany: async () => profiles.map((p) => ({ ...p, project: projects.find((pr) => pr.id === p.projectId) })),
             create: async (a: any) => { const row = { id: `bv-${profiles.length + 1}`, ...a.data }; profiles.push(row); return row; },
             update: async (a: any) => { const row = profiles.find((p) => p.id === a.where.id); Object.assign(row, a.data); return row; },
         },
         socialAccount: {
-            findMany: async (a: any) => accounts.filter((ac) => ac.projectId === a.where.projectId && ac.companyId === a.where.companyId && ac.isActive),
+            findMany: async (a: any) => accounts.filter((ac) => ac.projectId === a.where.projectId && ac.userId === a.where.userId && ac.isActive),
             findFirst: async () => accounts[0] ?? null,
         },
         calendarContentPiece: {
-            findMany: async (a: any) => pieces.filter((pc) => pc.companyId === a.where.companyId && pc.dateScheduled >= a.where.dateScheduled.gte && pc.dateScheduled < a.where.dateScheduled.lt),
+            findMany: async (a: any) => pieces.filter((pc) => pc.userId === a.where.userId && pc.dateScheduled >= a.where.dateScheduled.gte && pc.dateScheduled < a.where.dateScheduled.lt),
         },
         socialPost: {
-            findMany: async (a: any) => posts.filter((p) => p.projectId === a.where.projectId && p.companyId === a.where.companyId).map((p) => ({ ...p, variants: variants.filter((v) => v.postId === p.id) })),
+            findMany: async (a: any) => posts.filter((p) => p.projectId === a.where.projectId && p.userId === a.where.userId).map((p) => ({ ...p, variants: variants.filter((v) => v.postId === p.id) })),
             findFirst: async () => null,
             create: async (a: any) => { const row = { id: `post-${posts.length + 1}`, createdAt: new Date('2026-12-24T04:10:00Z'), ...a.data }; posts.push(row); return row; },
         },
@@ -142,7 +142,7 @@ test('runner compiles 4:5 JPEG carousel from CalendarContentPiece, enforces idem
     const { db, posts, variants, notifications } = makeFakeDb({
         pieces: [{
             id: 'pc-1',
-            companyId: 'co-1',
+            userId: 'co-1',
             calendarId: 'cal-1',
             contentType: 'carousel',
             dateScheduled: pieceDate,
@@ -156,7 +156,7 @@ test('runner compiles 4:5 JPEG carousel from CalendarContentPiece, enforces idem
     });
     const stored = new Map<string, Buffer>();
     const svc = new ContentAutomationService({ db, now: () => new Date('2026-12-24T04:05:00Z') });
-    await svc.saveSettings({ companyId: 'co-1', projectId: 'p1', userId: 'u1' }, {
+    await svc.saveSettings({ userId: 'co-1', projectId: 'p1' }, {
         enabled: true,
         mode: 'auto_publish',
         timezone: 'Asia/Kolkata',
@@ -208,7 +208,7 @@ test('runner compiles 4:5 JPEG carousel from CalendarContentPiece, enforces idem
 test('runner skips stale missed slots instead of burst-posting after server downtime', async () => {
     const { db, posts } = makeFakeDb();
     const svc = new ContentAutomationService({ db, now: () => new Date('2026-12-24T07:00:00Z') });
-    await svc.saveSettings({ companyId: 'co-1', projectId: 'p1', userId: 'u1' }, {
+    await svc.saveSettings({ userId: 'co-1', projectId: 'p1' }, {
         enabled: true,
         mode: 'auto_publish',
         timezone: 'Asia/Kolkata',

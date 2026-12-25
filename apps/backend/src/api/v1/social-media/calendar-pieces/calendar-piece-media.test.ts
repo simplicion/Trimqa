@@ -18,26 +18,26 @@ let uploads: string[] = [];
 let gateCalls = 0;
 
 const deps: CalendarPieceMediaDeps = {
-  findPiece: async (id, companyId) => pieces.find((p) => p.id === id && p.companyId === companyId) || null,
-  findPostForPiece: async (pieceId, companyId) => posts.find((p) => p.calendarPieceId === pieceId && p.companyId === companyId) || null,
-  createPostForPiece: async (piece, companyId, userId, media) => {
-    const post = { id: `post_${posts.length + 1}`, companyId, calendarPieceId: piece.id, status: 'draft', createdById: userId, rawMediaUrls: piece.rawMediaUrls || [], metadata: {}, ...media };
+  findPiece: async (id, userId) => pieces.find((p) => p.id === id && p.userId === userId) || null,
+  findPostForPiece: async (pieceId, userId) => posts.find((p) => p.calendarPieceId === pieceId && p.userId === userId) || null,
+  createPostForPiece: async (piece, userId, media) => {
+    const post = { id: `post_${posts.length + 1}`, userId, calendarPieceId: piece.id, status: 'draft', createdById: userId, rawMediaUrls: piece.rawMediaUrls || [], metadata: {}, ...media };
     posts.push(post);
     return post;
   },
-  updatePiece: async (id, companyId, data) => {
-    const p = pieces.find((x) => x.id === id && x.companyId === companyId);
+  updatePiece: async (id, userId, data) => {
+    const p = pieces.find((x) => x.id === id && x.userId === userId);
     if (!p) return 0;
     Object.assign(p, data);
     return 1;
   },
-  updatePost: async (id, companyId, data) => {
-    const p = posts.find((x) => x.id === id && x.companyId === companyId);
+  updatePost: async (id, userId, data) => {
+    const p = posts.find((x) => x.id === id && x.userId === userId);
     if (!p) return 0;
     Object.assign(p, data);
     return 1;
   },
-  findPost: async (id, companyId) => posts.find((p) => p.id === id && p.companyId === companyId) || null,
+  findPost: async (id, userId) => posts.find((p) => p.id === id && p.userId === userId) || null,
   upload: async (_path, key) => {
     uploads.push(key);
     return `https://cdn.example.com/${key}`;
@@ -49,7 +49,7 @@ let base = '';
 before(async () => {
   const app = express();
   app.use((req: any, _res, next) => {
-    req.user = { id: 'u1', companyId: String(req.headers['x-test-company'] || 'c1') };
+    req.user = { id: String(req.headers['x-test-user'] || req.headers['x-test-company'] || 'c1') };
     next();
   });
   app.use('/calendar-pieces', calendarPieceMediaRouter({ deps, deviceGate: (_req, _res, next) => { gateCalls++; next(); } }));
@@ -60,8 +60,8 @@ before(async () => {
 after(() => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }));
 beforeEach(() => {
   pieces = [
-    { id: 'piece_a', companyId: 'c1', calendarId: 'cal1', headline: 'Day 3', status: 'ready', rawMediaUrls: [], calendar: { projectId: 'proj1' } },
-    { id: 'piece_b', companyId: 'c2', calendarId: 'cal2', headline: 'Other tenant', status: 'ready', rawMediaUrls: [] },
+    { id: 'piece_a', userId: 'c1', calendarId: 'cal1', headline: 'Day 3', status: 'ready', rawMediaUrls: [], calendar: { projectId: 'proj1' } },
+    { id: 'piece_b', userId: 'c2', calendarId: 'cal2', headline: 'Other user', status: 'ready', rawMediaUrls: [] },
   ];
   posts = [];
   uploads = [];
@@ -141,7 +141,7 @@ test('final-video: tenant isolation, published post conflict, limits', async () 
   assert.equal(other.status, 404);
   assert.equal(posts.length, 0);
   assert.equal(uploads.length, 0);
-  posts.push({ id: 'post_pub', companyId: 'c1', calendarPieceId: 'piece_a', status: 'published', metadata: {} });
+  posts.push({ id: 'post_pub', userId: 'c1', calendarPieceId: 'piece_a', status: 'published', metadata: {} });
   const pub = await send('/calendar-pieces/piece_a/final-video', [{ field: 'video', buf: mp4(1024), type: 'video/mp4' }]);
   assert.equal(pub.status, 409);
   assert.equal(uploads.length, 0);
@@ -156,17 +156,17 @@ test('final-video: tenant isolation, published post conflict, limits', async () 
 // Director context loader (tenant scoping)
 // ---------------------------------------------------------------------------------------------
 const ctxDeps = (): DirectorContextDeps => ({
-  findPost: async (id, companyId) => (id === 'post1' && companyId === 'c1' ? { id: 'post1', calendarPieceId: 'piece_a', projectId: null } : null),
-  findPiece: async (id, companyId) =>
-    id === 'piece_a' && companyId === 'c1'
+  findPost: async (id, userId) => (id === 'post1' && userId === 'c1' ? { id: 'post1', calendarPieceId: 'piece_a', projectId: null } : null),
+  findPiece: async (id, userId) =>
+    id === 'piece_a' && userId === 'c1'
       ? {
           id: 'piece_a', headline: 'Stop doing X', platform: 'instagram', contentType: 'reel', callToAction: 'Follow',
           dateScheduled: '2026-09-27T10:00:00Z', calendar: { projectId: 'proj1', startDate: '2026-09-25T00:00:00Z' },
           videoScriptOrHooks: JSON.stringify({ teleprompterScript: { hook: 'Stop doing X.', solution: 'Do Y.' }, targetDurationSec: 30 }),
         }
       : null,
-  getBrand: async (projectId, companyId) => {
-    if (projectId !== 'proj1' || companyId !== 'c1') throw new Error('not found');
+  getBrand: async (projectId, userId) => {
+    if (projectId !== 'proj1' || userId !== 'c1') throw new Error('not found');
     const b: any = { projectId, brandName: 'LiftLab', colors: { primary: '#111111', accent: '#FFC400', text: '#FFFFFF', background: null }, logoUrl: 'https://cdn.example.com/logo.png', font: 'Inter', captionStylePreset: 'HORMOZI_BOUNCE', watermarkEnabled: true, tone: 'bold', targetPlatforms: ['instagram'] };
     Object.defineProperty(b, 'toPromptContext', { value: () => 'Brand: LiftLab (bold)', enumerable: false });
     return b;
@@ -174,7 +174,7 @@ const ctxDeps = (): DirectorContextDeps => ({
 });
 
 test('director context: post -> piece -> project brand, script parsed, day label, prompt context', async () => {
-  const ctx = await loadDirectorContext({ companyId: 'c1', postId: 'post1' }, ctxDeps());
+  const ctx = await loadDirectorContext({ userId: 'c1', postId: 'post1' }, ctxDeps());
   assert.deepEqual(ctx.warnings, []);
   assert.equal(ctx.piece?.calendarPieceId, 'piece_a');
   assert.equal(ctx.piece?.dayLabel, 'Day 3');
@@ -185,11 +185,11 @@ test('director context: post -> piece -> project brand, script parsed, day label
   assert.equal(ctx.brand?.promptContext, 'Brand: LiftLab (bold)');
 });
 
-test('director context: another tenant gets nothing (warnings only)', async () => {
-  const ctx = await loadDirectorContext({ companyId: 'c2', postId: 'post1', calendarPieceId: 'piece_a', projectId: 'proj1' }, ctxDeps());
+test('director context: another user gets nothing (warnings only)', async () => {
+  const ctx = await loadDirectorContext({ userId: 'c2', postId: 'post1', calendarPieceId: 'piece_a', projectId: 'proj1' }, ctxDeps());
   assert.equal(ctx.brand, undefined);
   assert.equal(ctx.piece, undefined);
   assert.equal(ctx.warnings.length, 3);
-  const none = await loadDirectorContext({ companyId: 'c1' }, ctxDeps());
+  const none = await loadDirectorContext({ userId: 'c1' }, ctxDeps());
   assert.deepEqual(none, { warnings: [] });
 });

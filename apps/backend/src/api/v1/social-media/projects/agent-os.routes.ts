@@ -11,21 +11,21 @@
  *   POST   /agent-memory/performance     {platform, postId?, format?, pillar?, hookType?, metrics}
  *   DELETE /agent-memory/:memoryId
  *
- * Tenant = the authenticated user's company (JWT only). Every call first checks that the project belongs to it
- * (404 PROJECT_NOT_FOUND otherwise) and every query is filtered by companyId AND projectId.
+ * User-scoped tenant = the authenticated user (JWT only). Every call first checks that the project belongs to the user
+ * (404 PROJECT_NOT_FOUND otherwise) and every query is filtered by userId AND projectId.
  */
 import { Router, Request, Response } from 'express';
-import { companyOfUser, sendRouteError } from '../route-errors';
+import { userOfRequest, sendRouteError } from '../route-errors';
 
 export interface AgentOsDeps {
     db: any;
     eventStore: {
-        listRuns(scope: { companyId: string; projectId: string }, limit: number): Promise<any[]>;
-        listEvents(scope: { companyId: string; projectId: string }, runId: string): Promise<any[]>;
+        listRuns(scope: { userId: string; projectId: string }, limit: number): Promise<any[]>;
+        listEvents(scope: { userId: string; projectId: string }, runId: string): Promise<any[]>;
     } | null;
     memory: any;
     mediaIndex: any;
-    requireProject: (db: any, projectId: string, companyId: string) => Promise<unknown>;
+    requireProject: (db: any, projectId: string, userId: string) => Promise<unknown>;
 }
 
 export function defaultAgentOsDeps(): AgentOsDeps {
@@ -49,17 +49,17 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
     let cached: AgentOsDeps | null = null;
     const deps = () => (cached ||= getDeps());
 
-    /** Resolves {companyId, projectId} after the ownership check, or answers the error itself. */
-    async function scope(req: Request, res: Response): Promise<{ companyId: string; projectId: string } | null> {
-        const companyId = companyOfUser(req);
-        if (!companyId) {
-            res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+    /** Resolves {userId, projectId} after the ownership check, or answers the error itself. */
+    async function scope(req: Request, res: Response): Promise<{ userId: string; projectId: string } | null> {
+        const userId = userOfRequest(req);
+        if (!userId) {
+            res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'User authentication required' });
             return null;
         }
         const projectId = String((req.params as any).id || '');
         try {
-            await deps().requireProject(deps().db, projectId, companyId);
-            return { companyId, projectId };
+            await deps().requireProject(deps().db, projectId, userId);
+            return { userId, projectId };
         } catch (err) {
             sendRouteError(res, err, 'agent-os');
             return null;
@@ -100,7 +100,7 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
         const s = await scope(req, res);
         if (!s) return;
         try {
-            const r = await deps().mediaIndex.upsert(s.projectId, s.companyId, req.body);
+            const r = await deps().mediaIndex.upsert(s.projectId, s.userId, req.body);
             res.json({ success: true, ...r });
         } catch (err) {
             sendRouteError(res, err, 'media-index');
@@ -111,7 +111,7 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
         const s = await scope(req, res);
         if (!s) return;
         try {
-            const r = await deps().mediaIndex.search(s.projectId, s.companyId, req.body);
+            const r = await deps().mediaIndex.search(s.projectId, s.userId, req.body);
             res.json({ success: true, results: r.results });
         } catch (err) {
             sendRouteError(res, err, 'media-search');
@@ -123,7 +123,7 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
         if (!s) return;
         try {
             const n = Number(req.query.limit);
-            const items = await deps().memory.list(s.projectId, s.companyId, { kind: typeof req.query.kind === 'string' ? req.query.kind : undefined, limit: Number.isInteger(n) ? n : undefined });
+            const items = await deps().memory.list(s.projectId, s.userId, { kind: typeof req.query.kind === 'string' ? req.query.kind : undefined, limit: Number.isInteger(n) ? n : undefined });
             res.json({ success: true, items: items.map(publicMemory) });
         } catch (err) {
             sendRouteError(res, err, 'agent-memory');
@@ -134,7 +134,7 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
         const s = await scope(req, res);
         if (!s) return;
         try {
-            const item = await deps().memory.recordFeedback(s.projectId, s.companyId, req.body || {});
+            const item = await deps().memory.recordFeedback(s.projectId, s.userId, req.body || {});
             res.status(201).json({ success: true, item: publicMemory(item) });
         } catch (err) {
             sendRouteError(res, err, 'agent-memory-feedback');
@@ -147,7 +147,7 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
         try {
             const text = typeof req.body?.text === 'string' ? req.body.text.slice(0, 1000) : '';
             if (!text.trim()) return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', error: 'text is required' });
-            const remembered = await deps().memory.rememberPreferencesFrom(s.projectId, s.companyId, text);
+            const remembered = await deps().memory.rememberPreferencesFrom(s.projectId, s.userId, text);
             res.json({ success: true, remembered });
         } catch (err) {
             sendRouteError(res, err, 'agent-memory-preferences');
@@ -158,7 +158,7 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
         const s = await scope(req, res);
         if (!s) return;
         try {
-            const item = await deps().memory.recordPerformance(s.projectId, s.companyId, req.body || {});
+            const item = await deps().memory.recordPerformance(s.projectId, s.userId, req.body || {});
             res.status(201).json({ success: true, item: publicMemory(item) });
         } catch (err) {
             sendRouteError(res, err, 'agent-memory-performance');
@@ -169,7 +169,7 @@ export function createAgentOsRouter(getDeps: () => AgentOsDeps = defaultAgentOsD
         const s = await scope(req, res);
         if (!s) return;
         try {
-            await deps().memory.forget(s.projectId, s.companyId, String(req.params.memoryId));
+            await deps().memory.forget(s.projectId, s.userId, String(req.params.memoryId));
             res.json({ success: true });
         } catch (err) {
             sendRouteError(res, err, 'agent-memory-delete');

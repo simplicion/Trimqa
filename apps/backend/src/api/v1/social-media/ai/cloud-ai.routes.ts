@@ -117,7 +117,7 @@ function monthBucket(): string {
 }
 
 export interface CloudAiRouterDeps {
-    getSettings?: (companyId?: string, purpose?: ModelPurpose) => Promise<any>;
+    getSettings?: (userId?: string, purpose?: ModelPurpose) => Promise<any>;
     generate?: typeof aiProviderService.generateWithFailover;
     checkBilling?: typeof SocialBillingService.checkAccess;
     cacheGet?: (key: string) => Promise<string | null>;
@@ -129,8 +129,8 @@ export interface CloudAiRouterDeps {
 
 export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
     const router = Router();
-    const getSettings = deps.getSettings ?? ((companyId, purpose) =>
-        AICompanyConfigService.getCompanyAISettings(companyId, { purpose }).then((r) => r.settings));
+    const getSettings = deps.getSettings ?? ((userId, purpose) =>
+        AICompanyConfigService.getCompanyAISettings(userId, { purpose }).then((r) => r.settings));
     const runGenerate = deps.generate ?? aiProviderService.generateWithFailover.bind(aiProviderService);
     const checkBilling = deps.checkBilling ?? SocialBillingService.checkAccess.bind(SocialBillingService);
     const cacheGet = deps.cacheGet ?? storeGet;
@@ -141,8 +141,8 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
 
     router.get('/status', async (req: Request, res: Response) => {
         try {
-            const companyId = (req as any).user?.companyId;
-            const settings = await getSettings(companyId, 'general');
+            const userId = (req as any).user?.id;
+            const settings = await getSettings(userId, 'general');
             const providers: string[] = [];
             if (settings?.openaiKey) providers.push('openai');
             if (settings?.geminiKey) providers.push('gemini');
@@ -160,10 +160,9 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
     });
 
-    const enforceAiRateAndBudget = async (req: Request, res: Response): Promise<{ spendKey: string; companyId?: string; userId: string } | null> => {
+    const enforceAiRateAndBudget = async (req: Request, res: Response): Promise<{ spendKey: string; userId: string } | null> => {
         const user = (req as any).user || {};
         const userId = String(user.id || user.email || 'anonymous');
-        const companyId = user.companyId ? String(user.companyId) : undefined;
 
         const rateKey = `ai:rl:${userId}`;
         const reqCount = await incrRate(rateKey, RATE_LIMIT_WINDOW_SEC);
@@ -176,7 +175,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             return null;
         }
 
-        const billing = await checkBilling(userId, companyId, user.email).catch(() => null);
+        const billing = await checkBilling(userId, user.email).catch(() => null);
         const isTrial = Boolean(billing && (billing as any).status === 'trial' && !(billing as any).hasActiveSubscription);
         const budgetCapUsd = isTrial ? TRIAL_CAP_USD : PAID_MONTHLY_CAP_USD;
         const spendKey = `ai:spend:${userId}:${monthBucket()}`;
@@ -191,7 +190,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             });
             return null;
         }
-        return { spendKey, companyId, userId };
+        return { spendKey, userId };
     };
 
     router.post('/complete', async (req: Request, res: Response) => {
@@ -211,16 +210,16 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
 
             const gate = await enforceAiRateAndBudget(req, res);
             if (!gate) return;
-            const { spendKey, companyId } = gate;
+            const { spendKey, userId } = gate;
 
             let langDirective = '';
             const explicitLang = req.body?.languageSpec ? ContentLanguageSpecSchema.safeParse(req.body.languageSpec) : null;
             if (explicitLang?.success) {
                 langDirective = buildLanguageDirective(explicitLang.data, task === 'script' || task === 'director2d' ? 'video' : 'textPost');
-            } else if (typeof req.body?.projectId === 'string' && req.body.projectId.trim() && companyId && (task === 'script' || task === 'ideas' || task === 'trend')) {
+            } else if (typeof req.body?.projectId === 'string' && req.body.projectId.trim() && userId && (task === 'script' || task === 'ideas' || task === 'trend')) {
                 try {
                     const prof = await (prisma as any).brandVoiceProfile?.findFirst?.({
-                        where: { companyId, projectId: req.body.projectId.trim() },
+                        where: { userId, projectId: req.body.projectId.trim() },
                         select: { metadata: true },
                     });
                     if (prof) {
@@ -240,7 +239,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             // Optional Redis response cache for repeatable tasks (trend / ideas).
             const allowCache = policy.cacheTtlSec > 0 && req.body?.noCache !== true;
             const cacheHash = allowCache
-                ? `ai:cache:${task}:${crypto.createHash('sha256').update(`${companyId || ''}\n${expectJson}\n${systemPrompt}\n${userPrompt}`).digest('hex')}`
+                ? `ai:cache:${task}:${crypto.createHash('sha256').update(`${userId || ''}\n${expectJson}\n${systemPrompt}\n${userPrompt}`).digest('hex')}`
                 : null;
             if (cacheHash) {
                 const cached = await cacheGet(cacheHash);
@@ -255,7 +254,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                 }
             }
 
-            const settings = await getSettings(companyId, policy.purpose);
+            const settings = await getSettings(userId, policy.purpose);
             const baseSystem = langDirective ? `${systemPrompt}\n\n${langDirective}`.trim() : systemPrompt;
             const effectiveSystem = expectJson
                 ? `${baseSystem}\n\nIMPORTANT: Return ONLY valid JSON matching the requested schema. No markdown fences or commentary.`.trim()
@@ -326,8 +325,8 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
     // POST /api/v1/social-media/ai/transform — universal "Ask AI to Edit / Translate / Rewrite" for any content piece.
     router.post('/transform', async (req: Request, res: Response) => {
         try {
-            const companyId = (req as any).user?.companyId;
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
 
             const parsed = ContentTransformRequestSchema.safeParse(req.body || {});
             if (!parsed.success) {
@@ -344,7 +343,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             let brandContext = '';
             if (parsed.data.projectId) {
                 const profile = await (prisma as any).brandVoiceProfile?.findFirst?.({
-                    where: { companyId, projectId: parsed.data.projectId },
+                    where: { userId, projectId: parsed.data.projectId },
                     select: { tone: true, targetAudience: true, forbiddenWords: true },
                 });
                 if (profile) {
@@ -361,7 +360,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             }
 
             const result = await transformContentWithAI({
-                companyId,
+                companyId: userId,
                 request: parsed.data,
                 brandContext: brandContext || undefined,
             });
@@ -375,8 +374,8 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
     // POST /api/v1/social-media/ai/carousel-design — prompt-driven visual design spec for 1080x1350 carousel PNGs.
     router.post('/carousel-design', async (req: Request, res: Response) => {
         try {
-            const companyId = (req as any).user?.companyId;
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
 
             const parsed = CarouselDesignRequestSchema.safeParse(req.body || {});
             if (!parsed.success) {
@@ -386,7 +385,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             const gate = await enforceAiRateAndBudget(req, res);
             if (!gate) return;
 
-            const designSpec = await designCarouselFromPrompt({ companyId, request: parsed.data });
+            const designSpec = await designCarouselFromPrompt({ companyId: userId, request: parsed.data });
             await incrSpend(gate.spendKey, 0.001, 40 * 24 * 3600);
             return res.json({ success: true, designSpec });
         } catch (err) {

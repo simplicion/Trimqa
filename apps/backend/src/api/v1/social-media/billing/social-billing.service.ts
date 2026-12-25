@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '@workspace/db';
+import { resolveCanonicalUser } from '../../../../services/identity/canonical-user';
 
 export interface SocialBillingStatus {
     canAccess: boolean;
@@ -30,71 +31,35 @@ export interface SocialBillingStatus {
     } | null;
 }
 
+function parseBillingMetadata(raw: any): Record<string, any> {
+    let meta = raw || {};
+    for (let i = 0; i < 2; i++) {
+        if (typeof meta === 'string') {
+            try { meta = JSON.parse(meta); } catch { return {}; }
+        }
+    }
+    return meta && typeof meta === 'object' ? meta : {};
+}
+
 export class SocialBillingService {
-    /**
-     * Resolves the company entity associated with a given companyId, userId, or email.
-     */
-    private static async resolveCompany(companyId?: string, userId?: string, userEmail?: string): Promise<any> {
+    private static async resolveUser(userId?: string, userEmail?: string): Promise<any> {
         const db = prisma as any;
-        let company: any = null;
+        try {
+            const found = await resolveCanonicalUser({
+                userId,
+                email: userEmail,
+                createIfMissing: Boolean(userId || userEmail),
+            }, db);
+            if (found) return found;
+        } catch (_) {}
 
-        if (companyId && companyId !== 'undefined' && companyId !== 'null') {
-            try {
-                company = await db.company.findUnique({ where: { id: companyId } });
-            } catch (_) {}
-        }
-
-        if (!company && (userId || userEmail)) {
-            try {
-                const orClauses = [
-                    ...(userId ? [{ id: userId }] : []),
-                    ...(userEmail ? [{ email: userEmail.toLowerCase() }] : []),
-                    ...(userId && userId.includes('@') ? [{ email: userId.toLowerCase() }] : []),
-                ];
-                const user = orClauses.length
-                    ? await db.user.findFirst({ where: { OR: orClauses }, select: { id: true, companyId: true } })
-                    : null;
-                if (user?.companyId) {
-                    company = await db.company.findUnique({ where: { id: user.companyId } });
-                }
-            } catch (_) {}
-        }
-
-        // Never fall back to db.company.findFirst() across tenants when identity is supplied
-        if (!company && !companyId && !userId && !userEmail) {
-            try {
-                company = await db.company.findFirst();
-            } catch (_) {}
-        }
-
-        if (!company) {
-            try {
-                const scopedId =
-                    companyId && companyId !== 'undefined' && companyId !== 'null'
-                        ? companyId
-                        : userId
-                            ? `co_${String(userId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)}`
-                            : 'default_creator_company';
-                company = await db.company.create({
-                    data: {
-                        id: scopedId,
-                        name: userEmail ? `${userEmail.split('@')[0]}'s Studio` : 'My Workspace',
-                        slug: `studio-${Date.now()}`,
-                        subscriptionStatus: 'trial',
-                    },
-                });
-            } catch (_) {
-                const fallbackId =
-                    companyId && companyId !== 'undefined' && companyId !== 'null'
-                        ? companyId
-                        : userId
-                            ? `co_${String(userId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)}`
-                            : 'default_creator_company';
-                company = { id: fallbackId, name: 'My Workspace', metadata: {} };
-            }
-        }
-
-        return company;
+        const fallbackId = userId && userId !== 'undefined' && userId !== 'null' ? String(userId) : 'creator_user';
+        return {
+            id: fallbackId,
+            email: userEmail || `${fallbackId}@180workspace.com`,
+            role: 'user',
+            billingMetadata: {},
+        };
     }
 
     private static isRemoteSessionPaid(data: any): boolean {
@@ -104,27 +69,16 @@ export class SocialBillingService {
         return ['paid', 'completed', 'succeeded', 'active', 'captured'].includes(state);
     }
 
-    /**
-     * Checks creator access in real-time.
-     * Enforces strict subscription or 24-hour daily pass expiration:
-     * Only users with an active monthly subscription or active daily pass can access.
-     */
-    static async checkAccess(userId: string, companyId?: string, userEmail?: string): Promise<SocialBillingStatus> {
-        return this.getBillingStatus(userId, companyId, userEmail);
+    static async checkAccess(userId: string, userEmail?: string): Promise<SocialBillingStatus> {
+        return this.getBillingStatus(userId, userEmail);
     }
 
-    /**
-     * Retrieves current creator entitlement status with millisecond-exact 24-hour calculation.
-     * Automatically reconciles recent unactivated 180 Pay sessions from 180 Core so users who
-     * finished payment unlock immediately upon opening or refreshing the app.
-     */
-    static async getBillingStatus(userId: string, companyId?: string, userEmail?: string): Promise<SocialBillingStatus> {
-        let company = await this.resolveCompany(companyId, userId, userEmail);
-        let metadata = (typeof company?.metadata === 'object' && company?.metadata) ? company.metadata : {};
+    static async getBillingStatus(userId: string, userEmail?: string): Promise<SocialBillingStatus> {
+        let user = await this.resolveUser(userId, userEmail);
+        let metadata = parseBillingMetadata(user?.billingMetadata);
         let pass = metadata.creatorPass;
         const now = Date.now();
 
-        // Auto-reconcile up to 3 recent unactivated checkout sessions if no active pass is recorded yet
         const hasActiveStoredPass = Boolean(pass?.expiresAt && new Date(pass.expiresAt).getTime() > now);
         const pendingSessions: Array<any> = Array.isArray(metadata.pendingCheckoutSessions)
             ? metadata.pendingCheckoutSessions
@@ -139,13 +93,12 @@ export class SocialBillingService {
                 try {
                     const verified = await this.verifyCheckoutSession(
                         pending.sessionId,
-                        pending.userId || userId,
-                        company?.id || companyId,
-                        userEmail
+                        pending.userId || user.id,
+                        userEmail || user.email
                     );
                     if (verified.settled) {
-                        company = await this.resolveCompany(company?.id || companyId, userId, userEmail);
-                        metadata = (typeof company?.metadata === 'object' && company?.metadata) ? company.metadata : {};
+                        user = await this.resolveUser(user.id, userEmail || user.email);
+                        metadata = parseBillingMetadata(user?.billingMetadata);
                         pass = metadata.creatorPass;
                         break;
                     }
@@ -153,18 +106,14 @@ export class SocialBillingService {
             }
         }
 
-        // Check if there is an active creator pass / monthly subscription
         if (pass && pass.expiresAt) {
             const expiresAtMs = new Date(pass.expiresAt).getTime();
 
             if (expiresAtMs > now) {
-                // PASS IS CURRENTLY ACTIVE!
                 const msRemaining = expiresAtMs - now;
-                // Exact calculation: 24 hours per day (86,400,000 ms)
                 const hoursRemaining = Math.max(0, Math.floor(msRemaining / (1000 * 60 * 60)));
                 const passDaysRemaining = Math.max(1, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)));
                 const isMonthly = pass.type === 'monthly';
-
                 const isCancelled = Boolean(pass.cancelAtPeriodEnd || pass.status === 'CANCELLED');
 
                 return {
@@ -174,8 +123,8 @@ export class SocialBillingService {
                     trialEndDate: null,
                     hasActiveSubscription: isMonthly,
                     hasActivePass: !isMonthly,
-                    passDaysRemaining: passDaysRemaining,
-                    hoursRemaining: hoursRemaining,
+                    passDaysRemaining,
+                    hoursRemaining,
                     subscriptionEndDate: new Date(expiresAtMs).toISOString(),
                     planName: isMonthly ? 'Monthly Creator Subscription ($20/mo)' : `Recharge Pass (${passDaysRemaining}d remaining)`,
                     dailyRate: 0.71,
@@ -191,7 +140,7 @@ export class SocialBillingService {
                         days: pass.days || passDaysRemaining,
                         startsAt: pass.startsAt || new Date().toISOString(),
                         expiresAt: new Date(expiresAtMs).toISOString(),
-                        hoursRemaining: hoursRemaining,
+                        hoursRemaining,
                         cancelAtPeriodEnd: isCancelled,
                         cancelledAt: pass.cancelledAt || null,
                     },
@@ -199,7 +148,6 @@ export class SocialBillingService {
             }
         }
 
-        // Pass has expired or never existed -> Access LOCKED
         const expiredDateStr = pass?.expiresAt ? new Date(pass.expiresAt).toISOString() : null;
         return {
             canAccess: false,
@@ -220,21 +168,15 @@ export class SocialBillingService {
         };
     }
 
-    /**
-     * Activates or extends a creator pass with exact 24-hour daily calculation.
-     * Stacks onto existing time if already active so the creator never loses paid hours.
-     * When `sessionId` is provided, activation is strictly idempotent per session.
-     */
     static async activatePass(
         userId: string,
-        companyId: string | undefined,
         options: { type: 'monthly' | 'recharge'; days?: number; amount?: number; sessionId?: string; userEmail?: string }
     ) {
         const db = prisma as any;
-        const company = await this.resolveCompany(companyId, userId, options.userEmail);
+        const user = await this.resolveUser(userId, options.userEmail);
         const now = Date.now();
 
-        const currentMeta = (typeof company?.metadata === 'object' && company?.metadata) ? company.metadata : {};
+        const currentMeta = parseBillingMetadata(user?.billingMetadata);
         const existingPass = currentMeta.creatorPass;
         const activatedSessionIds: string[] = Array.isArray(existingPass?.activatedSessionIds)
             ? existingPass.activatedSessionIds
@@ -248,15 +190,11 @@ export class SocialBillingService {
         const isMonthly = options.type === 'monthly' || requestedDays >= 28;
         const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
         const days = isMonthly ? 30 : requestedDays;
-
-        // Exact 24-hour daily calculation:
-        // 1 day = 24 * 60 * 60 * 1000 = 86,400,000 ms
         const durationMs = days * 24 * 60 * 60 * 1000;
 
         let startsAt = new Date(now);
         let expiresAt: Date;
 
-        // If existing pass is still active, seamlessly stack the new hours onto existing expiry
         if (existingPass?.expiresAt && new Date(existingPass.expiresAt).getTime() > now) {
             const existingExpiryMs = new Date(existingPass.expiresAt).getTime();
             expiresAt = new Date(existingExpiryMs + durationMs);
@@ -282,7 +220,7 @@ export class SocialBillingService {
             currency: 'USD',
             status: 'ACTIVE',
             activatedAt: new Date().toISOString(),
-            activatedBy: userId,
+            activatedBy: user.id,
             activatedSessionIds: nextSessionIds,
         };
 
@@ -297,34 +235,28 @@ export class SocialBillingService {
         };
 
         try {
-            await db.company.update({
-                where: { id: company.id },
+            await db.user.update({
+                where: { id: user.id },
                 data: {
-                    metadata: updatedMetadata,
+                    billingMetadata: updatedMetadata,
                     subscriptionStatus: 'active',
                 },
             });
         } catch (dbErr) {
-            console.error('[SocialBillingService] Failed to update company metadata:', dbErr);
+            console.error('[SocialBillingService] Failed to update user billingMetadata:', dbErr);
         }
 
         return newPassData;
     }
 
-    /**
-     * Creates a 180 Pay checkout session via 180 Core (`POST /api/v1/checkout/sessions`)
-     * using configured `180_CLIENT_ID` and `180_CLIENT_SECRET`, with resilient local
-     * modal fallback for offline/dev testing. Days >= 28 automatically convert to the $20/mo plan.
-     */
     static async createCheckout(
         userId: string,
-        companyId: string | undefined,
         userEmail: string | undefined,
         options: { type: 'monthly' | 'recharge'; days?: number; returnUrl?: string }
     ) {
         const db = prisma as any;
-        const company = await this.resolveCompany(companyId, userId, userEmail);
-        const resolvedCompanyId = company?.id || companyId;
+        const user = await this.resolveUser(userId, userEmail);
+        const canonicalUserId = user?.id || userId;
 
         const rawDays = options.days ? Math.max(1, options.days) : 30;
         const isMonthly = options.type === 'monthly' || rawDays >= 28;
@@ -355,9 +287,9 @@ export class SocialBillingService {
                         amount,
                         currency: 'USD',
                         title,
-                        customerEmail: userEmail,
+                        customerEmail: userEmail || user?.email,
                         returnUrl,
-                        metadata: { userId, companyId: resolvedCompanyId, userEmail, type, days },
+                        metadata: { userId: canonicalUserId, userEmail: userEmail || user?.email, type, days },
                     }),
                 });
 
@@ -365,9 +297,8 @@ export class SocialBillingService {
                     const remoteData: any = await remoteRes.json();
                     const remoteSessionId = remoteData.sessionId || remoteData.id;
                     if (remoteSessionId) {
-                        // Persist pending session on the company so opening/refreshing the app auto-reconciles it
                         try {
-                            const curMeta = (typeof company?.metadata === 'object' && company?.metadata) ? company.metadata : {};
+                            const curMeta = parseBillingMetadata(user?.billingMetadata);
                             const pending = Array.isArray(curMeta.pendingCheckoutSessions)
                                 ? curMeta.pendingCheckoutSessions
                                 : [];
@@ -375,18 +306,17 @@ export class SocialBillingService {
                                 ...pending.filter((s: any) => s?.sessionId !== remoteSessionId),
                                 {
                                     sessionId: remoteSessionId,
-                                    userId,
-                                    companyId: resolvedCompanyId,
+                                    userId: canonicalUserId,
                                     type,
                                     days,
                                     amount,
                                     createdAt: new Date().toISOString(),
                                 },
                             ].slice(-10);
-                            if (company?.id) {
-                                await db.company.update({
-                                    where: { id: company.id },
-                                    data: { metadata: { ...curMeta, pendingCheckoutSessions: nextPending } },
+                            if (user?.id) {
+                                await db.user.update({
+                                    where: { id: user.id },
+                                    data: { billingMetadata: { ...curMeta, pendingCheckoutSessions: nextPending } },
                                 });
                             }
                         } catch (_) {}
@@ -439,14 +369,12 @@ export class SocialBillingService {
         }
 
         const sessionId = `sub_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-
-        // Activate pass only in non-production simulated/dev fallback when 180 Pay is unavailable
-        const activatedPass = await this.activatePass(userId, resolvedCompanyId, {
+        const activatedPass = await this.activatePass(canonicalUserId, {
             type,
             days,
             amount,
             sessionId,
-            userEmail,
+            userEmail: userEmail || user?.email,
         });
 
         const baseUrl = process.env.API_BASE_URL || 'https://api.180workspace.com';
@@ -465,10 +393,7 @@ export class SocialBillingService {
         };
     }
 
-    /**
-     * Polls 180 Core checkout session settlement status and activates pass once settled.
-     */
-    static async verifyCheckoutSession(sessionId: string, userId: string, companyId?: string, userEmail?: string) {
+    static async verifyCheckoutSession(sessionId: string, userId: string, userEmail?: string) {
         const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
         const statusRes = await fetch(`${identityServer}/api/v1/checkout/sessions/${encodeURIComponent(sessionId)}/status`, {
             method: 'GET',
@@ -484,11 +409,10 @@ export class SocialBillingService {
         let pass: any = null;
         if (isSettled) {
             const meta = data.metadata || {};
-            // Recover stored pending session details in case 180 Core status endpoint omits metadata
             let storedPending: any = null;
             try {
-                const company = await this.resolveCompany(meta.companyId || companyId, meta.userId || userId, meta.userEmail || userEmail);
-                const curMeta = (typeof company?.metadata === 'object' && company?.metadata) ? company.metadata : {};
+                const user = await this.resolveUser(meta.userId || userId, meta.userEmail || userEmail);
+                const curMeta = parseBillingMetadata(user?.billingMetadata);
                 if (Array.isArray(curMeta.pendingCheckoutSessions)) {
                     storedPending = curMeta.pendingCheckoutSessions.find((s: any) => s?.sessionId === sessionId);
                 }
@@ -501,7 +425,6 @@ export class SocialBillingService {
 
             pass = await this.activatePass(
                 meta.userId || storedPending?.userId || userId,
-                meta.companyId || storedPending?.companyId || companyId,
                 {
                     type: resolvedType,
                     days: resolvedDays,
@@ -515,9 +438,6 @@ export class SocialBillingService {
         return { sessionId, status: state || 'pending', settled: isSettled, pass };
     }
 
-    /**
-     * Verifies X-180-Signature HMAC SHA-256 webhook signature and activates creator pass.
-     */
     static async handleWebhook(rawOrParsedBody: any, headers?: Record<string, any>): Promise<any> {
         const secret =
             process.env['180_WEBHOOK_SECRET'] ||
@@ -567,32 +487,24 @@ export class SocialBillingService {
         const obj = payload?.data?.object || payload?.data || payload;
         const meta = obj?.metadata || payload?.metadata || {};
         const targetUserId = meta.userId || obj?.userId || payload?.userId;
-        const targetCompanyId = meta.companyId || obj?.companyId || payload?.companyId;
+        const targetEmail = meta.userEmail || obj?.customerEmail || payload?.email;
 
-        if (targetCompanyId || targetUserId) {
-            await this.activatePass(targetUserId || 'webhook_user', targetCompanyId, {
+        if (targetUserId || targetEmail) {
+            await this.activatePass(targetUserId || String(targetEmail), {
                 type: (meta.type || payload?.type) === 'recharge' ? 'recharge' : 'monthly',
                 days: meta.days || payload?.days ? parseInt(String(meta.days || payload?.days), 10) : undefined,
                 amount: obj?.amount || payload?.amount ? Number(obj?.amount || payload?.amount) : undefined,
+                userEmail: targetEmail,
             });
         }
 
         return { received: true, status: 'processed', eventType: eventType || 'legacy' };
     }
 
-    /**
-     * Cancels an active creator subscription or daily pass (strictly non-refundable).
-     * Marks autoRenew=false and cancelAtPeriodEnd=true so no future charges occur.
-     */
-    static async cancelSubscription(
-        userId: string,
-        companyId: string | undefined,
-        userEmail?: string,
-        reason?: string
-    ) {
+    static async cancelSubscription(userId: string, userEmail?: string, reason?: string) {
         const db = prisma as any;
-        const company = await this.resolveCompany(companyId, userId, userEmail);
-        const currentMeta = (typeof company?.metadata === 'object' && company?.metadata) ? company.metadata : {};
+        const user = await this.resolveUser(userId, userEmail);
+        const currentMeta = parseBillingMetadata(user?.billingMetadata);
         const existingPass = currentMeta.creatorPass;
         const now = Date.now();
 
@@ -609,7 +521,7 @@ export class SocialBillingService {
                 alreadyCancelled: true,
                 refundIssued: false,
                 refundPolicy: 'no_refund' as const,
-                status: await this.getBillingStatus(userId, company.id, userEmail),
+                status: await this.getBillingStatus(user.id, userEmail),
             };
         }
 
@@ -620,16 +532,16 @@ export class SocialBillingService {
             autoRenew: false,
             cancelAtPeriodEnd: true,
             cancelledAt,
-            cancelledBy: userId,
+            cancelledBy: user.id,
             cancelReason: typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 300) : null,
             refundIssued: false,
             refundPolicy: 'no_refund',
         };
 
-        await db.company.update({
-            where: { id: company.id },
+        await db.user.update({
+            where: { id: user.id },
             data: {
-                metadata: {
+                billingMetadata: {
                     ...currentMeta,
                     creatorPass: updatedPass,
                 },
@@ -637,7 +549,6 @@ export class SocialBillingService {
             },
         });
 
-        // Best-effort remote cancellation if a 180 Core subscription id is stored.
         const remoteSubId = existingPass.remoteSubscriptionId || existingPass.subscriptionId;
         if (remoteSubId) {
             const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
@@ -656,13 +567,10 @@ export class SocialBillingService {
             refundIssued: false,
             refundPolicy: 'no_refund' as const,
             message: 'Subscription cancelled. No refund will be issued; access remains until the end of your current period.',
-            status: await this.getBillingStatus(userId, company.id, userEmail),
+            status: await this.getBillingStatus(user.id, userEmail),
         };
     }
 
-    /**
-     * Available plans configuration.
-     */
     static async getPlans() {
         return [
             {

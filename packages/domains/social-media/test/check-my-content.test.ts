@@ -20,7 +20,7 @@ function dbWith(accounts: any[], posts: any[] = []) {
     };
 }
 
-const IG = { id: 'a1', companyId: 'co-1', projectId: 'p1', platform: 'instagram', isActive: true, platformAccountId: '1789' };
+const IG = { id: 'a1', userId: 'co-1', projectId: 'p1', platform: 'instagram', isActive: true, platformAccountId: '1789' };
 
 test('Instagram profile audit is filled from the official API and the recent posts are analysed', async () => {
     const urls: string[] = [];
@@ -29,7 +29,7 @@ test('Instagram profile audit is filled from the official API and the recent pos
         if (url.includes('/media?')) return { data: Array.from({ length: 8 }, (_, i) => ({ caption: i % 2 ? 'Your gums bleed because you floss too little\nmore' : 'Hello everyone, happy Monday', timestamp: day(i * 3), media_type: i % 2 ? 'VIDEO' : 'IMAGE', media_product_type: i % 2 ? 'REELS' : 'FEED', like_count: 30, comments_count: 5 })) };
         return { username: 'northwind', name: 'Northwind Dental', biography: 'Gentle dentistry for nervous adults. Book below', website: 'https://northwind.example', followers_count: 1000, media_count: 120, profile_picture_url: 'https://cdn.example/p.jpg' };
     };
-    const r = await auditConnectedProfile('instagram', { companyId: 'co-1', projectId: 'p1' }, { db: dbWith([IG]), getToken: async () => 'tok', fetchJson });
+    const r = await auditConnectedProfile('instagram', { userId: 'co-1', projectId: 'p1' }, { db: dbWith([IG]), getToken: async () => 'tok', fetchJson });
     assert.ok(urls[0].includes('1789?fields=username,name,biography'));
     assert.equal(r.source, 'connected_account');
     assert.equal(r.fields.handle, 'northwind');
@@ -54,8 +54,8 @@ test('content consistency: cadence, stale account, weak hooks and low engagement
 });
 
 test('LinkedIn and missing accounts give clear, typed errors; other companies cannot read the account', async () => {
-    await assert.rejects(fetchConnectedProfile('linkedin', { companyId: 'co-1', projectId: 'p1' }), (e: any) => e.code === 'PROFILE_API_UNAVAILABLE');
-    await assert.rejects(fetchConnectedProfile('instagram', { companyId: 'co-2', projectId: 'p1' }, { db: dbWith([IG]), getToken: async () => 't', fetchJson: async () => ({}) }), (e: any) => e.code === 'ACCOUNT_REQUIRED');
+    await assert.rejects(fetchConnectedProfile('linkedin', { userId: 'co-1', projectId: 'p1' }), (e: any) => e.code === 'PROFILE_API_UNAVAILABLE');
+    await assert.rejects(fetchConnectedProfile('instagram', { userId: 'co-2', projectId: 'p1' }, { db: dbWith([IG]), getToken: async () => 't', fetchJson: async () => ({}) }), (e: any) => e.code === 'ACCOUNT_REQUIRED');
 });
 
 test('YouTube channel audit uses channel + uploads statistics', async () => {
@@ -66,7 +66,7 @@ test('YouTube channel audit uses channel + uploads statistics', async () => {
         if (url.includes('/videos?')) return { items: ['v1', 'v2', 'v3'].map((id, i) => ({ id, snippet: { title: `I lifted my first ${50 + i}kg at 47`, publishedAt: day(i * 7) }, statistics: { viewCount: '9000', likeCount: '400', commentCount: '50' } })) };
         throw new Error(url);
     };
-    const r = await auditConnectedProfile('youtube', { companyId: 'co-1', projectId: 'p1' }, { db: dbWith([yt]), getToken: async () => 't', fetchJson });
+    const r = await auditConnectedProfile('youtube', { userId: 'co-1', projectId: 'p1' }, { db: dbWith([yt]), getToken: async () => 't', fetchJson });
     assert.equal(r.followers, 5000);
     assert.equal(r.fields.hasCustomUrl, true);
     assert.equal(r.content.postsAnalyzed, 3);
@@ -75,22 +75,22 @@ test('YouTube channel audit uses channel + uploads statistics', async () => {
 
 test('own performance: posts measured against the same platform\'s own median; exemplars need 1.5x', async () => {
     const post = (id: string, hook: string, views: number) => ({
-        id, companyId: 'co-1', projectId: 'p1', status: 'published', title: hook, content: hook, mediaType: 'video', publishedAt: new Date(),
+        id, userId: 'co-1', projectId: 'p1', status: 'published', title: hook, content: hook, mediaType: 'video', publishedAt: new Date(),
         variants: [{ platform: 'instagram', publishStatus: 'published', platformMeta: { metrics: { views } } }], calendarPiece: null,
     });
     const posts = [post('a', 'Weak hook one', 100), post('b', 'Weak hook two', 120), post('c', 'Normal hook', 110), post('d', 'Another normal', 90), post('e', 'I lost 9kg in 10 weeks', 400)];
-    const outcomes = await loadOwnPostOutcomes(dbWith([], posts), { companyId: 'co-1', projectId: 'p1' });
+    const outcomes = await loadOwnPostOutcomes(dbWith([], posts), { userId: 'co-1', projectId: 'p1' });
     assert.equal(outcomes.length, 5);
     const best = outcomes.find((o) => o.postId === 'e')!;
     assert.equal(best.multiple, 3.64);
     assert.equal(best.format, 'reel');
     assert.deepEqual(winningExemplars(outcomes).map((e) => e.hook), ['I lost 9kg in 10 weeks']);
-    assert.equal((await loadOwnPostOutcomes(dbWith([], posts), { companyId: 'co-2', projectId: 'p1' })).length, 0);
+    assert.equal((await loadOwnPostOutcomes(dbWith([], posts), { userId: 'co-2', projectId: 'p1' })).length, 0);
 });
 
 test('Instagram hashtag reader: official hashtag search then top media; null without a connected account', async () => {
     const urls: string[] = [];
-    const read = await instagramHashtagReader({ companyId: 'co-1', projectId: 'p1' }, {
+    const read = await instagramHashtagReader({ userId: 'co-1', projectId: 'p1' }, {
         db: dbWith([IG]), getToken: async () => 't',
         fetchJson: async (url) => {
             urls.push(url);
@@ -104,15 +104,15 @@ test('Instagram hashtag reader: official hashtag search then top media; null wit
     assert.equal(media.length, 1);
     assert.equal(media[0].likes, 120);
     assert.deepEqual(await read!('bad tag!'), []);
-    assert.equal(await instagramHashtagReader({ companyId: 'co-1', projectId: 'p9' }, { db: dbWith([IG]) }), null);
+    assert.equal(await instagramHashtagReader({ userId: 'co-1', projectId: 'p9' }, { db: dbWith([IG]) }), null);
 });
 
 test('YouTube research token: own channel first, then the platform research channel, never another tenant by scope', async () => {
     const { youtubeTokenProvider } = await import('../src/platform-team/youtube-token');
     const accounts = [
-        { id: 'own', companyId: 'c1', projectId: 'p1', platform: 'youtube', isActive: true },
-        { id: 'research', companyId: 'platform', projectId: 'p-ops', platform: 'youtube', isActive: true },
-        { id: 'other-tenant', companyId: 'c2', projectId: 'p2', platform: 'youtube', isActive: true },
+        { id: 'own', userId: 'c1', projectId: 'p1', platform: 'youtube', isActive: true },
+        { id: 'research', userId: 'platform', projectId: 'p-ops', platform: 'youtube', isActive: true },
+        { id: 'other-tenant', userId: 'c2', projectId: 'p2', platform: 'youtube', isActive: true },
     ];
     const queries: any[] = [];
     const db = { socialAccount: { findFirst: async ({ where }: any) => {
@@ -121,16 +121,16 @@ test('YouTube research token: own channel first, then the platform research chan
     } } };
     const getToken = async (a: any) => `token-${a.id}`;
 
-    assert.equal(await youtubeTokenProvider({ companyId: 'c1', projectId: 'p1' }, { db, getToken, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'research' } })(), 'token-own');
-    assert.equal(queries[0].companyId, 'c1');
+    assert.equal(await youtubeTokenProvider({ userId: 'c1', projectId: 'p1' }, { db, getToken, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'research' } })(), 'token-own');
+    assert.equal(queries[0].userId, 'c1');
 
-    assert.equal(await youtubeTokenProvider({ companyId: 'c3', projectId: 'p9' }, { db, getToken, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'research' } })(), 'token-research');
-    assert.equal(await youtubeTokenProvider({ companyId: 'c3', projectId: 'p9' }, { db, getToken, env: {} })(), null);
+    assert.equal(await youtubeTokenProvider({ userId: 'c3', projectId: 'p9' }, { db, getToken, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'research' } })(), 'token-research');
+    assert.equal(await youtubeTokenProvider({ userId: 'c3', projectId: 'p9' }, { db, getToken, env: {} })(), null);
     // The research id must be a YouTube account; any other id resolves to nothing.
-    accounts.push({ id: 'ig', companyId: 'platform', projectId: 'p-ops', platform: 'instagram', isActive: true });
-    assert.equal(await youtubeTokenProvider({ companyId: 'c3', projectId: 'p9' }, { db, getToken, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'ig' } })(), null);
+    accounts.push({ id: 'ig', userId: 'platform', projectId: 'p-ops', platform: 'instagram', isActive: true });
+    assert.equal(await youtubeTokenProvider({ userId: 'c3', projectId: 'p9' }, { db, getToken, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'ig' } })(), null);
 
     // A revoked own token falls back instead of failing the lane.
     const flaky = async (a: any) => { if (a.id === 'own') throw new Error('invalid_grant'); return `token-${a.id}`; };
-    assert.equal(await youtubeTokenProvider({ companyId: 'c1', projectId: 'p1' }, { db, getToken: flaky, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'research' } })(), 'token-research');
+    assert.equal(await youtubeTokenProvider({ userId: 'c1', projectId: 'p1' }, { db, getToken: flaky, env: { YOUTUBE_RESEARCH_ACCOUNT_ID: 'research' } })(), 'token-research');
 });

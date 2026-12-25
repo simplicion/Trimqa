@@ -255,7 +255,7 @@ function createTestEnv() {
         projects: [
             {
                 id: 'p-stress',
-                companyId: 'co-stress',
+                userId: 'co-stress',
                 projectType: 'social_media',
                 deletedAt: null,
                 name: 'HyperScale Brand',
@@ -264,8 +264,8 @@ function createTestEnv() {
             },
         ],
         accounts: [
-            { id: 'a1', companyId: 'co-stress', projectId: 'p-stress', platform: 'instagram', isActive: true },
-            { id: 'a2', companyId: 'co-stress', projectId: 'p-stress', platform: 'linkedin', isActive: true },
+            { id: 'a1', userId: 'co-stress', projectId: 'p-stress', platform: 'instagram', isActive: true },
+            { id: 'a2', userId: 'co-stress', projectId: 'p-stress', platform: 'linkedin', isActive: true },
         ],
     });
     const { llm, calls } = fakeLlm();
@@ -413,9 +413,8 @@ test('Loop Stress Test: 10 calendar variations across durations and cadences', a
             } : undefined;
 
             const { jobId, calendarId } = await env.service.start({
-                companyId: 'co-stress',
+                userId: 'co-stress',
                 projectId: 'p-stress',
-                userId: 'u1',
                 body: {
                     startDate: '2026-10-01',
                     ...tc.input,
@@ -430,7 +429,7 @@ test('Loop Stress Test: 10 calendar variations across durations and cadences', a
             await Promise.all(env.jobs);
 
             // Verify Job Status
-            const job = await env.service.getJob({ companyId: 'co-stress', projectId: 'p-stress', jobId });
+            const job = await env.service.getJob({ userId: 'co-stress', projectId: 'p-stress', jobId });
             if (job.status === 'failed') {
                 console.error(`FAILED CASE [${tc.name}]:`, JSON.stringify(job, null, 2));
                 const cal = env.tables.contentCalendar.find((c) => c.id === calendarId);

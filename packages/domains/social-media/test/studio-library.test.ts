@@ -13,7 +13,7 @@ beforeEach(() => {
     db = createFakeDb();
     db.studioMediaFolder = new FakeModel('studioMediaFolder');
     db.studioMediaAsset = new FakeModel('studioMediaAsset');
-    db.project.rows.push({ id: 'pA', companyId: 'A' }, { id: 'pB', companyId: 'B' });
+    db.project.rows.push({ id: 'pA', userId: 'A' }, { id: 'pB', userId: 'B' });
     setPublishingDb(db);
 });
 after(() => setPublishingDb(null));

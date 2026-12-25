@@ -38,8 +38,8 @@ function fakeDb(seed: { projects: Row[] }) {
     return { tables, project: model('project'), trendReport: model('trendReport'), contentCalendar: model('contentCalendar'), calendarContentPiece: model('calendarContentPiece') };
 }
 
-const PROJECT = { id: 'p1', companyId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Strong After 40', description: 'fitness coaching', socialSettings: { defaultTimezone: 'Asia/Kolkata' } };
-const OTHER = { id: 'p2', companyId: 'co-2', projectType: 'social_media', deletedAt: null, name: 'Other', socialSettings: {} };
+const PROJECT = { id: 'p1', userId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Strong After 40', description: 'fitness coaching', socialSettings: { defaultTimezone: 'Asia/Kolkata' } };
+const OTHER = { id: 'p2', userId: 'co-2', projectType: 'social_media', deletedAt: null, name: 'Other', socialSettings: {} };
 
 function cluster(): ReportCluster {
     return {
@@ -95,12 +95,12 @@ function setup(over: Partial<TrendLabDeps> = {}) {
     return { svc, db, drain, stages, researchCalls: () => researchCalls };
 }
 
-const ctx = { companyId: 'co-1', projectId: 'p1', userId: 'u1' };
+const ctx = { userId: 'co-1', projectId: 'p1' };
 
-test('start validates input, scopes by tenant, and enforces the daily limit', async () => {
+test('start validates input, scopes by user, and enforces the daily limit', async () => {
     const env = setup();
     await assert.rejects(env.svc.start({ ...ctx, body: {} }), (e: any) => e.code === 'INVALID_INPUT');
-    await assert.rejects(env.svc.start({ companyId: 'co-1', projectId: 'p2', userId: 'u', body: { topic: 'creatine' } }), (e: any) => e.statusCode === 404);
+    await assert.rejects(env.svc.start({ userId: 'co-1', projectId: 'p2', body: { topic: 'creatine' } }), (e: any) => e.statusCode === 404);
     for (let i = 0; i < 3; i++) await env.svc.start({ ...ctx, body: { topic: `topic ${i}` } });
     await assert.rejects(env.svc.start({ ...ctx, body: { topic: 'one more' } }), (e: any) => e.statusCode === 429);
     const off = setup({ research: null });
@@ -117,7 +117,7 @@ test('report job: queued -> running -> done with the report; other companies can
     assert.equal(v.topic, 'creatine for women');
     assert.equal(v.report!.clusters[0].metrics.opportunityScore, 77);
     assert.equal((await env.svc.list(ctx)).reports[0].topTrend!.verdict, 'create_now');
-    await assert.rejects(env.svc.get({ companyId: 'co-2', projectId: 'p1', reportId }), (e: any) => e.statusCode === 404);
+    await assert.rejects(env.svc.get({ userId: 'co-2', projectId: 'p1', reportId }), (e: any) => e.statusCode === 404);
 });
 
 test('report job never uses the canned engine and records failures on the row', async () => {
@@ -164,7 +164,7 @@ test('create script: validates, runs the calendar agents, saves in the Trend Lab
     await env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'text', platforms: ['linkedin'] } });
     await env.drain();
     assert.equal(env.db.tables.contentCalendar.filter((c) => c.name === 'Trend Lab').length, 1);
-    await assert.rejects(env.svc.getScript({ companyId: 'co-2', projectId: 'p1', pieceId: job.pieceId }), (e: any) => e.statusCode === 404);
+    await assert.rejects(env.svc.getScript({ userId: 'co-2', projectId: 'p1', pieceId: job.pieceId }), (e: any) => e.statusCode === 404);
 });
 
 test('a script for a format no selected platform supports fails cleanly on the row', async () => {
@@ -198,7 +198,7 @@ test('routes: company context required, 202 on start, errors mapped', async () =
     const env = setup();
     const app = express();
     app.use(express.json());
-    app.use((req: any, _res, next) => { if (req.headers['x-company']) req.user = { companyId: req.headers['x-company'], id: 'u1' }; next(); });
+    app.use((req: any, _res, next) => { if (req.headers['x-company']) req.user = { id: req.headers['x-company'] }; next(); });
     app.use('/projects/:id/trend-lab', createTrendLabRouter(() => env.svc));
     const server = app.listen(0);
     const base = `http://127.0.0.1:${(server.address() as any).port}/projects/p1/trend-lab`;

@@ -6,12 +6,12 @@
  * the same project + platform + value basis (groups under 5 posts are skipped: no stable baseline).
  *
  * Used for: the writer's "hooks that worked for you" exemplars (autopilot) and Trend Lab's performance outlook.
- * Tenant data: always scoped by companyId + projectId and never cached across companies.
+ * User data: always scoped by userId + projectId and never shared across users.
  */
 import { labelAgainstOwnBaseline, OutcomeSample } from '@workspace/ai/content/learning/outcome-model';
 import { readAutopilotPayload } from '@workspace/ai/content/autopilot';
 import type { WinningExemplar } from '@workspace/ai/content/autopilot';
-import { requireCompanyId } from '../tenant-scope';
+import { requireUserId } from '../tenant-scope';
 
 export interface OwnPostOutcome {
     postId: string;
@@ -26,10 +26,10 @@ const MEDIA_FORMAT: Record<string, string> = { video: 'reel', carousel: 'carouse
 
 const firstLine = (t: unknown) => String(t || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 200) || '';
 
-export async function loadOwnPostOutcomes(db: any, params: { companyId: string; projectId: string; limit?: number }): Promise<OwnPostOutcome[]> {
-    const companyId = requireCompanyId(params.companyId);
+export async function loadOwnPostOutcomes(db: any, params: { userId: string; projectId: string; limit?: number }): Promise<OwnPostOutcome[]> {
+    const userId = requireUserId(params.userId);
     const posts: any[] = await db.socialPost.findMany({
-        where: { companyId, projectId: params.projectId, status: 'published' },
+        where: { userId, projectId: params.projectId, status: 'published' },
         orderBy: { publishedAt: 'desc' },
         take: params.limit ?? 300,
         select: {

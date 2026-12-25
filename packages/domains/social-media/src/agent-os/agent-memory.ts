@@ -26,7 +26,7 @@ export class AgentOsError extends Error {
 
 export interface AgentMemoryRow {
     id: string;
-    companyId: string;
+    userId: string;
     projectId: string;
     kind: MemoryKind;
     scope: MemoryScope;
@@ -51,10 +51,10 @@ export interface AgentMemoryDb {
 }
 
 /** Every Social OS service checks project ownership the same way (404 for foreign or unknown projects). */
-export async function requireSocialProject(db: { project: { findFirst(a: any): Promise<any> } }, projectId: string, companyId: string) {
-    if (!companyId) throw new AgentOsError(401, 'COMPANY_REQUIRED', 'Company context required');
+export async function requireSocialProject(db: { project: { findFirst(a: any): Promise<any> } }, projectId: string, userId: string) {
+    if (!userId) throw new AgentOsError(401, 'UNAUTHORIZED', 'Authentication required');
     if (!projectId || typeof projectId !== 'string' || projectId.length > 128) throw new AgentOsError(400, 'PROJECT_ID_REQUIRED', 'projectId is required');
-    const project = await db.project.findFirst({ where: { id: projectId, companyId, projectType: 'social_media', deletedAt: null }, select: { id: true } });
+    const project = await db.project.findFirst({ where: { id: projectId, userId, projectType: 'social_media', deletedAt: null }, select: { id: true } });
     if (!project) throw new AgentOsError(404, 'PROJECT_NOT_FOUND', 'Project not found');
     return project;
 }
@@ -119,35 +119,35 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >=
 export class AgentMemoryService {
     constructor(private readonly db: AgentMemoryDb = prisma as unknown as AgentMemoryDb, private readonly now: () => Date = () => new Date()) {}
 
-    private scope(projectId: string, companyId: string) {
-        return { companyId, projectId };
+    private scope(projectId: string, userId: string) {
+        return { userId, projectId };
     }
 
     /** Stores the preferences found in `prompt`. Returns what was remembered. */
-    async rememberPreferencesFrom(projectId: string, companyId: string, prompt: string, scope: MemoryScope = 'all'): Promise<ExtractedPreference[]> {
+    async rememberPreferencesFrom(projectId: string, userId: string, prompt: string, scope: MemoryScope = 'all'): Promise<ExtractedPreference[]> {
         const prefs = extractPreferences(prompt);
         if (!prefs.length) return [];
-        await requireSocialProject(this.db, projectId, companyId);
-        for (const p of prefs) await this.upsertPreference(projectId, companyId, p, scope);
+        await requireSocialProject(this.db, projectId, userId);
+        for (const p of prefs) await this.upsertPreference(projectId, userId, p, scope);
         return prefs;
     }
 
-    async upsertPreference(projectId: string, companyId: string, p: ExtractedPreference, scope: MemoryScope = 'all') {
-        const where = { ...this.scope(projectId, companyId), kind: 'preference', key: p.key };
+    async upsertPreference(projectId: string, userId: string, p: ExtractedPreference, scope: MemoryScope = 'all') {
+        const where = { ...this.scope(projectId, userId), kind: 'preference', key: p.key };
         const existing = await this.db.agentMemory.findFirst({ where });
         const data = { text: p.text, payload: { value: p.value }, scope, updatedAt: this.now() };
-        if (existing) await this.db.agentMemory.updateMany({ where: { id: existing.id, ...this.scope(projectId, companyId) }, data });
+        if (existing) await this.db.agentMemory.updateMany({ where: { id: existing.id, ...this.scope(projectId, userId) }, data });
         else await this.db.agentMemory.create({ data: { ...where, ...data, weight: 1 } });
     }
 
-    async recordFeedback(projectId: string, companyId: string, input: FeedbackInput) {
-        await requireSocialProject(this.db, projectId, companyId);
+    async recordFeedback(projectId: string, userId: string, input: FeedbackInput) {
+        await requireSocialProject(this.db, projectId, userId);
         if (typeof input?.accepted !== 'boolean') throw new AgentOsError(400, 'VALIDATION_FAILED', 'accepted must be true or false');
         const summary = clip(input.summary, 300);
         const operations = Array.isArray(input.operations) ? input.operations.filter((o) => typeof o === 'string').slice(0, 30).map((o) => o.slice(0, 40)) : [];
         const row = await this.db.agentMemory.create({
             data: {
-                ...this.scope(projectId, companyId),
+                ...this.scope(projectId, userId),
                 kind: input.accepted ? 'proposal_accepted' : 'proposal_rejected',
                 scope: input.agent === 'autopilot' ? 'strategist' : input.agent === 'creative' ? 'all' : 'director',
                 key: null,
@@ -157,12 +157,12 @@ export class AgentMemoryService {
             },
         });
         // A note like "less zoom" on a rejection is also an explicit preference.
-        if (input.note) await this.rememberPreferencesFrom(projectId, companyId, input.note);
+        if (input.note) await this.rememberPreferencesFrom(projectId, userId, input.note);
         return row;
     }
 
-    async recordPerformance(projectId: string, companyId: string, input: PerformanceInput) {
-        await requireSocialProject(this.db, projectId, companyId);
+    async recordPerformance(projectId: string, userId: string, input: PerformanceInput) {
+        await requireSocialProject(this.db, projectId, userId);
         const platform = clip(input?.platform, 40).toLowerCase();
         if (!platform) throw new AgentOsError(400, 'VALIDATION_FAILED', 'platform is required');
         const m = input.metrics || {};
@@ -171,7 +171,7 @@ export class AgentMemoryService {
         const rate = metrics.views > 0 ? engagement / metrics.views : null;
         return this.db.agentMemory.create({
             data: {
-                ...this.scope(projectId, companyId),
+                ...this.scope(projectId, userId),
                 kind: 'performance',
                 scope: 'strategist',
                 key: input.postId ? `post:${clip(input.postId, 64)}` : null,
@@ -182,34 +182,30 @@ export class AgentMemoryService {
         });
     }
 
-    async list(projectId: string, companyId: string, opts: { kind?: string; limit?: number } = {}): Promise<AgentMemoryRow[]> {
-        await requireSocialProject(this.db, projectId, companyId);
+    async list(projectId: string, userId: string, opts: { kind?: string; limit?: number } = {}): Promise<AgentMemoryRow[]> {
+        await requireSocialProject(this.db, projectId, userId);
         const kind = opts.kind && (MEMORY_KINDS as readonly string[]).includes(opts.kind) ? opts.kind : undefined;
         return this.db.agentMemory.findMany({
-            where: { ...this.scope(projectId, companyId), ...(kind ? { kind } : {}) },
+            where: { ...this.scope(projectId, userId), ...(kind ? { kind } : {}) },
             orderBy: { updatedAt: 'desc' },
             take: Math.max(1, Math.min(200, opts.limit || 50)),
         });
     }
 
-    async forget(projectId: string, companyId: string, id: string) {
-        await requireSocialProject(this.db, projectId, companyId);
-        const r = await this.db.agentMemory.deleteMany({ where: { id, ...this.scope(projectId, companyId) } });
+    async forget(projectId: string, userId: string, id: string) {
+        await requireSocialProject(this.db, projectId, userId);
+        const r = await this.db.agentMemory.deleteMany({ where: { id, ...this.scope(projectId, userId) } });
         if (!r.count) throw new AgentOsError(404, 'MEMORY_NOT_FOUND', 'Memory item not found');
     }
 
-    /**
-     * Compact prompt lines for one agent. Returns [] when there is nothing to say. Does not throw for a missing
-     * project (callers already verified it); it simply finds nothing.
-     */
-    async buildMemoryContext(projectId: string, companyId: string, audience: 'director' | 'strategist', opts: { maxChars?: number } = {}): Promise<string[]> {
-        if (!projectId || !companyId) return [];
+    async buildMemoryContext(projectId: string, userId: string, audience: 'director' | 'strategist', opts: { maxChars?: number } = {}): Promise<string[]> {
+        if (!projectId || !userId) return [];
         const rows: AgentMemoryRow[] = await this.db.agentMemory.findMany({
-            where: { ...this.scope(projectId, companyId) },
+            where: { ...this.scope(projectId, userId) },
             orderBy: { updatedAt: 'desc' },
             take: 200,
         });
-        return formatMemoryContext(rows.filter((r) => r.companyId === companyId && r.projectId === projectId), audience, opts.maxChars ?? 1200);
+        return formatMemoryContext(rows.filter((r) => r.userId === userId && r.projectId === projectId), audience, opts.maxChars ?? 1200);
     }
 }
 

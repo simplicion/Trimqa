@@ -13,7 +13,7 @@ import { CraftPlatform, HookScorer, PlatformProfileInput, auditPlatformProfile }
 import { metaGraphUrl } from '../publishing/config';
 import { expectOk, getDb, providerFetch } from '../publishing/http';
 import { SocialTokenVault } from '../publishing/token-vault';
-import { SocialDomainError, VAULT_ACCOUNT_SELECT, requireCompanyId } from '../tenant-scope';
+import { SocialDomainError, VAULT_ACCOUNT_SELECT, requireUserId } from '../tenant-scope';
 import type { MetricsFetcher } from './post-metrics';
 
 export interface RecentPost { text: string; publishedAt: string | null; format: 'reel' | 'carousel' | 'static' | 'text'; likes: number | null; comments: number | null; views: number | null }
@@ -106,13 +106,13 @@ async function youtube(id: string, token: string, f: MetricsFetcher): Promise<Co
     };
 }
 
-export async function fetchConnectedProfile(platform: CraftPlatform, params: { companyId: string; projectId: string }, deps: { db?: any; getToken?: (a: any) => Promise<string>; fetchJson?: MetricsFetcher } = {}): Promise<ConnectedProfile> {
+export async function fetchConnectedProfile(platform: CraftPlatform, params: { userId: string; projectId: string }, deps: { db?: any; getToken?: (a: any) => Promise<string>; fetchJson?: MetricsFetcher } = {}): Promise<ConnectedProfile> {
     if (platform === 'linkedin') {
         throw new SocialDomainError('PROFILE_API_UNAVAILABLE', 422, 'LinkedIn does not share profile fields with apps like this one. Fill in the fields by hand.');
     }
-    const companyId = requireCompanyId(params.companyId);
+    const userId = requireUserId(params.userId);
     const db = deps.db ?? getDb();
-    const account = await db.socialAccount.findFirst({ where: { companyId, projectId: params.projectId, platform, isActive: true }, select: VAULT_ACCOUNT_SELECT });
+    const account = await db.socialAccount.findFirst({ where: { userId, projectId: params.projectId, platform, isActive: true }, select: VAULT_ACCOUNT_SELECT });
     if (!account?.platformAccountId) throw new SocialDomainError('ACCOUNT_REQUIRED', 409, `Connect your ${platform} account first, or fill in the fields by hand.`);
     const token = await (deps.getToken ?? ((a: any) => SocialTokenVault.getAccessToken(a)))(account);
     const f = deps.fetchJson ?? defaultFetch;
@@ -167,7 +167,7 @@ export function contentConsistency(posts: RecentPost[], followers: number | null
 }
 
 /** Rubric audit of the fetched profile fields + content consistency from recent posts. */
-export async function auditConnectedProfile(platform: CraftPlatform, params: { companyId: string; projectId: string }, deps: Parameters<typeof fetchConnectedProfile>[2] = {}) {
+export async function auditConnectedProfile(platform: CraftPlatform, params: { userId: string; projectId: string }, deps: Parameters<typeof fetchConnectedProfile>[2] = {}) {
     const profile = await fetchConnectedProfile(platform, params, deps);
     return {
         source: 'connected_account' as const,

@@ -4,71 +4,9 @@ import { prisma } from '@workspace/db';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
 import { SocialBillingService } from '../api/v1/social-media/billing/social-billing.service';
 import { clearActiveSession, createSessionId, isSessionActive, setActiveSession } from '../services/session/active-session.service';
+import { resolveCanonicalUser, serializePublicUser } from '../services/identity/canonical-user';
 
 const router = Router();
-
-/**
- * Resolves a tenant company strictly scoped to the user/company context.
- * Never falls back to `db.company.findFirst()` across tenants.
- */
-async function resolveUserScopedCompany(
-    db: any,
-    opts: { userId?: string; email?: string; displayName?: string; explicitCompanyId?: string }
-): Promise<any> {
-    const displayName = opts.displayName || (opts.email ? opts.email.split('@')[0] : 'Creator');
-    const workspaceName = `${displayName}'s Studio`;
-    const scopedId =
-        opts.explicitCompanyId &&
-        opts.explicitCompanyId !== 'undefined' &&
-        opts.explicitCompanyId !== 'null'
-            ? opts.explicitCompanyId
-            : opts.userId
-                ? `co_${String(opts.userId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)}`
-                : `co_${Date.now()}`;
-
-    let company: any = null;
-    try {
-        if (opts.explicitCompanyId && opts.explicitCompanyId !== 'undefined' && opts.explicitCompanyId !== 'null') {
-            company = await db.company.findUnique({ where: { id: opts.explicitCompanyId } });
-        }
-        if (!company && opts.email) {
-            const existingUser = await db.user.findFirst({
-                where: { email: opts.email.trim().toLowerCase() },
-                select: { companyId: true },
-            });
-            if (existingUser?.companyId) {
-                company = await db.company.findUnique({ where: { id: existingUser.companyId } });
-            }
-        }
-        if (!company) {
-            company = await db.company.findUnique({ where: { id: scopedId } });
-        }
-        if (!company) {
-            company = await db.company.create({
-                data: {
-                    id: scopedId,
-                    name: workspaceName,
-                    slug: `${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'creator'}-${Date.now()}`,
-                    subscriptionStatus: 'trial',
-                },
-            });
-        } else if (company.name === '180 Social Studio Creator Space' || company.name === 'default_creator_company') {
-            company = await db.company.update({
-                where: { id: company.id },
-                data: { name: workspaceName },
-            });
-        }
-    } catch {
-        company = {
-            id: scopedId,
-            name: workspaceName,
-            companyName: workspaceName,
-            slug: 'workspace',
-        };
-    }
-
-    return company;
-}
 
 function getJwtSecret(): string {
     const s = process.env.JWT_SECRET || process.env.JWT_ACCESS_SECRET;
@@ -88,23 +26,22 @@ function getJwtRefreshSecret(): string {
     return '180_social_studio_refresh_secret_dev';
 }
 
-async function mintTokens(user: any, companyId?: string) {
+async function mintTokens(user: any) {
     const sid = createSessionId();
     const uid = String(user.id);
     await setActiveSession(uid, sid);
 
     const payload = {
-        id: user.id,
-        userId: user.id,
+        id: uid,
+        userId: uid,
         email: user.email,
-        companyId: companyId || user.companyId,
-        role: user.role || 'creator',
+        role: 'user',
         name: user.name || user.username || user.email,
         sid,
     };
 
     const accessToken = jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
-    const refreshToken = jwt.sign({ id: user.id, tokenType: 'refresh', sid }, getJwtRefreshSecret(), { expiresIn: '30d' });
+    const refreshToken = jwt.sign({ id: uid, tokenType: 'refresh', sid }, getJwtRefreshSecret(), { expiresIn: '30d' });
 
     return { accessToken, refreshToken, expiresIn: 7 * 24 * 3600 };
 }
@@ -152,69 +89,40 @@ router.post('/login', async (req: Request, res: Response) => {
                 });
             }
 
-            const db = prisma as any;
-            const uId = verifiedUser.id || verifiedUser.sub || `usr_${Date.now()}`;
+            const uId = verifiedUser.id || verifiedUser.sub;
             const uName = verifiedUser.name || verifiedUser.displayName || normalizedEmail.split('@')[0];
-            const company = await resolveUserScopedCompany(db, {
-                userId: uId,
+            const canonical = await resolveCanonicalUser({
+                userId: uId ? String(uId) : undefined,
                 email: normalizedEmail,
-                displayName: uName,
-                explicitCompanyId: verifiedUser.companyId || verifiedUser.tenantId,
+                name: uName,
+                photoUrl: verifiedUser.avatarUrl || verifiedUser.picture,
+                updateProfile: true,
+                createIfMissing: true,
             });
-            try {
-                await db.user.upsert({
-                    where: { email: normalizedEmail },
-                    update: { name: uName, companyId: company.id },
-                    create: { id: uId, email: normalizedEmail, name: uName, role: verifiedUser.role || 'creator', companyId: company.id },
-                });
-            } catch (_) {}
 
-            const user = { id: uId, email: normalizedEmail, name: uName, role: verifiedUser.role || 'creator', companyId: company.id };
-            const tokens = await mintTokens(user, company.id);
+            const publicUser = serializePublicUser(canonical || { id: String(uId || `usr_${Date.now()}`), email: normalizedEmail, name: uName });
+            const tokens = await mintTokens(publicUser);
             return res.json({
                 token: tokens.accessToken,
                 accessToken: tokens.accessToken,
                 refreshToken: tokens.refreshToken,
                 tokenType: 'Bearer',
                 expiresIn: tokens.expiresIn,
-                user,
-                company: {
-                    _id: company.id,
-                    id: company.id,
-                    companyName: company.name || company.companyName,
-                    slug: company.slug,
-                },
+                user: publicUser,
             });
         }
 
-        // Non-production dev/test lookup without exposing other tenants
-        const db = prisma as any;
-        let user: any = null;
-        try {
-            user = await db.user.findFirst({ where: { email: normalizedEmail } });
-        } catch (dbErr: any) {
-            console.warn('[auth/login] Database lookup warning:', dbErr.message);
-        }
-
-        const displayName = user?.name || normalizedEmail.split('@')[0];
-        const company = await resolveUserScopedCompany(db, {
-            userId: user?.id,
+        // Non-production dev/test lookup isolated by email
+        const canonical = await resolveCanonicalUser({
             email: normalizedEmail,
-            displayName,
-            explicitCompanyId: user?.companyId,
+            createIfMissing: true,
         });
-
-        if (!user) {
-            user = {
-                id: 'creator_usr_' + Date.now(),
-                email: normalizedEmail,
-                name: displayName,
-                role: 'creator',
-                companyId: company.id,
-            };
-        }
-
-        const tokens = await mintTokens(user, company.id);
+        const publicUser = serializePublicUser(canonical || {
+            id: 'creator_usr_' + Date.now(),
+            email: normalizedEmail,
+            name: normalizedEmail.split('@')[0],
+        });
+        const tokens = await mintTokens(publicUser);
 
         return res.json({
             token: tokens.accessToken,
@@ -222,19 +130,7 @@ router.post('/login', async (req: Request, res: Response) => {
             refreshToken: tokens.refreshToken,
             tokenType: 'Bearer',
             expiresIn: tokens.expiresIn,
-            user: {
-                id: user.id,
-                email: user.email,
-                name: user.name,
-                role: user.role,
-                companyId: company.id,
-            },
-            company: {
-                _id: company.id,
-                id: company.id,
-                companyName: company.name || company.companyName,
-                slug: company.slug,
-            },
+            user: publicUser,
         });
     } catch (err: any) {
         console.error('[auth/login] error:', err);
@@ -250,7 +146,6 @@ router.post('/google', async (req: Request, res: Response) => {
             return res.status(400).json({ success: false, error: 'idToken is required' });
         }
 
-        // Always verify Google ID token via Google's tokeninfo endpoint before minting a session
         let verifiedPayload: any = null;
         try {
             const verifyRes = await fetch(
@@ -281,45 +176,25 @@ router.post('/google', async (req: Request, res: Response) => {
         }
 
         const normalizedEmail = String(verifiedPayload.email).trim().toLowerCase();
-        const uId = verifiedPayload.sub ? `google_${verifiedPayload.sub}` : `google_${Date.now()}`;
+        const uId = verifiedPayload.sub ? `google_${verifiedPayload.sub}` : undefined;
         const uName = verifiedPayload.name || normalizedEmail.split('@')[0];
 
-        const db = prisma as any;
-        const company = await resolveUserScopedCompany(db, {
+        const canonical = await resolveCanonicalUser({
             userId: uId,
             email: normalizedEmail,
-            displayName: uName,
+            name: uName,
+            photoUrl: verifiedPayload.picture,
+            updateProfile: true,
+            createIfMissing: true,
         });
 
-        try {
-            await db.user.upsert({
-                where: { email: normalizedEmail },
-                update: {
-                    name: uName,
-                    photoUrl: verifiedPayload.picture,
-                    companyId: company.id,
-                },
-                create: {
-                    id: uId,
-                    email: normalizedEmail,
-                    name: uName,
-                    photoUrl: verifiedPayload.picture,
-                    role: 'creator',
-                    companyId: company.id,
-                },
-            });
-        } catch (_) {}
-
-        const user = {
-            id: uId,
+        const publicUser = serializePublicUser(canonical || {
+            id: uId || `google_${Date.now()}`,
             email: normalizedEmail,
             name: uName,
-            role: 'creator',
-            companyId: company.id,
             photoUrl: verifiedPayload.picture,
-        };
-
-        const tokens = await mintTokens(user, company.id);
+        });
+        const tokens = await mintTokens(publicUser);
 
         return res.json({
             token: tokens.accessToken,
@@ -327,8 +202,7 @@ router.post('/google', async (req: Request, res: Response) => {
             refreshToken: tokens.refreshToken,
             tokenType: 'Bearer',
             expiresIn: tokens.expiresIn,
-            user,
-            company: { _id: company.id, id: company.id, companyName: company.name },
+            user: publicUser,
         });
     } catch (err: any) {
         console.error('[auth/google] error:', err);
@@ -390,7 +264,6 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
         return res.status(forwardRes?.status || 400).json(lastError || { error: 'invalid_grant', error_description: 'Failed to exchange authorization code' });
     }
 
-    // Attempt to hydrate real user profile if missing from token exchange response
     const accessToken = data.access_token || data.token;
     if (accessToken && (!data.user || !data.user.email)) {
         for (const uiUrl of [`${identityServer}/api/oauth/userinfo`, `${identityServer}/api/v1/auth/userinfo`]) {
@@ -409,49 +282,26 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
         }
     }
 
-    // Sync real user and company into Prisma DB and mint durable local Studio session tokens
     if (data.user) {
         try {
-            const db = prisma as any;
-            const uId = data.user.id || data.user.sub || 'user_' + Date.now();
+            const uId = data.user.id || data.user.sub;
             const uEmail = data.user.email;
-            const uName = data.user.name || data.user.displayName || (uEmail ? uEmail.split('@')[0] : 'User');
-
-            const company = await resolveUserScopedCompany(db, {
-                userId: uId,
-                email: uEmail,
-                displayName: uName,
-                explicitCompanyId: data.user.company?.id || data.user.companyId || data.user.tenantId,
-            });
-
-            if (uEmail) {
-                await db.user.upsert({
-                    where: { email: uEmail },
-                    update: {
-                        name: uName,
-                        photoUrl: data.user.avatarUrl || data.user.picture,
-                        companyId: company.id,
-                    },
-                    create: {
-                        id: uId,
-                        email: uEmail,
-                        name: uName,
-                        photoUrl: data.user.avatarUrl || data.user.picture,
-                        companyId: company.id,
-                        role: data.user.role || 'creator',
-                    },
-                });
-            }
-
-            const studioUser = {
-                id: uId,
+            const uName = data.user.name || data.user.displayName || (uEmail ? uEmail.split('@')[0] : 'Creator');
+            const canonical = await resolveCanonicalUser({
+                userId: uId ? String(uId) : undefined,
                 email: uEmail,
                 name: uName,
-                role: data.user.role || 'creator',
-                companyId: company.id,
                 photoUrl: data.user.avatarUrl || data.user.picture,
-            };
-            const studioTokens = await mintTokens(studioUser, company.id);
+                updateProfile: true,
+                createIfMissing: true,
+            });
+            const studioUser = serializePublicUser(canonical || {
+                id: String(uId || `user_${Date.now()}`),
+                email: uEmail,
+                name: uName,
+                photoUrl: data.user.avatarUrl || data.user.picture,
+            });
+            const studioTokens = await mintTokens(studioUser);
             data.sso_access_token = accessToken;
             data.sso_refresh_token = data.refresh_token;
             data.access_token = studioTokens.accessToken;
@@ -461,14 +311,6 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
             data.refreshToken = studioTokens.refreshToken;
             data.expires_in = studioTokens.expiresIn;
             data.user = studioUser;
-
-            data.company = {
-                id: company.id,
-                _id: company.id,
-                name: company.name,
-                companyName: company.name,
-                slug: company.slug,
-            };
         } catch (syncErr: any) {
             console.warn('[oauth/token] DB sync notice:', syncErr.message);
         }
@@ -477,7 +319,7 @@ router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
     return res.json(data);
 });
 
-// POST /api/auth/sso-exchange (Exchanges a 180 Sovereign Identity direct token into a durable Studio session with refreshToken)
+// POST /api/auth/sso-exchange
 router.post('/sso-exchange', async (req: Request, res: Response) => {
     try {
         const rawToken = String(req.body?.token || req.body?.accessToken || '').trim();
@@ -536,43 +378,25 @@ router.post('/sso-exchange', async (req: Request, res: Response) => {
             return res.status(401).json({ success: false, code: 'INVALID_SSO_TOKEN', error: 'Invalid or expired SSO token' });
         }
 
-        const db = prisma as any;
-        const uId = profile.id || profile.sub || `user_${Date.now()}`;
+        const uId = profile.id || profile.sub;
         const uEmail = profile.email ? String(profile.email).trim().toLowerCase() : undefined;
-        const uName = profile.name || profile.displayName || (uEmail ? uEmail.split('@')[0] : 'User');
-        const company = await resolveUserScopedCompany(db, {
-            userId: uId,
-            email: uEmail,
-            displayName: uName,
-            explicitCompanyId: profile.company?.id || profile.companyId || profile.tenantId,
-        });
-
-        if (uEmail) {
-            try {
-                await db.user.upsert({
-                    where: { email: uEmail },
-                    update: { name: uName, photoUrl: profile.avatarUrl || profile.picture, companyId: company.id },
-                    create: {
-                        id: uId,
-                        email: uEmail,
-                        name: uName,
-                        photoUrl: profile.avatarUrl || profile.picture,
-                        companyId: company.id,
-                        role: profile.role || 'creator',
-                    },
-                });
-            } catch (_) {}
-        }
-
-        const studioUser = {
-            id: uId,
+        const uName = profile.name || profile.displayName || (uEmail ? uEmail.split('@')[0] : 'Creator');
+        const canonical = await resolveCanonicalUser({
+            userId: uId ? String(uId) : undefined,
             email: uEmail,
             name: uName,
-            role: profile.role || 'creator',
-            companyId: company.id,
             photoUrl: profile.avatarUrl || profile.picture,
-        };
-        const tokens = await mintTokens(studioUser, company.id);
+            updateProfile: true,
+            createIfMissing: true,
+        });
+
+        const studioUser = serializePublicUser(canonical || {
+            id: String(uId || `user_${Date.now()}`),
+            email: uEmail,
+            name: uName,
+            photoUrl: profile.avatarUrl || profile.picture,
+        });
+        const tokens = await mintTokens(studioUser);
 
         return res.json({
             token: tokens.accessToken,
@@ -583,13 +407,6 @@ router.post('/sso-exchange', async (req: Request, res: Response) => {
             tokenType: 'Bearer',
             expiresIn: tokens.expiresIn,
             user: studioUser,
-            company: {
-                id: company.id,
-                _id: company.id,
-                name: company.name,
-                companyName: company.name,
-                slug: company.slug,
-            },
         });
     } catch (err: any) {
         console.error('[auth/sso-exchange] error:', err);
@@ -600,16 +417,13 @@ router.post('/sso-exchange', async (req: Request, res: Response) => {
 // GET /api/auth/me
 router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
     try {
-        const db = prisma as any;
         const identityServer = process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud';
 
         let userId = req.user?.id;
         let email = req.user?.email;
         let name = req.user?.name;
-        let role = req.user?.role || 'creator';
         let avatarUrl: string | undefined;
 
-        // If email or name is missing, attempt to fetch userinfo from 180 Core using the incoming Bearer token
         const authHeader = req.headers.authorization;
         if ((!email || !name || name === 'Creator') && authHeader) {
             for (const uiUrl of [`${identityServer}/api/oauth/userinfo`, `${identityServer}/api/v1/auth/userinfo`]) {
@@ -625,7 +439,6 @@ router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
                             email = profile.email || email;
                             name = profile.name || profile.displayName || (profile.firstName ? `${profile.firstName} ${profile.lastName || ''}`.trim() : name);
                             avatarUrl = profile.avatarUrl || profile.picture;
-                            role = profile.role || role;
                             break;
                         }
                     }
@@ -635,80 +448,22 @@ router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
             }
         }
 
-        // Check if user exists in database
-        let dbUser: any = null;
-        if (email || userId) {
-            try {
-                dbUser = await db.user.findFirst({
-                    where: {
-                        OR: [
-                            ...(email ? [{ email }] : []),
-                            ...(userId ? [{ id: userId }] : []),
-                        ]
-                    }
-                });
-            } catch (_) {}
-        }
-
-        if (dbUser) {
-            userId = dbUser.id;
-            email = dbUser.email || email;
-            name = dbUser.name || name;
-            avatarUrl = dbUser.photoUrl || dbUser.avatarUrl || avatarUrl;
-            role = dbUser.role || role;
-        }
-
-        const displayName = name || (email ? email.split('@')[0] : 'User');
-        const displayEmail = email || `${userId || 'user'}@180workspace.com`;
-        const defaultWorkspaceName = `${displayName}'s Studio`;
-
-        let companyId = dbUser?.companyId || req.user?.companyId;
-        const company = await resolveUserScopedCompany(db, {
+        const canonical = await resolveCanonicalUser({
             userId,
             email,
-            displayName,
-            explicitCompanyId: companyId,
+            name,
+            photoUrl: avatarUrl,
+            createIfMissing: true,
         });
 
-        // Upsert user in database if not present
-        if (!dbUser && email) {
-            try {
-                await db.user.create({
-                    data: {
-                        id: userId || 'user_' + Date.now(),
-                        email,
-                        name: displayName,
-                        photoUrl: avatarUrl,
-                        role,
-                        companyId: company.id,
-                    }
-                });
-            } catch (_) {}
-        }
-
-        const userObj = {
+        const userObj = serializePublicUser(canonical || {
             id: userId || 'user_active',
-            email: displayEmail,
-            name: displayName,
-            role,
-            companyId: company.id,
-            imageUrl: avatarUrl,
+            email: email || `${userId || 'user'}@180workspace.com`,
+            name: name || 'Creator',
             photoUrl: avatarUrl,
-        };
+        });
 
-        const companyObj = {
-            _id: company.id,
-            id: company.id,
-            companyName: company.name || company.companyName || defaultWorkspaceName,
-            name: company.name || company.companyName || defaultWorkspaceName,
-            slug: company.slug || 'workspace',
-        };
-
-        const billingStatus = await SocialBillingService.getBillingStatus(
-            userObj.id,
-            company.id,
-            email || userObj.email
-        );
+        const billingStatus = await SocialBillingService.getBillingStatus(userObj.id, userObj.email);
         const isPaid = Boolean(billingStatus.hasActiveSubscription || billingStatus.hasActivePass);
         const canAccess = Boolean(billingStatus.canAccess);
         const subscriptionStatus = isPaid
@@ -721,19 +476,12 @@ router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
             : [];
 
         return res.json({
-            // Nested objects expected by mobile and desktop Flutter app
             user: userObj,
-            company: companyObj,
-
-            // Flat root-level fields for backwards compatibility
             id: userObj.id,
             email: userObj.email,
             name: userObj.name,
             role: userObj.role,
-            companyId: company.id,
-            imageUrl: avatarUrl,
-
-            // Live entitlements derived from RDS billing/pass status
+            imageUrl: userObj.imageUrl,
             entitlements: {
                 subscriptionStatus,
                 isPaidPlan: isPaid,
@@ -774,7 +522,6 @@ router.post('/refresh', async (req: Request, res: Response) => {
             const clientId = process.env['180_CLIENT_ID'] || process.env.CLIENT_ID;
             const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.CLIENT_SECRET;
 
-            // Support refreshing 180 Core OAuth refresh tokens via grant_type=refresh_token
             for (const tokenEp of [`${identityServer}/api/oauth/token`, `${identityServer}/api/v1/auth/token`, `${identityServer}/oauth/token`]) {
                 try {
                     const controller = new AbortController();
@@ -804,7 +551,6 @@ router.post('/refresh', async (req: Request, res: Response) => {
                                 id: profile.id || profile.sub || rBody.user?.id || 'user_sso',
                                 email: profile.email || rBody.user?.email,
                                 name: profile.name || rBody.user?.name,
-                                companyId: profile.companyId || profile.tenantId || rBody.user?.companyId,
                             };
                             break;
                         }
@@ -818,7 +564,6 @@ router.post('/refresh', async (req: Request, res: Response) => {
                 }
             }
 
-            // Fallback: check if caller passed a valid 180 Core token directly
             if (!decoded && !sawExplicitUpstreamReject) {
                 try {
                     const resUi = await fetch(`${identityServer}/api/oauth/userinfo`, {
@@ -832,7 +577,6 @@ router.post('/refresh', async (req: Request, res: Response) => {
                                 id: profile.id || profile.sub,
                                 email: profile.email,
                                 name: profile.name,
-                                companyId: profile.companyId || profile.tenantId,
                             };
                         }
                     } else if (resUi.status >= 500 || resUi.status === 429) {
@@ -851,31 +595,23 @@ router.post('/refresh', async (req: Request, res: Response) => {
             return res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
         }
 
-        const db = prisma as any;
-        let user: any = null;
-        let company: any = null;
-        try {
-            user = await db.user.findFirst({
-                where: {
-                    OR: [
-                        { id: decoded.id },
-                        ...(decoded.email ? [{ email: decoded.email }] : []),
-                    ],
-                },
-            });
-            company = await resolveUserScopedCompany(db, {
-                userId: user?.id || decoded.id,
-                email: user?.email || decoded.email,
-                displayName: user?.name || decoded.name,
-                explicitCompanyId: user?.companyId || decoded.companyId,
-            });
-        } catch (_) {}
-
         if (decoded?.sid && decoded?.id && !(await isSessionActive(String(decoded.id), String(decoded.sid)))) {
             return res.status(401).json({ success: false, code: 'SESSION_REPLACED', error: 'Session replaced by a newer login.' });
         }
 
-        const tokens = await mintTokens(user || { id: decoded.id, email: decoded.email, name: decoded.name }, company?.id);
+        const canonical = await resolveCanonicalUser({
+            userId: decoded.id ? String(decoded.id) : undefined,
+            email: decoded.email,
+            name: decoded.name,
+            createIfMissing: true,
+        }).catch(() => null);
+
+        const publicUser = serializePublicUser(canonical || {
+            id: String(decoded.id),
+            email: decoded.email,
+            name: decoded.name,
+        });
+        const tokens = await mintTokens(publicUser);
 
         return res.json({
             token: tokens.accessToken,

@@ -1,15 +1,15 @@
 import { getDb } from '../publishing/http';
 import { AgentMemoryService } from '../agent-os/agent-memory';
-import { requireCompanyId, SocialDomainError } from '../tenant-scope';
+import { requireUserId, SocialDomainError } from '../tenant-scope';
 
 export class DirectorSubagent {
     /**
      * Retrieves current editing rules and director preferences for the project.
      */
-    static async getDirectorPreferences(companyId: string, projectId: string) {
-        requireCompanyId(companyId);
+    static async getDirectorPreferences(userId: string, projectId: string) {
+        requireUserId(userId);
         const memories = await (getDb() as any).agentMemory.findMany({
-            where: { companyId, projectId, kind: 'preference' },
+            where: { userId, projectId, kind: 'preference' },
             orderBy: { updatedAt: 'desc' },
         });
         return {
@@ -24,10 +24,10 @@ export class DirectorSubagent {
      * memory (one row per preference key, project ownership checked). An instruction with no recognised
      * preference is rejected instead of being reported as applied.
      */
-    static async applyEditingRule(companyId: string, projectId: string, ruleInstruction: string, memory = new AgentMemoryService(getDb())) {
-        requireCompanyId(companyId);
+    static async applyEditingRule(userId: string, projectId: string, ruleInstruction: string, memory = new AgentMemoryService(getDb())) {
+        requireUserId(userId);
         if (!projectId) throw new SocialDomainError('VALIDATION_FAILED', 400, 'projectId is required to change editing rules.');
-        const applied = await memory.rememberPreferencesFrom(projectId, companyId, String(ruleInstruction || ''), 'director');
+        const applied = await memory.rememberPreferencesFrom(projectId, userId, String(ruleInstruction || ''), 'director');
         if (!applied.length) {
             throw new SocialDomainError(
                 'RULE_NOT_RECOGNISED',

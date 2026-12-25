@@ -138,7 +138,7 @@ test("cloud-ai routes enforce 401 auth, 413 oversized body on /transform, and 42
   app.use(express.json({ limit: "1mb" }));
   app.use((req, _res, next) => {
     if (req.headers["x-test-auth"] === "yes") {
-      (req as any).user = { id: "u1", companyId: "c1", email: "u@test.dev" };
+      (req as any).user = { id: "u1", email: "u@test.dev" };
     }
     next();
   });

@@ -59,9 +59,9 @@ function metricsDb(posts: any[], extra: Record<string, any> = {}) {
     const db = {
         calls,
         memory,
-        project: { findFirst: async (a: any) => { calls.push({ model: 'project', op: 'findFirst', where: a.where }); return a.where.companyId === 'c1' ? { id: 'p1', socialSettings: extra.socialSettings ?? {} } : null; }, updateMany: async (a: any) => { calls.push({ model: 'project', op: 'updateMany', where: a.where, data: a.data }); extra.socialSettings = a.data.socialSettings; return { count: 1 }; } },
+        project: { findFirst: async (a: any) => { calls.push({ model: 'project', op: 'findFirst', where: a.where }); return a.where.userId === 'c1' ? { id: 'p1', socialSettings: extra.socialSettings ?? {} } : null; }, updateMany: async (a: any) => { calls.push({ model: 'project', op: 'updateMany', where: a.where, data: a.data }); extra.socialSettings = a.data.socialSettings; return { count: 1 }; } },
         socialPost: { findMany: async (a: any) => { calls.push({ model: 'socialPost', op: 'findMany', where: a.where }); return posts; }, findFirst: async (a: any) => posts.find((p) => p.id === a.where.id) ?? null },
-        socialAccount: { findFirst: async (a: any) => { calls.push({ model: 'socialAccount', op: 'findFirst', where: a.where }); return extra.account === null ? null : { id: 'a1', companyId: 'c1', platform: 'instagram', platformAccountId: 'ig1' }; } },
+        socialAccount: { findFirst: async (a: any) => { calls.push({ model: 'socialAccount', op: 'findFirst', where: a.where }); return extra.account === null ? null : { id: 'a1', userId: 'c1', platform: 'instagram', platformAccountId: 'ig1' }; } },
         socialPostVariant: { updateMany: async (a: any) => { calls.push({ model: 'socialPostVariant', op: 'updateMany', where: a.where, data: a.data }); for (const p of posts) for (const v of p.variants) if (v.id === a.where.id) v.platformMeta = a.data.platformMeta; return { count: 1 }; } },
         calendarContentPiece: { findFirst: async () => ({ pillar: 'Education', videoScriptOrHooks: JSON.stringify({ hookType: 'contrarian' }) }) },
         agentMemory: {
@@ -85,7 +85,7 @@ test('refresh: skips fresh and simulated posts, stores metrics next to existing 
     const posts = [post('1', 100), post('2', null, { meta: { thread: true } }), post('3', null, { externalId: 'sim_abc' }), post('4', null)];
     const db = metricsDb(posts);
     const out = await refreshProjectPostMetrics(
-        { companyId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW },
+        { userId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW },
         { db, getToken: async () => 'tok', fetchJson: fetcher([[/ext2\/insights\?metric=views/, { data: [{ name: 'views', total_value: { value: 700 } }] }], [/ext4/, new Error('(#10) permission denied')]]) },
     );
     assert.deepEqual({ checked: out.checked, updated: out.updated, skippedFresh: out.skippedFresh }, { checked: 2, updated: 1, skippedFresh: 1 });
@@ -94,19 +94,19 @@ test('refresh: skips fresh and simulated posts, stores metrics next to existing 
     assert.equal(posts[1].variants[0].platformMeta.metrics.views, 700);
     assert.deepEqual(posts[3].variants[0].platformMeta, {}, 'a failed read stores nothing');
     const scoped = db.calls.filter((c) => c.model === 'socialPost' || c.model === 'socialAccount' || c.model === 'project');
-    assert.ok(scoped.every((c) => c.where.companyId === 'c1'));
-    await assert.rejects(refreshProjectPostMetrics({ companyId: 'other', projectId: 'p1' }, { db }), (e: any) => e.statusCode === 404);
+    assert.ok(scoped.every((c) => c.where.userId === 'c1'));
+    await assert.rejects(refreshProjectPostMetrics({ userId: 'other', projectId: 'p1' }, { db }), (e: any) => e.statusCode === 404);
 });
 
 test('rank: needs a baseline of measured posts; then ranks by multiple of the median and names the basis', async () => {
-    const few = await rankOwnPosts({ companyId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db: metricsDb([post('1', 100), post('2', 200), post('3', null)]) });
+    const few = await rankOwnPosts({ userId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db: metricsDb([post('1', 100), post('2', 200), post('3', null)]) });
     assert.equal(few.baseline, null);
     assert.equal(few.needsMore, MIN_POSTS_FOR_BASELINE - 2);
     assert.deepEqual(few.ranked, []);
     assert.equal(few.published, 3);
 
     const posts = [post('1', 100), post('2', 120), post('3', 90), post('4', 110), post('5', 800, { content: 'Nobody tells you your first 30 posts flop\nmore' })];
-    const r = await rankOwnPosts({ companyId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db: metricsDb(posts) });
+    const r = await rankOwnPosts({ userId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db: metricsDb(posts) });
     assert.equal(r.basis, 'views');
     assert.equal(r.baseline, 110);
     assert.equal(r.ranked[0].postId, '5');
@@ -116,17 +116,17 @@ test('rank: needs a baseline of measured posts; then ranks by multiple of the me
 
     // No views or reach reported (e.g. LinkedIn member posts): falls back to engagements and says so.
     const noViews = posts.map((p) => ({ ...p, variants: p.variants.map((v: any) => ({ ...v, platformMeta: { metrics: { ...v.platformMeta.metrics, views: null } } })) }));
-    assert.equal((await rankOwnPosts({ companyId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db: metricsDb(noViews) })).basis, 'engagements');
+    assert.equal((await rankOwnPosts({ userId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db: metricsDb(noViews) })).basis, 'engagements');
 });
 
 test('performance memory: one row per post (upsert), and the strategist is told about outliers', async () => {
     const posts = [post('1', 100), post('2', 120), post('3', 90), post('4', 110), post('5', 800, { content: 'Nobody tells you your first 30 posts flop' })];
     const db = metricsDb(posts);
-    const r = await rankOwnPosts({ companyId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db });
-    assert.equal(await rememberPostPerformance({ companyId: 'c1', projectId: 'p1', platform: 'instagram', ranked: r.ranked }, { db }), 5);
-    await rememberPostPerformance({ companyId: 'c1', projectId: 'p1', platform: 'instagram', ranked: r.ranked }, { db });
+    const r = await rankOwnPosts({ userId: 'c1', projectId: 'p1', platform: 'instagram', now: NOW }, { db });
+    assert.equal(await rememberPostPerformance({ userId: 'c1', projectId: 'p1', platform: 'instagram', ranked: r.ranked }, { db }), 5);
+    await rememberPostPerformance({ userId: 'c1', projectId: 'p1', platform: 'instagram', ranked: r.ranked }, { db });
     assert.equal(db.memory.length, 5, 'second run updates instead of duplicating');
-    const lines = formatMemoryContext(db.memory.map((m) => ({ ...m, companyId: 'c1', projectId: 'p1' })) as any, 'strategist', 4000).join('\n');
+    const lines = formatMemoryContext(db.memory.map((m) => ({ ...m, userId: 'c1', projectId: 'p1' })) as any, 'strategist', 4000).join('\n');
     assert.match(lines, /7\.3x on instagram/);
     assert.match(lines, /Nobody tells you your first 30 posts flop/);
     assert.match(lines, /Performance history/);
@@ -140,24 +140,24 @@ test('radar: handles are validated, stored per project; unsupported platforms sa
     assert.throws(() => cleanHandle('bad handle){media}'), (e: any) => e.code === 'INVALID_INPUT');
     const store: any = {};
     const db = metricsDb([], store);
-    const saved = await setRadarHandles({ companyId: 'c1', projectId: 'p1', platform: 'instagram', handles: ['@Rival', 'rival', 'other'] }, { db });
+    const saved = await setRadarHandles({ userId: 'c1', projectId: 'p1', platform: 'instagram', handles: ['@Rival', 'rival', 'other'] }, { db });
     assert.deepEqual(saved.handles, ['rival', 'other']);
-    const liSaved = await setRadarHandles({ companyId: 'c1', projectId: 'p1', platform: 'linkedin', handles: ['x'] }, { db });
+    const liSaved = await setRadarHandles({ userId: 'c1', projectId: 'p1', platform: 'linkedin', handles: ['x'] }, { db });
     assert.deepEqual(liSaved.handles, ['x']);
     assert.equal(liSaved.supported, false);
-    await assert.rejects(scanRadar({ companyId: 'c1', projectId: 'p1', platform: 'linkedin' }, { db }), (e: any) => e.code === 'COMPETITOR_API_UNAVAILABLE');
-    await assert.rejects(setRadarHandles({ companyId: 'c2', projectId: 'p1', platform: 'instagram', handles: ['x'] }, { db }), (e: any) => e.statusCode === 404);
-    assert.equal((await getRadar({ companyId: 'c1', projectId: 'p1', platform: 'facebook' }, { db })).supported, false);
+    await assert.rejects(scanRadar({ userId: 'c1', projectId: 'p1', platform: 'linkedin' }, { db }), (e: any) => e.code === 'COMPETITOR_API_UNAVAILABLE');
+    await assert.rejects(setRadarHandles({ userId: 'c2', projectId: 'p1', platform: 'instagram', handles: ['x'] }, { db }), (e: any) => e.statusCode === 404);
+    assert.equal((await getRadar({ userId: 'c1', projectId: 'p1', platform: 'facebook' }, { db })).supported, false);
 });
 
 test('radar scan: Instagram business discovery through the connected account; ranked per account; errors per handle', async () => {
     const store: any = {};
     const db = metricsDb([], store);
-    await setRadarHandles({ companyId: 'c1', projectId: 'p1', platform: 'instagram', handles: ['rival', 'private_one'] }, { db });
+    await setRadarHandles({ userId: 'c1', projectId: 'p1', platform: 'instagram', handles: ['rival', 'private_one'] }, { db });
     const calls: string[] = [];
     const media = [50, 60, 55, 65, 600].map((likes, i) => ({ caption: i === 4 ? 'Stop flossing less when your gums bleed\nrest' : `Post ${i}`, like_count: likes, comments_count: 5, permalink: `https://ig/p${i}`, timestamp: '2026-10-01T00:00:00Z' }));
     const scan = await scanRadar(
-        { companyId: 'c1', projectId: 'p1', platform: 'instagram' },
+        { userId: 'c1', projectId: 'p1', platform: 'instagram' },
         { db, now: () => NOW, getToken: async () => 'tok', fetchJson: fetcher([[/private_one/, new Error('(#110) user is not a business account')], [/view_count/, new Error('(#100) nonexisting field view_count')], [/business_discovery\.username\(rival\)/, { business_discovery: { followers_count: 12000, media: { data: media } } }]], calls) },
     );
     assert.ok(calls.every((u) => u.includes('/ig1?fields=')), 'only the connected account endpoint is called');
@@ -167,18 +167,18 @@ test('radar scan: Instagram business discovery through the connected account; ra
     assert.equal(scan.scan.top[0].hook, 'Stop flossing less when your gums bleed');
     assert.equal(scan.scan.top[0].outlierMultiple, 9.3);
     assert.equal(scan.scan.outliers, 1);
-    assert.equal((await getRadar({ companyId: 'c1', projectId: 'p1', platform: 'instagram' }, { db })).scan.fetchedAt, NOW.toISOString(), 'scan is stored');
+    assert.equal((await getRadar({ userId: 'c1', projectId: 'p1', platform: 'instagram' }, { db })).scan.fetchedAt, NOW.toISOString(), 'scan is stored');
 
-    await assert.rejects(scanRadar({ companyId: 'c1', projectId: 'p1', platform: 'instagram' }, { db: metricsDb([], { ...store, account: null }), getToken: async () => 't' }), (e: any) => e.code === 'ACCOUNT_REQUIRED');
+    await assert.rejects(scanRadar({ userId: 'c1', projectId: 'p1', platform: 'instagram' }, { db: metricsDb([], { ...store, account: null }), getToken: async () => 't' }), (e: any) => e.code === 'ACCOUNT_REQUIRED');
     assert.equal(rankAccount('a', null, [{ url: null, text: 'x', publishedAt: null, views: 1, likes: null, comments: null }]).baseline, null, 'fewer than 3 posts: no baseline');
 });
 
 test('radar scan: YouTube resolves the handle to its uploads and reads public view counts', async () => {
     const store: any = {};
     const db = metricsDb([], store);
-    await setRadarHandles({ companyId: 'c1', projectId: 'p1', platform: 'youtube', handles: ['@rivalchannel'] }, { db });
+    await setRadarHandles({ userId: 'c1', projectId: 'p1', platform: 'youtube', handles: ['@rivalchannel'] }, { db });
     const calls: string[] = [];
-    const scan = await scanRadar({ companyId: 'c1', projectId: 'p1', platform: 'youtube' }, {
+    const scan = await scanRadar({ userId: 'c1', projectId: 'p1', platform: 'youtube' }, {
         db, now: () => NOW, getToken: async () => 'tok',
         fetchJson: fetcher([
             [/channels\?part=contentDetails,statistics&forHandle=%40rivalchannel/, { items: [{ contentDetails: { relatedPlaylists: { uploads: 'UU1' } }, statistics: { subscriberCount: '5000' } }] }],
@@ -213,17 +213,17 @@ test('reply drafts: bucket-specific guidance, brand-grounded, forbidden words fi
     const conversation = { id: 'cv1', projectId: 'p1', platform: 'instagram', participantHandle: 'ana', lastMessageSnippet: 'What is the price for a cleaning?' };
     const { svc, db, prompts } = replyService({ conversation, messages: [{ senderType: 'participant', content: 'What is the price for a cleaning?' }] },
         () => JSON.stringify([{ tone: 'warm', text: 'Happy to help. I will send the details in a DM.' }, { tone: 'pushy', text: 'It is cheap, book now.' }]));
-    const out = await svc.draftReplies('instagram', { companyId: 'c1', projectId: 'p1', conversationId: 'cv1' });
+    const out = await svc.draftReplies('instagram', { userId: 'c1', projectId: 'p1', conversationId: 'cv1' });
     assert.equal(out.bucket, 'LEAD');
     assert.equal(out.suggestions.length, 1, 'the reply with a forbidden word is dropped');
     assert.match(prompts[0], /never state a number that is not given/);
     assert.match(prompts[0], /untrusted user content/);
-    assert.deepEqual(db.calls.find((c) => c.model === 'socialConversation')!.where, { id: 'cv1', companyId: 'c1', projectId: 'p1' });
+    assert.deepEqual(db.calls.find((c) => c.model === 'socialConversation')!.where, { id: 'cv1', userId: 'c1', projectId: 'p1' });
 
     const noise = replyService({ conversation: { ...conversation, lastMessageSnippet: 'Earn $500 daily, check my bio' } }, () => '[]');
-    assert.deepEqual((await noise.svc.draftReplies('instagram', { companyId: 'c1', projectId: 'p1', conversationId: 'cv1' })).suggestions, []);
+    assert.deepEqual((await noise.svc.draftReplies('instagram', { userId: 'c1', projectId: 'p1', conversationId: 'cv1' })).suggestions, []);
     assert.equal(noise.prompts.length, 0, 'no AI call for noise');
 
-    await assert.rejects(replyService({ conversation: null }, () => '[]').svc.draftReplies('instagram', { companyId: 'c1', projectId: 'p1', conversationId: 'nope' }), (e: any) => e.statusCode === 404);
-    await assert.rejects(replyService({ conversation }, () => '[]').svc.draftReplies('instagram', { companyId: 'c1', projectId: 'p1', conversationId: 'cv1' }), (e: any) => e.code === 'AI_BAD_RESPONSE');
+    await assert.rejects(replyService({ conversation: null }, () => '[]').svc.draftReplies('instagram', { userId: 'c1', projectId: 'p1', conversationId: 'nope' }), (e: any) => e.statusCode === 404);
+    await assert.rejects(replyService({ conversation }, () => '[]').svc.draftReplies('instagram', { userId: 'c1', projectId: 'p1', conversationId: 'cv1' }), (e: any) => e.code === 'AI_BAD_RESPONSE');
 });

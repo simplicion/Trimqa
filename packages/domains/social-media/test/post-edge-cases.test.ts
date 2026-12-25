@@ -30,7 +30,7 @@ function makeDb() {
     setPublishingDb(db);
     return db;
 }
-const asCompany = <T>(companyId: string, fn: () => Promise<T>) => requestContext.run({ companyId, userId: 'u-1' }, fn);
+const asUser = <T>(userId: string, fn: () => Promise<T>) => requestContext.run({ userId }, fn);
 const code = (re: string) => (e: any) => e?.code === re;
 
 // ── pure guards ──────────────────────────────────────────────────────────────
@@ -48,7 +48,7 @@ test('parseScheduledFor: rejects past and invalid times, allows the grace window
 });
 
 test('sanitizePostUpdate: strips server-owned fields and refuses approval/publish statuses', () => {
-    const out = sanitizePostUpdate({ content: 'x', companyId: 'evil', approvedVersion: 9, versionNumber: 9, publishedLinks: {}, status: 'scheduled' });
+    const out = sanitizePostUpdate({ content: 'x', userId: 'evil', approvedVersion: 9, versionNumber: 9, publishedLinks: {}, status: 'scheduled' });
     assert.deepEqual(out, { content: 'x', status: 'scheduled' });
     for (const s of ['approved', 'published', 'publishing', 'partially_published']) {
         assert.throws(() => sanitizePostUpdate({ status: s }), code('STATUS_NOT_SETTABLE'), s);
@@ -101,50 +101,50 @@ test('reviewLinkState and accountTokenHealth', () => {
 
 test('updatePost: editing a scheduled post keeps schedule and clears stale approval requirement', async () => {
     const db = makeDb();
-    await db.project.create({ data: { id: 'proj-1', companyId: 'co-1', socialSettings: { approvalRequired: false } } });
+    await db.project.create({ data: { id: 'proj-1', userId: 'co-1', socialSettings: { approvalRequired: false } } });
     await db.socialPost.create({
-        data: { id: 'p1', companyId: 'co-1', projectId: 'proj-1', content: 'v1 copy', status: 'scheduled', versionNumber: 1, approvedVersion: 1, scheduledFor: new Date(Date.now() + DAY) },
+        data: { id: 'p1', userId: 'co-1', projectId: 'proj-1', content: 'v1 copy', status: 'scheduled', versionNumber: 1, approvedVersion: 1, scheduledFor: new Date(Date.now() + DAY) },
     });
     await db.socialPostVariant.create({ data: { id: 'v-ig', postId: 'p1', platform: 'instagram', customContent: 'v1 copy' } });
 
-    await asCompany('co-1', () => SocialPostService.updatePost('p1', { scheduledFor: new Date(Date.now() + 2 * DAY) }, 'u-1'));
+    await asUser('co-1', () => SocialPostService.updatePost('p1', { scheduledFor: new Date(Date.now() + 2 * DAY) }, 'co-1'));
     let row = await db.socialPost.findFirst({ where: { id: 'p1' } });
     assert.equal(row.status, 'scheduled');
     assert.equal(row.versionNumber, 1);
 
-    const updated: any = await asCompany('co-1', () => SocialPostService.updatePost('p1', { content: 'v2 copy' }, 'u-1'));
+    const updated: any = await asUser('co-1', () => SocialPostService.updatePost('p1', { content: 'v2 copy' }, 'co-1'));
     row = await db.socialPost.findFirst({ where: { id: 'p1' } });
     assert.equal(row.versionNumber, 2);
     assert.equal(row.status, 'scheduled');
     assert.equal(updated.reapprovalRequired, false);
 });
 
-test('updatePost: mass assignment, past schedule, published posts and cross-tenant ids are refused', async () => {
+test('updatePost: mass assignment, past schedule, published posts and cross-user ids are refused', async () => {
     const db = makeDb();
-    await db.socialPost.create({ data: { id: 'p2', companyId: 'co-1', content: 'x', status: 'draft' } });
-    await db.socialPost.create({ data: { id: 'p3', companyId: 'co-1', content: 'x', status: 'published' } });
-    await db.socialPost.create({ data: { id: 'p-other', companyId: 'co-2', content: 'x', status: 'draft' } });
+    await db.socialPost.create({ data: { id: 'p2', userId: 'co-1', content: 'x', status: 'draft' } });
+    await db.socialPost.create({ data: { id: 'p3', userId: 'co-1', content: 'x', status: 'published' } });
+    await db.socialPost.create({ data: { id: 'p-other', userId: 'co-2', content: 'x', status: 'draft' } });
 
-    await assert.rejects(asCompany('co-1', () => SocialPostService.updatePost('p2', { status: 'approved' } as any)), code('STATUS_NOT_SETTABLE'));
-    await assert.rejects(asCompany('co-1', () => SocialPostService.updatePost('p2', { scheduledFor: new Date(Date.now() - DAY) })), code('SCHEDULE_IN_PAST'));
-    await assert.rejects(asCompany('co-1', () => SocialPostService.updatePost('p3', { content: 'y' })), code('POST_ALREADY_PUBLISHED'));
-    await assert.rejects(asCompany('co-1', () => SocialPostService.updatePost('p-other', { content: 'y' })), code('NOT_FOUND'));
+    await assert.rejects(asUser('co-1', () => SocialPostService.updatePost('p2', { status: 'approved' } as any)), code('STATUS_NOT_SETTABLE'));
+    await assert.rejects(asUser('co-1', () => SocialPostService.updatePost('p2', { scheduledFor: new Date(Date.now() - DAY) })), code('SCHEDULE_IN_PAST'));
+    await assert.rejects(asUser('co-1', () => SocialPostService.updatePost('p3', { content: 'y' })), code('POST_ALREADY_PUBLISHED'));
+    await assert.rejects(asUser('co-1', () => SocialPostService.updatePost('p-other', { content: 'y' })), code('NOT_FOUND'));
 
-    await asCompany('co-1', () => SocialPostService.updatePost('p2', { content: 'y', companyId: 'co-2', approvedVersion: 1 } as any));
+    await asUser('co-1', () => SocialPostService.updatePost('p2', { content: 'y', userId: 'co-2', approvedVersion: 1 } as any));
     const row = await db.socialPost.findFirst({ where: { id: 'p2' } });
-    assert.equal(row.companyId, 'co-1');
+    assert.equal(row.userId, 'co-1');
     assert.equal(row.approvedVersion, null);
     assert.equal(row.content, 'y');
 });
 
 test('updatePost: variants sent on update are applied, published variants are left alone', async () => {
     const db = makeDb();
-    await db.socialPost.create({ data: { id: 'p4', companyId: 'co-1', content: 'base', status: 'draft' } });
+    await db.socialPost.create({ data: { id: 'p4', userId: 'co-1', content: 'base', status: 'draft' } });
     await db.socialPostVariant.create({ data: { id: 'v-li', postId: 'p4', platform: 'linkedin', customContent: 'old li' } });
     await db.socialPostVariant.create({ data: { id: 'v-x', postId: 'p4', platform: 'x', customContent: 'old x' } });
     await db.socialPostVariant.create({ data: { id: 'v-yt', postId: 'p4', platform: 'youtube', customContent: 'live', publishStatus: 'published' } });
 
-    await asCompany('co-1', () =>
+    await asUser('co-1', () =>
         SocialPostService.updatePost('p4', { variants: [{ platform: 'linkedin', customContent: 'new li' }, { platform: 'threads', customContent: 'th' }, { platform: 'youtube', customContent: 'edited' }] }),
     );
     const vs = await db.socialPostVariant.findMany({ where: { postId: 'p4' } });
@@ -159,13 +159,13 @@ test('updatePost: variants sent on update are applied, published variants are le
 
 test('disconnecting an account pauses its scheduled posts with a reason; published ones are untouched', async () => {
     const db = makeDb();
-    await db.socialAccount.create({ data: { id: 'acc-1', companyId: 'co-1', platform: 'instagram', accountName: 'Brand IG' } });
-    await db.socialPost.create({ data: { id: 'sp-1', companyId: 'co-1', status: 'scheduled', socialAccountId: 'acc-1', content: 'a' } });
-    await db.socialPost.create({ data: { id: 'sp-2', companyId: 'co-1', status: 'approved', content: 'b' } });
+    await db.socialAccount.create({ data: { id: 'acc-1', userId: 'co-1', platform: 'instagram', accountName: 'Brand IG' } });
+    await db.socialPost.create({ data: { id: 'sp-1', userId: 'co-1', status: 'scheduled', socialAccountId: 'acc-1', content: 'a' } });
+    await db.socialPost.create({ data: { id: 'sp-2', userId: 'co-1', status: 'approved', content: 'b' } });
     await db.socialPostVariant.create({ data: { postId: 'sp-2', platform: 'instagram', socialAccountId: 'acc-1' } });
-    await db.socialPost.create({ data: { id: 'sp-3', companyId: 'co-1', status: 'published', socialAccountId: 'acc-1', content: 'c' } });
+    await db.socialPost.create({ data: { id: 'sp-3', userId: 'co-1', status: 'published', socialAccountId: 'acc-1', content: 'c' } });
 
-    const r: any = await asCompany('co-1', () => SocialAccountService.disconnectAccount('acc-1'));
+    const r: any = await asUser('co-1', () => SocialAccountService.disconnectAccount('acc-1'));
     assert.equal(r.pausedPosts, 2);
     const p1 = await db.socialPost.findFirst({ where: { id: 'sp-1' } });
     assert.equal(p1.status, 'draft');
@@ -177,13 +177,13 @@ test('disconnecting an account pauses its scheduled posts with a reason; publish
 
 test('scheduler final failure notifies the author with the provider error; manual publish and pending retries do not', async () => {
     const db = makeDb();
-    await db.socialPost.create({ data: { id: 'fp', companyId: 'co-1', projectId: 'proj-1', createdById: 'u-9', title: 'Launch', content: 'x', status: 'publishing', publishAttemptCount: 9 } });
+    await db.socialPost.create({ data: { id: 'fp', userId: 'co-1', projectId: 'proj-1', createdById: 'u-9', title: 'Launch', content: 'x', status: 'publishing', publishAttemptCount: 9 } });
     await db.socialPostVariant.create({ data: { postId: 'fp', platform: 'instagram', publishStatus: 'failed', lastError: 'Media aspect ratio not supported', lastErrorRetryable: false } });
 
-    await PublishDispatcher.summarize('fp', { companyId: 'co-1', trigger: 'manual' } as any);
+    await PublishDispatcher.summarize('fp', { userId: 'co-1', trigger: 'manual' } as any);
     assert.equal(db.notification.rows.length, 0);
 
-    await PublishDispatcher.summarize('fp', { companyId: 'co-1', trigger: 'scheduler' } as any);
+    await PublishDispatcher.summarize('fp', { userId: 'co-1', trigger: 'scheduler' } as any);
     assert.equal(db.notification.rows.length, 1);
     const n = db.notification.rows[0];
     assert.equal(n.userId, 'u-9');

@@ -7,11 +7,10 @@ pushRoutes.get('/status', (_req, res) => {
 });
 pushRoutes.post('/test', async (req: Request, res: Response) => {
   const user = (req as any).user;
-  if (!user?.id || !user?.companyId) {
+  if (!user?.id) {
     return res.status(401).json({ success: false, error: 'Authentication required' });
   }
   const result = await sendPushToUser({
-    companyId: String(user.companyId),
     userId: String(user.id),
     title: 'Trimqa',
     body: 'Notifications are live on this device.',
@@ -52,8 +51,8 @@ installSocialPushHooks();
 
 function scope(req: Request) {
   const user = (req as any).user;
-  if (!user?.id || !user?.companyId) return null;
-  return { userId: String(user.id), companyId: String(user.companyId) };
+  if (!user?.id) return null;
+  return { userId: String(user.id) };
 }
 
 /** Never echo a push token back; clients only need to know one is registered. */
@@ -128,7 +127,7 @@ router.get('/devices', async (req: Request, res: Response) => {
   if (!s) return res.status(401).json({ success: false, error: 'Authentication required' });
   try {
     const current = requestDeviceId(req);
-    const raw = await listDevices(s.companyId, s.userId);
+    const raw = await listDevices(s.userId);
     const aggregated = aggregateDevices(raw, current);
     return res.json({ success: true, devices: aggregated });
   } catch (err) {
@@ -140,7 +139,7 @@ router.delete('/devices/:deviceId', async (req: Request, res: Response) => {
   const s = scope(req);
   if (!s) return res.status(401).json({ success: false, error: 'Authentication required' });
   try {
-    const removed = await revokeDevice(s.companyId, s.userId, String(req.params.deviceId));
+    const removed = await revokeDevice(s.userId, String(req.params.deviceId));
     return removed ? res.json({ success: true }) : res.status(404).json({ success: false, error: 'Device not found' });
   } catch (err) {
     return failure(res, err);

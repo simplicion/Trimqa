@@ -3,24 +3,19 @@ import { VideoStudioService } from "./video-studio.service";
 import { MobileAIDirectRequestSchema, brandStyleDefaults, describeDirectorContext } from "@workspace/video-contracts";
 import { loadDirectorContext } from "../../media-editor/director-context";
 
-/**
- * The tenant decides whose AI key and credits are used, so it comes only from the verified JWT (`req.user`), never
- * from a header, body or query value, and there is no "default_company" fallback: no company means 401.
- */
-function companyOf(req: any, res: Response): string | null {
-  const companyId = req.user?.companyId;
-  if (!companyId) {
+function userOf(req: any, res: Response): string | null {
+  const userId = req.user?.id;
+  if (!userId) {
     res.status(401).json({ success: false, error: "UNAUTHENTICATED", message: "Authentication required" });
     return null;
   }
-  return String(companyId);
+  return String(userId);
 }
 
-/** Agent OS hooks for the Director (run log + per-project memory), injectable for tests. */
 export interface DirectorAgentOs {
-  createEmitter(companyId: string, projectId?: string): any;
-  memoryContext(projectId: string, companyId: string): Promise<string[]>;
-  rememberPreferences(projectId: string, companyId: string, prompt: string): Promise<unknown>;
+  createEmitter(userId: string, projectId?: string): any;
+  memoryContext(projectId: string, userId: string): Promise<string[]>;
+  rememberPreferences(projectId: string, userId: string, prompt: string): Promise<unknown>;
 }
 let agentOsOverride: DirectorAgentOs | null = null;
 export function setDirectorAgentOs(v: DirectorAgentOs | null) {
@@ -32,14 +27,13 @@ function directorAgentOs(): DirectorAgentOs {
   const { AgentMemoryService } = require("@workspace/social-media");
   const memory = new AgentMemoryService();
   return {
-    createEmitter: (companyId, projectId) =>
-      runs.createAgentRunEmitter({ store: runs.getDefaultAgentEventStore(), agent: "director", scope: projectId ? { companyId, projectId } : null }),
-    memoryContext: (projectId, companyId) => memory.buildMemoryContext(projectId, companyId, "director"),
-    rememberPreferences: (projectId, companyId, prompt) => memory.rememberPreferencesFrom(projectId, companyId, prompt, "director"),
+    createEmitter: (userId, projectId) =>
+      runs.createAgentRunEmitter({ store: runs.getDefaultAgentEventStore(), agent: "director", scope: projectId ? { userId, projectId } : null }),
+    memoryContext: (projectId, userId) => memory.buildMemoryContext(projectId, userId, "director"),
+    rememberPreferences: (projectId, userId, prompt) => memory.rememberPreferencesFrom(projectId, userId, prompt, "director"),
   };
 }
 
-/** Unexpected errors are logged server-side; the client gets a generic message (no internals). */
 function sendInternal(res: Response, scope: string, err: any) {
   console.error(`[VideoStudio] ${scope} failed:`, err?.message || err);
   return res.status(500).json({ success: false, error: "INTERNAL", message: "Unexpected error" });
@@ -47,10 +41,10 @@ function sendInternal(res: Response, scope: string, err: any) {
 
 export class VideoStudioController {
   static async listProjects(req: any, res: Response) {
-    const companyId = companyOf(req, res);
-    if (!companyId) return;
+    const userId = userOf(req, res);
+    if (!userId) return;
     try {
-      const projects = await VideoStudioService.listProjects(companyId);
+      const projects = await VideoStudioService.listProjects(userId);
       return res.status(200).json({ success: true, data: projects });
     } catch (err: any) {
       return sendInternal(res, "listProjects", err);
@@ -58,10 +52,10 @@ export class VideoStudioController {
   }
 
   static async getProject(req: any, res: Response) {
-    const companyId = companyOf(req, res);
-    if (!companyId) return;
+    const userId = userOf(req, res);
+    if (!userId) return;
     try {
-      const project = await VideoStudioService.getProject(req.params.id, companyId);
+      const project = await VideoStudioService.getProject(req.params.id, userId);
       if (!project) {
         return res.status(404).json({ success: false, error: "Project not found" });
       }
@@ -72,8 +66,8 @@ export class VideoStudioController {
   }
 
   static async saveProject(req: any, res: Response) {
-    const companyId = companyOf(req, res);
-    if (!companyId) return;
+    const userId = userOf(req, res);
+    if (!userId) return;
     try {
       const { id, name, editIR, templatePreset } = req.body;
 
@@ -81,7 +75,7 @@ export class VideoStudioController {
         return res.status(400).json({ success: false, error: "Missing name or editIR payload" });
       }
 
-      const project = await VideoStudioService.saveProject(companyId, {
+      const project = await VideoStudioService.saveProject(userId, {
         id,
         name,
         editIR,
@@ -95,12 +89,11 @@ export class VideoStudioController {
   }
 
   static async executeAIDirector(req: any, res: Response) {
-    // Mobile form: the client supplies its own media analysis (media never leaves the device).
     if (req.body && typeof req.body === "object" && req.body.media !== undefined) {
       return VideoStudioController.executeMobileAIDirector(req, res);
     }
-    const companyId = companyOf(req, res);
-    if (!companyId) return;
+    const userId = userOf(req, res);
+    if (!userId) return;
     try {
       const { prompt, stylePreset, telemetry, currentEditIR, availableAssets, selectedClipId, playheadSec, projectId, calendarPieceId, postId, history } = req.body;
 
@@ -108,14 +101,13 @@ export class VideoStudioController {
         return res.status(400).json({ success: false, error: "Missing prompt parameter" });
       }
 
-      // Brand + script context for the web Media Studio (only the verified company is trusted).
       const str = (v: any) => (typeof v === "string" && v.length > 0 && v.length <= 128 ? v : undefined);
-      const ctx = await loadDirectorContext({ companyId, projectId: str(projectId), calendarPieceId: str(calendarPieceId), postId: str(postId) }).catch(() => ({ warnings: [] as string[] }));
+      const ctx = await loadDirectorContext({ userId, projectId: str(projectId), calendarPieceId: str(calendarPieceId), postId: str(postId) }).catch(() => ({ warnings: [] as string[] }));
       const contextSections = (ctx as any).brand || (ctx as any).piece ? describeDirectorContext(ctx as any, brandStyleDefaults((ctx as any).brand)) : undefined;
 
       const socialProjectId = (ctx as any).brand?.projectId || str(projectId);
       const agentOs = directorAgentOs();
-      const memoryContext = socialProjectId ? await agentOs.memoryContext(socialProjectId, companyId).catch(() => []) : [];
+      const memoryContext = socialProjectId ? await agentOs.memoryContext(socialProjectId, userId).catch(() => []) : [];
       let finalContextSections = contextSections ? [...contextSections] : [];
       if (memoryContext.length) {
         finalContextSections.push(`## Project memory (this project only)`, ...memoryContext, ``);
@@ -124,19 +116,18 @@ export class VideoStudioController {
       const result = await VideoStudioService.executeAIDirector({
         contextSections: finalContextSections.length ? finalContextSections : undefined,
         prompt,
-        companyId,
+        userId,
         stylePreset,
         telemetry,
         currentEditIR,
         availableAssets,
         selectedClipId,
         playheadSec,
-        // Earlier chat turns (role/content), capped; the director normalises and ignores anything else.
         history: Array.isArray(history) ? history.slice(-12) : undefined,
       });
 
       if (socialProjectId && prompt) {
-        agentOs.rememberPreferences(socialProjectId, companyId, prompt).catch((e: any) => console.warn("[AI Director] memory", e?.message || e));
+        agentOs.rememberPreferences(socialProjectId, userId, prompt).catch((e: any) => console.warn("[AI Director] memory", e?.message || e));
       }
 
       return res.status(200).json({ success: true, data: result });
@@ -154,38 +145,30 @@ export class VideoStudioController {
         issues: parsed.error.errors.map((e) => ({ path: e.path.join("."), message: e.message })),
       });
     }
-    // AI keys are per workspace: only trust the authenticated user's company, never a header/body value.
-    const companyId = companyOf(req, res);
-    if (!companyId) return;
+    const userId = userOf(req, res);
+    if (!userId) return;
     try {
       const { projectId, calendarPieceId, postId } = parsed.data;
-      const context = await loadDirectorContext({ companyId, projectId, calendarPieceId, postId });
-      // Only a project the brand loader verified for this company scopes the run log and the memory.
+      const context = await loadDirectorContext({ userId, projectId, calendarPieceId, postId });
       const socialProjectId = context.brand?.projectId;
       const agentOs = directorAgentOs();
-      const events = agentOs.createEmitter(companyId, socialProjectId);
-      const memoryContext = socialProjectId ? await agentOs.memoryContext(socialProjectId, companyId).catch(() => []) : [];
-      const data = await VideoStudioService.executeMobileAIDirector(parsed.data, companyId, context, { events, memoryContext });
+      const events = agentOs.createEmitter(userId, socialProjectId);
+      const memoryContext = socialProjectId ? await agentOs.memoryContext(socialProjectId, userId).catch(() => []) : [];
+      const data = await VideoStudioService.executeMobileAIDirector(parsed.data, userId, context, { events, memoryContext });
       if (socialProjectId && parsed.data.prompt) {
-        // Explicit preferences in the creator's words ("less zoom", "smaller captions") are remembered per project.
-        agentOs.rememberPreferences(socialProjectId, companyId, parsed.data.prompt).catch((e: any) => console.warn("[AI Director] memory", e?.message || e));
+        agentOs.rememberPreferences(socialProjectId, userId, parsed.data.prompt).catch((e: any) => console.warn("[AI Director] memory", e?.message || e));
       }
       return res.status(200).json({ success: true, data });
     } catch (err: any) {
       console.error("[AI Director][mobile]", err?.message || err);
-      if (err?.code === "COMPANY_NOT_FOUND") return res.status(404).json({ success: false, error: "COMPANY_NOT_FOUND" });
       return res.status(500).json({ success: false, error: "AI_DIRECTOR_FAILED", message: "The AI Director could not process this request. Please try again." });
     }
   }
 
-  // POST /render was removed: it rendered on the server and accepted a client-chosen `outputPath` (arbitrary file
-  // write). Media processing runs only on the user's device (desktop app / phone); no client called this route.
-
   static async generateFromPrompt(req: any, res: Response) {
-    const companyId = companyOf(req, res);
-    if (!companyId) return;
+    const userId = userOf(req, res);
+    if (!userId) return;
     try {
-      const userId = req.user?.id;
       const { prompt, targetAspect, customStyleKey, skillId } = req.body;
 
       if (!prompt || typeof prompt !== "string") {
@@ -194,7 +177,6 @@ export class VideoStudioController {
 
       const result = await VideoStudioService.generateFromPrompt({
         prompt,
-        companyId,
         userId,
         targetAspect,
         customStyleKey,

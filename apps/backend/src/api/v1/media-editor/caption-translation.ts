@@ -52,9 +52,8 @@ export function parseTranslateCaptionsBody(body: any): TranslateCaptionsBody | {
 }
 
 export async function translateCaptionsHandler(req: Request, res: Response) {
-  // Only the caller's own company (verified JWT); never a body/header value.
-  const companyId = (req as any).user?.companyId;
-  if (!companyId) return res.status(401).json({ success: false, error: "UNAUTHENTICATED", message: "Authentication required" });
+  const userId = (req as any).user?.id;
+  if (!userId) return res.status(401).json({ success: false, error: "UNAUTHENTICATED", message: "Authentication required" });
 
   const body = parseTranslateCaptionsBody(req.body);
   if ("error" in body) return res.status(400).json({ success: false, error: "INVALID_REQUEST", message: body.error });
@@ -62,7 +61,7 @@ export async function translateCaptionsHandler(req: Request, res: Response) {
   let client: { generate: (prompt: string, options?: any) => Promise<string> } | null = null;
   try {
     const { AICompanyConfigService, AIProviderService } = require("@workspace/ai");
-    const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
+    const { settings } = await AICompanyConfigService.getCompanyAISettings(String(userId));
     const hasAnyKey = Boolean(
       settings?.geminiKey ||
       settings?.openaiKey ||

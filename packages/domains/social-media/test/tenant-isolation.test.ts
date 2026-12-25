@@ -2,13 +2,13 @@
  * Run: npx tsx --test --test-force-exit packages/domains/social-media/test/tenant-isolation.test.ts
  *
  * Phase 0 security fixes (docs/social-studio-mobile/PRODUCTION_GAP_AUDIT.md):
- *   - syncVideoFromStudio, legacy content calendars and engagement rules are scoped to the caller's company
- *     (another company's id is a 404 and nothing is written);
+ *   - syncVideoFromStudio, legacy content calendars and engagement rules are scoped to the caller's userId
+ *     (another user's id is a 404 and nothing is written);
  *   - publishing never picks an arbitrary account for a post without one (ACCOUNT_NOT_CONNECTED);
  *   - responses never carry the legacy plaintext token columns, and the engagement dispatcher never falls back to them;
  *   - the Meta webhook verify token has no built-in default (missing env -> 503).
  * The database is an in-memory stand-in implementing just the Prisma calls these services make (including relation
- * filters such as `calendar: { companyId }` and `include: { socialAccount: { select } }`).
+ * filters such as `calendar: { userId }` and `include: { socialAccount: { select } }`).
  */
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,7 +139,7 @@ function createDb() {
     db.socialConversation.relations.socialAccount = byId('socialAccount', 'socialAccountId');
     db.socialConversation.relations.project = byId('project', 'projectId');
     db.socialConversation.relations.messages = () => [];
-    // Relation filters (e.g. `calendar: { companyId }`) compare plain fields of the related row.
+    // Relation filters (e.g. `calendar: { userId }`) compare plain fields of the related row.
     modelMatch = (row, where) => Object.entries(where).every(([k, v]) => row[k] === v);
     return db;
 }
@@ -148,25 +148,25 @@ let db: ReturnType<typeof createDb>;
 
 function seed() {
     db = createDb();
-    db.project.rows.push({ id: 'proj-1', companyId: 'co-1', projectType: 'social_media', deletedAt: null }, { id: 'proj-2', companyId: 'co-2', projectType: 'social_media', deletedAt: null });
+    db.project.rows.push({ id: 'proj-1', userId: 'co-1', projectType: 'social_media', deletedAt: null }, { id: 'proj-2', userId: 'co-2', projectType: 'social_media', deletedAt: null });
     db.contentCalendar.rows.push(
-        { id: 'cal-1', companyId: 'co-1', name: 'Acme March', metadata: {} },
-        { id: 'cal-2', companyId: 'co-2', name: 'Globex March', metadata: {} },
+        { id: 'cal-1', userId: 'co-1', name: 'Acme March', metadata: {} },
+        { id: 'cal-2', userId: 'co-2', name: 'Globex March', metadata: {} },
     );
     db.calendarContentPiece.rows.push(
-        { id: 'piece-1', calendarId: 'cal-1', companyId: 'co-1', headline: 'Acme hook', status: 'draft' },
-        // legacy row: no companyId of its own, belongs to co-2 through its calendar
-        { id: 'piece-2', calendarId: 'cal-2', companyId: null, headline: 'Globex hook', status: 'draft' },
+        { id: 'piece-1', calendarId: 'cal-1', userId: 'co-1', headline: 'Acme hook', status: 'draft' },
+        // legacy row: no userId of its own, belongs to co-2 through its calendar
+        { id: 'piece-2', calendarId: 'cal-2', userId: null, headline: 'Globex hook', status: 'draft' },
     );
     db.socialPost.rows.push(
-        { id: 'post-1', companyId: 'co-1', calendarPieceId: 'piece-1', status: 'draft', content: 'a', mediaUrls: [] },
-        { id: 'post-2', companyId: 'co-2', calendarPieceId: 'piece-2', status: 'draft', content: 'b', mediaUrls: [] },
+        { id: 'post-1', userId: 'co-1', calendarPieceId: 'piece-1', status: 'draft', content: 'a', mediaUrls: [] },
+        { id: 'post-2', userId: 'co-2', calendarPieceId: 'piece-2', status: 'draft', content: 'b', mediaUrls: [] },
         // a co-2 post pointing at co-1's piece id must never be touched by co-1's sync
-        { id: 'post-x', companyId: 'co-2', calendarPieceId: 'piece-1', status: 'draft', content: 'x', mediaUrls: [] },
+        { id: 'post-x', userId: 'co-2', calendarPieceId: 'piece-1', status: 'draft', content: 'x', mediaUrls: [] },
     );
     db.socialAccount.rows.push(
-        { id: 'acc-1', companyId: 'co-1', platform: 'instagram', platformAccountId: 'ig-1', accountName: 'Acme', username: 'acme', isActive: true, reauthRequired: false, accessToken: PLAINTEXT, refreshToken: PLAINTEXT },
-        { id: 'acc-2', companyId: 'co-2', platform: 'instagram', platformAccountId: 'ig-2', accountName: 'Globex', username: 'globex', isActive: true, reauthRequired: false, accessToken: PLAINTEXT, refreshToken: PLAINTEXT },
+        { id: 'acc-1', userId: 'co-1', platform: 'instagram', platformAccountId: 'ig-1', accountName: 'Acme', username: 'acme', isActive: true, reauthRequired: false, accessToken: PLAINTEXT, refreshToken: PLAINTEXT },
+        { id: 'acc-2', userId: 'co-2', platform: 'instagram', platformAccountId: 'ig-2', accountName: 'Globex', username: 'globex', isActive: true, reauthRequired: false, accessToken: PLAINTEXT, refreshToken: PLAINTEXT },
     );
     setPublishingDb(db);
 }
@@ -232,34 +232,34 @@ test('content calendar: update / delete of another company\'s calendar is a 404 
     assert.ok(db.calendarContentPiece.rows.some((p) => p.id === 'piece-1'));
 });
 
-test('content calendar: owner can update (companyId cannot be changed) and delete', async () => {
-    const updated = await ContentCalendarService.updateCalendar('cal-1', { name: 'Acme April', companyId: 'co-2', id: 'other' }, 'co-1');
+test('content calendar: owner can update (userId cannot be changed) and delete', async () => {
+    const updated = await ContentCalendarService.updateCalendar('cal-1', { name: 'Acme April', userId: 'co-2', id: 'other' }, 'co-1');
     assert.equal(updated.name, 'Acme April');
-    assert.equal(db.contentCalendar.rows.find((c) => c.id === 'cal-1')!.companyId, 'co-1');
-    // moving the calendar to another company's project is a 404
+    assert.equal(db.contentCalendar.rows.find((c) => c.id === 'cal-1')!.userId, 'co-1');
+    // moving the calendar to another user's project is a 404
     await assert.rejects(ContentCalendarService.updateCalendar('cal-1', { projectId: 'proj-2' }, 'co-1'), is404);
 
     const res = await ContentCalendarService.deleteCalendar('cal-1', 'co-1');
     assert.equal(res.success, true);
     assert.ok(!db.contentCalendar.rows.some((c) => c.id === 'cal-1'));
     assert.ok(!db.calendarContentPiece.rows.some((p) => p.id === 'piece-1'));
-    assert.ok(db.contentCalendar.rows.some((c) => c.id === 'cal-2'), 'other company untouched');
+    assert.ok(db.contentCalendar.rows.some((c) => c.id === 'cal-2'), 'other user untouched');
 });
 
-test('content calendar: piece update is scoped (own piece, legacy piece of another company, wrong calendar)', async () => {
+test('content calendar: piece update is scoped (own piece, legacy piece of another user, wrong calendar)', async () => {
     await assert.rejects(ContentCalendarService.updateCalendarPiece('piece-1', { headline: 'pwned' }, 'co-2'), is404);
     await assert.rejects(ContentCalendarService.updateCalendarPiece('piece-2', { headline: 'pwned' }, 'co-1'), is404);
     await assert.rejects(ContentCalendarService.updateCalendarPiece('piece-1', { headline: 'x' }, 'co-1', 'cal-2'), is404);
     assert.equal(db.calendarContentPiece.writes.length, 0);
 
-    const piece = await ContentCalendarService.updateCalendarPiece('piece-1', { headline: 'New hook', calendarId: 'cal-2', companyId: 'co-2' }, 'co-1', 'cal-1');
+    const piece = await ContentCalendarService.updateCalendarPiece('piece-1', { headline: 'New hook', calendarId: 'cal-2', userId: 'co-2' }, 'co-1', 'cal-1');
     assert.equal(piece.headline, 'New hook');
     const row = db.calendarContentPiece.rows.find((p) => p.id === 'piece-1')!;
     assert.equal(row.calendarId, 'cal-1');
-    assert.equal(row.companyId, 'co-1');
+    assert.equal(row.userId, 'co-1');
 });
 
-test('content calendar: create with another company\'s project is a 404 before any AI call or write', async () => {
+test('content calendar: create with another user\'s project is a 404 before any AI call or write', async () => {
     await assert.rejects(ContentCalendarService.createCalendar({ projectId: 'proj-2', name: 'x' }, { id: 'u1' }, 'co-1'), is404);
     assert.equal(db.contentCalendar.writes.length, 0);
 });
@@ -268,14 +268,14 @@ test('content calendar: create with another company\'s project is a 404 before a
 
 const ruleDto = (extra: Record<string, any> = {}) => ({ name: 'Blueprint DM', triggerType: 'comment_keyword' as const, triggerKeywords: ['BLUEPRINT'], actionDmTemplate: 'Hi {name}', ...extra });
 
-test('engagement rule: another company\'s project / account / post is a 404 and no rule is created', async () => {
+test('engagement rule: another user\'s project / account / post is a 404 and no rule is created', async () => {
     await assert.rejects(EngagementRuleService.createRule('co-1', ruleDto({ socialAccountId: 'acc-2' })), is404);
     await assert.rejects(EngagementRuleService.createRule('co-1', ruleDto({ postId: 'post-2' })), is404);
     await assert.rejects(EngagementRuleService.createRule('co-1', ruleDto({ projectId: 'proj-2' })), is404);
     assert.equal(db.socialEngagementRule.rows.length, 0);
 
     const rule = await EngagementRuleService.createRule('co-1', ruleDto({ socialAccountId: 'acc-1', postId: 'post-1', projectId: 'proj-1' }));
-    assert.equal(rule.companyId, 'co-1');
+    assert.equal(rule.userId, 'co-1');
     assert.equal(rule.socialAccountId, 'acc-1');
 });
 
@@ -303,14 +303,14 @@ test('getRule response embeds the account without any token field', async () => 
 });
 
 test('inbox getConversation response embeds the account without any token field', async () => {
-    db.socialConversation.rows.push({ id: 'conv-1', companyId: 'co-1', socialAccountId: 'acc-1', platform: 'instagram', isRead: true });
-    const conv = await requestContext.run({ companyId: 'co-1' }, () => SocialInboxService.getConversation('conv-1'));
+    db.socialConversation.rows.push({ id: 'conv-1', userId: 'co-1', socialAccountId: 'acc-1', platform: 'instagram', isRead: true });
+    const conv = await requestContext.run({ userId: 'co-1' }, () => SocialInboxService.getConversation('conv-1'));
     assert.equal(conv.socialAccount.id, 'acc-1');
     noTokens(conv.socialAccount, 'getConversation().socialAccount');
-    await assert.rejects(requestContext.run({ companyId: 'co-2' }, () => SocialInboxService.getConversation('conv-1')));
+    await assert.rejects(requestContext.run({ userId: 'co-2' }, () => SocialInboxService.getConversation('conv-1')));
 });
 
-test('engagement dispatcher never uses the legacy plaintext token (vault only) and never another company\'s account', async () => {
+test('engagement dispatcher never uses the legacy plaintext token (vault only) and never another user\'s account', async () => {
     process.env.SOCIAL_TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
     const calls: string[] = [];
     const original = globalThis.fetch;
@@ -320,14 +320,14 @@ test('engagement dispatcher never uses the legacy plaintext token (vault only) a
     }) as any;
     try {
         const rule = { id: 'r1', name: 'r', actionAutoLike: true, actionPublicReplies: ['Sent!'], actionSendDm: true, actionDmTemplate: 'Hi', actionEnableAiAgent: false };
-        const event = { companyId: 'co-1', socialAccountId: 'acc-1', platform: 'instagram', eventType: 'comment' as const, commentId: 'c1', senderId: 's1', senderHandle: 'fan', text: 'BLUEPRINT' };
+        const event = { userId: 'co-1', socialAccountId: 'acc-1', platform: 'instagram', eventType: 'comment' as const, commentId: 'c1', senderId: 's1', senderHandle: 'fan', text: 'BLUEPRINT' };
         // acc-1 has only plaintext columns and no vault credential: nothing may be sent with that token.
         const out = await EngagementDispatcher.executeEngagement(rule, event);
         assert.ok(out.error && /credential|reconnect/i.test(out.error), `explains the missing credentials: ${out.error}`);
         assert.equal(out.publicReplySent, undefined);
         assert.ok(!calls.some((c) => c.includes(PLAINTEXT)), 'the plaintext token never reaches a provider');
 
-        // An event naming another company's account resolves nothing.
+        // An event naming another user's account resolves nothing.
         const cross = await EngagementDispatcher.executeEngagement(rule, { ...event, socialAccountId: 'acc-2' });
         assert.match(cross.error || '', /not found/);
     } finally {
@@ -340,7 +340,7 @@ test('engagement dispatcher never uses the legacy plaintext token (vault only) a
 test('ensureVariants: a post with no variants and no account throws ACCOUNT_NOT_CONNECTED and creates nothing', async () => {
     delete process.env.SIMULATE_SOCIAL_PUBLISHING;
     delete process.env.ALLOW_SIMULATED_PUBLISHING;
-    const post = { id: 'post-1', companyId: 'co-1', projectId: null, socialAccountId: null, content: 'a', mediaUrls: [] };
+    const post = { id: 'post-1', userId: 'co-1', projectId: null, socialAccountId: null, content: 'a', mediaUrls: [] };
     await assert.rejects(PublishDispatcher.ensureVariants(post), (e: any) => e instanceof PublishError && e.code === 'ACCOUNT_NOT_CONNECTED' && e.httpStatus === 409);
     assert.equal(db.socialPostVariant.rows.length, 0, 'acc-1 (active, same company) was not picked');
 

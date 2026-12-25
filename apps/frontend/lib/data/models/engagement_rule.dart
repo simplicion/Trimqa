@@ -3,7 +3,7 @@ import '../../core/util/json.dart';
 class EngagementRule {
   EngagementRule({
     required this.id,
-    required this.companyId,
+    required this.userId,
     required this.name,
     this.projectId,
     this.socialAccountId,
@@ -38,7 +38,7 @@ class EngagementRule {
   });
 
   final String id;
-  final String companyId;
+  final String userId;
   final String name;
   final String? projectId;
   final String? socialAccountId;
@@ -74,9 +74,9 @@ class EngagementRule {
 
   bool get isActive => status == 'active';
 
-  factory EngagementRule.fromJson(Json j) => EngagementRule(
+      factory EngagementRule.fromJson(Json j) => EngagementRule(
         id: jStrOr(j['id'], ''),
-        companyId: jStrOr(j['companyId'], ''),
+        userId: jStrOr(j['userId'] ?? j['companyId'], ''),
         name: jStrOr(j['name'], 'Engagement Rule'),
         projectId: jStr(j['projectId']),
         socialAccountId: jStr(j['socialAccountId']),

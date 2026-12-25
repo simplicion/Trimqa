@@ -1,12 +1,12 @@
 import { prisma } from '@workspace/db';
 import { sendPushToUser } from '../../../services/push/fcm.service';
 import {
-    ALLOWED_VOICE_IDS,
     VideoAgentError,
     VideoAgentProvider,
     createRenderJob,
     normalizeProvider,
 } from './video-agent.service';
+import { ALLOWED_VOICE_IDS } from './video-agent-guard';
 import { resolveSkillsForJob } from './video-agent-skills.service';
 import { resolveEditingStyleForJob } from './video-agent-styles.service';
 import {
@@ -18,7 +18,6 @@ import {
 
 export interface ScheduleCalendarAi2dInput {
     userId: string;
-    companyId: string;
     calendarId: string;
     calendarPieceIds: string[];
     provider?: VideoAgentProvider;
@@ -64,12 +63,12 @@ function toPublicAutomation(row: any) {
 }
 
 export async function listCalendarAi2dAutomations(params: {
-    companyId: string;
+    userId: string;
     calendarId: string;
 }) {
     const db = prisma as any;
     const calendar = await db.contentCalendar.findFirst({
-        where: { id: params.calendarId, companyId: params.companyId },
+        where: { id: params.calendarId, userId: params.userId },
         select: { id: true, projectId: true, metadata: true, name: true },
     });
     if (!calendar) {
@@ -78,12 +77,12 @@ export async function listCalendarAi2dAutomations(params: {
 
     const [automations, accounts] = await Promise.all([
         db.videoCalendarAutomation.findMany({
-            where: { calendarId: calendar.id, companyId: params.companyId },
+            where: { calendarId: calendar.id, userId: params.userId },
             orderBy: { triggerAt: 'asc' },
         }),
         db.socialAccount.findMany({
             where: {
-                companyId: params.companyId,
+                userId: params.userId,
                 isActive: true,
                 ...(calendar.projectId ? { OR: [{ projectId: calendar.projectId }, { projectId: null }] } : {}),
             },
@@ -115,7 +114,7 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
     }
 
     const calendar = await db.contentCalendar.findFirst({
-        where: { id: params.calendarId, companyId: params.companyId },
+        where: { id: params.calendarId, userId: params.userId },
         select: { id: true, projectId: true },
     });
     if (!calendar) {
@@ -127,13 +126,12 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
         ? await db.userVideoAgentAccount.findFirst({
               where: {
                   userId: params.userId,
-                  companyId: params.companyId,
                   provider: params.provider,
                   status: 'CONNECTED',
               },
           })
         : await db.userVideoAgentAccount.findFirst({
-              where: { userId: params.userId, companyId: params.companyId, status: 'CONNECTED' },
+              where: { userId: params.userId, status: 'CONNECTED' },
               orderBy: { isDefault: 'desc' },
           });
     if (!connectedEngine) {
@@ -147,7 +145,6 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
     if (params.styleId) {
         await resolveEditingStyleForJob({
             userId: params.userId,
-            companyId: params.companyId,
             styleId: params.styleId,
         });
     }
@@ -162,7 +159,7 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
     }
 
     const accounts: any[] = await db.socialAccount.findMany({
-        where: { id: { in: selectedAccountIds }, companyId: params.companyId, isActive: true },
+        where: { id: { in: selectedAccountIds }, userId: params.userId, isActive: true },
         select: { id: true, platform: true },
     });
     if (accounts.length === 0) {
@@ -186,7 +183,7 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
         where: {
             id: { in: pieceIds },
             calendarId: calendar.id,
-            calendar: { companyId: params.companyId },
+            calendar: { userId: params.userId },
         },
         select: { id: true, dateScheduled: true, postingTimeTz: true },
     });
@@ -220,7 +217,6 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
         const row = await db.videoCalendarAutomation.upsert({
             where: { calendarPieceId: piece.id },
             update: {
-                companyId: params.companyId,
                 userId: params.userId,
                 calendarId: calendar.id,
                 projectId: calendar.projectId || null,
@@ -243,7 +239,6 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
                 lastError: null,
             },
             create: {
-                companyId: params.companyId,
                 userId: params.userId,
                 calendarId: calendar.id,
                 calendarPieceId: piece.id,
@@ -283,14 +278,14 @@ export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInpu
 }
 
 export async function disableCalendarAi2dBatch(params: {
-    companyId: string;
+    userId: string;
     calendarId: string;
     calendarPieceIds: string[];
 }) {
     const db = prisma as any;
     const res = await db.videoCalendarAutomation.deleteMany({
         where: {
-            companyId: params.companyId,
+            userId: params.userId,
             calendarId: params.calendarId,
             calendarPieceId: { in: params.calendarPieceIds.map(String) },
         },
@@ -317,7 +312,6 @@ export async function executeAutomationItem(automationId: string) {
         const editingStyle = auto.styleId
             ? await resolveEditingStyleForJob({
                   userId: auto.userId,
-                  companyId: auto.companyId,
                   styleId: auto.styleId,
               }).catch(() => null)
             : null;
@@ -328,13 +322,11 @@ export async function executeAutomationItem(automationId: string) {
         const prompt = buildCalendarPieceRenderPrompt(piece, auto.durationSec);
         const resolvedSkills = await resolveSkillsForJob({
             userId: auto.userId,
-            companyId: auto.companyId,
             skillIds: effectiveSkillIds,
             prompt,
         });
         const job = await createRenderJob({
             userId: auto.userId,
-            companyId: auto.companyId,
             provider: auto.provider ? normalizeProvider(auto.provider) : undefined,
             styleId: editingStyle ? editingStyle.id : null,
             projectId: auto.projectId || null,
@@ -367,7 +359,6 @@ export async function executeAutomationItem(automationId: string) {
             },
         });
         await sendPushToUser({
-            companyId: auto.companyId,
             userId: auto.userId,
             title: isQuota ? 'AI Calendar Auto-Post Paused (Credits Out)' : 'AI Calendar Video Failed to Queue',
             body: msg.slice(0, 220),
@@ -384,12 +375,11 @@ export async function executeAutomationItem(automationId: string) {
 
 export async function triggerCalendarAutomationNow(params: {
     userId: string;
-    companyId: string;
     automationId: string;
 }) {
     const db = prisma as any;
     const auto = await db.videoCalendarAutomation.findFirst({
-        where: { id: params.automationId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.automationId, userId: params.userId },
     });
     if (!auto) {
         throw new VideoAgentError(404, 'AUTOMATION_NOT_FOUND', 'Calendar automation not found.');
@@ -410,10 +400,10 @@ export async function triggerCalendarAutomationNow(params: {
 
 /**
  * Generates clean, high-converting title + caption + hashtags for the completed calendar video
- * using the company's configured AI provider, falling back cleanly if AI keys aren't set.
+ * using the user's configured AI provider, falling back cleanly if AI keys aren't set.
  */
 async function generateAutomatedCaptionAndTitle(params: {
-    companyId: string;
+    userId: string;
     piece: any;
     calendar: any;
     platforms: string[];
@@ -422,7 +412,7 @@ async function generateAutomatedCaptionAndTitle(params: {
     try {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { AICompanyConfigService, aiProviderService } = require('@workspace/ai');
-        const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId);
+        const { settings } = await AICompanyConfigService.getCompanyAISettings(params.userId);
         const probe = await aiProviderService.getClient(settings);
         if (!probe) return { title: fallback.title, caption: fallback.caption };
 
@@ -457,7 +447,6 @@ async function generateAutomatedCaptionAndTitle(params: {
  */
 export async function handleCalendarVideoOutcome(job: {
     id: string;
-    companyId: string;
     userId: string;
     status: string;
     errorCode?: string | null;
@@ -473,7 +462,7 @@ export async function handleCalendarVideoOutcome(job: {
                 { renderJobId: job.id },
                 ...(job.calendarPieceId ? [{ calendarPieceId: job.calendarPieceId }] : []),
             ],
-            companyId: job.companyId,
+            userId: job.userId,
         },
         include: { calendarPiece: { include: { calendar: true } } },
     });
@@ -515,7 +504,7 @@ export async function handleCalendarVideoOutcome(job: {
         : {}) as Record<string, string>;
     const platforms = Object.keys(accountMap);
     const { title, caption } = await generateAutomatedCaptionAndTitle({
-        companyId: auto.companyId,
+        userId: auto.userId,
         piece: piece || {},
         calendar,
         platforms,
@@ -525,7 +514,7 @@ export async function handleCalendarVideoOutcome(job: {
     const accountIds = Object.values(accountMap).filter(Boolean);
     const activeAccounts: any[] = accountIds.length > 0
         ? await db.socialAccount.findMany({
-              where: { id: { in: accountIds }, companyId: auto.companyId, isActive: true },
+              where: { id: { in: accountIds }, userId: auto.userId, isActive: true },
               select: { id: true, platform: true },
           })
         : [];
@@ -543,7 +532,7 @@ export async function handleCalendarVideoOutcome(job: {
     const primaryAccount = activeAccounts[0];
 
     const postData = {
-        companyId: auto.companyId,
+        userId: auto.userId,
         projectId: auto.projectId || calendar?.projectId || null,
         calendarId: auto.calendarId,
         calendarPieceId: auto.calendarPieceId,
@@ -620,7 +609,6 @@ export async function handleCalendarVideoOutcome(job: {
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { PublishDispatcher } = require('@workspace/social-media');
             await PublishDispatcher.publishPost(post.id, {
-                companyId: auto.companyId,
                 userId: auto.userId,
                 trigger: 'scheduler',
             });

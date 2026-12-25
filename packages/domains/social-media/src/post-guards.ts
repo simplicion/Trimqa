@@ -26,7 +26,7 @@ export function parseScheduledFor(value: unknown, now: number = Date.now()): Dat
     return d;
 }
 
-/** Fields a client may change with PUT /posts/:id. Everything else (companyId, versions, publish state) is server-owned. */
+/** Fields a client may change with PUT /posts/:id. Everything else (userId, versions, publish state) is server-owned. */
 export const EDITABLE_POST_FIELDS = [
     'title',
     'content',
@@ -40,7 +40,6 @@ export const EDITABLE_POST_FIELDS = [
     'metadata',
     'isEvergreen',
     'socialAccountId',
-    'clientId',
     'status',
 ] as const;
 

@@ -75,10 +75,10 @@ test('comment triage buckets real text and never drafts a reply', () => {
 
 test('overview: every query is scoped to company and project; an empty project reports zeros, not samples', async () => {
     const { svc, calls } = setup();
-    const o = await svc.overview('instagram', { companyId: 'c1', projectId: 'p1' });
+    const o = await svc.overview('instagram', { userId: 'c1', projectId: 'p1' });
     assert.ok(calls.length >= 7);
     for (const c of calls) {
-        assert.equal(c.where.companyId, 'c1', `${c.model}.${c.op} scoped by company`);
+        assert.equal(c.where.userId, 'c1', `${c.model}.${c.op} scoped by user`);
         if (c.model !== 'project') assert.equal(c.where.projectId, 'p1', `${c.model}.${c.op} scoped by project`);
     }
     assert.deepEqual(calls.find((c) => c.model === 'socialAccount')!.where.platform, { in: ['instagram'] });
@@ -103,7 +103,7 @@ test('overview: lints the real queue and triages the real inbox', async () => {
         ],
         metrics: [{ socialAccountId: 'a1', source: 'unavailable', followersCount: null }, { socialAccountId: 'other', source: 'live', followersCount: 9 }],
     });
-    const o = await svc.overview('instagram', { companyId: 'c1', projectId: 'p1' });
+    const o = await svc.overview('instagram', { userId: 'c1', projectId: 'p1' });
     assert.equal(o.needsReconnect, 1);
     assert.ok(o.queue[0].problems.some((p: string) => /clickable/.test(p)));
     assert.ok(o.queue[0].problems.some((p: string) => /Generic hashtags/.test(p)));
@@ -117,9 +117,9 @@ test('overview: lints the real queue and triages the real inbox', async () => {
 
 test('overview: foreign or missing project is 404; AI tools pass AI_NOT_CONFIGURED through', async () => {
     const { svc } = setup({ project: null });
-    await assert.rejects(svc.overview('instagram', { companyId: 'c2', projectId: 'p1' }), (e: any) => e.statusCode === 404);
-    await assert.rejects(svc.overview('instagram', { companyId: '', projectId: 'p1' }), (e: any) => e.statusCode === 401);
+    await assert.rejects(svc.overview('instagram', { userId: 'c2', projectId: 'p1' }), (e: any) => e.statusCode === 404);
+    await assert.rejects(svc.overview('instagram', { userId: '', projectId: 'p1' }), (e: any) => e.statusCode === 401);
     const ok = setup();
-    await assert.rejects(ok.svc.draft('instagram', { companyId: 'c1', body: { idea: 'why gums bleed when you floss' } }), (e: any) => e.code === 'AI_NOT_CONFIGURED');
-    await assert.rejects(ok.svc.repurpose('linkedin', { companyId: 'c1', body: { text: 'long text '.repeat(40) } }), (e: any) => e.code === 'AI_NOT_CONFIGURED');
+    await assert.rejects(ok.svc.draft('instagram', { userId: 'c1', body: { idea: 'why gums bleed when you floss' } }), (e: any) => e.code === 'AI_NOT_CONFIGURED');
+    await assert.rejects(ok.svc.repurpose('linkedin', { userId: 'c1', body: { text: 'long text '.repeat(40) } }), (e: any) => e.code === 'AI_NOT_CONFIGURED');
 });

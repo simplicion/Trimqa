@@ -8,7 +8,7 @@
  *   POST /pieces/:pieceId/shooting-script  scene-by-scene shooting script (cached; {force:true} regenerates)
  *                                                                              -> 200 {productionScript, cached}
  *
- * Tenant = the authenticated user's company; every lookup is scoped to (companyId, projectId).
+ * User = the authenticated user; every lookup is scoped to (userId, projectId).
  * See docs/social-studio-mobile/AUTOPILOT_API.md.
  */
 import { Router, Request, Response } from 'express';
@@ -26,18 +26,17 @@ function sendError(res: Response, err: any) {
     return res.status(500).json({ success: false, code: 'INTERNAL', error: 'Unexpected error' });
 }
 
-const companyOf = (req: Request) => (req as any).user?.companyId || (req as any).companyId;
+const userOf = (req: Request) => String((req as any).user?.id || '');
 
 export function createAutopilotRouter(getService: () => AutopilotCalendarService = defaultService) {
     const router = Router({ mergeParams: true });
 
     router.post('/calendar', async (req: Request, res: Response) => {
         try {
-            const companyId = companyOf(req);
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            const userId = userOf(req);
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             const result = await getService().start({
-                companyId,
-                userId: (req as any).user?.id || '',
+                userId,
                 projectId: String(req.params.id),
                 body: req.body || {},
             });
@@ -49,9 +48,9 @@ export function createAutopilotRouter(getService: () => AutopilotCalendarService
 
     router.post('/estimate', async (req: Request, res: Response) => {
         try {
-            const companyId = companyOf(req);
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
-            const result = await getService().estimate({ companyId, projectId: String(req.params.id), body: req.body || {} });
+            const userId = userOf(req);
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const result = await getService().estimate({ userId, projectId: String(req.params.id), body: req.body || {} });
             res.json({ success: true, ...result });
         } catch (err) {
             sendError(res, err);
@@ -60,9 +59,9 @@ export function createAutopilotRouter(getService: () => AutopilotCalendarService
 
     router.get('/jobs/:jobId', async (req: Request, res: Response) => {
         try {
-            const companyId = companyOf(req);
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
-            const job = await getService().getJob({ companyId, projectId: String(req.params.id), jobId: String(req.params.jobId) });
+            const userId = userOf(req);
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const job = await getService().getJob({ userId, projectId: String(req.params.id), jobId: String(req.params.jobId) });
             res.json({ success: true, ...job });
         } catch (err) {
             sendError(res, err);
@@ -71,10 +70,10 @@ export function createAutopilotRouter(getService: () => AutopilotCalendarService
 
     router.post('/pieces/:pieceId/regenerate', async (req: Request, res: Response) => {
         try {
-            const companyId = companyOf(req);
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            const userId = userOf(req);
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             const result = await getService().regeneratePiece({
-                companyId,
+                userId,
                 projectId: String(req.params.id),
                 pieceId: String(req.params.pieceId),
                 instruction: req.body?.instruction,
@@ -87,10 +86,10 @@ export function createAutopilotRouter(getService: () => AutopilotCalendarService
 
     router.post('/pieces/:pieceId/shooting-script', async (req: Request, res: Response) => {
         try {
-            const companyId = companyOf(req);
-            if (!companyId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required' });
+            const userId = userOf(req);
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             const result = await getService().generateShootingScript({
-                companyId,
+                userId,
                 projectId: String(req.params.id),
                 pieceId: String(req.params.pieceId),
                 force: req.body?.force === true,

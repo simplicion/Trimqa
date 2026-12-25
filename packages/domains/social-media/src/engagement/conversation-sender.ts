@@ -18,7 +18,7 @@ async function resolveLegacyMetaRecipient(
     account: any,
     threadId: string,
     token: string,
-    companyId: string,
+    userId: string,
     conversationId: string,
 ): Promise<{ recipientId: string }> {
     const plat = String(platform).toLowerCase();
@@ -48,7 +48,7 @@ async function resolveLegacyMetaRecipient(
     const participantHandle = other.username ? String(other.username).replace(/^@/, '').trim() : recipientId;
     const participantName = other.name || other.username || undefined;
     await getDb().socialConversation.updateMany({
-        where: { id: conversationId, companyId },
+        where: { id: conversationId, userId },
         data: {
             platformThreadId: recipientId,
             ...(participantHandle ? { participantHandle } : {}),
@@ -58,16 +58,16 @@ async function resolveLegacyMetaRecipient(
     return { recipientId };
 }
 
-export async function sendToConversation(companyId: string, conversationId: string, text: string, senderType: 'agent' | 'ai_bot'): Promise<SendResult> {
+export async function sendToConversation(userId: string, conversationId: string, text: string, senderType: 'agent' | 'ai_bot'): Promise<SendResult> {
     const db = getDb();
     const body = String(text || '').trim();
     if (!body) throw new SocialDomainError('VALIDATION_FAILED', 400, 'Reply text is required');
     if (body.length > 1000) throw new SocialDomainError('VALIDATION_FAILED', 400, 'Replies are limited to 1000 characters');
 
-    const conversation = await db.socialConversation.findFirst({ where: { id: conversationId, companyId } });
+    const conversation = await db.socialConversation.findFirst({ where: { id: conversationId, userId } });
     if (!conversation) throw new SocialDomainError('NOT_FOUND', 404, 'Conversation not found');
     const account = await db.socialAccount.findFirst({
-        where: { id: conversation.socialAccountId, companyId },
+        where: { id: conversation.socialAccountId, userId },
         select: { ...VAULT_ACCOUNT_SELECT, username: true, metadata: true },
     });
     if (!account) throw new SocialDomainError('ACCOUNT_NOT_CONNECTED', 409, 'The social account of this conversation is not connected');
@@ -86,13 +86,13 @@ export async function sendToConversation(companyId: string, conversationId: stri
     if (thread.kind === 'comment') {
         await replyToComment(conversation.platform, account, thread.commentId, body, token, thread.mediaId);
     } else {
-        const resolved = await resolveLegacyMetaRecipient(conversation.platform, account, thread.recipientId, token, companyId, conversationId);
+        const resolved = await resolveLegacyMetaRecipient(conversation.platform, account, thread.recipientId, token, userId, conversationId);
         await sendDirectMessage(conversation.platform, account, resolved.recipientId, body, token);
     }
 
     const message = await db.socialMessage.create({ data: { conversationId, senderType, content: body } });
     await db.socialConversation.updateMany({
-        where: { id: conversationId, companyId },
+        where: { id: conversationId, userId },
         data: { isRead: true, lastMessageSnippet: body.substring(0, 120), lastMessageAt: new Date(nowMs) },
     });
     return { status: 'sent', messageId: message.id };

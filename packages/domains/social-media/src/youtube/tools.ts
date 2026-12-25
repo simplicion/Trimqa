@@ -26,33 +26,27 @@ import type { AutonomyMode } from '../linkedin/tools';
 export type YouTubeAutonomyMode = AutonomyMode;
 
 export interface YouTubeToolContext {
-    companyId: string;
-    projectId: string;
     userId: string;
+    projectId: string;
     socialAccountId: string;
     autonomyMode?: AutonomyMode;
     isAiAgent?: boolean;
 }
 
 export class YouTubePublishingTools {
-    /**
-     * Resolves the target social account, verifies multi-tenancy and project boundaries,
-     * checks user / project autonomy policy, and returns the decrypted token securely.
-     */
     private static async verifyAccess(ctx: YouTubeToolContext) {
-        if (!ctx.companyId || !ctx.projectId || !ctx.socialAccountId) {
+        if (!ctx.userId || !ctx.projectId || !ctx.socialAccountId) {
             throw new YouTubeIntegrationError(
                 'YOUTUBE_PERMISSION_DENIED',
-                'Company, project, and social account IDs are strictly required.',
+                'User, project, and social account IDs are strictly required.',
                 { httpStatus: 403 }
             );
         }
 
-        // Strict multi-tenant verification: account must belong to caller's company AND project
         const account = await (prisma as any).socialAccount.findFirst({
             where: {
                 id: ctx.socialAccountId,
-                companyId: ctx.companyId,
+                userId: ctx.userId,
                 projectId: ctx.projectId,
                 platform: 'youtube',
                 isActive: true,
@@ -70,7 +64,6 @@ export class YouTubePublishingTools {
             );
         }
 
-        // Autonomy mode enforcement: MANUAL cannot be bypassed by automated agents
         const autonomyMode: AutonomyMode = ctx.autonomyMode || 'MANUAL';
         if (autonomyMode === 'MANUAL' && ctx.isAiAgent) {
             throw new YouTubeIntegrationError(
@@ -83,15 +76,13 @@ export class YouTubePublishingTools {
             );
         }
 
-        // Obtain token from encrypted vault (WS4 token vault).
-        // Only fall back to a mock token in explicit mock mode; never mask auth errors in live mode.
         const provider = YouTubeProviderFactory.getProvider();
         const isMockMode = process.env.YOUTUBE_PROVIDER_MODE?.toLowerCase().trim() === 'mock';
         let token: string;
         try {
             token = await SocialTokenVault.getAccessToken({
                 id: account.id,
-                companyId: ctx.companyId,
+                userId: ctx.userId,
                 platform: 'youtube',
                 reauthRequired: account.reauthRequired,
             });

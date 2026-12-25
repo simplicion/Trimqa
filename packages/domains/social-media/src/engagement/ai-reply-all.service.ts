@@ -1,5 +1,5 @@
 import { getDb, timing } from '../publishing/http';
-import { SocialDomainError, requireCompanyId } from '../tenant-scope';
+import { SocialDomainError, requireUserId } from '../tenant-scope';
 import { BatchAiReplyItem } from './types';
 import { conversationReplyCapability } from './capabilities';
 import { parseThread } from './platform-actions';
@@ -19,24 +19,24 @@ export interface BatchDispatchItemResult {
 
 export class AiReplyAllService {
     /**
-     * Drafts one reply per unanswered conversation (last message from the user) with the company's AI and the
-     * project's brand profile, classified by intent. Tenant-scoped. No AI provider → 503 AI_NOT_CONFIGURED.
+     * Drafts one reply per unanswered conversation (last message from the user) with the user's AI and the
+     * project's brand profile, classified by intent. User-scoped. No AI provider → 503 AI_NOT_CONFIGURED.
      * Items that cannot be sent right now (platform has no DMs, 24 h window closed) come back with `canSend: false`.
      */
     static async generateBatchSuggestions(
-        companyId: string,
+        userId: string,
         options: { projectId?: string; platform?: string; limit?: number; conversationIds?: string[] } = {},
     ): Promise<BatchAiReplyItem[]> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const db = getDb();
         const limit = Math.min(Math.max(1, Number(options.limit) || 20), MAX_BATCH);
-        if (options.projectId && !(await db.project.findFirst({ where: { id: options.projectId, companyId }, select: { id: true } }))) {
+        if (options.projectId && !(await db.project.findFirst({ where: { id: options.projectId, userId }, select: { id: true } }))) {
             throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
         }
         const ids = Array.isArray(options.conversationIds)
             ? options.conversationIds.map((id) => String(id).trim()).filter(Boolean).slice(0, MAX_BATCH)
             : [];
-        const where: any = { companyId };
+        const where: any = { userId };
         if (ids.length) {
             where.id = { in: ids };
         } else {
@@ -57,7 +57,7 @@ export class AiReplyAllService {
         }
         if (!pending.length) return [];
 
-        const llm = await requireEngagementLlm(companyId);
+        const llm = await requireEngagementLlm(userId);
         const brandCache = new Map();
         const nowMs = timing.now();
         const items: BatchAiReplyItem[] = [];
@@ -68,7 +68,7 @@ export class AiReplyAllService {
             byProject.set(k, [...(byProject.get(k) || []), p]);
         }
         for (const [projectId, group] of byProject) {
-            const brand = await loadBrandForReplies(projectId || null, companyId, brandCache);
+            const brand = await loadBrandForReplies(projectId || null, userId, brandCache);
             const list = group.map((p, i) => `#${i} [${p.c.platform} ${parseThread(p.c.platformThreadId).kind}] @${p.c.participantHandle}: ${String(p.last.content).slice(0, 500)}`).join('\n');
             const prompt = `You draft replies for a brand's social inbox. For each numbered message, classify the intent and write one reply.
 ${brand.context ? `BRAND:\n${brand.context}\n` : ''}${brand.forbiddenWords.length ? `NEVER use: ${brand.forbiddenWords.join(', ')}\n` : ''}Intents: ${REPLY_INTENTS.join(', ')}. Replies: at most 3 short sentences, no invented prices, links or promises; for spam use an empty reply.
@@ -106,31 +106,31 @@ Return ONLY JSON: [{"index": 0, "intent": "question", "reply": "...", "confidenc
     }
 
     /** Backwards-compatible preview (same data as generateBatchSuggestions). */
-    static async previewBatchReplies(companyId: string, projectId?: string): Promise<{ items: BatchAiReplyItem[]; count: number }> {
-        const items = await this.generateBatchSuggestions(companyId, { projectId });
+    static async previewBatchReplies(userId: string, projectId?: string): Promise<{ items: BatchAiReplyItem[]; count: number }> {
+        const items = await this.generateBatchSuggestions(userId, { projectId });
         return { items, count: items.length };
     }
 
-    static async executeBatchReply(companyId: string, approvedItems: Array<{ conversationId: string; replyText: string }>) {
-        return this.executeBatchReplies(companyId, approvedItems);
+    static async executeBatchReply(userId: string, approvedItems: Array<{ conversationId: string; replyText: string }>) {
+        return this.executeBatchReplies(userId, approvedItems);
     }
 
     /**
-     * Sends approved (optionally edited) replies. Each item is tenant-checked, capability-checked and rate-limited per
+     * Sends approved (optionally edited) replies. Each item is user-checked, capability-checked and rate-limited per
      * account; a limited item is NOT sent and comes back `rate_limited` with `retryAfterMs` so the client can re-send it.
      */
     static async executeBatchReplies(
-        companyId: string,
+        userId: string,
         approvedItems: Array<{ conversationId: string; replyText: string }>,
     ): Promise<{ dispatched: number; failed: number; rateLimited: number; errors: string[]; results: BatchDispatchItemResult[] }> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         if (!Array.isArray(approvedItems) || !approvedItems.length) throw new SocialDomainError('VALIDATION_FAILED', 400, 'replies must be a non-empty array');
         if (approvedItems.length > MAX_BATCH) throw new SocialDomainError('VALIDATION_FAILED', 400, `At most ${MAX_BATCH} replies per batch`);
         const results: BatchDispatchItemResult[] = [];
         for (const item of approvedItems) {
             const conversationId = String(item?.conversationId || '');
             try {
-                const r = await sendToConversation(companyId, conversationId, String(item?.replyText || ''), 'agent');
+                const r = await sendToConversation(userId, conversationId, String(item?.replyText || ''), 'agent');
                 results.push(r.status === 'sent' ? { conversationId, status: 'sent' } : { conversationId, status: 'rate_limited', code: 'RATE_LIMITED', retryAfterMs: r.retryAfterMs });
             } catch (err: any) {
                 results.push({ conversationId, status: 'failed', code: err?.code || 'SEND_FAILED', error: String(err?.message || err).slice(0, 300) });

@@ -10,9 +10,9 @@ import { sendRouteError } from '../route-errors';
  */
 const router = Router();
 
-function getCompanyId(req: Request): string {
-    const id = requestContext.getStore()?.companyId || (req as any).user?.companyId;
-    if (!id) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Company context required');
+function getUserId(req: Request): string {
+    const id = requestContext.getStore()?.userId || (req as any).user?.id;
+    if (!id) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
     return String(id);
 }
 
@@ -20,7 +20,7 @@ router.get('/sync', async (req: Request, res: Response) => {
     try {
         const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : null;
         const since = typeof req.query.since === 'string' ? req.query.since : null;
-        res.json({ success: true, ...(await StudioLibraryService.pull(getCompanyId(req), { projectId, since })) });
+        res.json({ success: true, ...(await StudioLibraryService.pull(getUserId(req), { projectId, since })) });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
     }
@@ -28,7 +28,7 @@ router.get('/sync', async (req: Request, res: Response) => {
 
 router.put('/sync', async (req: Request, res: Response) => {
     try {
-        res.json({ success: true, ...(await StudioLibraryService.push(getCompanyId(req), req.body || {})) });
+        res.json({ success: true, ...(await StudioLibraryService.push(getUserId(req), req.body || {})) });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
     }

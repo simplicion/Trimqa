@@ -44,15 +44,15 @@ function fakeDb(data: { projects: any[]; posts: any[]; sessions: any[]; conversa
   };
 }
 
-const P = { id: 'p1', companyId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Acme Social', description: 'Coffee roaster' };
-const scope = { companyId: 'co-1', projectId: 'p1' };
+const P = { id: 'p1', userId: 'co-1', projectType: 'social_media', deletedAt: null, name: 'Acme Social', description: 'Coffee roaster' };
+const scope = { userId: 'co-1', projectId: 'p1' };
 const post = (o: any) => ({ ...scope, createdAt: daysAgo(40), updatedAt: daysAgo(40), socialAccountId: null, socialAccount: null, variants: [], ...o });
 
 function dataset() {
   const s1 = daysAgo(5);
   const s2 = daysAgo(3);
   return {
-    projects: [P, { ...P, id: 'p-other', companyId: 'co-2' }],
+    projects: [P, { ...P, id: 'p-other', userId: 'co-2' }],
     posts: [
       post({ status: 'published', publishedAt: daysAgo(2), createdAt: daysAgo(4), socialAccountId: 'a1', socialAccount: { platform: 'instagram' } }),
       post({ status: 'published', publishedAt: daysAgo(6), socialAccountId: 'a2', socialAccount: { platform: 'LinkedIn' } }),
@@ -62,8 +62,8 @@ function dataset() {
       post({ status: 'approved', scheduledFor: daysAgo(1) }),
       post({ status: 'failed', updatedAt: daysAgo(1) }),
       post({ status: 'in_review' }),
-      // another tenant's post in a same-id project must never be counted
-      post({ companyId: 'co-2', status: 'published', publishedAt: daysAgo(1), socialAccount: { platform: 'instagram' } }),
+      // another user's post in a same-id project must never be counted
+      post({ userId: 'co-2', status: 'published', publishedAt: daysAgo(1), socialAccount: { platform: 'instagram' } }),
     ],
     sessions: [
       { ...scope, status: 'approved', createdAt: s1, updatedAt: hoursAfter(s1, 10) },
@@ -83,7 +83,7 @@ function dataset() {
 
 test('analytics: 7d range counts only this project and tenant, by platform, inbox (client approval removed)', async () => {
   const { db, calls } = fakeDb(dataset());
-  const a = await getProjectAnalytics({ projectId: 'p1', companyId: 'co-1', range: '7d', now: NOW }, db as any);
+  const a = await getProjectAnalytics({ projectId: 'p1', userId: 'co-1', range: '7d', now: NOW }, db as any);
   assert.equal(a.range, '7d');
   assert.equal(a.rangeDays, 7);
   assert.equal(a.postsPublished, 2);
@@ -103,12 +103,12 @@ test('analytics: 7d range counts only this project and tenant, by platform, inbo
   const { milestones, ...flat } = a as any;
   for (const v of Object.values(flat)) assert.ok(typeof v === 'number' || typeof v === 'string', 'flat fields only');
   assert.ok(Array.isArray(milestones), 'milestones is a list');
-  for (const w of calls.slice(1)) assert.equal(w.companyId, 'co-1', 'every metric query is tenant-scoped');
+  for (const w of calls.slice(1)) assert.equal(w.userId, 'co-1', 'every metric query is user-scoped');
 });
 
 test('analytics: 30d widens the window; variants give the platform when no account is linked', async () => {
   const { db } = fakeDb(dataset());
-  const a = await getProjectAnalytics({ projectId: 'p1', companyId: 'co-1', range: '30d', now: NOW }, db as any);
+  const a = await getProjectAnalytics({ projectId: 'p1', userId: 'co-1', range: '30d', now: NOW }, db as any);
   assert.equal(a.postsPublished, 3);
   assert.equal(a.published_tiktok, 1, 'a post counts once per platform');
 });
@@ -117,16 +117,16 @@ test('analytics: client approval turnaround & review session fields removed', as
   const data = dataset();
   data.sessions = [];
   const { db } = fakeDb(data);
-  const a = await getProjectAnalytics({ projectId: 'p1', companyId: 'co-1', range: '7d', now: NOW }, db as any);
+  const a = await getProjectAnalytics({ projectId: 'p1', userId: 'co-1', range: '7d', now: NOW }, db as any);
   assert.equal((a as any).approvalTurnaroundHoursAvg, undefined);
   assert.equal((a as any).reviewSessionsApproved, undefined);
 });
 
 test('analytics: unknown or other-tenant project -> 404; bad range -> 400', async () => {
   const { db } = fakeDb(dataset());
-  await assert.rejects(getProjectAnalytics({ projectId: 'nope', companyId: 'co-1' }, db as any), (e: any) => e instanceof SocialInsightsError && e.status === 404);
-  await assert.rejects(getProjectAnalytics({ projectId: 'p-other', companyId: 'co-1' }, db as any), (e: any) => e.status === 404);
-  await assert.rejects(getProjectAnalytics({ projectId: 'p1', companyId: 'co-1', range: '1y' }, db as any), (e: any) => e.status === 400 && e.code === 'INVALID_RANGE');
+  await assert.rejects(getProjectAnalytics({ projectId: 'nope', userId: 'co-1' }, db as any), (e: any) => e instanceof SocialInsightsError && e.status === 404);
+  await assert.rejects(getProjectAnalytics({ projectId: 'p-other', userId: 'co-1' }, db as any), (e: any) => e.status === 404);
+  await assert.rejects(getProjectAnalytics({ projectId: 'p1', userId: 'co-1', range: '1y' }, db as any), (e: any) => e.status === 400 && e.code === 'INVALID_RANGE');
 });
 
 const aiReturning = (raw: string, seen: string[] = []) => async () => ({ generate: async (prompt: string) => (seen.push(prompt), raw) });
@@ -140,7 +140,7 @@ test('ideas: grounded in the saved brand voice, shaped for the mobile parser, fo
     { headline: 'Roast day', hook: 'Behind the drum', content: 'Watch us roast', platform: 'linkedin', pillar: 'behind_the_scenes' },
     { title: 'Extra', hook: 'h', caption: 'c', platform: 'youtube', pillar: 'x' },
   ]) + '\n```';
-  const ideas = await generateContentIdeas({ projectId: 'p1', companyId: 'co-1', count: 2 }, { db: db as any, ai: aiReturning(raw, prompts) });
+  const ideas = await generateContentIdeas({ projectId: 'p1', userId: 'co-1', count: 2 }, { db: db as any, ai: aiReturning(raw, prompts) });
   assert.deepEqual(ideas.map((i) => i.title), ['Morning ritual', 'Roast day']);
   assert.deepEqual(Object.keys(ideas[0]).sort(), ['caption', 'hook', 'pillar', 'platform', 'title']);
   assert.equal(ideas[0].platform, 'instagram');
@@ -152,7 +152,7 @@ test('ideas: grounded in the saved brand voice, shaped for the mobile parser, fo
 test('ideas: no AI provider -> 503 AI_NOT_CONFIGURED (no canned ideas)', async () => {
   const { db } = fakeDb(dataset());
   await assert.rejects(
-    generateContentIdeas({ projectId: 'p1', companyId: 'co-1' }, { db: db as any, ai: async () => null }),
+    generateContentIdeas({ projectId: 'p1', userId: 'co-1' }, { db: db as any, ai: async () => null }),
     (e: any) => e.status === 503 && e.code === 'AI_NOT_CONFIGURED'
   );
 });
@@ -160,14 +160,14 @@ test('ideas: no AI provider -> 503 AI_NOT_CONFIGURED (no canned ideas)', async (
 test('ideas: provider failure -> 502, unusable output -> 502, missing brand voice -> 409, foreign project -> 404', async () => {
   const { db } = fakeDb(dataset());
   const failing = async () => ({ generate: async () => { throw new Error('401 from provider'); } });
-  await assert.rejects(generateContentIdeas({ projectId: 'p1', companyId: 'co-1' }, { db: db as any, ai: failing }), (e: any) => e.status === 502 && e.code === 'AI_PROVIDER_ERROR');
-  await assert.rejects(generateContentIdeas({ projectId: 'p1', companyId: 'co-1' }, { db: db as any, ai: aiReturning('sorry, I cannot') }), (e: any) => e.code === 'AI_BAD_RESPONSE');
+  await assert.rejects(generateContentIdeas({ projectId: 'p1', userId: 'co-1' }, { db: db as any, ai: failing }), (e: any) => e.status === 502 && e.code === 'AI_PROVIDER_ERROR');
+  await assert.rejects(generateContentIdeas({ projectId: 'p1', userId: 'co-1' }, { db: db as any, ai: aiReturning('sorry, I cannot') }), (e: any) => e.code === 'AI_BAD_RESPONSE');
 
   const noVoice = dataset();
   noVoice.voices = [];
   await assert.rejects(
-    generateContentIdeas({ projectId: 'p1', companyId: 'co-1' }, { db: fakeDb(noVoice).db as any, ai: aiReturning('[]') }),
+    generateContentIdeas({ projectId: 'p1', userId: 'co-1' }, { db: fakeDb(noVoice).db as any, ai: aiReturning('[]') }),
     (e: any) => e.status === 409 && e.code === 'BRAND_VOICE_NOT_CONFIGURED'
   );
-  await assert.rejects(generateContentIdeas({ projectId: 'p-other', companyId: 'co-1' }, { db: db as any, ai: aiReturning('[]') }), (e: any) => e.status === 404);
+  await assert.rejects(generateContentIdeas({ projectId: 'p-other', userId: 'co-1' }, { db: db as any, ai: aiReturning('[]') }), (e: any) => e.status === 404);
 });

@@ -19,7 +19,6 @@ import { getOAuthProvider } from '../../src/publishing/oauth-providers';
 let mock: FetchMock | null = null;
 let fakeDb: ReturnType<typeof createFakeDb>;
 
-const COMPANY_ID = 'comp_meta_test';
 const USER_ID = 'user_meta_test';
 const PROJECT_ID = 'proj_meta_test';
 const REDIRECT_URI = 'https://app.test.example/dashboard/social/connected';
@@ -28,10 +27,10 @@ beforeEach(() => {
     fakeDb = createFakeDb();
     setPublishingDb(fakeDb);
 
-    // Seed test company project
+    // Seed test creator project
     fakeDb.project.rows.push({
         id: PROJECT_ID,
-        companyId: COMPANY_ID,
+        userId: USER_ID,
         name: 'Test Meta Growth Project',
     });
 });
@@ -47,7 +46,6 @@ test('OAuth Start: Instagram Business Login constructs correct authorize URL', a
 
     const result = await SocialOAuthService.start({
         platform: 'instagram',
-        companyId: COMPANY_ID,
         userId: USER_ID,
         projectId: PROJECT_ID,
         redirectUri: REDIRECT_URI,
@@ -73,7 +71,7 @@ test('OAuth Start: Instagram Business Login constructs correct authorize URL', a
     // Verify session row created in database
     const session = fakeDb.socialOAuthSession.rows[0];
     assert.ok(session, 'OAuth session must be persisted');
-    assert.equal(session.companyId, COMPANY_ID);
+    assert.equal(session.userId, USER_ID);
     assert.equal(session.userId, USER_ID);
     assert.equal(session.platform, 'instagram');
     assert.equal(session.status, 'pending');
@@ -84,7 +82,6 @@ test('OAuth Start: removed Threads platform is rejected cleanly', async () => {
         () =>
             SocialOAuthService.start({
                 platform: 'threads' as any,
-                companyId: COMPANY_ID,
                 userId: USER_ID,
                 projectId: PROJECT_ID,
                 redirectUri: REDIRECT_URI,
@@ -97,7 +94,6 @@ test('OAuth Start: removed Threads platform is rejected cleanly', async () => {
 test('State Validation & Tamper Protection: Rejects invalid or expired state signatures', async () => {
     const start = await SocialOAuthService.start({
         platform: 'instagram',
-        companyId: COMPANY_ID,
         userId: USER_ID,
         redirectUri: REDIRECT_URI,
     });
@@ -105,7 +101,7 @@ test('State Validation & Tamper Protection: Rejects invalid or expired state sig
     // Valid state can be verified
     const payload = verifyState(start.state);
     assert.equal(payload.pf, 'instagram');
-    assert.equal(payload.c, COMPANY_ID);
+    assert.equal(payload.u, USER_ID);
 
     // Tampered signature must throw
     const [body, sig] = start.state.split('.');
@@ -124,7 +120,6 @@ test('Replay Attack Protection: Session can only be consumed once', async () => 
 
     const start = await SocialOAuthService.start({
         platform: 'instagram',
-        companyId: COMPANY_ID,
         userId: USER_ID,
         redirectUri: REDIRECT_URI,
     });
@@ -170,7 +165,6 @@ test('Instagram Business Login: Complete code exchange, account discovery, and v
 
     const start = await SocialOAuthService.start({
         platform: 'instagram',
-        companyId: COMPANY_ID,
         userId: USER_ID,
         projectId: PROJECT_ID,
         redirectUri: REDIRECT_URI,
@@ -213,7 +207,7 @@ test('Instagram Business Login: Complete code exchange, account discovery, and v
     assert.equal(account.platformAccountId, '17841480572901770');
     assert.equal(account.username, 'prince_gupta_here');
     assert.equal(account.accountName, 'Prince Gupta');
-    assert.equal(account.companyId, COMPANY_ID);
+    assert.equal(account.userId, USER_ID);
     assert.equal(account.projectId, PROJECT_ID);
     assert.equal(account.accessToken, null, 'Plaintext access token must not be in socialAccount');
     assert.equal(account.refreshToken, null, 'Plaintext refresh token must not be in socialAccount');
@@ -226,7 +220,7 @@ test('Instagram Business Login: Complete code exchange, account discovery, and v
     // Decrypt and verify token via SocialTokenVault
     const decrypted = await SocialTokenVault.getAccessToken({
         id: account.id,
-        companyId: COMPANY_ID,
+        userId: USER_ID,
         platform: 'instagram',
     });
     assert.equal(decrypted, 'ig_long_token_abc', 'Token vault must successfully decrypt stored token');

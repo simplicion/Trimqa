@@ -1,20 +1,20 @@
 import { getDb } from '../publishing/http';
 import { CalendarPivotProposal } from './types';
-import { requireCompanyId, SocialDomainError } from '../tenant-scope';
+import { requireUserId, SocialDomainError } from '../tenant-scope';
 
 export class CalendarSubagent {
     /**
      * Inspects current month's calendar status, separating past completed posts from upcoming slots.
      */
-    static async getCalendarStatus(companyId: string, projectId: string, referenceDate: Date = new Date()) {
-        requireCompanyId(companyId);
+    static async getCalendarStatus(userId: string, projectId: string, referenceDate: Date = new Date()) {
+        requireUserId(userId);
         const startOfMonth = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), 1);
         const endOfMonth = new Date(referenceDate.getFullYear(), referenceDate.getMonth() + 1, 0, 23, 59, 59);
         const currentDay = referenceDate.getDate();
 
         const posts = await (getDb() as any).socialPost.findMany({
             where: {
-                companyId,
+                userId,
                 projectId,
                 scheduledFor: {
                     gte: startOfMonth,
@@ -66,12 +66,12 @@ export class CalendarSubagent {
      * are never touched. Slot content is written by the calendar agents, not here.
      */
     static planCalendarPivot(
-        companyId: string,
+        userId: string,
         projectId: string,
         options: { fromDay?: number; newWinningFormat: string; pivotReason: string },
         now: Date = new Date(),
     ): CalendarPivotProposal {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
         const requested = Math.floor(Number(options.fromDay) || now.getDate());
         const fromDay = Math.min(lastDayOfMonth, Math.max(now.getDate(), requested));
@@ -92,23 +92,23 @@ export class CalendarSubagent {
      * [MAX_PIVOT_PIECES] per action; the rest are reported so the user can run it again.
      */
     static async executeCalendarPivot(
-        companyId: string,
+        userId: string,
         projectId: string,
         proposal: CalendarPivotProposal,
         deps: { regenerate?: PivotRegenerate; now?: Date } = {},
     ): Promise<CalendarPivotResult> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const format = String(proposal.newWinningFormat || '').trim().slice(0, 120);
         if (!format) throw new SocialDomainError('VALIDATION_FAILED', 400, 'Say which format or angle the remaining pieces should use.');
         const db = getDb() as any;
         const now = deps.now || new Date();
         const from = new Date(now.getFullYear(), now.getMonth(), proposal.fromDay);
         const to = new Date(now.getFullYear(), now.getMonth(), proposal.toDay, 23, 59, 59);
-        const calendars = await db.contentCalendar.findMany({ where: { companyId, projectId, status: 'active' }, select: { id: true } });
+        const calendars = await db.contentCalendar.findMany({ where: { userId, projectId, status: 'active' }, select: { id: true } });
         if (!calendars.length) throw new SocialDomainError('NO_ACTIVE_CALENDAR', 404, 'This project has no active content calendar to update.');
         const pieces = await db.calendarContentPiece.findMany({
             where: {
-                companyId,
+                userId,
                 calendarId: { in: calendars.map((c: any) => c.id) },
                 status: { in: PIVOTABLE_STATUSES },
                 dateScheduled: { gte: from, lte: to },
@@ -129,7 +129,7 @@ export class CalendarSubagent {
         const failed: Array<{ pieceId: string; error: string }> = [];
         for (const p of pieces.slice(0, MAX_PIVOT_PIECES)) {
             try {
-                const r: any = await regenerate({ companyId, projectId, pieceId: p.id, instruction });
+                const r: any = await regenerate({ userId, projectId, pieceId: p.id, instruction });
                 updated.push({ pieceId: p.id, headline: r?.piece?.headline || p.headline });
             } catch (err: any) {
                 failed.push({ pieceId: p.id, error: String(err?.message || err).slice(0, 200) });
@@ -142,7 +142,7 @@ export class CalendarSubagent {
 /** Piece statuses a pivot may rewrite (nothing shot, in review or published). */
 export const PIVOTABLE_STATUSES = ['ready', 'in_progress'];
 export const MAX_PIVOT_PIECES = 12;
-export type PivotRegenerate = (params: { companyId: string; projectId: string; pieceId: string; instruction: string }) => Promise<unknown>;
+export type PivotRegenerate = (params: { userId: string; projectId: string; pieceId: string; instruction: string }) => Promise<unknown>;
 export interface CalendarPivotResult {
     fromDay: number;
     toDay: number;

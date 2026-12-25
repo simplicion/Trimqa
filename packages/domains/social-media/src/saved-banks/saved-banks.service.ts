@@ -2,10 +2,10 @@ import { prisma, requestContext } from '@workspace/db';
 
 export class SavedBanksService {
     static async getBanks() {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         try {
             const banks = await prisma.savedBank.findMany({
-                where: { companyId },
+                where: { userId },
                 orderBy: { createdAt: 'desc' }
             });
             return banks;
@@ -16,7 +16,7 @@ export class SavedBanksService {
     }
 
     static async createBank(data: { type: string, name: string, content: string, tags?: string[] }) {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         try {
             if (!data.type || !data.name || !data.content) {
                 throw new Error('Type, name, and content are required');
@@ -24,7 +24,7 @@ export class SavedBanksService {
 
             const bank = await prisma.savedBank.create({
                 data: {
-                    companyId,
+                    userId,
                     type: data.type,
                     name: data.name,
                     content: data.content,
@@ -39,10 +39,10 @@ export class SavedBanksService {
     }
 
     static async deleteBank(id: string) {
-        const companyId = requestContext.getStore()?.companyId as string;
+        const userId = requestContext.getStore()?.userId as string;
         try {
             const bank = await prisma.savedBank.findUnique({ where: { id } });
-            if (!bank || bank.companyId !== companyId) {
+            if (!bank || bank.userId !== userId) {
                 throw new Error('Bank not found');
             }
 

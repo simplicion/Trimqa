@@ -1,5 +1,5 @@
 /**
- * LLM access for the AI DM agent and AI Reply All. The provider is the company's configured AI (same resolution as
+ * LLM access for the AI DM agent and AI Reply All. The provider is the user's configured AI (same resolution as
  * every other AI feature). No canned output: no provider → 503 AI_NOT_CONFIGURED; slow provider → 504 AI_TIMEOUT.
  */
 import { AICompanyConfigService, aiProviderService } from '@workspace/ai';
@@ -12,10 +12,10 @@ export interface EngagementLlm {
     generate(prompt: string, options?: any): Promise<string>;
 }
 
-type Resolver = (companyId: string) => Promise<EngagementLlm | null>;
+type Resolver = (userId: string) => Promise<EngagementLlm | null>;
 
-const defaultResolver: Resolver = async (companyId) => {
-    const { settings } = await AICompanyConfigService.getCompanyAISettings(companyId);
+const defaultResolver: Resolver = async (userId) => {
+    const { settings } = await AICompanyConfigService.getCompanyAISettings(userId);
     const hasAnyKey = Boolean(
         settings?.geminiKey ||
         settings?.openaiKey ||
@@ -38,15 +38,15 @@ const defaultResolver: Resolver = async (companyId) => {
 };
 let resolver: Resolver = defaultResolver;
 
-/** Test hook: replace the LLM resolver (null restores the company AI settings). */
+/** Test hook: replace the LLM resolver (null restores the user's AI settings). */
 export function setEngagementLlmResolver(fn: Resolver | null) {
     resolver = fn || defaultResolver;
 }
 
-export async function requireEngagementLlm(companyId: string): Promise<EngagementLlm> {
+export async function requireEngagementLlm(userId: string): Promise<EngagementLlm> {
     let llm: EngagementLlm | null = null;
     try {
-        llm = await resolver(companyId);
+        llm = await resolver(userId);
     } catch (err: any) {
         console.error('[EngagementAI] AI settings could not be resolved:', err?.message);
     }
@@ -94,14 +94,14 @@ export interface BrandForReplies {
     forbiddenWords: string[];
 }
 
-/** The project's brand profile as prompt context (tenant-scoped). No project → empty context, no rules invented. */
-export async function loadBrandForReplies(projectId: string | null | undefined, companyId: string, cache = new Map<string, BrandForReplies>()): Promise<BrandForReplies> {
+/** The project's brand profile as prompt context (user-scoped). No project → empty context, no rules invented. */
+export async function loadBrandForReplies(projectId: string | null | undefined, userId: string, cache = new Map<string, BrandForReplies>()): Promise<BrandForReplies> {
     if (!projectId) return { context: '', forbiddenWords: [] };
     const hit = cache.get(projectId);
     if (hit) return hit;
     let out: BrandForReplies = { context: '', forbiddenWords: [] };
     try {
-        const brand = await getProjectBrandConsciousness(projectId, companyId, getDb());
+        const brand = await getProjectBrandConsciousness(projectId, userId, getDb());
         out = { context: brand.toPromptContext({ includeVisual: false, includeMissing: false }), forbiddenWords: brand.forbiddenWords || [] };
     } catch (err: any) {
         if (err?.status !== 404) console.warn(`[EngagementAI] brand profile unavailable: ${err?.message}`);

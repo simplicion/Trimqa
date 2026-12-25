@@ -456,20 +456,16 @@ export class WebsiteAIBuilderService implements IUniversalBuilder {
         return { client, companyName };
     }
 
-    /** Facts about the business the model may use (company profile only; nothing invented). */
-    private async loadBusinessContext(companyId: string, companyName: string): Promise<string> {
-        const company = await basePrisma.company.findUnique({
-            where: { id: companyId },
-            select: { name: true, tagline: true, oneLineDescription: true, industry: true, aboutUs: true, mission: true, headquarters: true, website: true },
+    /** Facts about the creator/business the model may use (user profile only; nothing invented). */
+    private async loadBusinessContext(userId: string, fallbackName: string): Promise<string> {
+        const user = await basePrisma.user.findUnique({
+            where: { id: userId },
+            select: { name: true, bio: true, location: true },
         }).catch(() => null);
         const lines = [
-            `- Business name: ${company?.name || companyName}`,
-            company?.tagline ? `- Tagline: ${company.tagline}` : '',
-            company?.oneLineDescription ? `- One-line description: ${company.oneLineDescription}` : '',
-            company?.industry ? `- Industry: ${company.industry}` : '',
-            company?.aboutUs ? `- About: ${String(company.aboutUs).slice(0, 800)}` : '',
-            company?.mission ? `- Mission: ${String(company.mission).slice(0, 400)}` : '',
-            company?.headquarters ? `- Location: ${company.headquarters}` : '',
+            `- Business / Creator name: ${user?.name || fallbackName}`,
+            user?.bio ? `- About: ${String(user.bio).slice(0, 800)}` : '',
+            user?.location ? `- Location: ${user.location}` : '',
         ].filter(Boolean);
         return lines.join('\n');
     }

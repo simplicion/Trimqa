@@ -4,10 +4,10 @@ import { prisma, requestContext } from '@workspace/db';
 export class SocialAssetsController {
     static async getAssets(req: Request, res: Response) {
         try {
-            const companyId = requestContext.getStore()?.companyId as string;
+            const userId = requestContext.getStore()?.userId as string;
             const { search, type } = req.query;
 
-            const where: any = { companyId };
+            const where: any = { userId };
             if (type && type !== 'all') {
                 where.type = String(type);
             }
@@ -37,7 +37,7 @@ export class SocialAssetsController {
 
     static async createAsset(req: Request, res: Response) {
         try {
-            const companyId = requestContext.getStore()?.companyId as string;
+            const userId = requestContext.getStore()?.userId as string;
             const { url, type, title, description, tags } = req.body;
 
             if (!url || !type) {
@@ -46,7 +46,7 @@ export class SocialAssetsController {
 
             const bank = await (prisma as any).savedBank.create({
                 data: {
-                    companyId,
+                    userId,
                     type: type || 'link',
                     name: title || url,
                     content: url,
@@ -75,11 +75,11 @@ export class SocialAssetsController {
 
     static async deleteAsset(req: Request, res: Response) {
         try {
-            const companyId = requestContext.getStore()?.companyId as string;
+            const userId = requestContext.getStore()?.userId as string;
             const { id } = req.params;
 
             const existing = await (prisma as any).savedBank.findUnique({ where: { id } });
-            if (!existing || existing.companyId !== companyId) {
+            if (!existing || existing.userId !== userId) {
                 return res.status(404).json({ success: false, error: 'Asset not found' });
             }
 

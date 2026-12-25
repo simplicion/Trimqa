@@ -45,7 +45,7 @@ void main() {
         'rules': [
           {
             'id': 'r1',
-            'companyId': 'co',
+            'userId': 'u1',
             'name': 'Lead Delivery Flow',
             'status': 'paused',
             'triggerType': 'comment_any',
@@ -59,7 +59,7 @@ void main() {
       ..json('GET', '$sm/posts/post9', {'success': true, 'post': postJson(id: 'post9', title: 'New drop')})
       ..json('PUT', '$sm/engagement/rules/r1', {
         'success': true,
-        'rule': {'id': 'r1', 'companyId': 'co', 'name': 'Lead Delivery Flow', 'status': 'active', 'postId': 'post9'},
+        'rule': {'id': 'r1', 'userId': 'u1', 'name': 'Lead Delivery Flow', 'status': 'active', 'postId': 'post9'},
       });
     await pumpApp(tester, b, location: '/posts/new?projectId=p1');
     await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Our new drop lands Friday.');

@@ -4,16 +4,12 @@ import { SocialBillingService } from './social-billing.service';
 
 const router = Router();
 
-function extractUserFromRequest(req: Request): { id: string; email?: string; companyId?: string } {
-    const headerCompanyId = (req.headers['x-company-id'] || req.headers['x-workspace-id']) as string | undefined;
+function extractUserFromRequest(req: Request): { id: string; email?: string } {
     const user = (req as any).user;
     if (user?.id) {
-        return {
-            ...user,
-            companyId: user.companyId || headerCompanyId,
-        };
+        return { id: String(user.id), email: user.email };
     }
-    return { id: 'creator_user', companyId: headerCompanyId };
+    return { id: 'creator_user' };
 }
 
 /**
@@ -23,8 +19,7 @@ function extractUserFromRequest(req: Request): { id: string; email?: string; com
 router.get('/status', protect, async (req: Request, res: Response) => {
     try {
         const user = extractUserFromRequest(req);
-        const companyId = user.companyId || (req as any).companyId;
-        const status = await SocialBillingService.getBillingStatus(user.id, companyId, user.email);
+        const status = await SocialBillingService.getBillingStatus(user.id, user.email);
         return res.json({ success: true, ...status });
     } catch (error: any) {
         console.error('[SocialBillingRoutes] Error getting status:', error);
@@ -53,11 +48,10 @@ router.get('/plans', async (req: Request, res: Response) => {
 router.post('/checkout', protect, async (req: Request, res: Response) => {
     try {
         const user = extractUserFromRequest(req);
-        const companyId = user.companyId || (req as any).companyId;
         const userEmail = user.email || `${user.id}@180workspace.com`;
 
         const { type, days, returnUrl } = req.body;
-        const checkout = await SocialBillingService.createCheckout(user.id, companyId, userEmail, {
+        const checkout = await SocialBillingService.createCheckout(user.id, userEmail, {
             type: type === 'recharge' ? 'recharge' : 'monthly',
             days: days ? parseInt(days, 10) : undefined,
             returnUrl,
@@ -83,14 +77,12 @@ router.post('/checkout', protect, async (req: Request, res: Response) => {
 router.post('/activate', protect, async (req: Request, res: Response) => {
     try {
         const user = extractUserFromRequest(req);
-        const companyId = user.companyId || (req as any).companyId || user.id;
         const { sessionId, type, days, amount } = req.body || {};
 
         if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
             const verification = await SocialBillingService.verifyCheckoutSession(
                 sessionId.trim(),
                 user.id,
-                companyId,
                 user.email
             );
             if (!verification.settled) {
@@ -101,7 +93,7 @@ router.post('/activate', protect, async (req: Request, res: Response) => {
                     status: verification.status,
                 });
             }
-            const status = await SocialBillingService.getBillingStatus(user.id, companyId, user.email);
+            const status = await SocialBillingService.getBillingStatus(user.id, user.email);
             return res.json({ success: true, pass: verification.pass, ...status });
         }
 
@@ -116,14 +108,14 @@ router.post('/activate', protect, async (req: Request, res: Response) => {
             });
         }
 
-        const pass = await SocialBillingService.activatePass(user.id, companyId, {
+        const pass = await SocialBillingService.activatePass(user.id, {
             type: type === 'recharge' ? 'recharge' : 'monthly',
             days: days ? parseInt(days, 10) : undefined,
             amount: amount ? parseFloat(amount) : undefined,
             userEmail: user.email,
         });
 
-        const status = await SocialBillingService.getBillingStatus(user.id, companyId, user.email);
+        const status = await SocialBillingService.getBillingStatus(user.id, user.email);
         return res.json({ success: true, pass, ...status });
     } catch (error: any) {
         console.error('[SocialBillingRoutes] Error activating pass:', error);
@@ -277,7 +269,6 @@ router.get('/pay-modal', (req: Request, res: Response) => {
 router.post('/cancel', protect, async (req: Request, res: Response) => {
     try {
         const user = extractUserFromRequest(req);
-        const companyId = user.companyId || (req as any).companyId;
         if (req.body?.confirmNoRefund !== true) {
             return res.status(400).json({
                 success: false,
@@ -287,7 +278,6 @@ router.post('/cancel', protect, async (req: Request, res: Response) => {
         }
         const result = await SocialBillingService.cancelSubscription(
             user.id,
-            companyId,
             user.email,
             typeof req.body?.reason === 'string' ? req.body.reason : undefined
         );
@@ -310,11 +300,9 @@ router.post('/cancel', protect, async (req: Request, res: Response) => {
 router.get('/sessions/:sessionId/status', protect, async (req: Request, res: Response) => {
     try {
         const user = extractUserFromRequest(req);
-        const companyId = user.companyId || (req as any).companyId;
         const result = await SocialBillingService.verifyCheckoutSession(
             req.params.sessionId,
             user.id,
-            companyId,
             user.email
         );
         return res.json({ success: true, ...result });

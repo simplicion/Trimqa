@@ -1,6 +1,6 @@
 import { getDb } from '../publishing/http';
 import { InboxOpportunity } from './types';
-import { requireCompanyId } from '../tenant-scope';
+import { requireUserId } from '../tenant-scope';
 
 const DEAL_KEYWORDS = [
     'pricing', 'cost', 'quote', 'hire', 'service', 'call', 'meeting', 'budget', 'work together',
@@ -13,13 +13,13 @@ export class InboxSubagent {
      * Scans multi-channel inboxes (Instagram, LinkedIn, etc.) for commercial opportunities, deals, and leads.
      */
     static async findOpportunities(
-        companyId: string,
+        userId: string,
         options: { projectId?: string; platform?: string; limit?: number } = {}
     ): Promise<InboxOpportunity[]> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const limit = Math.min(Math.max(1, options.limit || 10), 50);
 
-        const where: any = { companyId };
+        const where: any = { userId };
         if (options.projectId) where.projectId = options.projectId;
         if (options.platform) where.platform = options.platform;
 
@@ -74,10 +74,10 @@ export class InboxSubagent {
     /**
      * Assigns a conversation to the AI Agent or takes over for a human.
      */
-    static async setConversationMode(companyId: string, conversationId: string, mode: 'ai_agent' | 'human_takeover') {
-        requireCompanyId(companyId);
+    static async setConversationMode(userId: string, conversationId: string, mode: 'ai_agent' | 'human_takeover') {
+        requireUserId(userId);
         return (getDb() as any).socialConversation.updateMany({
-            where: { id: conversationId, companyId },
+            where: { id: conversationId, userId },
             data: {
                 aiAgentActive: mode === 'ai_agent',
                 isHumanTakeover: mode === 'human_takeover',

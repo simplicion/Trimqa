@@ -65,9 +65,9 @@ export function isPreAuthorizedAutomationPost(post: any): boolean {
 }
 
 /** The project's `autonomy.publishing` (brand consciousness), or the MANUAL policy default. */
-export async function projectPublishingAutonomy(db: any, projectId: string | null, companyId: string): Promise<(typeof PUBLISHING_AUTONOMY)[number]> {
+export async function projectPublishingAutonomy(db: any, projectId: string | null, userId: string): Promise<(typeof PUBLISHING_AUTONOMY)[number]> {
     if (!projectId || !db.brandVoiceProfile) return 'MANUAL';
-    const row = await db.brandVoiceProfile.findFirst({ where: { projectId, companyId } });
+    const row = await db.brandVoiceProfile.findFirst({ where: { projectId, userId } });
     return readBrandConsciousness({ id: projectId }, row).autonomy.publishing;
 }
 
@@ -107,7 +107,7 @@ export class SocialPublishScheduler {
             try {
                 const isRetry = post.status === 'failed' || post.status === 'partially_published';
                 if (!isRetry) {
-                    const project = post.projectId ? await db.project.findFirst({ where: { id: post.projectId, companyId: post.companyId } }) : null;
+                    const project = post.projectId ? await db.project.findFirst({ where: { id: post.projectId, userId: post.userId } }) : null;
                     if (projectRequiresApproval(project) && !isPostApproved(post)) {
                         await db.socialPost.updateMany({
                             where: { id: post.id, status: post.status },
@@ -118,7 +118,7 @@ export class SocialPublishScheduler {
                     }
                     // Autonomy: an agent-authored post needs a person's approval when the brand says MANUAL.
                     // Explicitly user-enabled content_automation posts with mode='auto_publish' are pre-authorized.
-                    if (!isPreAuthorizedAutomationPost(post) && isAgentAuthoredPost(post) && !isPostApproved(post) && (await projectPublishingAutonomy(db, post.projectId, post.companyId)) === 'MANUAL') {
+                    if (!isPreAuthorizedAutomationPost(post) && isAgentAuthoredPost(post) && !isPostApproved(post) && (await projectPublishingAutonomy(db, post.projectId, post.userId)) === 'MANUAL') {
                         await db.socialPost.updateMany({
                             where: { id: post.id, status: post.status },
                             data: {
@@ -142,7 +142,7 @@ export class SocialPublishScheduler {
                 });
                 if (claim.count !== 1) continue; // another worker took it
                 result.claimed.push(post.id);
-                await PublishDispatcher.publishPost(post.id, { companyId: post.companyId, trigger: 'scheduler', claimed: true, onlyRetryable: isRetry });
+                await PublishDispatcher.publishPost(post.id, { userId: post.userId, trigger: 'scheduler', claimed: true, onlyRetryable: isRetry });
             } catch (e: any) {
                 result.errors.push({ postId: post.id, error: e?.message || String(e) });
                 // Never leave a claimed post locked: record the failure and release it.

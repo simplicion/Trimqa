@@ -8,7 +8,6 @@ const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox
 
 interface LiveAuthHandle {
     sessionId: string;
-    companyId: string;
     userId: string;
     provider: 'ANTIGRAVITY' | 'CLAUDE_CODE';
     homeDir: string;
@@ -121,7 +120,6 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
 
     const handle: LiveAuthHandle = {
         sessionId: session.id,
-        companyId: session.companyId,
         userId: session.userId,
         provider,
         homeDir,
@@ -232,7 +230,7 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
 
     try {
         const provider = handle.provider;
-        const aad = { companyId: session.companyId, userId: session.userId, provider };
+        const aad = { userId: session.userId, provider };
         const decoded = decryptCredentialBundle(session.authCodeEnc, aad);
         const authCode = String(decoded.authCode || '').trim();
         const accountLabelRaw = decoded.accountLabel ? String(decoded.accountLabel).trim() : null;
@@ -263,14 +261,13 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
         const { encrypted, keyId } = encryptCredentialBundle(bundlePayload, aad);
 
         const existingCount = await prisma.userVideoAgentAccount.count({
-            where: { userId: session.userId, companyId: session.companyId, status: 'CONNECTED' },
+            where: { userId: session.userId, status: 'CONNECTED' },
         });
         const defaultLabel = provider === 'CLAUDE_CODE' ? 'Claude Code' : 'Google Antigravity';
 
         await prisma.userVideoAgentAccount.upsert({
             where: { userId_provider: { userId: session.userId, provider } },
             update: {
-                companyId: session.companyId,
                 authMode: 'oauth_session',
                 ...(accountLabelRaw ? { accountLabel: accountLabelRaw } : {}),
                 status: 'CONNECTED',
@@ -283,7 +280,6 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
                 ...(existingCount === 0 ? { isDefault: true } : {}),
             },
             create: {
-                companyId: session.companyId,
                 userId: session.userId,
                 provider,
                 authMode: 'oauth_session',

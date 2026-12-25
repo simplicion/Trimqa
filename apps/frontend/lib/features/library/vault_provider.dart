@@ -19,18 +19,18 @@ final vaultFoldersProvider =
 
 class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
-  String? get _companyId => ref.watch(sessionProvider).valueOrNull?.company.id;
+  String? get _userId => ref.watch(sessionProvider).valueOrNull?.user.id;
   String? get _projectId => ref.watch(activeProjectProvider).valueOrNull?.id;
 
   LibrarySync get _sync => ref.read(librarySyncProvider);
 
   @override
   Future<List<VaultFolder>> build() async {
-    final local = await _storage.loadFolders(companyId: _companyId, projectId: _projectId);
+    final local = await _storage.loadFolders(userId: _userId, projectId: _projectId);
     final server = await _sync.pull();
     if (server == null) return local;
     final merged = await _sync.mergeFolders(local, server.folders);
-    await _storage.saveFolders(merged, companyId: _companyId, projectId: _projectId);
+    await _storage.saveFolders(merged, userId: _userId, projectId: _projectId);
     return merged;
   }
 
@@ -54,7 +54,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
     );
     final updated = [...current, newFolder];
     state = AsyncData(updated);
-    await _storage.saveFolders(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveFolders(updated, userId: _userId, projectId: _projectId);
     _sync.push(folders: [newFolder]);
     return newFolder;
   }
@@ -72,7 +72,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
       return f;
     }).toList();
     state = AsyncData(updated);
-    await _storage.saveFolders(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveFolders(updated, userId: _userId, projectId: _projectId);
     _sync.push(folders: updated.where((f) => f.id == id).toList());
   }
 
@@ -93,7 +93,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
 
     final updated = current.where((f) => !allRemovedIds.contains(f.id)).toList();
     state = AsyncData(updated);
-    await _storage.saveFolders(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveFolders(updated, userId: _userId, projectId: _projectId);
     _sync.push(deletedFolderIds: allRemovedIds.toList());
 
     await ref.read(vaultItemsProvider.notifier).deleteItemsInFolders(allRemovedIds);
@@ -110,18 +110,18 @@ final vaultItemsProvider =
 
 class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
-  String? get _companyId => ref.watch(sessionProvider).valueOrNull?.company.id;
+  String? get _userId => ref.watch(sessionProvider).valueOrNull?.user.id;
   String? get _projectId => ref.watch(activeProjectProvider).valueOrNull?.id;
 
   LibrarySync get _sync => ref.read(librarySyncProvider);
 
   @override
   Future<List<VaultItem>> build() async {
-    final items = await _rescueCachedTakes(await _storage.loadItems(companyId: _companyId, projectId: _projectId));
+    final items = await _rescueCachedTakes(await _storage.loadItems(userId: _userId, projectId: _projectId));
     final server = await _sync.pull();
     if (server == null) return items;
     final merged = await _sync.mergeItems(items, server.items);
-    await _storage.saveItems(merged, companyId: _companyId, projectId: _projectId);
+    await _storage.saveItems(merged, userId: _userId, projectId: _projectId);
     return merged;
   }
 
@@ -140,7 +140,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       if (moved != null) changed = true;
       out.add(moved == null ? it : it.copyWith(localPath: moved));
     }
-    if (changed) await _storage.saveItems(out, companyId: _companyId, projectId: _projectId);
+    if (changed) await _storage.saveItems(out, userId: _userId, projectId: _projectId);
     return out;
   }
 
@@ -174,7 +174,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     );
     final updated = [newItem, ...current];
     state = AsyncData(updated);
-    await _storage.saveItems(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
     _sync.push(items: [newItem]);
     return newItem;
   }
@@ -183,7 +183,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     final current = state.valueOrNull ?? [];
     final updated = current.map((i) => i.id == item.id ? item : i).toList();
     state = AsyncData(updated);
-    await _storage.saveItems(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
     _sync.push(items: [item]);
   }
 
@@ -200,7 +200,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     if (removed.isEmpty) return;
     final updated = current.where((i) => !targetIds.contains(i.id)).toList();
     state = AsyncData(updated);
-    await _storage.saveItems(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
     await _deleteOwnedFiles(removed);
     _sync.push(deletedItemIds: [for (final r in removed) r.id]);
   }
@@ -216,7 +216,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     if (removed.isEmpty) return;
     final updated = current.where((i) => i.folderId == null || !folderIds.contains(i.folderId)).toList();
     state = AsyncData(updated);
-    await _storage.saveItems(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
     await _deleteOwnedFiles(removed);
     _sync.push(deletedItemIds: [for (final r in removed) r.id]);
   }
@@ -242,7 +242,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       return i;
     }).toList();
     state = AsyncData(updated);
-    await _storage.saveItems(updated, companyId: _companyId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
     _sync.push(items: updated.where((i) => i.id == itemId).toList());
   }
 }

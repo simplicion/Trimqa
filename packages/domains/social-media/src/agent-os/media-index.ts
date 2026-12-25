@@ -133,17 +133,17 @@ export class MediaIndexService {
     constructor(private readonly db: MediaIndexDb = prisma as unknown as MediaIndexDb) {}
 
     /** Upsert by (project, assetId, kind, startMs). Returns counts. */
-    async upsert(projectId: string, companyId: string, body: unknown): Promise<{ created: number; updated: number }> {
-        await requireSocialProject(this.db, projectId, companyId);
+    async upsert(projectId: string, userId: string, body: unknown): Promise<{ created: number; updated: number }> {
+        await requireSocialProject(this.db, projectId, userId);
         const items = parseMediaIndexItems(body);
         let created = 0;
         let updated = 0;
         for (const it of items) {
-            const key = { companyId, projectId, assetId: it.assetId, kind: it.kind, startMs: it.startMs ?? null };
+            const key = { userId, projectId, assetId: it.assetId, kind: it.kind, startMs: it.startMs ?? null };
             const existing = await this.db.mediaIndexEntry.findFirst({ where: key, select: { id: true } });
             const data = { text: it.text, endMs: it.endMs ?? null, url: it.url ?? null };
             if (existing) {
-                await this.db.mediaIndexEntry.updateMany({ where: { id: existing.id, companyId, projectId }, data });
+                await this.db.mediaIndexEntry.updateMany({ where: { id: existing.id, userId, projectId }, data });
                 updated++;
             } else {
                 await this.db.mediaIndexEntry.create({ data: { ...key, ...data } });
@@ -153,19 +153,18 @@ export class MediaIndexService {
         return { created, updated };
     }
 
-    async search(projectId: string, companyId: string, body: unknown): Promise<{ results: MediaSearchResult[] }> {
-        await requireSocialProject(this.db, projectId, companyId);
+    async search(projectId: string, userId: string, body: unknown): Promise<{ results: MediaSearchResult[] }> {
+        await requireSocialProject(this.db, projectId, userId);
         const query = typeof (body as any)?.query === 'string' ? (body as any).query.trim() : '';
         if (!query || query.length > 500) throw new AgentOsError(400, 'VALIDATION_FAILED', 'query is required (1..500 chars)');
         const rawLimit = (body as any)?.limit;
         const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MEDIA_INDEX_LIMITS.maxResults) : 10;
         const rows = await this.db.mediaIndexEntry.findMany({
-            where: { companyId, projectId },
+            where: { userId, projectId },
             orderBy: { updatedAt: 'desc' },
             take: MEDIA_INDEX_LIMITS.maxEntriesScanned,
         });
-        // Defence in depth: never rank a row from another tenant/project even if a stand-in ignored the filter.
-        const scoped = rows.filter((r) => r.companyId === companyId && r.projectId === projectId);
+        const scoped = rows.filter((r) => r.userId === userId && r.projectId === projectId);
         const scores = bm25Rank(query, scoped);
         const results = scoped
             .map((r, i) => ({ r, score: scores[i] }))

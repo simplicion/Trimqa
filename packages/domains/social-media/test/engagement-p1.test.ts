@@ -23,9 +23,9 @@ let calls: string[] = [];
 let llmAnswer: any;
 let prompts: string[] = [];
 
-async function seedAccount(id: string, companyId: string, platform: string, extra: any = {}) {
-    await db.socialAccount.create({ data: { id, companyId, platform, platformAccountId: `${id}-pid`, accountName: id, username: id, projectId: null, isActive: true, aiInboxMode: 'off', ...extra } });
-    await SocialTokenVault.saveTokens(id, companyId, { accessToken: `tok-${id}` } as any);
+async function seedAccount(id: string, userId: string, platform: string, extra: any = {}) {
+    await db.socialAccount.create({ data: { id, userId, platform, platformAccountId: `${id}-pid`, accountName: id, username: id, projectId: null, isActive: true, aiInboxMode: 'off', ...extra } });
+    await SocialTokenVault.saveTokens(id, userId, { accessToken: `tok-${id}` } as any);
 }
 
 const baseRule = (over: any = {}) => ({
@@ -33,14 +33,14 @@ const baseRule = (over: any = {}) => ({
 });
 
 const comment = (over: any = {}) => ({
-    companyId: 'co-1', socialAccountId: 'acc-ig', platform: 'instagram', eventType: 'comment' as const, commentId: 'c-1', mediaId: 'media-1',
+    userId: 'co-1', socialAccountId: 'acc-ig', platform: 'instagram', eventType: 'comment' as const, commentId: 'c-1', mediaId: 'media-1',
     senderId: 'user-9', senderHandle: 'jane', senderName: 'Jane', text: 'nice reel', ...over,
 });
 
 async function seedConversation(over: any = {}) {
     const conv = await db.socialConversation.create({
         data: {
-            id: 'conv-1', companyId: 'co-1', projectId: 'p-1', socialAccountId: 'acc-ig', platform: 'instagram', platformThreadId: 'user-9',
+            id: 'conv-1', userId: 'co-1', projectId: 'p-1', socialAccountId: 'acc-ig', platform: 'instagram', platformThreadId: 'user-9',
             participantName: 'Jane', participantHandle: 'jane', aiAgentActive: false, isHumanTakeover: false, isRead: false, lastMessageAt: new Date(), ...over,
         },
     });
@@ -69,7 +69,7 @@ beforeEach(async () => {
         return json(200, { id: 'ok', message_id: 'm-1', recipient_id: 'user-9' });
     }).install();
     setEngagementLlmResolver(async () => ({ generate: async (p: string) => { prompts.push(p); return JSON.stringify(llmAnswer); } }));
-    await db.project.create({ data: { id: 'p-1', companyId: 'co-1', name: 'Alpha', ownerId: 'owner-1' } });
+    await db.project.create({ data: { id: 'p-1', userId: 'co-1', name: 'Alpha', ownerId: 'owner-1' } });
     await seedAccount('acc-ig', 'co-1', 'instagram');
     await seedAccount('acc-ig2', 'co-1', 'instagram');
     await seedAccount('acc-li', 'co-1', 'linkedin');
@@ -140,7 +140,7 @@ test('bulk switch turns on every Instagram account of the company only; unsuppor
     const r = await AiInboxService.setModeBulk('co-1', { mode: 'reply', platform: 'instagram' });
     assert.equal(r.updated, 2);
     assert.equal(db.socialAccount.rows.find((a: any) => a.id === 'acc-x').aiInboxMode, 'off');
-    await db.socialAccount.create({ data: { id: 'acc-tt', companyId: 'co-1', platform: 'tiktok', platformAccountId: 'tt-1', accountName: 'Acme TikTok', isActive: true } });
+    await db.socialAccount.create({ data: { id: 'acc-tt', userId: 'co-1', platform: 'tiktok', platformAccountId: 'tt-1', accountName: 'Acme TikTok', isActive: true } });
     await assert.rejects(AiInboxService.setAccountMode('co-1', 'acc-tt', { mode: 'reply' }), (e: any) => e.code === 'AI_INBOX_UNSUPPORTED');
     await assert.rejects(AiInboxService.setAccountMode('co-1', 'acc-x', { mode: 'reply' }), (e: any) => e.statusCode === 404);
     await assert.rejects(AiInboxService.setAccountMode('co-1', 'acc-ig', { mode: 'always' }), (e: any) => e.statusCode === 400);
@@ -182,7 +182,7 @@ test('handoff stage hands the thread to a human; malformed qualification is igno
 
 test('opportunities: AI-qualified threads first, unread chit-chat is not an opportunity, disqualified excluded', async () => {
     const mk = async (id: string, text: string, over: any = {}) => {
-        await db.socialConversation.create({ data: { id, companyId: 'co-1', projectId: 'p-1', socialAccountId: 'acc-ig', platform: 'instagram', platformThreadId: id, participantName: id, participantHandle: id, isRead: false, lastMessageAt: new Date(), ...over } });
+        await db.socialConversation.create({ data: { id, userId: 'co-1', projectId: 'p-1', socialAccountId: 'acc-ig', platform: 'instagram', platformThreadId: id, participantName: id, participantHandle: id, isRead: false, lastMessageAt: new Date(), ...over } });
         await db.socialMessage.create({ data: { conversationId: id, senderType: 'participant', content: text } });
     };
     // The fake DB does not run `include`, so attach the latest message the way Prisma returns it.

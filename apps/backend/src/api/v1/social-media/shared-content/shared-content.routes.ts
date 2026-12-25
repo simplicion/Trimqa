@@ -16,7 +16,7 @@ import {
   type ProjectContentLanguages,
 } from "@workspace/video-contracts";
 import { z } from "zod";
-import { companyOfUser, sendRouteError } from "../route-errors";
+import { userOfRequest, sendRouteError } from "../route-errors";
 import { extractSharedContent, type UploadedSharedFile } from "../../../../services/shared-content/extractor.service";
 import { analyzeSharedPost } from "../../../../services/shared-content/post-analyst.service";
 import { repurposeSharedContent } from "../../../../services/shared-content/repurpose.service";
@@ -74,16 +74,16 @@ const sharedUpload = multer({
 const db = () => prisma as any;
 
 async function loadBrandContext(
-  companyId: string,
+  userId: string,
   projectId: string
 ): Promise<{ text: string; accent?: string; brandName?: string; contentLanguages: ProjectContentLanguages }> {
   try {
     const profile = await db().brandVoiceProfile.findFirst({
-      where: { companyId, projectId },
+      where: { userId, projectId },
       orderBy: { updatedAt: "desc" },
     });
     const project = await db().project?.findFirst?.({
-      where: { id: projectId, companyId },
+      where: { id: projectId, userId },
       select: { name: true },
     });
     const contentLanguages = getProjectContentLanguages(profile);
@@ -121,7 +121,7 @@ async function loadBrandContext(
 
 async function processSharedItemAsync(params: {
   itemId: string;
-  companyId: string;
+  userId: string;
   projectId: string;
   rawUrl?: string;
   rawSharedText?: string;
@@ -136,7 +136,7 @@ async function processSharedItemAsync(params: {
     });
 
     const extracted = await extractSharedContent({
-      companyId: params.companyId,
+      userId: params.userId,
       itemId: params.itemId,
       rawUrl: params.rawUrl,
       rawSharedText: params.rawSharedText,
@@ -176,9 +176,9 @@ async function processSharedItemAsync(params: {
       data: { status: "analyzing", stage: "analyzing_structure", progress: 70 },
     });
 
-    const brand = await loadBrandContext(params.companyId, params.projectId);
+    const brand = await loadBrandContext(params.userId, params.projectId);
     const analysis = await analyzeSharedPost({
-      companyId: params.companyId,
+      userId: params.userId,
       platform: extracted.sourcePlatform,
       format: extracted.sourceFormat,
       title: extracted.title,
@@ -194,7 +194,7 @@ async function processSharedItemAsync(params: {
       try {
         const intel = await db().postVideoIntelligence.create({
           data: {
-            companyId: params.companyId,
+            userId: params.userId,
             projectId: params.projectId,
             assetUrl: extracted.canonicalUrl || extracted.sourceUrl || null,
             durationSec: extracted.durationSec ?? null,
@@ -241,7 +241,6 @@ async function processSharedItemAsync(params: {
     });
     if (updatedItem?.userId) {
       void sendPushToUser({
-        companyId: params.companyId,
         userId: String(updatedItem.userId),
         title: "Shared Content Ready",
         body: `"${(extracted.title || "Post").slice(0, 70)}" is analyzed and ready to repurpose.`,
@@ -262,7 +261,6 @@ async function processSharedItemAsync(params: {
       .catch(() => null);
     if (failedItem?.userId) {
       void sendPushToUser({
-        companyId: params.companyId,
         userId: String(failedItem.userId),
         title: "Shared Content Failed",
         body: String(err?.message || "Could not analyze shared post.").slice(0, 120),
@@ -309,8 +307,8 @@ router.post("/ingest", (req: Request, res: Response, next) => {
   });
 }, async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
     const parsed = SharedContentIngestSchema.safeParse({
       projectId: req.body?.projectId,
@@ -323,9 +321,9 @@ router.post("/ingest", (req: Request, res: Response, next) => {
       return res.status(400).json({ success: false, code: "INVALID_INPUT", error: "Provide a valid projectId and URL, text, or media file(s)." });
     }
 
-    // Strict multi-tenant IDOR check: verify projectId belongs to caller's companyId.
+    // Strict IDOR check: verify projectId belongs to caller's userId.
     const project = await db().project?.findFirst?.({
-      where: { id: parsed.data.projectId, companyId },
+      where: { id: parsed.data.projectId, userId },
       select: { id: true },
     });
     if (!project) {
@@ -347,9 +345,8 @@ router.post("/ingest", (req: Request, res: Response, next) => {
 
     const item = await db().sharedContentItem.create({
       data: {
-        companyId,
         projectId: parsed.data.projectId,
-        userId: (req as any).user?.id ?? null,
+        userId,
         sourcePlatform: parsed.data.sourceHint ?? "unknown",
         sourceFormat: parsed.data.formatHint ?? "unknown",
         sourceUrl: parsed.data.url ?? null,
@@ -363,7 +360,7 @@ router.post("/ingest", (req: Request, res: Response, next) => {
     // Fire-and-forget async extraction (client polls or receives refresh).
     void processSharedItemAsync({
       itemId: item.id,
-      companyId,
+      userId,
       projectId: parsed.data.projectId,
       rawUrl: parsed.data.url,
       rawSharedText: parsed.data.sharedText,
@@ -381,10 +378,10 @@ router.post("/ingest", (req: Request, res: Response, next) => {
 // GET /api/v1/social-media/shared-content?projectId=...&status=...&platform=...
 router.get("/", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const where: any = { companyId };
+    const where: any = { userId };
     if (typeof req.query.projectId === "string" && req.query.projectId.trim()) where.projectId = req.query.projectId.trim();
     if (typeof req.query.status === "string" && req.query.status.trim() && req.query.status !== "all") {
       where.status = req.query.status.trim();
@@ -414,11 +411,11 @@ router.get("/", async (req: Request, res: Response) => {
 // GET /api/v1/social-media/shared-content/:id
 router.get("/:id", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
     const row = await db().sharedContentItem.findFirst({
-      where: { id: String(req.params.id), companyId },
+      where: { id: String(req.params.id), userId },
       include: { outputs: { orderBy: { updatedAt: "desc" } } },
     });
     if (!row) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
@@ -435,8 +432,8 @@ router.get("/:id", async (req: Request, res: Response) => {
 // POST /api/v1/social-media/shared-content/:id/repurpose
 router.post("/:id/repurpose", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
     const parsed = RepurposeRequestSchema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -444,11 +441,11 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
     }
 
     const item = await db().sharedContentItem.findFirst({
-      where: { id: String(req.params.id), companyId },
+      where: { id: String(req.params.id), userId },
     });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
-    const brand = await loadBrandContext(companyId, item.projectId);
+    const brand = await loadBrandContext(userId, item.projectId);
     const formatKey =
       parsed.data.targetFormat === "carousel"
         ? "carousel"
@@ -456,7 +453,7 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
         ? "textPost"
         : "video";
     const result = await repurposeSharedContent({
-      companyId,
+      userId,
       sourcePlatform: item.sourcePlatform,
       sourceFormat: item.sourceFormat,
       sourceTitle: item.title || "Shared Content",
@@ -473,7 +470,7 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
     const output = await db().sharedContentOutput.create({
       data: {
         sharedItemId: item.id,
-        companyId,
+        userId,
         outputType: parsed.data.targetFormat,
         title: result.title,
         status: "ready",
@@ -490,16 +487,16 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
 // POST /api/v1/social-media/shared-content/:id/outputs/:outputId/choreograph-2d
 router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
     const item = await db().sharedContentItem.findFirst({
-      where: { id: String(req.params.id), companyId },
+      where: { id: String(req.params.id), userId },
     });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     const scriptOut = await db().sharedContentOutput.findFirst({
-      where: { id: String(req.params.outputId), sharedItemId: item.id, companyId },
+      where: { id: String(req.params.outputId), sharedItemId: item.id, userId },
     });
     if (!scriptOut) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Script output not found" });
 
@@ -511,9 +508,9 @@ router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: R
       return res.status(400).json({ success: false, code: "EMPTY_SCRIPT", error: "Script has no spoken lines to animate." });
     }
 
-    const brand = await loadBrandContext(companyId, item.projectId);
+    const brand = await loadBrandContext(userId, item.projectId);
     const blueprint = await choreograph2DBlueprint({
-      companyId,
+      companyId: userId,
       title: String(req.body?.title || scriptOut.title || item.title || "2D Video"),
       scriptLines: lines,
       brandContext: brand.text,
@@ -528,7 +525,7 @@ router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: R
     const bpOutput = await db().sharedContentOutput.create({
       data: {
         sharedItemId: item.id,
-        companyId,
+        userId,
         outputType: "blueprint_2d",
         title: `${blueprint.title} (2D Plan)`,
         status: "ready",
@@ -545,12 +542,12 @@ router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: R
 // POST /api/v1/social-media/shared-content/:id/outputs/:outputId/create-post
 router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
     const out = await db().sharedContentOutput.findFirst({
-      where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), companyId },
+      where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), userId },
     });
     if (!item || !out) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
 
@@ -568,7 +565,7 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
           ...(Array.isArray(req.body?.platforms) ? { platforms: req.body.platforms } : {}),
         },
       },
-      (req as any).user?.id
+      userId
     );
 
     const updated = await db().sharedContentOutput.update({
@@ -584,10 +581,10 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
 // POST /api/v1/social-media/shared-content/:id/retry (re-run extraction/analysis on failed item)
 router.post("/:id/retry", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     const reset = await db().sharedContentItem.update({
@@ -596,7 +593,7 @@ router.post("/:id/retry", async (req: Request, res: Response) => {
     });
     void processSharedItemAsync({
       itemId: item.id,
-      companyId,
+      userId,
       projectId: item.projectId,
       rawUrl: item.sourceUrl || undefined,
       rawSharedText: item.rawSharedText || undefined,
@@ -613,15 +610,15 @@ router.post("/:id/retry", async (req: Request, res: Response) => {
 // POST /api/v1/social-media/shared-content/:id/outputs/:outputId/attach-video
 router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
-    // Strict IDOR check: verify source outputId belongs to this item and tenant.
+    // Strict IDOR check: verify source outputId belongs to this item and user.
     const parentOut = await db().sharedContentOutput.findFirst({
-      where: { id: String(req.params.outputId), sharedItemId: item.id, companyId },
+      where: { id: String(req.params.outputId), sharedItemId: item.id, userId },
     });
     if (!parentOut) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
 
@@ -634,7 +631,7 @@ router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Res
     const videoOut = await db().sharedContentOutput.create({
       data: {
         sharedItemId: item.id,
-        companyId,
+        userId,
         outputType: "video_2d",
         title: String(req.body?.title || `${item.title || "2D Video"}`),
         status: "ready",
@@ -656,18 +653,18 @@ router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Res
 // POST /api/v1/social-media/shared-content/:id/outputs/:outputId/design-carousel
 router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     const existing = await db().sharedContentOutput.findFirst({
-      where: { id: String(req.params.outputId), sharedItemId: item.id, companyId },
+      where: { id: String(req.params.outputId), sharedItemId: item.id, userId },
     });
     if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Carousel output not found" });
 
-    const brand = await loadBrandContext(companyId, item.projectId);
+    const brand = await loadBrandContext(userId, item.projectId);
     const prevPayload = existing.payloadJson && typeof existing.payloadJson === "object" ? existing.payloadJson : {};
     const slides = Array.isArray(prevPayload.slides) ? prevPayload.slides : [];
     const parsed = CarouselDesignRequestSchema.safeParse({
@@ -687,7 +684,7 @@ router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: 
       return res.status(400).json({ success: false, code: "INVALID_REQUEST", error: "Invalid carousel design prompt." });
     }
 
-    const designSpec = await designCarouselFromPrompt({ companyId, request: parsed.data });
+    const designSpec = await designCarouselFromPrompt({ companyId: userId, request: parsed.data });
     const updated = await db().sharedContentOutput.update({
       where: { id: existing.id },
       data: { payloadJson: { ...prevPayload, designSpec } },
@@ -701,10 +698,10 @@ router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: 
 // PATCH /api/v1/social-media/shared-content/:id/outputs/:outputId (edit script/slides/title)
 router.patch("/:id/outputs/:outputId", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
     const existing = await db().sharedContentOutput.findFirst({
-      where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), companyId },
+      where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), userId },
     });
     if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
 
@@ -741,10 +738,10 @@ router.patch("/:id/outputs/:outputId", async (req: Request, res: Response) => {
 // DELETE /api/v1/social-media/shared-content/:id
 router.delete("/:id", async (req: Request, res: Response) => {
   try {
-    const companyId = companyOfUser(req);
-    if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const existing = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+    const existing = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
     if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     if (existing.bridgeDir) {
@@ -754,7 +751,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
     }
     if (existing.intelligenceId) {
       try {
-        await db().postVideoIntelligence?.deleteMany?.({ where: { id: existing.intelligenceId, companyId } });
+        await db().postVideoIntelligence?.deleteMany?.({ where: { id: existing.intelligenceId, userId } });
       } catch {}
     }
     await db().sharedContentItem.delete({ where: { id: existing.id } });
@@ -769,9 +766,9 @@ router.get("/:id/bridge-frames", async (req: Request, res: Response) => {
   if (!isBridgeAuthorized(req)) {
     return res.status(404).json({ success: false, code: "DISABLED", error: "Vision bridge mode is disabled." });
   }
-  const companyId = companyOfUser(req);
-  if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
-  const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+  const userId = userOfRequest(req);
+  if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
+  const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
   if (!item || !item.bridgeDir || !fs.existsSync(item.bridgeDir)) {
     return res.status(404).json({ success: false, code: "NO_FRAMES", error: "No bridge frames available." });
   }
@@ -784,15 +781,15 @@ router.post("/:id/bridge-analysis", async (req: Request, res: Response) => {
   if (!isBridgeAuthorized(req)) {
     return res.status(404).json({ success: false, code: "DISABLED", error: "Vision bridge mode is disabled." });
   }
-  const companyId = companyOfUser(req);
-  if (!companyId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Company context required" });
+  const userId = userOfRequest(req);
+  if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
   const parsed = BridgeVisionInjectionSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ success: false, code: "INVALID_SHOTLOG", error: "Invalid visual analysis JSON." });
   }
 
-  const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), companyId } });
+  const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
   if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
   const shotLog = {
@@ -800,9 +797,9 @@ router.post("/:id/bridge-analysis", async (req: Request, res: Response) => {
     overallVisualStyle: parsed.data.overallVisualStyle,
     shots: parsed.data.shots,
   };
-  const brand = await loadBrandContext(companyId, item.projectId);
+  const brand = await loadBrandContext(userId, item.projectId);
   const analysis = await analyzeSharedPost({
-    companyId,
+    userId,
     platform: item.sourcePlatform,
     format: parsed.data.detectedFormat || item.sourceFormat,
     title: item.title || "Shared Content",

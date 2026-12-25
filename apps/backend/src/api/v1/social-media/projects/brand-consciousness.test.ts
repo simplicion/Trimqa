@@ -28,8 +28,8 @@ function matches(row: any, where: any): boolean {
 
 function fakeDb(seed?: { projects?: any[]; voices?: any[] }) {
     const projects = seed?.projects ?? [
-        { id: 'p1', companyId: 'co-1', name: 'Acme Social', projectType: 'social_media', deletedAt: null },
-        { id: 'p2', companyId: 'co-2', name: 'Other Co', projectType: 'social_media', deletedAt: null },
+        { id: 'p1', userId: 'co-1', name: 'Acme Social', projectType: 'social_media', deletedAt: null },
+        { id: 'p2', userId: 'co-2', name: 'Other Co', projectType: 'social_media', deletedAt: null },
     ];
     const voices: any[] = seed?.voices ?? [];
     const calls: any[] = [];
@@ -171,7 +171,7 @@ test('read: legacy rows drop the old fabricated defaults instead of presenting t
 // ─── Service: get / update / tenant isolation ───────────────────────────────
 
 test('update: partial PUT changes only given fields, clears with null, keeps other metadata, completeness updates', async () => {
-    const f = fakeDb({ voices: [{ id: 'bv0', companyId: 'co-1', projectId: 'p1', tone: 'Warm', targetAudience: '', forbiddenWords: [], defaultHashtags: [], standardCtas: [], sampleViralPosts: [], metadata: { hookStyle: 'question' } }] });
+    const f = fakeDb({ voices: [{ id: 'bv0', userId: 'co-1', projectId: 'p1', tone: 'Warm', targetAudience: '', forbiddenWords: [], defaultHashtags: [], standardCtas: [], sampleViralPosts: [], metadata: { hookStyle: 'question' } }] });
     let b = await updateProjectBrandConsciousness('p1', 'co-1', {
         brandType: 'company', positioning: 'Best beans', description: 'Roaster', audience: 'Home baristas',
         colors: { primary: '#112233', accent: '#445566' }, targetPlatforms: ['instagram', 'tiktok'], tagline: 'Brew slow',
@@ -198,18 +198,18 @@ test('update: creates the profile row when the project has none', async () => {
     const b = await applyProjectBrandPatch('p1', 'co-1', { tone: 'Bold' }, f.db);
     assert.equal(b.tone, 'Bold');
     assert.equal(f.voices.length, 1);
-    assert.equal(f.voices[0].companyId, 'co-1');
+    assert.equal(f.voices[0].userId, 'co-1');
     assert.equal(f.voices[0].targetAudience, '');
 });
 
-test('tenant isolation: another company cannot read or write the brand, and every query carries companyId', async () => {
-    const f = fakeDb({ voices: [{ id: 'bv0', companyId: 'co-2', projectId: 'p2', tone: 'Secret tone', targetAudience: 'x', forbiddenWords: [], defaultHashtags: [], standardCtas: [], sampleViralPosts: [], metadata: {} }] });
+test('user isolation: another user cannot read or write the brand, and every query carries userId', async () => {
+    const f = fakeDb({ voices: [{ id: 'bv0', userId: 'co-2', projectId: 'p2', tone: 'Secret tone', targetAudience: 'x', forbiddenWords: [], defaultHashtags: [], standardCtas: [], sampleViralPosts: [], metadata: {} }] });
     await assert.rejects(getProjectBrandConsciousness('p2', 'co-1', f.db), isErr(404, 'PROJECT_NOT_FOUND'));
     await assert.rejects(updateProjectBrandConsciousness('p2', 'co-1', { tone: 'Hacked' }, f.db), isErr(404));
     await assert.rejects(getProjectBrandConsciousness('p1', '', f.db), isErr(401));
     await assert.rejects(getProjectBrandConsciousness('missing', 'co-1', f.db), isErr(404));
     assert.equal(f.voices[0].tone, 'Secret tone');
-    for (const w of f.calls) assert.ok(w.companyId, `query without companyId: ${JSON.stringify(w)}`);
+    for (const w of f.calls) assert.ok(w.userId, `query without userId: ${JSON.stringify(w)}`);
 });
 
 test('toPromptContext: concise, null-free, lists missing required fields', async () => {
@@ -268,9 +268,9 @@ async function fetch(url: string, init: { method: string; body: FormData }): Pro
     });
 }
 
-async function withServer(deps: any, run: (url: string) => Promise<void>, companyId: string | null = 'co-1') {
+async function withServer(deps: any, run: (url: string) => Promise<void>, userId: string | null = 'co-1') {
     const app = express();
-    app.use((req: any, _res, next) => { if (companyId) req.user = { id: 'u1', companyId }; next(); });
+    app.use((req: any, _res, next) => { if (userId) req.user = { id: userId }; next(); });
     app.post('/projects/:id/brand-consciousness/logo', brandLogoMultipart, brandLogoHandler(deps));
     const server = app.listen(0);
     try {

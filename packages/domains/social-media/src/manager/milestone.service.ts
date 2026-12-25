@@ -1,5 +1,5 @@
 import { getDb } from '../publishing/http';
-import { SocialDomainError, notFound, requireCompanyId } from '../tenant-scope';
+import { SocialDomainError, notFound, requireUserId } from '../tenant-scope';
 
 export const MAX_ACTIVE_MILESTONES = 3;
 
@@ -52,13 +52,13 @@ function normalizeUnitCountable(unit: string): boolean {
 }
 
 export class MilestoneService {
-    private static async assertProject(companyId: string, projectId: string) {
+    private static async assertProject(userId: string, projectId: string) {
         const db = getDb() as any;
-        const p = await db.project.findFirst({ where: { id: projectId, companyId }, select: { id: true } });
+        const p = await db.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
         if (!p) throw notFound('Project');
     }
 
-    private static async toDto(db: any, companyId: string, row: any): Promise<ProjectMilestoneDTO> {
+    private static async toDto(db: any, userId: string, row: any): Promise<ProjectMilestoneDTO> {
         const meta = parseMeta(row.description);
         const unit = meta.unit || 'videos';
         const targetCount = Math.max(1, Number(meta.targetCount) || 1);
@@ -68,7 +68,7 @@ export class MilestoneService {
             try {
                 const livePosts = await db.socialPost.count({
                     where: {
-                        companyId,
+                        userId,
                         projectId: row.projectId,
                         status: { in: ['published', 'scheduled'] },
                         createdAt: { gte: row.createdAt ? new Date(row.createdAt) : new Date(0) },
@@ -94,13 +94,13 @@ export class MilestoneService {
         };
     }
 
-    static async listMilestones(companyId: string, projectId: string, opts: { includeCompleted?: boolean } = {}): Promise<ProjectMilestoneDTO[]> {
-        requireCompanyId(companyId);
-        await this.assertProject(companyId, projectId);
+    static async listMilestones(userId: string, projectId: string, opts: { includeCompleted?: boolean } = {}): Promise<ProjectMilestoneDTO[]> {
+        requireUserId(userId);
+        await this.assertProject(userId, projectId);
         const db = getDb() as any;
         const rows = await db.milestone.findMany({
             where: {
-                companyId,
+                userId,
                 projectId,
                 ...(opts.includeCompleted ? {} : { completed: false }),
             },
@@ -108,23 +108,23 @@ export class MilestoneService {
             take: 20,
         });
         const out: ProjectMilestoneDTO[] = [];
-        for (const r of rows) out.push(await this.toDto(db, companyId, r));
+        for (const r of rows) out.push(await this.toDto(db, userId, r));
         return out;
     }
 
     static async createMilestone(
-        companyId: string,
+        userId: string,
         projectId: string,
         input: { title: string; targetCount?: number; currentCount?: number; unit?: string; cadence?: string | null; dueDate?: string | Date | null },
     ): Promise<ProjectMilestoneDTO> {
-        requireCompanyId(companyId);
-        await this.assertProject(companyId, projectId);
+        requireUserId(userId);
+        await this.assertProject(userId, projectId);
         const title = String(input?.title || '').trim().slice(0, 120);
         if (!title) throw new SocialDomainError('VALIDATION_FAILED', 400, 'Milestone title is required.');
 
         const db = getDb() as any;
         const activeCount = await db.milestone.count({
-            where: { companyId, projectId, completed: false },
+            where: { userId, projectId, completed: false },
         });
         if (activeCount >= MAX_ACTIVE_MILESTONES) {
             throw new SocialDomainError(
@@ -139,7 +139,7 @@ export class MilestoneService {
 
         const row = await db.milestone.create({
             data: {
-                companyId,
+                userId,
                 projectId,
                 title,
                 description: serializeMeta({
@@ -153,17 +153,17 @@ export class MilestoneService {
                 order: activeCount,
             },
         });
-        return this.toDto(db, companyId, row);
+        return this.toDto(db, userId, row);
     }
 
     static async updateMilestone(
-        companyId: string,
+        userId: string,
         milestoneId: string,
         input: { title?: string; targetCount?: number; currentCount?: number; unit?: string; cadence?: string | null; completed?: boolean },
     ): Promise<ProjectMilestoneDTO> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const db = getDb() as any;
-        const existing = await db.milestone.findFirst({ where: { id: milestoneId, companyId } });
+        const existing = await db.milestone.findFirst({ where: { id: milestoneId, userId } });
         if (!existing) throw notFound('Milestone');
 
         const prev = parseMeta(existing.description);
@@ -171,7 +171,7 @@ export class MilestoneService {
 
         if (existing.completed && !nextCompleted) {
             const activeCount = await db.milestone.count({
-                where: { companyId, projectId: existing.projectId, completed: false },
+                where: { userId, projectId: existing.projectId, completed: false },
             });
             if (activeCount >= MAX_ACTIVE_MILESTONES) {
                 throw new SocialDomainError('MILESTONE_LIMIT_REACHED', 409, `Maximum ${MAX_ACTIVE_MILESTONES} active milestones allowed.`);
@@ -192,13 +192,13 @@ export class MilestoneService {
                 completedAt: nextCompleted ? new Date() : null,
             },
         });
-        return this.toDto(db, companyId, updated);
+        return this.toDto(db, userId, updated);
     }
 
-    static async deleteMilestone(companyId: string, milestoneId: string): Promise<{ deleted: true; id: string }> {
-        requireCompanyId(companyId);
+    static async deleteMilestone(userId: string, milestoneId: string): Promise<{ deleted: true; id: string }> {
+        requireUserId(userId);
         const db = getDb() as any;
-        const existing = await db.milestone.findFirst({ where: { id: milestoneId, companyId } });
+        const existing = await db.milestone.findFirst({ where: { id: milestoneId, userId } });
         if (!existing) throw notFound('Milestone');
         await db.milestone.delete({ where: { id: existing.id } });
         return { deleted: true, id: existing.id };

@@ -218,7 +218,7 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
     const baseUrl = `${req.protocol}://${req.get("host") || "localhost:4007"}`;
     const queue = ProductionRenderQueue.getInstance();
     const callerUser = (req as any).user;
-    const llmRanker = buildOptionalClipRanker(callerUser?.companyId ? String(callerUser.companyId) : undefined);
+    const llmRanker = buildOptionalClipRanker(callerUser?.id ? String(callerUser.id) : undefined);
 
     if (sync) {
       // Direct execution
@@ -254,10 +254,9 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
             llmRanker,
           });
           updateProgress(100);
-          if (callerUser?.id && callerUser?.companyId) {
+          if (callerUser?.id) {
             const count = Array.isArray((result as any)?.shorts) ? (result as any).shorts.length : 0;
             void sendPushToUser({
-              companyId: String(callerUser.companyId),
               userId: String(callerUser.id),
               title: "Auto Clipper Complete",
               body: count > 0 ? `${count} clip(s) ready in Library.` : "Your Auto Clipper job finished.",
@@ -266,9 +265,8 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
           }
           return result;
         } catch (jobErr: any) {
-          if (callerUser?.id && callerUser?.companyId) {
+          if (callerUser?.id) {
             void sendPushToUser({
-              companyId: String(callerUser.companyId),
               userId: String(callerUser.id),
               title: "Auto Clipper Failed",
               body: sanitizeMediaError(jobErr),

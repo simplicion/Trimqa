@@ -96,7 +96,7 @@ async function extractPdfSlides(pdfPath: string, outDir: string): Promise<{ text
   return { texts, imagePaths };
 }
 
-async function transcribeWithExistingPipeline(audioOrVideoPath: string, companyId?: string): Promise<string | null> {
+async function transcribeWithExistingPipeline(audioOrVideoPath: string, userId?: string): Promise<string | null> {
   // 1) Lightweight cloud STT failover (Groq -> OpenAI -> Gemini) via existing media-transcription.ts
   const mp3Path = `${audioOrVideoPath}.${Date.now()}.stt.mp3`;
   try {
@@ -121,7 +121,7 @@ async function transcribeWithExistingPipeline(audioOrVideoPath: string, companyI
   try {
     const { MediaTranscriber } = await import("@workspace/ai");
     if (MediaTranscriber?.transcribe) {
-      const r = await MediaTranscriber.transcribe(audioOrVideoPath, { companyId });
+      const r = await MediaTranscriber.transcribe(audioOrVideoPath, { userId });
       if (!r.transcriptionFailed && r.fullTranscript?.trim()) return r.fullTranscript.trim();
     }
   } catch {
@@ -131,7 +131,7 @@ async function transcribeWithExistingPipeline(audioOrVideoPath: string, companyI
 }
 
 export async function extractSharedContent(params: {
-  companyId: string;
+  userId: string;
   itemId: string;
   rawUrl?: string | null;
   rawSharedText?: string | null;
@@ -288,7 +288,7 @@ export async function extractSharedContent(params: {
 
     // Audio transcription fallback when we have local video but no native transcript yet
     if (!transcript && localVideoPath) {
-      const stt = await transcribeWithExistingPipeline(localVideoPath, params.companyId);
+      const stt = await transcribeWithExistingPipeline(localVideoPath, params.userId);
       if (stt) {
         transcript = stt;
         notes.push("Transcribed audio via STT pipeline");
@@ -313,7 +313,7 @@ export async function extractSharedContent(params: {
     });
 
     const visual = await analyzeVisuals({
-      companyId: params.companyId,
+      userId: params.userId,
       itemId: params.itemId,
       frames,
       contextNote: `${platform} ${format}: ${title}`,

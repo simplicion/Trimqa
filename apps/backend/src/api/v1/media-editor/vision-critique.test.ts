@@ -28,7 +28,7 @@ function deps(over: Partial<CritiqueDeps> = {}) {
   };
   return { d, seen };
 }
-const run = async (d: CritiqueDeps, b: any, files: any[] = [{ buffer: JPEG() }, { buffer: JPEG() }], user: any = { companyId: "c1" }) => {
+const run = async (d: CritiqueDeps, b: any, files: any[] = [{ buffer: JPEG() }, { buffer: JPEG() }], user: any = { id: "c1" }) => {
   const res = fakeRes();
   await critiqueHandler(() => d)({ user, body: b, files } as any, res);
   return res;

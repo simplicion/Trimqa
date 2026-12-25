@@ -38,25 +38,20 @@ export interface CompanyAIStatus {
 }
 
 export class AICompanyConfigService {
-    /**
-     * Resolves the company AI configuration and returns typed AISettings.
-     * All AI keys are sourced exclusively from server environment variables (.env)
-     * or the encrypted platform admin vault. No client-side/user keys are accepted.
-     */
-    static async getCompanyAISettings(companyId?: string, opts: { purpose?: ModelPurpose } = {}): Promise<{ settings: AISettings; companyName: string; metadata: any }> {
+    static async getCompanyAISettings(userId?: string, opts: { purpose?: ModelPurpose } = {}): Promise<{ settings: AISettings; companyName: string; metadata: any }> {
         let metadata: any = {};
-        let companyRecord: any = null;
+        let userRecord: any = null;
 
-        if (companyId) {
+        if (userId) {
             try {
-                companyRecord = await prisma.company.findUnique({ where: { id: companyId } });
+                userRecord = await prisma.user.findUnique({ where: { id: userId } });
             } catch (e) {
-                companyRecord = null;
+                userRecord = null;
             }
         }
 
-        if (companyRecord) {
-            let meta = companyRecord?.metadata || {};
+        if (userRecord) {
+            let meta = userRecord?.billingMetadata || {};
             if (typeof meta === 'string') {
                 try { meta = JSON.parse(meta); } catch (e) { meta = {}; }
             }
@@ -66,7 +61,7 @@ export class AICompanyConfigService {
             metadata = meta;
         }
 
-        const companyName = companyRecord?.name || '180 Workspace Enterprise';
+        const companyName = userRecord?.name || 'Trimqa Creator Studio';
 
         // Load decrypted database-backed platform vault keys if present
         let platformVault: any = {};

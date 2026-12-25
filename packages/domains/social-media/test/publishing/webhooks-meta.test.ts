@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
 import { FetchMock, createFakeDb, json, setTestEnv } from './fakes';
@@ -7,9 +7,10 @@ import { MetaWebhooksService } from '../../src/publishing/webhooks.service';
 import { SocialTokenVault } from '../../src/publishing/token-vault';
 import { SocialPublishScheduler } from '../../src/publishing/scheduler';
 
-const COMPANY_ID = 'comp_webhook_test';
+const USER_ID = 'user_webhook_test';
 const META_SECRET = 'test_meta_app_secret_999999999999';
 const VERIFY_TOKEN = 'test_hub_verify_token_180workspace';
+afterEach(() => setPublishingDb(null));
 
 function createSignedRequest(payload: Record<string, any>, secret: string): string {
     const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -85,7 +86,7 @@ test('Meta Deauthorization Callback: Marks connected accounts as reauthRequired'
     // Seed account
     const acc = await fakeDb.socialAccount.create({
         data: {
-            companyId: COMPANY_ID,
+            userId: USER_ID,
             platform: 'instagram',
             platformAccountId: metaUserId,
             accountName: 'Test IG Brand',
@@ -120,7 +121,7 @@ test('Meta Data Deletion Callback: Shreds credentials and returns GDPR complianc
     // Seed account and credential
     const acc = await fakeDb.socialAccount.create({
         data: {
-            companyId: COMPANY_ID,
+            userId: USER_ID,
             platform: 'facebook',
             platformAccountId: metaUserId,
             accountName: 'Facebook Page Deletion Test',
@@ -131,7 +132,7 @@ test('Meta Data Deletion Callback: Shreds credentials and returns GDPR complianc
 
     await fakeDb.socialAccountCredential.create({
         data: {
-            companyId: COMPANY_ID,
+            userId: USER_ID,
             socialAccountId: acc.id,
             accessTokenEnc: 'v1.enc.token',
         },
@@ -170,7 +171,7 @@ test('Meta Webhook Events: Ingests incoming messaging & comments into Social Inb
     // Seed Instagram and Facebook accounts
     const igAcc = await fakeDb.socialAccount.create({
         data: {
-            companyId: COMPANY_ID,
+            userId: USER_ID,
             platform: 'instagram',
             platformAccountId: igAccountId,
             accountName: 'IG Storefront',
@@ -205,7 +206,7 @@ test('Meta Webhook Events: Ingests incoming messaging & comments into Social Inb
     assert.equal(igResult.messagesIngested, 1);
 
     // Verify conversation was created
-    const conversations = await fakeDb.socialConversation.findMany({ where: { companyId: COMPANY_ID } });
+    const conversations = await fakeDb.socialConversation.findMany({ where: { userId: USER_ID } });
     assert.equal(conversations.length, 1);
     assert.equal(conversations[0].platform, 'instagram');
     assert.equal(conversations[0].platformThreadId, 'customer_ig_user_123');
@@ -223,30 +224,30 @@ test('Proactive Token Refresh: really refreshes a token expiring within the wind
     const fakeDb = createFakeDb();
     setPublishingDb(fakeDb);
     setTestEnv();
-    process.env.THREADS_APP_ID = 'threads_app_test';
-    process.env.THREADS_APP_SECRET = 'threads_secret_test';
+    process.env.INSTAGRAM_APP_ID = 'instagram_app_test';
+    process.env.INSTAGRAM_APP_SECRET = 'instagram_secret_test';
 
     const acc = await fakeDb.socialAccount.create({
-        data: { companyId: COMPANY_ID, platform: 'threads', platformAccountId: 'threads_user_1', accountName: 'Threads Creator', username: 'th_creator', isActive: true, reauthRequired: false },
+        data: { userId: USER_ID, platform: 'instagram', platformAccountId: 'ig_user_1', accountName: 'IG Creator', username: 'ig_creator', isActive: true, reauthRequired: false },
     });
     // Expires in 2 days: far outside the 300 s on-demand skew, inside the 7-day proactive window.
-    await SocialTokenVault.saveTokens(acc.id, COMPANY_ID, {
-        accessToken: 'th_old_token', refreshToken: 'th_old_token', expiresAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000), scopes: [],
+    await SocialTokenVault.saveTokens(acc.id, USER_ID, {
+        accessToken: 'ig_old_token', refreshToken: 'ig_old_token', expiresAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000), scopes: [],
     });
 
     const calls: string[] = [];
     const mock = new FetchMock((c) => {
         const u = new URL(c.url);
         calls.push(u.pathname);
-        if (u.host === 'graph.threads.net' && u.pathname === '/refresh_access_token') {
-            return json(200, { access_token: 'th_new_token', token_type: 'bearer', expires_in: 5184000 });
+        if (u.host === 'graph.instagram.com' && u.pathname === '/refresh_access_token') {
+            return json(200, { access_token: 'ig_new_token', token_type: 'bearer', expires_in: 5184000 });
         }
     }).install();
     try {
         const r = await SocialTokenVault.proactiveRefreshExpiringTokens();
         assert.deepEqual(r, { refreshed: 1, failed: 0 });
         assert.ok(calls.includes('/refresh_access_token'), 'the provider refresh endpoint must be called');
-        assert.equal(await SocialTokenVault.getAccessToken({ id: acc.id, companyId: COMPANY_ID, platform: 'threads' }), 'th_new_token');
+        assert.equal(await SocialTokenVault.getAccessToken({ id: acc.id, userId: USER_ID, platform: 'instagram' }), 'ig_new_token');
     } finally {
         mock.restore();
     }

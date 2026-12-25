@@ -15,7 +15,7 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
     it('matches active Instagram specific-post comment_any rule during dry-run simulation without mediaId', async () => {
         const fakeRule = {
             id: 'rule_testing_1',
-            companyId: 'co_1',
+            userId: 'co_1',
             name: 'testing',
             status: 'active',
             socialAccountId: 'acc_ig_1',
@@ -35,7 +35,7 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
 
         const igMatch = await EngagementMatcher.findMatchingRule(
             {
-                companyId: 'co_1',
+                userId: 'co_1',
                 socialAccountId: '',
                 platform: 'instagram',
                 eventType: 'comment',
@@ -49,7 +49,7 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
 
         const fbMatch = await EngagementMatcher.findMatchingRule(
             {
-                companyId: 'co_1',
+                userId: 'co_1',
                 socialAccountId: '',
                 platform: 'facebook',
                 eventType: 'comment',
@@ -65,7 +65,7 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
     it('strictly skips specific-post rule in live webhook mode when mediaId does not match', async () => {
         const fakeRule = {
             id: 'rule_testing_1',
-            companyId: 'co_1',
+            userId: 'co_1',
             name: 'testing',
             status: 'active',
             socialAccountId: 'acc_ig_1',
@@ -78,7 +78,7 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
         (prisma as any).socialEngagementRule.findMany = async () => [fakeRule];
 
         const wrongPost = await EngagementMatcher.findMatchingRule({
-            companyId: 'co_1',
+            userId: 'co_1',
             socialAccountId: 'acc_ig_1',
             platform: 'instagram',
             eventType: 'comment',
@@ -90,7 +90,7 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
         assert.equal(wrongPost, null);
 
         const rightPost = await EngagementMatcher.findMatchingRule({
-            companyId: 'co_1',
+            userId: 'co_1',
             socialAccountId: 'acc_ig_1',
             platform: 'instagram',
             eventType: 'comment',
@@ -106,7 +106,7 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
         (prisma as any).socialEngagementRule.findMany = async () => [
             {
                 id: 'r1',
-                companyId: 'co_1',
+                userId: 'co_1',
                 name: 'Reel Funnel',
                 status: 'active',
                 statsTriggeredCount: 3,

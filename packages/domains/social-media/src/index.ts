@@ -6,7 +6,6 @@ export * from './social-post.service';
 export * from './social-inbox.service';
 export * from './social-project.service';
 export * from './brand-consciousness';
-export * from './editing-task.service';
 export * from './media-platform-guard';
 export * from './smart-timezone-scheduler';
 export * from './brand-safety-auditor';

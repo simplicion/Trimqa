@@ -12,23 +12,23 @@ import { createContentAutomationRouter } from './content-automation.routes';
 function makeApp() {
     const profiles: any[] = [];
     const accounts: any[] = [
-        { id: 'acc-ig-1', companyId: 'co-1', projectId: 'p1', platform: 'instagram', accountName: '@brand', isActive: true },
-        { id: 'acc-li-1', companyId: 'co-1', projectId: 'p1', platform: 'linkedin', accountName: 'Brand Co', isActive: true },
-        { id: 'acc-foreign', companyId: 'co-2', projectId: 'p2', platform: 'instagram', accountName: '@other', isActive: true },
+        { id: 'acc-ig-1', userId: 'co-1', projectId: 'p1', platform: 'instagram', accountName: '@brand', isActive: true },
+        { id: 'acc-li-1', userId: 'co-1', projectId: 'p1', platform: 'linkedin', accountName: 'Brand Co', isActive: true },
+        { id: 'acc-foreign', userId: 'co-2', projectId: 'p2', platform: 'instagram', accountName: '@other', isActive: true },
     ];
-    const projects = [{ id: 'p1', companyId: 'co-1', name: 'Trimqa', deletedAt: null, socialSettings: { defaultTimezone: 'Asia/Kolkata' } }];
+    const projects = [{ id: 'p1', userId: 'co-1', name: 'Trimqa', deletedAt: null, socialSettings: { defaultTimezone: 'Asia/Kolkata' } }];
     const db: any = {
         project: {
-            findFirst: async (a: any) => projects.find((p) => p.id === a.where.id && p.companyId === a.where.companyId) ?? null,
+            findFirst: async (a: any) => projects.find((p) => p.id === a.where.id && p.userId === a.where.userId) ?? null,
         },
         brandVoiceProfile: {
-            findFirst: async (a: any) => profiles.find((p) => p.projectId === a.where.projectId && p.companyId === a.where.companyId) ?? null,
+            findFirst: async (a: any) => profiles.find((p) => p.projectId === a.where.projectId && p.userId === a.where.userId) ?? null,
             create: async (a: any) => { const r = { id: `bv-${profiles.length + 1}`, ...a.data }; profiles.push(r); return r; },
             update: async (a: any) => { const r = profiles.find((p) => p.id === a.where.id); Object.assign(r, a.data); return r; },
         },
         socialAccount: {
-            findMany: async (a: any) => accounts.filter((ac) => ac.projectId === a.where.projectId && ac.companyId === a.where.companyId && ac.isActive),
-            findFirst: async (a: any) => accounts.find((ac) => ac.id === a.where.id && ac.companyId === a.where.companyId && ac.projectId === a.where.projectId && ac.isActive) ?? null,
+            findMany: async (a: any) => accounts.filter((ac) => ac.projectId === a.where.projectId && ac.userId === a.where.userId && ac.isActive),
+            findFirst: async (a: any) => accounts.find((ac) => ac.id === a.where.id && ac.userId === a.where.userId && ac.projectId === a.where.projectId && ac.isActive) ?? null,
         },
         socialPost: {
             findMany: async () => [],
@@ -38,8 +38,8 @@ function makeApp() {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-        const co = req.headers['x-test-company'];
-        if (co) (req as any).user = { id: 'u1', companyId: String(co) };
+        const uid = req.headers['x-test-user'] || req.headers['x-test-company'];
+        if (uid) (req as any).user = { id: String(uid) };
         next();
     });
     app.use('/projects/:id/automation', createContentAutomationRouter(() => svc));

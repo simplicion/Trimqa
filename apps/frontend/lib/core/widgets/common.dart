@@ -229,6 +229,7 @@ class ErrorView extends StatelessWidget {
     final offline = e is ApiException && e.isNetwork;
     final msg = errorText(error).toLowerCase();
     final isAiConfigError = msg.contains('cloud ai key') ||
+        msg.contains('cloud ai is temporarily unavailable') ||
         msg.contains('ai provider') ||
         msg.contains('api key') ||
         msg.contains('ai_not_configured') ||

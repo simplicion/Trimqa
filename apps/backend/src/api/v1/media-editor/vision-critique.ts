@@ -38,8 +38,8 @@ const dim = (v: unknown) => {
 
 export function critiqueHandler(deps: () => CritiqueDeps = defaultCritiqueDeps) {
     return async (req: Request, res: Response) => {
-        const companyId = (req as any).user?.companyId;
-        if (!companyId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
+        const userId = (req as any).user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'UNAUTHENTICATED' });
         const files = ((req as any).files || []) as Array<{ buffer: Buffer }>;
         try {
             const b = req.body || {};
@@ -66,7 +66,7 @@ export function critiqueHandler(deps: () => CritiqueDeps = defaultCritiqueDeps) 
             const d = deps();
             let resolved: Awaited<ReturnType<CritiqueDeps['resolveClient']>> = null;
             try {
-                resolved = await d.resolveClient(companyId);
+                resolved = await d.resolveClient(String(userId));
             } catch (err: any) {
                 console.error('[vision] critique: could not load AI settings:', err?.message || err);
             }

@@ -10,7 +10,7 @@ import { YouTubeLiveProvider } from '../youtube/live.provider';
 import { metaGraphUrl } from '../publishing/config';
 import { getDb, providerFetch } from '../publishing/http';
 import { SocialTokenVault } from '../publishing/token-vault';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, requireCompanyId, VAULT_ACCOUNT_SELECT } from '../tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, requireUserId, VAULT_ACCOUNT_SELECT } from '../tenant-scope';
 import { triageComment } from './comment-triage';
 
 export interface PlatformVideoItem {
@@ -98,10 +98,10 @@ async function safeJson(res: Response): Promise<any> {
 }
 
 export class PlatformVideosService {
-    private static async resolveProject(companyId: string, projectId: string) {
+    private static async resolveProject(userId: string, projectId: string) {
         const db = getDb() || (prisma as any);
         const p = await db.project.findFirst({
-            where: { id: String(projectId), companyId },
+            where: { id: String(projectId), userId },
             select: { id: true, name: true },
         });
         if (!p) throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
@@ -377,20 +377,20 @@ export class PlatformVideosService {
      */
     static async listPlatformVideos(
         rawPlatform: unknown,
-        params: { companyId: string; projectId: string; query?: string },
+        params: { userId: string; projectId: string; query?: string },
     ) {
-        const companyId = requireCompanyId(params.companyId);
+        const userId = requireUserId(params.userId);
         const platform = toCraftPlatform(rawPlatform);
         if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
-        const db = await this.resolveProject(companyId, params.projectId);
+        const db = await this.resolveProject(userId, params.projectId);
         const projectId = String(params.projectId);
         const now = new Date();
-        const scope = { companyId, projectId };
+        const scope = { userId, projectId };
         const onPlatform = {
             OR: [{ socialAccount: { platform } }, { variants: { some: { platform } } }],
         };
 
-        const [accounts, totalPosts, publishedCount, scheduledCount, pendingTasksCount, dbPosts, rules, logs] = await Promise.all([
+        const [accounts, totalPosts, publishedCount, scheduledCount, dbPosts, rules, logs] = await Promise.all([
             db.socialAccount.findMany({
                 where: { ...scope, platform, isActive: true },
                 select: { ...VAULT_ACCOUNT_SELECT },
@@ -398,7 +398,6 @@ export class PlatformVideosService {
             db.socialPost.count({ where: { ...scope, ...onPlatform } }),
             db.socialPost.count({ where: { ...scope, ...onPlatform, status: 'published' } }),
             db.socialPost.count({ where: { ...scope, ...onPlatform, status: { in: ['scheduled', 'approved'] }, scheduledFor: { gt: now } } }),
-            db.task.count({ where: { ...scope, deletedAt: null, status: { in: ['todo', 'in_progress', 'assigned'] } } }),
             db.socialPost.findMany({
                 where: { ...scope, ...onPlatform, status: { in: ['published', 'partially_published'] } },
                 orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
@@ -410,12 +409,13 @@ export class PlatformVideosService {
                 select: { id: true, postId: true, platformMediaId: true, socialAccountId: true },
             }),
             db.socialInteractionLog.findMany({
-                where: { companyId, platform },
+                where: { userId, platform },
                 orderBy: { createdAt: 'desc' },
                 take: 250,
                 select: { platformMediaId: true, status: true, dmSent: true, recipientId: true },
             }),
         ]);
+        const pendingTasksCount = 0;
 
         const byId = new Map<string, PlatformVideoItem>();
 
@@ -584,15 +584,15 @@ export class PlatformVideosService {
     /**
      * Fast 4-platform summary cards for the Home Screen (Facebook, Instagram, LinkedIn, YouTube).
      */
-    static async getHomePlatformSummaries(params: { companyId: string; projectId: string }): Promise<PlatformHomeSummary[]> {
-        const companyId = requireCompanyId(params.companyId);
-        await this.resolveProject(companyId, params.projectId);
+    static async getHomePlatformSummaries(params: { userId: string; projectId: string }): Promise<PlatformHomeSummary[]> {
+        const userId = requireUserId(params.userId);
+        await this.resolveProject(userId, params.projectId);
         const platforms: CraftPlatform[] = ['facebook', 'instagram', 'linkedin', 'youtube'];
         const results = await Promise.all(
             platforms.map(async (plat): Promise<PlatformHomeSummary> => {
                 try {
                     const data = await this.listPlatformVideos(plat, {
-                        companyId,
+                        userId,
                         projectId: params.projectId,
                     });
                     return {
@@ -634,16 +634,16 @@ export class PlatformVideosService {
     static async getVideoComments(
         rawPlatform: unknown,
         mediaId: string,
-        params: { companyId: string; projectId: string; socialAccountId?: string; postId?: string },
+        params: { userId: string; projectId: string; socialAccountId?: string; postId?: string },
     ) {
-        const companyId = requireCompanyId(params.companyId);
+        const userId = requireUserId(params.userId);
         const platform = toCraftPlatform(rawPlatform);
         if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
-        const db = await this.resolveProject(companyId, params.projectId);
+        const db = await this.resolveProject(userId, params.projectId);
 
         const account = await db.socialAccount.findFirst({
             where: {
-                companyId,
+                userId,
                 projectId: params.projectId,
                 platform,
                 isActive: true,
@@ -653,7 +653,7 @@ export class PlatformVideosService {
         });
 
         const logs = await db.socialInteractionLog.findMany({
-            where: { companyId, platform, platformMediaId: mediaId },
+            where: { userId, platform, platformMediaId: mediaId },
             orderBy: { createdAt: 'desc' },
             take: 150,
         });
@@ -666,7 +666,7 @@ export class PlatformVideosService {
 
         const rules = await db.socialEngagementRule.findMany({
             where: {
-                companyId,
+                userId,
                 projectId: params.projectId,
                 OR: [
                     { platformMediaId: mediaId },
@@ -847,16 +847,16 @@ export class PlatformVideosService {
     static async likeVideoComment(
         rawPlatform: unknown,
         commentId: string,
-        params: { companyId: string; projectId: string; socialAccountId?: string },
+        params: { userId: string; projectId: string; socialAccountId?: string },
     ) {
-        const companyId = requireCompanyId(params.companyId);
+        const userId = requireUserId(params.userId);
         const platform = toCraftPlatform(rawPlatform);
         if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
-        const db = await this.resolveProject(companyId, params.projectId);
+        const db = await this.resolveProject(userId, params.projectId);
 
         const account = await db.socialAccount.findFirst({
             where: {
-                companyId,
+                userId,
                 projectId: params.projectId,
                 platform,
                 isActive: true,
@@ -887,18 +887,18 @@ export class PlatformVideosService {
     static async replyToVideoComment(
         rawPlatform: unknown,
         commentId: string,
-        params: { companyId: string; projectId: string; socialAccountId?: string; text: string },
+        params: { userId: string; projectId: string; socialAccountId?: string; text: string },
     ) {
-        const companyId = requireCompanyId(params.companyId);
+        const userId = requireUserId(params.userId);
         const platform = toCraftPlatform(rawPlatform);
         if (!platform) throw new SocialDomainError('INVALID_INPUT', 400, 'Unknown platform');
         const text = String(params.text || '').trim();
         if (!text) throw new SocialDomainError('VALIDATION_FAILED', 400, 'Reply text is required.');
-        const db = await this.resolveProject(companyId, params.projectId);
+        const db = await this.resolveProject(userId, params.projectId);
 
         const account = await db.socialAccount.findFirst({
             where: {
-                companyId,
+                userId,
                 projectId: params.projectId,
                 platform,
                 isActive: true,

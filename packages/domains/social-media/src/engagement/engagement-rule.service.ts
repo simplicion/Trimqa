@@ -1,6 +1,6 @@
 import { getDb } from '../publishing/http';
 import { CreateEngagementRuleDTO, UpdateEngagementRuleDTO } from './types';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, requireCompanyId } from '../tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, requireUserId } from '../tenant-scope';
 import { buildPlatformProfileUrl, decodeLeadNotes } from './lead-scanner.service';
 
 const invalid = (message: string) => new SocialDomainError('VALIDATION_FAILED', 400, message);
@@ -49,18 +49,18 @@ function validateTarget(t: { socialAccountId?: string | null; postId?: string | 
 
 export class EngagementRuleService {
     /**
-     * A rule may only reference the caller's own project, social account and post: otherwise a tenant could make
-     * another company's account auto-reply / DM. Ids of another company (or unknown ids) are a 404.
+     * A rule may only reference the caller's own project, social account and post: otherwise a user could make
+     * another user's account auto-reply / DM. Ids of another user (or unknown ids) are a 404.
      */
-    private static async assertReferencesOwned(companyId: string, dto: { projectId?: string | null; socialAccountId?: string | null; postId?: string | null }) {
+    private static async assertReferencesOwned(userId: string, dto: { projectId?: string | null; socialAccountId?: string | null; postId?: string | null }) {
         const db = getDb();
-        if (dto.projectId && !(await db.project.findFirst({ where: { id: String(dto.projectId), companyId }, select: { id: true } }))) {
+        if (dto.projectId && !(await db.project.findFirst({ where: { id: String(dto.projectId), userId }, select: { id: true } }))) {
             throw notFound('Project');
         }
-        if (dto.socialAccountId && !(await db.socialAccount.findFirst({ where: { id: String(dto.socialAccountId), companyId }, select: { id: true } }))) {
+        if (dto.socialAccountId && !(await db.socialAccount.findFirst({ where: { id: String(dto.socialAccountId), userId }, select: { id: true } }))) {
             throw notFound('Social account');
         }
-        if (dto.postId && !(await db.socialPost.findFirst({ where: { id: String(dto.postId), companyId }, select: { id: true } }))) {
+        if (dto.postId && !(await db.socialPost.findFirst({ where: { id: String(dto.postId), userId }, select: { id: true } }))) {
             throw notFound('Post');
         }
     }
@@ -68,8 +68,8 @@ export class EngagementRuleService {
     /**
      * Creates a new engagement automation rule.
      */
-    static async createRule(companyId: string, dto: CreateEngagementRuleDTO): Promise<any> {
-        requireCompanyId(companyId);
+    static async createRule(userId: string, dto: CreateEngagementRuleDTO): Promise<any> {
+        requireUserId(userId);
         if (!dto || typeof dto.name !== 'string' || !dto.name.trim()) throw invalid('name is required');
         if (!dto.triggerType) throw invalid('triggerType is required');
         if (dto.actionDmTemplate !== undefined && typeof dto.actionDmTemplate !== 'string') {
@@ -77,12 +77,12 @@ export class EngagementRuleService {
         }
         validateRuleShape(dto);
         validateTarget(dto);
-        await this.assertReferencesOwned(companyId, dto);
+        await this.assertReferencesOwned(userId, dto);
         const db = getDb();
 
         const rule = await db.socialEngagementRule.create({
             data: {
-                companyId,
+                userId,
                 projectId: dto.projectId ?? null,
                 socialAccountId: dto.socialAccountId ?? null,
                 postId: dto.postId ?? null,
@@ -113,11 +113,11 @@ export class EngagementRuleService {
     }
 
     /**
-     * Lists rules for a company with optional filters.
+     * Lists rules for a user with optional filters.
      */
-    static async listRules(companyId: string, filters?: { projectId?: string; socialAccountId?: string; postId?: string; status?: string }): Promise<any[]> {
+    static async listRules(userId: string, filters?: { projectId?: string; socialAccountId?: string; postId?: string; status?: string }): Promise<any[]> {
         const db = getDb();
-        const whereClause: any = { companyId };
+        const whereClause: any = { userId };
 
         if (filters?.projectId) whereClause.projectId = filters.projectId;
         if (filters?.socialAccountId) whereClause.socialAccountId = filters.socialAccountId;
@@ -136,7 +136,7 @@ export class EngagementRuleService {
         if (!rules.length) return [];
         const ruleIds = rules.map((r: any) => r.id);
         const logs = await db.socialInteractionLog.findMany({
-            where: { companyId, ruleId: { in: ruleIds } },
+            where: { userId, ruleId: { in: ruleIds } },
             select: {
                 ruleId: true,
                 publicReplySent: true,
@@ -174,7 +174,7 @@ export class EngagementRuleService {
     /**
      * Retrieves a single rule with performance statistics and recent interaction logs.
      */
-    static async getRule(companyId: string, ruleId: string): Promise<any> {
+    static async getRule(userId: string, ruleId: string): Promise<any> {
         const db = getDb();
         const rule = await db.socialEngagementRule.findUnique({
             where: { id: ruleId },
@@ -189,15 +189,15 @@ export class EngagementRuleService {
             },
         });
 
-        if (!rule || rule.companyId !== companyId) {
+        if (!rule || rule.userId !== userId) {
             throw notFound('Engagement rule');
         }
 
         const replyCount = await db.socialInteractionLog.count({
-            where: { companyId, ruleId, publicReplySent: { not: null } },
+            where: { userId, ruleId, publicReplySent: { not: null } },
         });
         const followVerifiedCount = await db.socialInteractionLog.count({
-            where: { companyId, ruleId, followStatus: 'verified' },
+            where: { userId, ruleId, followStatus: 'verified' },
         });
         const postTitle = rule.socialPost?.title?.trim()
             || (rule.socialPost?.content ? String(rule.socialPost.content).split(/\r?\n/)[0].slice(0, 90) : null);
@@ -216,9 +216,9 @@ export class EngagementRuleService {
     /**
      * Updates an engagement automation rule.
      */
-    static async updateRule(companyId: string, ruleId: string, dto: UpdateEngagementRuleDTO): Promise<any> {
+    static async updateRule(userId: string, ruleId: string, dto: UpdateEngagementRuleDTO): Promise<any> {
         const db = getDb();
-        const current = await this.getRule(companyId, ruleId); // asserts ownership
+        const current = await this.getRule(userId, ruleId); // asserts ownership
         validateRuleShape(dto || {});
         // Validate the target the rule will have after this update.
         validateTarget({
@@ -226,10 +226,10 @@ export class EngagementRuleService {
             postId: dto.postId !== undefined ? dto.postId : current.postId,
             platformMediaId: dto.platformMediaId !== undefined ? dto.platformMediaId : current.platformMediaId,
         });
-        await this.assertReferencesOwned(companyId, dto || {});
+        await this.assertReferencesOwned(userId, dto || {});
 
         await db.socialEngagementRule.updateMany({
-            where: { id: ruleId, companyId },
+            where: { id: ruleId, userId },
             data: {
                 ...(dto.projectId !== undefined ? { projectId: dto.projectId || null } : {}),
                 ...(dto.socialAccountId !== undefined ? { socialAccountId: dto.socialAccountId || null } : {}),
@@ -260,14 +260,14 @@ export class EngagementRuleService {
                 ...(dto.aiAgentPromptOverride !== undefined ? { aiAgentPromptOverride: dto.aiAgentPromptOverride } : {}),
             },
         });
-        return this.getRule(companyId, ruleId);
+        return this.getRule(userId, ruleId);
     }
 
     /**
      * Toggles an engagement rule between active and paused.
      */
-    static async toggleRule(companyId: string, ruleId: string): Promise<any> {
-        const rule = await this.getRule(companyId, ruleId);
+    static async toggleRule(userId: string, ruleId: string): Promise<any> {
+        const rule = await this.getRule(userId, ruleId);
         const newStatus = rule.status === 'active' ? 'paused' : 'active';
 
         const db = getDb();
@@ -280,9 +280,9 @@ export class EngagementRuleService {
     /**
      * Deletes an engagement automation rule.
      */
-    static async deleteRule(companyId: string, ruleId: string): Promise<{ success: boolean }> {
+    static async deleteRule(userId: string, ruleId: string): Promise<{ success: boolean }> {
         const db = getDb();
-        await this.getRule(companyId, ruleId); // asserts ownership
+        await this.getRule(userId, ruleId); // asserts ownership
 
         await db.socialEngagementRule.delete({ where: { id: ruleId } });
         return { success: true };
@@ -291,7 +291,7 @@ export class EngagementRuleService {
     /**
      * Aggregates telemetry stats across engagement rules.
      */
-    static async getEngagementStats(companyId: string, projectId?: string): Promise<{
+    static async getEngagementStats(userId: string, projectId?: string): Promise<{
         totalRules: number;
         totalAutomations: number;
         activeRules: number;
@@ -301,7 +301,7 @@ export class EngagementRuleService {
         totalLeadsGenerated: number;
     }> {
         const db = getDb();
-        const whereClause: any = { companyId };
+        const whereClause: any = { userId };
         if (projectId) whereClause.projectId = projectId;
 
         const rules = await db.socialEngagementRule.findMany({
@@ -323,7 +323,7 @@ export class EngagementRuleService {
 
         // Leads are conversations converted into CRM leads or qualified by the AI DM agent.
         const convRows = await db.socialConversation.findMany({
-            where: { companyId, ...(projectId ? { projectId } : {}) },
+            where: { userId, ...(projectId ? { projectId } : {}) },
             select: { convertedLeadId: true, leadStage: true },
         });
         const totalLeadsGenerated = convRows.filter(
@@ -347,7 +347,7 @@ export class EngagementRuleService {
      * `status`: `'leads'` (default, excludes converted), `'converted'`, or `'all'`.
      */
     static async getLeads(
-        companyId: string,
+        userId: string,
         filters?: {
             projectId?: string;
             search?: string;
@@ -359,7 +359,7 @@ export class EngagementRuleService {
             to?: string;
         },
     ): Promise<any[]> {
-        requireCompanyId(companyId);
+        requireUserId(userId);
         const db = getDb();
         const statusFilter = String(filters?.status || 'leads').toLowerCase();
         const platformFilter = filters?.platform ? String(filters.platform).toLowerCase() : undefined;
@@ -367,9 +367,45 @@ export class EngagementRuleService {
         const fromMs = filters?.from ? Date.parse(String(filters.from)) : NaN;
         const toMs = filters?.to ? Date.parse(String(filters.to)) : NaN;
 
-        const convWhere: any = { companyId };
+        const convWhere: any = { userId };
         if (filters?.projectId) convWhere.projectId = filters.projectId;
         if (platformFilter) convWhere.platform = platformFilter;
+
+        let matchedThreadIds: Set<string> | null = null;
+        if (filters?.postId || filters?.platformMediaId) {
+            matchedThreadIds = new Set<string>();
+            const ruleIds: string[] = [];
+            const mediaIds: string[] = filters?.platformMediaId ? [filters.platformMediaId] : [];
+            if (filters?.postId) {
+                const rules = await db.socialEngagementRule.findMany({
+                    where: { userId, postId: filters.postId },
+                    select: { id: true, postId: true, platformMediaId: true },
+                });
+                for (const r of rules) {
+                    if (r.postId != null && r.postId !== filters.postId) continue;
+                    if (r.id) ruleIds.push(r.id);
+                    if (r.platformMediaId && !mediaIds.includes(r.platformMediaId)) {
+                        mediaIds.push(r.platformMediaId);
+                    }
+                }
+            }
+            const logOr: any[] = [];
+            if (ruleIds.length > 0) logOr.push({ ruleId: { in: ruleIds } });
+            if (mediaIds.length > 0) logOr.push({ platformMediaId: { in: mediaIds } });
+            if (logOr.length > 0) {
+                const logs = await db.socialInteractionLog.findMany({
+                    where: { userId, OR: logOr },
+                    select: { recipientId: true, ruleId: true, platformMediaId: true },
+                });
+                for (const l of logs) {
+                    const ruleOk = Boolean(l.ruleId && ruleIds.includes(l.ruleId));
+                    const mediaOk = Boolean(l.platformMediaId && mediaIds.includes(l.platformMediaId));
+                    if ((ruleOk || mediaOk) && l.recipientId) {
+                        matchedThreadIds.add(l.recipientId);
+                    }
+                }
+            }
+        }
 
         const conversations = await db.socialConversation.findMany({
             where: convWhere,
@@ -388,7 +424,7 @@ export class EngagementRuleService {
         const convertedIds = leadConvs.map((c: any) => c.convertedLeadId).filter(Boolean);
         const crmLeads =
             convertedIds.length > 0
-                ? await db.lead.findMany({ where: { id: { in: convertedIds }, companyId, deletedAt: null } })
+                ? await db.lead.findMany({ where: { id: { in: convertedIds }, userId, deletedAt: null } })
                 : [];
         const crmById = new Map<string, any>(crmLeads.map((l: any) => [l.id, l]));
         const seenLeadIds = new Set<string>(convertedIds);
@@ -396,7 +432,7 @@ export class EngagementRuleService {
         // Also include comment-discovered leads stored directly in the Lead table.
         const commentLeads = await db.lead.findMany({
             where: {
-                companyId,
+                userId,
                 deletedAt: null,
                 source: { startsWith: 'social_comment:' },
             },
@@ -412,6 +448,7 @@ export class EngagementRuleService {
 
         const out: any[] = [];
         for (const conv of leadConvs) {
+            if (matchedThreadIds && !matchedThreadIds.has(conv.platformThreadId)) continue;
             const crm = conv.convertedLeadId ? crmById.get(conv.convertedLeadId) : null;
             const isConverted = String(conv.leadStage || '').toLowerCase() === 'converted' || String(crm?.status || '').toLowerCase() === 'converted';
             if (!matchesStatus(isConverted)) continue;
@@ -467,6 +504,11 @@ export class EngagementRuleService {
         for (const lead of commentLeads) {
             if (seenLeadIds.has(lead.id)) continue;
             const { meta, plainNotes } = decodeLeadNotes(lead.notes);
+            if (matchedThreadIds) {
+                const postMatch = Boolean(filters?.postId && meta?.sourcePostId === filters.postId);
+                const threadMatch = Boolean(meta?.recipientId && matchedThreadIds.has(meta.recipientId));
+                if (!postMatch && !threadMatch) continue;
+            }
             if (filters?.projectId && meta?.projectId && meta.projectId !== filters.projectId) continue;
             const plat = String(meta?.platform || String(lead.source || '').split(':')[1] || '').toLowerCase();
             if (platformFilter && plat !== platformFilter) continue;

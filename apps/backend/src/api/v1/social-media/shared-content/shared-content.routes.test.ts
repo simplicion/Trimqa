@@ -103,7 +103,7 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   let deletedIntelIds: string[] = [];
 
   (prisma as any).project = {
-    findFirst: async ({ where }: any) => (where.id === "p_A" && where.companyId === "co_A" ? { id: "p_A" } : null),
+    findFirst: async ({ where }: any) => (where.id === "p_A" && where.userId === "u_A" ? { id: "p_A" } : null),
   };
   (prisma as any).postVideoIntelligence = {
     deleteMany: async ({ where }: any) => {
@@ -115,11 +115,11 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   (prisma as any).sharedContentItem = {
     findMany: async ({ where }: any) =>
       [...items.values()]
-        .filter((i) => i.companyId === where.companyId)
+        .filter((i) => i.userId === where.userId)
         .map((i) => ({ ...i, outputs: [...outputs.values()].filter((o) => o.sharedItemId === i.id) })),
     findFirst: async ({ where }: any) => {
       const i = items.get(where.id);
-      if (!i || i.companyId !== where.companyId) return null;
+      if (!i || i.userId !== where.userId) return null;
       return { ...i, outputs: [...outputs.values()].filter((o) => o.sharedItemId === i.id) };
     },
     create: async ({ data }: any) => {
@@ -141,7 +141,7 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   (prisma as any).sharedContentOutput = {
     findFirst: async ({ where }: any) => {
       const o = outputs.get(where.id);
-      if (!o || o.companyId !== where.companyId) return null;
+      if (!o || o.userId !== where.userId) return null;
       if (where.sharedItemId && o.sharedItemId !== where.sharedItemId) return null;
       return o;
     },
@@ -158,16 +158,16 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     },
   };
 
-  items.set("seed_a", { id: "seed_a", companyId: "co_A", projectId: "p_A", title: "Alpha Reel", status: "ready", intelligenceId: "intel_1", createdAt: new Date(), updatedAt: new Date() });
-  items.set("seed_failed", { id: "seed_failed", companyId: "co_A", projectId: "p_A", title: "Failed Reel", status: "failed", errorMessage: "Timeout", createdAt: new Date(), updatedAt: new Date() });
-  outputs.set("out_a", { id: "out_a", sharedItemId: "seed_a", companyId: "co_A", outputType: "reel_script", title: "Draft", status: "ready", payloadJson: { script: "Old script", lines: ["Old script"] }, createdAt: new Date(), updatedAt: new Date() });
-  outputs.set("out_other", { id: "out_other", sharedItemId: "seed_failed", companyId: "co_A", outputType: "reel_script", title: "Other", status: "ready", payloadJson: { script: "Other" }, createdAt: new Date(), updatedAt: new Date() });
+  items.set("seed_a", { id: "seed_a", userId: "u_A", projectId: "p_A", title: "Alpha Reel", status: "ready", intelligenceId: "intel_1", createdAt: new Date(), updatedAt: new Date() });
+  items.set("seed_failed", { id: "seed_failed", userId: "u_A", projectId: "p_A", title: "Failed Reel", status: "failed", errorMessage: "Timeout", createdAt: new Date(), updatedAt: new Date() });
+  outputs.set("out_a", { id: "out_a", sharedItemId: "seed_a", userId: "u_A", outputType: "reel_script", title: "Draft", status: "ready", payloadJson: { script: "Old script", lines: ["Old script"] }, createdAt: new Date(), updatedAt: new Date() });
+  outputs.set("out_other", { id: "out_other", sharedItemId: "seed_failed", userId: "u_A", outputType: "reel_script", title: "Other", status: "ready", payloadJson: { script: "Other" }, createdAt: new Date(), updatedAt: new Date() });
 
   const app = express();
   app.use(express.json());
   app.use((req: any, _res, next) => {
-    const co = req.headers["x-test-company"];
-    if (co) req.user = { id: "u1", companyId: String(co) };
+    const uid = req.headers["x-test-user"] || req.headers["x-test-company"];
+    if (uid) req.user = { id: String(uid) };
     next();
   });
   app.use("/shared", sharedContentRouter);
@@ -180,13 +180,13 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   const prevSecret = process.env.BRIDGE_ADMIN_SECRET;
   try {
     assert.equal((await fetch(base)).status, 401);
-    assert.equal((await fetch(`${base}/seed_a`, { headers: { "x-test-company": "co_A" } })).status, 200);
-    assert.equal((await fetch(`${base}/seed_a`, { headers: { "x-test-company": "co_B" } })).status, 404);
-    assert.equal((await fetch(`${base}/seed_a`, { method: "DELETE", headers: { "x-test-company": "co_B" } })).status, 404);
+    assert.equal((await fetch(`${base}/seed_a`, { headers: { "x-test-user": "u_A" } })).status, 200);
+    assert.equal((await fetch(`${base}/seed_a`, { headers: { "x-test-user": "u_B" } })).status, 404);
+    assert.equal((await fetch(`${base}/seed_a`, { method: "DELETE", headers: { "x-test-user": "u_B" } })).status, 404);
 
     const badIngest = await fetch(`${base}/ingest`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-test-company": "co_A" },
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
       body: JSON.stringify({ projectId: "p_A" }),
     });
     assert.equal(badIngest.status, 400);
@@ -194,7 +194,7 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     // Cross-tenant projectId IDOR rejected 404
     const idorIngest = await fetch(`${base}/ingest`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-test-company": "co_B" },
+      headers: { "content-type": "application/json", "x-test-user": "u_B" },
       body: JSON.stringify({ projectId: "p_A", url: "https://www.instagram.com/reel/abc/" }),
     });
     assert.equal(idorIngest.status, 404);
@@ -202,7 +202,7 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     // Cross-item outputId on attach-video rejected 404
     const badAttach = await fetch(`${base}/seed_a/outputs/out_other/attach-video`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-test-company": "co_A" },
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
       body: JSON.stringify({ localVideoPath: "draft_x" }),
     });
     assert.equal(badAttach.status, 404);
@@ -210,7 +210,7 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     // Invalid slides array rejected 400 on PATCH
     const badSlides = await fetch(`${base}/seed_a/outputs/out_a`, {
       method: "PATCH",
-      headers: { "content-type": "application/json", "x-test-company": "co_A" },
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
       body: JSON.stringify({ slides: [{ bogus: true }] }),
     });
     assert.equal(badSlides.status, 400);
@@ -221,7 +221,7 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     badForm.append("files", new Blob(["echo hi"], { type: "application/x-sh" }), "evil.sh");
     const badUpload = await fetch(`${base}/ingest`, {
       method: "POST",
-      headers: { "x-test-company": "co_A" },
+      headers: { "x-test-user": "u_A" },
       body: badForm,
     });
     assert.equal(badUpload.status, 400);
@@ -229,24 +229,24 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     // POST /:id/retry resets failed item to queued
     const retryRes = await fetch(`${base}/seed_failed/retry`, {
       method: "POST",
-      headers: { "x-test-company": "co_A" },
+      headers: { "x-test-user": "u_A" },
     });
     assert.equal(retryRes.status, 202);
     const retried: any = await retryRes.json();
     assert.equal(retried.item.status, "queued");
 
     // DELETE cleans up linked PostVideoIntelligence row
-    const delRes = await fetch(`${base}/seed_a`, { method: "DELETE", headers: { "x-test-company": "co_A" } });
+    const delRes = await fetch(`${base}/seed_a`, { method: "DELETE", headers: { "x-test-user": "u_A" } });
     assert.equal(delRes.status, 200);
     assert.deepEqual(deletedIntelIds, ["intel_1"]);
 
     // Restore seed_a for remaining assertions
-    items.set("seed_a", { id: "seed_a", companyId: "co_A", projectId: "p_A", title: "Alpha Reel", status: "ready", createdAt: new Date(), updatedAt: new Date() });
-    outputs.set("out_a", { id: "out_a", sharedItemId: "seed_a", companyId: "co_A", outputType: "reel_script", title: "Draft", status: "ready", payloadJson: { script: "Old script", lines: ["Old script"] }, createdAt: new Date(), updatedAt: new Date() });
+    items.set("seed_a", { id: "seed_a", userId: "u_A", projectId: "p_A", title: "Alpha Reel", status: "ready", createdAt: new Date(), updatedAt: new Date() });
+    outputs.set("out_a", { id: "out_a", sharedItemId: "seed_a", userId: "u_A", outputType: "reel_script", title: "Draft", status: "ready", payloadJson: { script: "Old script", lines: ["Old script"] }, createdAt: new Date(), updatedAt: new Date() });
 
     const patchRes = await fetch(`${base}/seed_a/outputs/out_a`, {
       method: "PATCH",
-      headers: { "content-type": "application/json", "x-test-company": "co_A" },
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
       body: JSON.stringify({ script: "New hook line\nSecond beat line" }),
     });
     assert.equal(patchRes.status, 200);
@@ -255,7 +255,7 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
 
     const attachRes = await fetch(`${base}/seed_a/outputs/out_a/attach-video`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-test-company": "co_A" },
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
       body: JSON.stringify({ localVideoPath: "draft_123", title: "My 2D Video", durationMs: 12000 }),
     });
     assert.equal(attachRes.status, 201);
@@ -263,12 +263,12 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     assert.equal(attached.output.outputType, "video_2d");
 
     process.env.SHARED_VISION_MODE = "auto";
-    assert.equal((await fetch(`${base}/seed_a/bridge-frames`, { headers: { "x-test-company": "co_A" } })).status, 404);
+    assert.equal((await fetch(`${base}/seed_a/bridge-frames`, { headers: { "x-test-user": "u_A" } })).status, 404);
     process.env.SHARED_VISION_MODE = "bridge";
     process.env.BRIDGE_ADMIN_SECRET = "top-secret-bridge";
-    assert.equal((await fetch(`${base}/seed_a/bridge-frames`, { headers: { "x-test-company": "co_A", "x-bridge-secret": "wrong" } })).status, 404);
+    assert.equal((await fetch(`${base}/seed_a/bridge-frames`, { headers: { "x-test-user": "u_A", "x-bridge-secret": "wrong" } })).status, 404);
     // Notice seed_a has no bridgeDir so authorized call returns 404 NO_FRAMES rather than DISABLED
-    const authedBridge = await fetch(`${base}/seed_a/bridge-frames`, { headers: { "x-test-company": "co_A", "x-bridge-secret": "top-secret-bridge" } });
+    const authedBridge = await fetch(`${base}/seed_a/bridge-frames`, { headers: { "x-test-user": "u_A", "x-bridge-secret": "top-secret-bridge" } });
     const authedBody: any = await authedBridge.json();
     assert.equal(authedBody.code, "NO_FRAMES");
 

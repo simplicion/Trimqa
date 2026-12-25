@@ -8,8 +8,8 @@ import 'fake_backend.dart';
 const sm = '/api/v1/social-media';
 
 Map<String, dynamic> meJson({List<String> availableApps = const ['social-media'], String status = 'active'}) => {
-      'user': {'id': 'u1', 'name': 'Riya Agent', 'email': 'riya@agency.test', 'role': 'admin', 'permissions': []},
-      'role': 'admin',
+      'user': {'id': 'u1', 'name': 'Riya Agent', 'email': 'riya@agency.test', 'role': 'user', 'permissions': []},
+      'role': 'user',
       'permissions': [],
       'entitlements': {
         'subscriptionStatus': status,
@@ -17,16 +17,6 @@ Map<String, dynamic> meJson({List<String> availableApps = const ['social-media']
         'enabledApps': availableApps,
         'disabledByAdmin': <String>[],
         'availableApps': availableApps,
-      },
-      'company': {
-        '_id': 'co1',
-        'companyName': 'Northwind Agency',
-        'slug': 'northwind',
-        'logoUrl': null,
-        'isSuspended': false,
-        'metadata': {'enabledApps': availableApps},
-        'enabledApps': availableApps,
-        'enabledModules': [],
       },
     };
 
@@ -259,11 +249,13 @@ FakeBackend seededBackend() {
     {'id': 'bk1', 'type': 'hashtag', 'name': 'Core tags', 'content': '#acme #retail', 'tags': []},
     {'id': 'bk2', 'type': 'hook', 'name': 'Myth opener', 'content': 'Everyone gets this wrong…', 'tags': []},
   ]});
-  b.json('GET', '/api/tasks', {'success': true, 'tasks': [
-    {'id': 't1', 'title': 'Edit launch teaser', 'status': 'in_progress', 'priority': 'high', 'socialPostId': 'post1', 'assignee': {'id': 'u2', 'name': 'Eddie Editor'}},
-  ]});
-  b.json('GET', '/api/users', {'success': true, 'users': [
-    {'id': 'u2', 'name': 'Eddie Editor', 'email': 'eddie@agency.test'},
-  ]});
+  b.json('GET', '/api/v1/video-agent/accounts', {
+    'success': true,
+    'accounts': [],
+    'hasConnectedAgent': false,
+    'defaultProvider': null,
+    'vaultConfigured': true,
+  });
+  b.json('GET', '/api/v1/video-agent/jobs', {'success': true, 'jobs': []});
   return b;
 }

@@ -3,7 +3,7 @@
  * at most BRAND_LOGO_MAX_BYTES. Stores the file in R2 (existing storage utilities) and saves the URL as the brand's
  * `logoUrl`.
  *
- * - Tenant scoping: the project is checked against the caller's companyId BEFORE anything is stored.
+ * - User scoping: the project is checked against the caller's userId BEFORE anything is stored.
  * - The declared MIME type is not trusted: the file signature must match (and SVGs must not carry scripts).
  * - Storage credentials come from env only; if they are missing the request fails with 503 STORAGE_UNAVAILABLE.
  */
@@ -30,9 +30,9 @@ export { StorageNotConfiguredError };
 
 export interface BrandLogoDeps {
     /** Throws BrandConsciousnessError(404) when the project is not the caller's. */
-    assertProject: (projectId: string, companyId: string) => Promise<{ logoUrl: string | null }>;
+    assertProject: (projectId: string, userId: string) => Promise<{ logoUrl: string | null }>;
     upload: (buffer: Buffer, key: string, mimetype: string) => Promise<{ url: string }>;
-    saveLogoUrl: (projectId: string, companyId: string, logoUrl: string) => Promise<any>;
+    saveLogoUrl: (projectId: string, userId: string, logoUrl: string) => Promise<any>;
     /** Best-effort removal of the previous logo object; failures are ignored. */
     removeOld?: (url: string) => Promise<unknown>;
 }
@@ -88,23 +88,23 @@ export function inspectLogo(buffer: Buffer, mimetype: string): string | null {
 
 export function brandLogoHandler(deps: BrandLogoDeps) {
     return async (req: Request, res: Response) => {
-        const companyId: string | undefined = (req as any).user?.companyId || (req as any).companyId;
+        const userId: string | undefined = (req as any).user?.id;
         const projectId = String(req.params.id || '');
         try {
-            if (!companyId) return res.status(401).json({ success: false, error: 'COMPANY_REQUIRED', message: 'Authentication required' });
-            const current = await deps.assertProject(projectId, companyId);
+            if (!userId) return res.status(401).json({ success: false, error: 'USER_REQUIRED', message: 'Authentication required' });
+            const current = await deps.assertProject(projectId, userId);
 
             const file = (req as any).file;
             if (!file) return res.status(400).json({ success: false, error: 'NO_FILE', message: 'Attach the logo as multipart field "logo".' });
             const problem = inspectLogo(file.buffer, file.mimetype);
             if (problem) return res.status(415).json({ success: false, error: 'UNSUPPORTED_MEDIA', message: problem });
 
-            const key = `brands/logos/${companyId}/${projectId}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${BRAND_LOGO_TYPES[file.mimetype]}`;
+            const key = `brands/logos/${userId}/${projectId}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${BRAND_LOGO_TYPES[file.mimetype]}`;
             const { url } = await deps.upload(file.buffer, key, file.mimetype);
-            const brand = await deps.saveLogoUrl(projectId, companyId, url);
+            const brand = await deps.saveLogoUrl(projectId, userId, url);
 
             const old = current.logoUrl;
-            if (old && old !== url && deps.removeOld && old.includes(`brands/logos/${companyId}/`)) {
+            if (old && old !== url && deps.removeOld && old.includes(`brands/logos/${userId}/`)) {
                 deps.removeOld(old).catch(() => undefined);
             }
             return res.status(201).json({ success: true, logoUrl: url, brand });
@@ -126,12 +126,12 @@ export function brandLogoHandler(deps: BrandLogoDeps) {
 export function defaultBrandLogoDeps(): BrandLogoDeps {
     const social = require('@workspace/social-media');
     return {
-        assertProject: async (projectId, companyId) => social.getProjectBrandConsciousness(projectId, companyId),
+        assertProject: async (projectId, userId) => social.getProjectBrandConsciousness(projectId, userId),
         upload: async (buffer, key, mimetype) => {
             assertR2Configured();
             return uploadBufferToR2(buffer, key, mimetype);
         },
-        saveLogoUrl: (projectId, companyId, logoUrl) => social.applyProjectBrandPatch(projectId, companyId, { logoUrl }),
+        saveLogoUrl: (projectId, userId, logoUrl) => social.applyProjectBrandPatch(projectId, userId, { logoUrl }),
         removeOld: (url) => deleteObjectFromR2(url),
     };
 }

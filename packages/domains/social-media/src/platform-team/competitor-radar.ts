@@ -17,7 +17,7 @@ import { HookScorer } from '@workspace/ai/content/craft';
 import { metaGraphUrl, normalizePlatform } from '../publishing/config';
 import { getDb } from '../publishing/http';
 import { SocialTokenVault } from '../publishing/token-vault';
-import { SocialDomainError, VAULT_ACCOUNT_SELECT, requireCompanyId } from '../tenant-scope';
+import { SocialDomainError, VAULT_ACCOUNT_SELECT, requireUserId } from '../tenant-scope';
 import type { MetricsFetcher } from './post-metrics';
 import { expectOk, providerFetch } from '../publishing/http';
 
@@ -132,8 +132,8 @@ const asObj = (v: unknown): Record<string, any> => (v && typeof v === 'object' &
 
 export interface RadarDeps { db?: any; fetchJson?: MetricsFetcher; getToken?: (account: any) => Promise<string>; now?: () => Date }
 
-async function loadProject(db: any, projectId: string, companyId: string) {
-    const project = await db.project.findFirst({ where: { id: projectId, companyId }, select: { id: true, socialSettings: true } });
+async function loadProject(db: any, projectId: string, userId: string) {
+    const project = await db.project.findFirst({ where: { id: projectId, userId }, select: { id: true, socialSettings: true } });
     if (!project) throw new SocialDomainError('NOT_FOUND', 404, 'Project not found');
     return project;
 }
@@ -147,12 +147,12 @@ function radarPlatform(platform: string): (typeof RADAR_PLATFORMS)[number] {
 }
 
 /** Watched handles and the last stored scan for a platform. */
-export async function getRadar(params: { companyId: string; projectId: string; platform: string }, deps: RadarDeps = {}) {
-    const companyId = requireCompanyId(params.companyId);
+export async function getRadar(params: { userId: string; projectId: string; platform: string }, deps: RadarDeps = {}) {
+    const userId = requireUserId(params.userId);
     const db = deps.db ?? getDb();
     const p = normalizePlatform(params.platform) || String(params.platform || '').toLowerCase();
     const supported = (RADAR_PLATFORMS as readonly string[]).includes(p);
-    const settings = asObj((await loadProject(db, params.projectId, companyId)).socialSettings);
+    const settings = asObj((await loadProject(db, params.projectId, userId)).socialSettings);
     const radar = asObj(asObj(settings.competitorRadar)[p]);
     return {
         platform: p,
@@ -184,28 +184,28 @@ export function computeRadarBenchmarks(scan: any, handleCount: number) {
     };
 }
 
-async function saveRadar(db: any, projectId: string, companyId: string, platform: string, patch: Record<string, any>) {
-    const project = await loadProject(db, projectId, companyId);
+async function saveRadar(db: any, projectId: string, userId: string, platform: string, patch: Record<string, any>) {
+    const project = await loadProject(db, projectId, userId);
     const settings = asObj(project.socialSettings);
     const all = asObj(settings.competitorRadar);
     const next = { ...settings, competitorRadar: { ...all, [platform]: { ...asObj(all[platform]), ...patch } } };
-    await db.project.updateMany({ where: { id: projectId, companyId }, data: { socialSettings: next } });
+    await db.project.updateMany({ where: { id: projectId, userId }, data: { socialSettings: next } });
 }
 
-export async function setRadarHandles(params: { companyId: string; projectId: string; platform: string; handles: unknown }, deps: RadarDeps = {}) {
-    const companyId = requireCompanyId(params.companyId);
+export async function setRadarHandles(params: { userId: string; projectId: string; platform: string; handles: unknown }, deps: RadarDeps = {}) {
+    const userId = requireUserId(params.userId);
     const db = deps.db ?? getDb();
     const platform = normalizePlatform(params.platform) || String(params.platform || '').toLowerCase();
     if (!Array.isArray(params.handles)) throw new SocialDomainError('INVALID_INPUT', 400, '"handles" must be a list.');
     const handles = Array.from(new Set(params.handles.map(cleanHandle).map((h) => h.toLowerCase())));
     if (handles.length > MAX_WATCHED) throw new SocialDomainError('INVALID_INPUT', 400, `Watch at most ${MAX_WATCHED} accounts per platform.`);
-    await saveRadar(db, params.projectId, companyId, platform, { handles });
+    await saveRadar(db, params.projectId, userId, platform, { handles });
     return getRadar(params, deps);
 }
 
 /** Reads the watched accounts' recent posts from the platform API, ranks them and stores the scan. */
-export async function scanRadar(params: { companyId: string; projectId: string; platform: string }, deps: RadarDeps = {}) {
-    const companyId = requireCompanyId(params.companyId);
+export async function scanRadar(params: { userId: string; projectId: string; platform: string }, deps: RadarDeps = {}) {
+    const userId = requireUserId(params.userId);
     const db = deps.db ?? getDb();
     const platform = radarPlatform(params.platform);
     const fetchJson = deps.fetchJson ?? defaultFetch;
@@ -213,7 +213,7 @@ export async function scanRadar(params: { companyId: string; projectId: string; 
     if (!current.handles.length) throw new SocialDomainError('INVALID_INPUT', 400, 'Add at least one account to watch first.');
 
     const account = await db.socialAccount.findFirst({
-        where: { companyId, projectId: params.projectId, platform, isActive: true },
+        where: { userId, projectId: params.projectId, platform, isActive: true },
         select: VAULT_ACCOUNT_SELECT,
     });
     if (!account) throw new SocialDomainError('ACCOUNT_REQUIRED', 409, `Connect your own ${platform} account first; the platform only allows reading other accounts through a connected one.`);
@@ -238,6 +238,6 @@ export async function scanRadar(params: { companyId: string; projectId: string; 
         outliers: outliers.length,
         provenFormulas: Array.from(formulas, ([formulaName, count]) => ({ formulaName, count })).sort((a, b) => b.count - a.count),
     };
-    await saveRadar(db, params.projectId, companyId, platform, { scan });
+    await saveRadar(db, params.projectId, userId, platform, { scan });
     return { ...current, scan };
 }

@@ -15,7 +15,7 @@ function sendBrandError(res: Response, error: any, label: string) {
     return res.status(500).json({ success: false, error: 'BRAND_CONSCIOUSNESS_FAILED', message: 'Could not process the brand profile.' });
 }
 
-const companyOf = (req: Request): string | undefined => (req as any).user?.companyId || (req as any).companyId;
+const userOf = (req: Request): string | undefined => (req as any).user?.id;
 
 function getService(): typeof SocialMediaModule.SocialProjectService {
     return SocialMediaModule.SocialProjectService || 
@@ -26,16 +26,15 @@ function getService(): typeof SocialMediaModule.SocialProjectService {
 // List social media projects
 router.get('/', async (req: Request, res: Response) => {
     try {
-        const { search, status, clientId, limit, offset } = req.query;
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const { search, status, limit, offset } = req.query;
+        const userId = userOf(req);
         const service = getService();
         const result = await service.listProjects({
             search: search as string,
             status: status as string,
-            clientId: clientId as string,
             limit: limit ? parseInt(limit as string) : 50,
             offset: offset ? parseInt(offset as string) : 0,
-            companyId
+            userId
         });
         res.json({ success: true, ...result });
     } catch (error: any) {
@@ -47,9 +46,9 @@ router.get('/', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
-        const companyId = user?.companyId || (req as any).companyId;
+        const userId = user?.id;
         const service = getService();
-        const project = await service.createProject(req.body, user?.id || 'system_user', companyId);
+        const project = await service.createProject(req.body, userId || 'system_user', userId);
         res.status(201).json({ success: true, project });
     } catch (error: any) {
         if (error?.name === 'BrandConsciousnessError') return sendBrandError(res, error, 'create project');
@@ -60,9 +59,9 @@ router.post('/', async (req: Request, res: Response) => {
 // Get project details
 router.get('/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const service = getService();
-        const project = await service.getProjectById(String(req.params.id), companyId);
+        const project = await service.getProjectById(String(req.params.id), userId);
         res.json({ success: true, project });
     } catch (error: any) {
         res.status(404).json({ success: false, error: error.message });
@@ -72,9 +71,9 @@ router.get('/:id', async (req: Request, res: Response) => {
 // Update project settings & metadata
 router.put('/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const service = getService();
-        const project = await service.updateProjectSettings(String(req.params.id), req.body, companyId);
+        const project = await service.updateProjectSettings(String(req.params.id), req.body, userId);
         res.json({ success: true, project });
     } catch (error: any) {
         res.status(400).json({ success: false, error: error.message });
@@ -84,8 +83,8 @@ router.put('/:id', async (req: Request, res: Response) => {
 // Brand consciousness: the user's brand profile + completeness (no invented values). See docs/social-studio-mobile/BRAND_CONSCIOUSNESS_API.md
 router.get('/:id/brand-consciousness', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        const brand = await SocialMediaModule.getProjectBrandConsciousness(String(req.params.id), companyId as string);
+        const userId = userOf(req);
+        const brand = await SocialMediaModule.getProjectBrandConsciousness(String(req.params.id), userId as string);
         res.json({ success: true, brand });
     } catch (error: any) {
         sendBrandError(res, error, 'get brand consciousness');
@@ -95,8 +94,8 @@ router.get('/:id/brand-consciousness', async (req: Request, res: Response) => {
 // Partial update (absent = unchanged, null/""/[] = clear). Zod-validated; unknown fields are rejected.
 router.put('/:id/brand-consciousness', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        const brand = await SocialMediaModule.updateProjectBrandConsciousness(String(req.params.id), companyId as string, req.body);
+        const userId = userOf(req);
+        const brand = await SocialMediaModule.updateProjectBrandConsciousness(String(req.params.id), userId as string, req.body);
         res.json({ success: true, brand });
     } catch (error: any) {
         sendBrandError(res, error, 'update brand consciousness');
@@ -109,9 +108,9 @@ router.post('/:id/brand-consciousness/logo', brandLogoMultipart, (req: Request, 
 // Get project dashboard metrics & attention items
 router.get('/:id/dashboard', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const service = getService();
-        const dashboard = await service.getProjectDashboardMetrics(String(req.params.id), companyId);
+        const dashboard = await service.getProjectDashboardMetrics(String(req.params.id), userId);
         res.json({ success: true, dashboard });
     } catch (error: any) {
         res.status(400).json({ success: false, error: error.message });
@@ -121,11 +120,11 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
 // Get compact 4-platform summaries for Home screen (views, uploaded counts, latest video)
 router.get('/:id/platform-summaries', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Unauthorized' });
+        const userId = userOf(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Unauthorized' });
         const { PlatformVideosService } = require('@workspace/social-media');
         const summaries = await PlatformVideosService.getHomePlatformSummaries({
-            companyId: String(companyId),
+            userId: String(userId),
             projectId: String(req.params.id),
         });
         res.json({ success: true, summaries });
@@ -137,9 +136,9 @@ router.get('/:id/platform-summaries', async (req: Request, res: Response) => {
 // Project analytics over a range (7d | 30d | 90d), computed from this workspace's own records only
 router.get('/:id/analytics', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const range = typeof req.query.range === 'string' ? req.query.range : undefined;
-        const analytics = await getProjectAnalytics({ projectId: String(req.params.id), companyId, range });
+        const analytics = await getProjectAnalytics({ projectId: String(req.params.id), userId: userId || '', range });
         res.json({ success: true, analytics });
     } catch (error: any) {
         if (error instanceof SocialInsightsError) {
@@ -153,8 +152,8 @@ router.get('/:id/analytics', async (req: Request, res: Response) => {
 // Account metrics per connected network: `source` live | stored | unavailable (never estimated)
 router.get('/:id/platform-metrics', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId;
-        const metrics = await fetchLivePlatformMetrics({ projectId: String(req.params.id), companyId });
+        const userId = userOf(req);
+        const metrics = await fetchLivePlatformMetrics({ projectId: String(req.params.id), userId: userId || '' });
         res.json({ success: true, metrics });
     } catch (error: any) {
         if (error instanceof SocialInsightsError) {
@@ -169,9 +168,9 @@ router.get('/:id/platform-metrics', async (req: Request, res: Response) => {
 router.get('/:id/activity', async (req: Request, res: Response) => {
     try {
         const limit = req.query.limit ? parseInt(req.query.limit as string) : 25;
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const service = getService();
-        const activity = await service.getProjectActivityFeed(String(req.params.id), limit, companyId);
+        const activity = await service.getProjectActivityFeed(String(req.params.id), limit, userId);
         res.json({ success: true, activity });
     } catch (error: any) {
         res.status(400).json({ success: false, error: error.message });
@@ -183,9 +182,9 @@ router.post('/:id/accounts', async (req: Request, res: Response) => {
     try {
         const { accountId } = req.body;
         if (!accountId) return res.status(400).json({ success: false, error: 'accountId is required' });
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const service = getService();
-        const result = await service.linkSocialAccount(String(req.params.id), String(accountId), companyId);
+        const result = await service.linkSocialAccount(String(req.params.id), String(accountId), userId);
         res.json({ success: true, result });
     } catch (error: any) {
         sendRouteError(res, error, 'projects.link-account');
@@ -195,9 +194,9 @@ router.post('/:id/accounts', async (req: Request, res: Response) => {
 // Unlink social account from project
 router.delete('/:id/accounts/:accId', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const service = getService();
-        const result = await service.unlinkSocialAccount(String(req.params.id), String(req.params.accId), companyId);
+        const result = await service.unlinkSocialAccount(String(req.params.id), String(req.params.accId), userId);
         res.json({ success: true, result });
     } catch (error: any) {
         sendRouteError(res, error, 'projects.unlink-account');
@@ -207,9 +206,9 @@ router.delete('/:id/accounts/:accId', async (req: Request, res: Response) => {
 // Delete social media project
 router.delete('/:id', async (req: Request, res: Response) => {
     try {
-        const companyId = (req as any).user?.companyId || (req as any).companyId;
+        const userId = userOf(req);
         const service = getService();
-        const result = await service.deleteProject(String(req.params.id), companyId);
+        const result = await service.deleteProject(String(req.params.id), userId);
         res.json({ success: true, result });
     } catch (error: any) {
         res.status(400).json({ success: false, error: error.message });
@@ -219,10 +218,10 @@ router.delete('/:id', async (req: Request, res: Response) => {
 // Project Milestones (AI-managed, max 3 active)
 router.get('/:id/milestones', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const userId = userOf(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
         const includeCompleted = req.query.includeCompleted === 'true';
-        const milestones = await MilestoneService.listMilestones(companyId, String(req.params.id), { includeCompleted });
+        const milestones = await MilestoneService.listMilestones(userId, String(req.params.id), { includeCompleted });
         res.json({ success: true, milestones });
     } catch (error: any) {
         sendRouteError(res, error, 'projects.milestones');
@@ -231,9 +230,9 @@ router.get('/:id/milestones', async (req: Request, res: Response) => {
 
 router.post('/:id/milestones', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
-        const milestone = await MilestoneService.createMilestone(companyId, String(req.params.id), req.body || {});
+        const userId = userOf(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const milestone = await MilestoneService.createMilestone(userId, String(req.params.id), req.body || {});
         res.status(201).json({ success: true, milestone });
     } catch (error: any) {
         sendRouteError(res, error, 'projects.milestones.create');
@@ -242,9 +241,9 @@ router.post('/:id/milestones', async (req: Request, res: Response) => {
 
 router.patch('/:id/milestones/:milestoneId', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
-        const milestone = await MilestoneService.updateMilestone(companyId, String(req.params.milestoneId), req.body || {});
+        const userId = userOf(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const milestone = await MilestoneService.updateMilestone(userId, String(req.params.milestoneId), req.body || {});
         res.json({ success: true, milestone });
     } catch (error: any) {
         sendRouteError(res, error, 'projects.milestones.update');
@@ -253,9 +252,9 @@ router.patch('/:id/milestones/:milestoneId', async (req: Request, res: Response)
 
 router.delete('/:id/milestones/:milestoneId', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
-        const result = await MilestoneService.deleteMilestone(companyId, String(req.params.milestoneId));
+        const userId = userOf(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const result = await MilestoneService.deleteMilestone(userId, String(req.params.milestoneId));
         res.json({ success: true, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'projects.milestones.delete');
@@ -265,9 +264,9 @@ router.delete('/:id/milestones/:milestoneId', async (req: Request, res: Response
 // Project captured leads (search, date range, platform, post/reel filter)
 router.get('/:id/leads', async (req: Request, res: Response) => {
     try {
-        const companyId = companyOf(req);
-        if (!companyId) return res.status(401).json({ success: false, error: 'Authentication required' });
-        const leads = await EngagementRuleService.getLeads(companyId, {
+        const userId = userOf(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const leads = await EngagementRuleService.getLeads(userId, {
             projectId: String(req.params.id),
             search: req.query.search as string | undefined,
             platform: req.query.platform as string | undefined,

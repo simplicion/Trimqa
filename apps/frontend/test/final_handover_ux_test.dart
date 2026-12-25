@@ -232,7 +232,6 @@ void main() {
   testWidgets('Profile bottom sheet does NOT contain All projects tile', (tester) async {
     final session = Session(
       user: SessionUser(id: 'u1', name: 'Prince', email: 'prince@trimqa.app'),
-      company: SessionCompany(id: 'c1', name: 'Trimqa'),
       entitlement: Entitlement(),
     );
     final project = Project.fromJson({'id': 'p1', 'name': '180Trafficdirector'});

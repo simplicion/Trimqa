@@ -29,7 +29,7 @@ function deps(over: Partial<VisionDeps> = {}) {
 }
 
 const body = (extra: Record<string, unknown> = {}) => ({ consent: "granted", assetId: "primary", sourceHash: "hash-abcdef", durationMs: "8000", width: "1080", height: "1920", timesMs: "[500,2500]", scenesMs: "[4000]", ...extra });
-const call = async (d: VisionDeps, b: any, files: any[] = [{ buffer: JPEG() }, { buffer: JPEG() }], user: any = { companyId: "c1" }) => {
+const call = async (d: VisionDeps, b: any, files: any[] = [{ buffer: JPEG() }, { buffer: JPEG() }], user: any = { id: "c1" }) => {
   const res = fakeRes();
   await shotLogHandler(() => d)({ user, body: b, files } as any, res);
   return res;
@@ -77,9 +77,9 @@ test("no AI provider → 503; a failed vision call → 502, never a made-up log"
   }
 });
 
-test("cache lookup: 404 until looked at, then the log (company-scoped)", async () => {
+test("cache lookup: 404 until looked at, then the log (user-scoped)", async () => {
   const { d, store } = deps();
-  const get = (q: any, user: any = { companyId: "c1" }) => {
+  const get = (q: any, user: any = { id: "c1" }) => {
     const res = fakeRes();
     cachedShotLogHandler(() => d)({ user, query: q } as any, res);
     return res;
@@ -87,6 +87,6 @@ test("cache lookup: 404 until looked at, then the log (company-scoped)", async (
   assert.equal(get({ assetId: "primary", sourceHash: "hash-abcdef" }).statusCode, 404);
   store.set("c1|hash-abcdef", LOG);
   assert.equal(get({ assetId: "clip2", sourceHash: "hash-abcdef" }).body.data.assetId, "clip2", "the same file as another asset reuses the log");
-  assert.equal(get({ assetId: "primary", sourceHash: "hash-abcdef" }, { companyId: "c2" }).statusCode, 404);
+  assert.equal(get({ assetId: "primary", sourceHash: "hash-abcdef" }, { id: "c2" }).statusCode, 404);
   assert.equal(get({ assetId: "bad id!", sourceHash: "hash-abcdef" }).statusCode, 400);
 });

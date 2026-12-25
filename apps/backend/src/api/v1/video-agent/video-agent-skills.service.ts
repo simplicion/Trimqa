@@ -73,13 +73,12 @@ function customToPublic(row: any): PublicVideoSkill {
 
 export async function listUserVideoSkills(params: {
     userId: string;
-    companyId: string;
     search?: string;
     category?: string;
 }): Promise<{ skills: PublicVideoSkill[]; categories: typeof SKILL_CATEGORIES }> {
     const db = prisma as any;
     const customRows: any[] = await db.videoAgentSkill.findMany({
-        where: { userId: params.userId, companyId: params.companyId },
+        where: { userId: params.userId },
         orderBy: { createdAt: 'desc' },
     });
 
@@ -111,7 +110,6 @@ export async function listUserVideoSkills(params: {
 
 export async function createCustomVideoSkill(params: {
     userId: string;
-    companyId: string;
     name: string;
     description: string;
     instructionsMd: string;
@@ -144,7 +142,6 @@ export async function createCustomVideoSkill(params: {
 
     const row = await db.videoAgentSkill.create({
         data: {
-            companyId: params.companyId,
             userId: params.userId,
             slug,
             name,
@@ -159,7 +156,6 @@ export async function createCustomVideoSkill(params: {
 
 export async function updateCustomVideoSkill(params: {
     userId: string;
-    companyId: string;
     skillId: string;
     name?: string;
     description?: string;
@@ -168,7 +164,7 @@ export async function updateCustomVideoSkill(params: {
 }): Promise<PublicVideoSkill> {
     const db = prisma as any;
     const existing = await db.videoAgentSkill.findFirst({
-        where: { id: params.skillId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.skillId, userId: params.userId },
     });
     if (!existing) {
         throw new VideoAgentError(404, 'SKILL_NOT_FOUND', 'Custom skill not found.');
@@ -194,12 +190,11 @@ export async function updateCustomVideoSkill(params: {
 
 export async function deleteCustomVideoSkill(params: {
     userId: string;
-    companyId: string;
     skillId: string;
 }): Promise<{ deleted: true; id: string }> {
     const db = prisma as any;
     const existing = await db.videoAgentSkill.findFirst({
-        where: { id: params.skillId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.skillId, userId: params.userId },
         select: { id: true },
     });
     if (!existing) {
@@ -218,7 +213,6 @@ export async function deleteCustomVideoSkill(params: {
  */
 export async function resolveSkillsForJob(params: {
     userId: string;
-    companyId: string;
     skillIds?: string[];
     prompt?: string;
     stylePreset?: string;
@@ -236,7 +230,6 @@ export async function resolveSkillsForJob(params: {
             where: {
                 id: { in: customIds },
                 userId: params.userId,
-                companyId: params.companyId,
             },
         });
         for (const row of rows) {

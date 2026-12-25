@@ -39,7 +39,7 @@ test('3. SocialPostService updateAssistedPublishStatus enforces tenant isolation
         }, 'company_test_tenant_a');
     } catch (e: any) {
         tenantIsolated = true;
-        assert.strictEqual(queriedWhere?.companyId, 'company_test_tenant_a', 'Query must scope strictly by caller companyId');
+        assert.strictEqual(queriedWhere?.userId, 'company_test_tenant_a', 'Query must scope strictly by caller userId');
         assert.ok(
             e.message.toLowerCase().includes('not found') || e.code === 404 || e.statusCode === 404,
             `Expected 404 / not found error, got: ${e.message}`

@@ -6,27 +6,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prisma } from '@workspace/db';
-import { LinkedInPublishingTools, LinkedInIntegrationError } from '../../src/linkedin';
+import { LinkedInPublishingTools, LinkedInIntegrationError, LinkedInProviderFactory } from '../../src/linkedin';
+import { setPublishingDb } from '../../src/publishing/http';
 
 process.env.LINKEDIN_PROVIDER_MODE = 'mock';
 
 test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn account', async () => {
-    const companyId = `comp_${Date.now()}`;
+    const prevMode = process.env.LINKEDIN_PROVIDER_MODE;
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
+    process.env.LINKEDIN_PROVIDER_MODE = 'mock';
+    setPublishingDb(null);
+    LinkedInProviderFactory.reset();
+    const userId = `user_${Date.now()}`;
     const projectA = `proj_A_${Date.now()}`;
     const projectB = `proj_B_${Date.now()}`;
 
     // Mock Prisma findFirst to simulate Project A and Project B accounts
     const originalFindFirst = (prisma as any).socialAccount.findFirst;
     const originalProjectFindFirst = (prisma as any).project.findFirst;
+    const originalCredFindUnique = (prisma as any).socialAccountCredential?.findUnique;
 
     try {
+        if ((prisma as any).socialAccountCredential) {
+            (prisma as any).socialAccountCredential.findUnique = async () => null;
+        }
         (prisma as any).socialAccount.findFirst = async (args: any) => {
-            const { id, companyId: cId, projectId: pId } = args.where;
+            const { id, userId: uId, projectId: pId } = args.where;
             // Account B belongs exclusively to Project B
-            if (id === 'account_B' && pId === projectB && cId === companyId) {
+            if (id === 'account_B' && pId === projectB && uId === userId) {
                 return {
                     id: 'account_B',
-                    companyId,
+                    userId,
                     projectId: projectB,
                     platform: 'linkedin',
                     platformAccountId: 'urn:li:organization:corp_B',
@@ -38,10 +49,10 @@ test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn acco
                 };
             }
             // Account A belongs exclusively to Project A
-            if (id === 'account_A' && pId === projectA && cId === companyId) {
+            if (id === 'account_A' && pId === projectA && uId === userId) {
                 return {
                     id: 'account_A',
-                    companyId,
+                    userId,
                     projectId: projectA,
                     platform: 'linkedin',
                     platformAccountId: 'urn:li:organization:corp_A',
@@ -57,7 +68,7 @@ test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn acco
 
         (prisma as any).project.findFirst = async (args: any) => ({
             id: args.where.id,
-            companyId: args.where.companyId,
+            userId: args.where.userId,
             socialSettings: { approvalRequired: true },
         });
 
@@ -65,9 +76,8 @@ test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn acco
         await assert.rejects(
             () => LinkedInPublishingTools.createPost(
                 {
-                    companyId,
+                    userId,
                     projectId: projectA, // Project A
-                    userId: 'user_123',
                     socialAccountId: 'account_B', // Account B (Belongs to Project B)
                 },
                 {
@@ -87,9 +97,8 @@ test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn acco
         // 2. Cross-Project Read Attempt: Project B attempts to read Account A details
         await assert.rejects(
             () => LinkedInPublishingTools.getAccount({
-                companyId,
+                userId,
                 projectId: projectB, // Project B
-                userId: 'user_456',
                 socialAccountId: 'account_A', // Account A (Belongs to Project A)
             }),
             (err: any) => {
@@ -104,9 +113,8 @@ test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn acco
         // 3. Cross-Tenant Attempt: Another company attempts to access Account A
         await assert.rejects(
             () => LinkedInPublishingTools.getAccount({
-                companyId: 'foreign_company_xyz',
-                projectId: projectA,
                 userId: 'foreign_user',
+                projectId: projectA,
                 socialAccountId: 'account_A',
             }),
             (err: any) => {
@@ -120,9 +128,8 @@ test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn acco
         // 4. Authorized Project Publish: Project A publishing through Account A succeeds
         const legitimatePost = await LinkedInPublishingTools.createPost(
             {
-                companyId,
+                userId,
                 projectId: projectA,
-                userId: 'user_123',
                 socialAccountId: 'account_A',
             },
             {
@@ -136,17 +143,35 @@ test('MANDATORY SECURITY: Project A cannot publish using Project B LinkedIn acco
     } finally {
         (prisma as any).socialAccount.findFirst = originalFindFirst;
         (prisma as any).project.findFirst = originalProjectFindFirst;
+        if ((prisma as any).socialAccountCredential && originalCredFindUnique) {
+            (prisma as any).socialAccountCredential.findUnique = originalCredFindUnique;
+        }
+        if (prevMode === undefined) delete process.env.LINKEDIN_PROVIDER_MODE;
+        else process.env.LINKEDIN_PROVIDER_MODE = prevMode;
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        LinkedInProviderFactory.reset();
     }
 });
 
 test('MANDATORY SECURITY: AI agent cannot bypass MANUAL autonomy mode to auto-publish', async () => {
+    const prevMode = process.env.LINKEDIN_PROVIDER_MODE;
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
+    process.env.LINKEDIN_PROVIDER_MODE = 'mock';
+    setPublishingDb(null);
+    LinkedInProviderFactory.reset();
     const originalFindFirst = (prisma as any).socialAccount.findFirst;
     const originalProjectFindFirst = (prisma as any).project.findFirst;
+    const originalCredFindUnique = (prisma as any).socialAccountCredential?.findUnique;
 
     try {
+        if ((prisma as any).socialAccountCredential) {
+            (prisma as any).socialAccountCredential.findUnique = async () => null;
+        }
         (prisma as any).socialAccount.findFirst = async () => ({
             id: 'account_manual',
-            companyId: 'company_1',
+            userId: 'user_1',
             projectId: 'project_manual',
             platform: 'linkedin',
             platformAccountId: 'urn:li:organization:18099001',
@@ -159,7 +184,7 @@ test('MANDATORY SECURITY: AI agent cannot bypass MANUAL autonomy mode to auto-pu
 
         (prisma as any).project.findFirst = async () => ({
             id: 'project_manual',
-            companyId: 'company_1',
+            userId: 'user_1',
             socialSettings: { approvalRequired: true },
         });
 
@@ -167,9 +192,8 @@ test('MANDATORY SECURITY: AI agent cannot bypass MANUAL autonomy mode to auto-pu
         await assert.rejects(
             () => LinkedInPublishingTools.createPost(
                 {
-                    companyId: 'company_1',
+                    userId: 'user_1',
                     projectId: 'project_manual',
-                    userId: 'ai_agent_42',
                     socialAccountId: 'account_manual',
                     autonomyMode: 'MANUAL',
                     ...({ isAiAgent: true } as any),
@@ -190,5 +214,13 @@ test('MANDATORY SECURITY: AI agent cannot bypass MANUAL autonomy mode to auto-pu
     } finally {
         (prisma as any).socialAccount.findFirst = originalFindFirst;
         (prisma as any).project.findFirst = originalProjectFindFirst;
+        if ((prisma as any).socialAccountCredential && originalCredFindUnique) {
+            (prisma as any).socialAccountCredential.findUnique = originalCredFindUnique;
+        }
+        if (prevMode === undefined) delete process.env.LINKEDIN_PROVIDER_MODE;
+        else process.env.LINKEDIN_PROVIDER_MODE = prevMode;
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        LinkedInProviderFactory.reset();
     }
 });

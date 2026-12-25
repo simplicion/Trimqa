@@ -33,7 +33,6 @@ test('blocks package installs, shell pipes, server file mutations, and secret ac
 test('validates duration up to 5 minutes (300s) and voice configuration', () => {
     const ok5m = validateJobInstructionsAndAssets({
         userId: 'u1',
-        companyId: 'c1',
         instructions: { durationSec: 300, voiceMode: 'ai_voice', voiceId: 'ryan' },
     });
     assert.equal(ok5m.instructions.durationSec, 300);
@@ -42,7 +41,6 @@ test('validates duration up to 5 minutes (300s) and voice configuration', () => 
 
     const originalVoice = validateJobInstructionsAndAssets({
         userId: 'u1',
-        companyId: 'c1',
         instructions: { durationSec: 65, voiceMode: 'original_audio', voiceId: 'rohan' },
     });
     assert.equal(originalVoice.instructions.voiceMode, 'original_audio');
@@ -50,7 +48,6 @@ test('validates duration up to 5 minutes (300s) and voice configuration', () => 
 
     const geminiVoice = validateJobInstructionsAndAssets({
         userId: 'u1',
-        companyId: 'c1',
         instructions: {
             durationSec: 45,
             voiceMode: 'ai_voice',
@@ -62,15 +59,15 @@ test('validates duration up to 5 minutes (300s) and voice configuration', () => 
     assert.equal(geminiVoice.instructions.voiceStyle, 'calm, warm, confident');
 
     assert.throws(
-        () => validateJobInstructionsAndAssets({ userId: 'u1', companyId: 'c1', instructions: { durationSec: 301 } }),
+        () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { durationSec: 301 } }),
         { code: 'INVALID_DURATION' }
     );
     assert.throws(
-        () => validateJobInstructionsAndAssets({ userId: 'u1', companyId: 'c1', instructions: { durationSec: 3 } }),
+        () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { durationSec: 3 } }),
         { code: 'INVALID_DURATION' }
     );
     assert.throws(
-        () => validateJobInstructionsAndAssets({ userId: 'u1', companyId: 'c1', instructions: { voiceId: 'unknown' } }),
+        () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { voiceId: 'unknown' } }),
         { code: 'INVALID_VOICE_ID' }
     );
 });
@@ -105,10 +102,9 @@ test('validates video/image/audio upload limits, counts, and per-user ownership'
         () =>
             validateJobInstructionsAndAssets({
                 userId: 'u_alice',
-                companyId: 'c1',
                 sourceAssets: [
                     {
-                        key: 'video-agent-uploads/c1/u_bob/123/clip.mp4',
+                        key: 'video-agent-uploads/u_bob/123/clip.mp4',
                         url: 'https://r2.example/clip.mp4',
                         filename: 'clip.mp4',
                         mimeType: 'video/mp4',
@@ -152,10 +148,9 @@ test('parses quota exhaustion reset ETA and computes account quota status accura
 test('validates unlimited personal editing style reference assets with strict user isolation', () => {
     const valid = validateStyleReferenceAssets({
         userId: 'u_alice',
-        companyId: 'c1',
         rawAssets: [
             {
-                key: 'video-agent-uploads/c1/u_alice/ref-1/style_demo.mp4',
+                key: 'video-agent-uploads/u_alice/ref-1/style_demo.mp4',
                 url: 'https://r2.example/style_demo.mp4',
                 filename: 'style_demo.mp4',
                 mimeType: 'video/mp4',
@@ -170,10 +165,9 @@ test('validates unlimited personal editing style reference assets with strict us
         () =>
             validateStyleReferenceAssets({
                 userId: 'u_alice',
-                companyId: 'c1',
                 rawAssets: [
                     {
-                        key: 'video-agent-uploads/c1/u_bob/ref-1/stolen.mp4',
+                        key: 'video-agent-uploads/u_bob/ref-1/stolen.mp4',
                         url: 'https://r2.example/stolen.mp4',
                         filename: 'stolen.mp4',
                         mimeType: 'video/mp4',

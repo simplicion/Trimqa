@@ -280,7 +280,7 @@ export class MetaWebhooksService {
                     }
                     const text = m.message.text || '[Media Attachment]';
                     const ingest = await SocialInboxService.ingestMessage({
-                        companyId: account.companyId,
+                        userId: account.userId,
                         projectId: account.projectId || undefined,
                         socialAccountId: account.id,
                         platform: account.platform as any,
@@ -301,7 +301,7 @@ export class MetaWebhooksService {
                     messagesIngested++;
 
                     const event: InboundEngagementEvent = {
-                        companyId: account.companyId,
+                        userId: account.userId,
                         projectId: account.projectId || undefined,
                         socialAccountId: account.id,
                         platform: account.platform,
@@ -315,7 +315,7 @@ export class MetaWebhooksService {
                     const pendingFollowLog = db.socialInteractionLog?.findFirst
                         ? await db.socialInteractionLog.findFirst({
                             where: {
-                                companyId: account.companyId,
+                                userId: account.userId,
                                 socialAccountId: account.id,
                                 recipientId: senderId,
                                 status: 'pending_follow',
@@ -340,7 +340,7 @@ export class MetaWebhooksService {
                         const conv = (ingest as any).conversation;
                         // The agent itself checks the thread switch and the account's AI inbox mode.
                         if (conv && !conv.isHumanTakeover) {
-                            const r = await AiEngagementAgent.handleIncomingDm(conv.id, text, account.companyId).catch((err: any) => ({ error: err?.message } as any));
+                            const r = await AiEngagementAgent.handleIncomingDm(conv.id, text, account.userId).catch((err: any) => ({ error: err?.message } as any));
                             if (r?.error) console.warn(`[MetaWebhook] AI agent did not reply (${r.errorCode || 'error'}): ${r.error}`);
                         }
                     }
@@ -364,12 +364,12 @@ export class MetaWebhooksService {
                     const mediaId = val.media?.id || val.post_id || val.root_id || undefined;
                     messagesIngested++;
 
-                    // The platform media id → our post (same company), so post-scoped rules match without polluting DMs Inbox.
+                    // The platform media id → our post (same user), so post-scoped rules match without polluting DMs Inbox.
                     const variant = mediaId
-                        ? await db.socialPostVariant.findFirst({ where: { externalId: String(mediaId), post: { companyId: account.companyId } }, select: { postId: true } }).catch(() => null)
+                        ? await db.socialPostVariant.findFirst({ where: { externalId: String(mediaId), post: { userId: account.userId } }, select: { postId: true } }).catch(() => null)
                         : null;
                     const event: InboundEngagementEvent = {
-                        companyId: account.companyId,
+                        userId: account.userId,
                         projectId: account.projectId || undefined,
                         socialAccountId: account.id,
                         platform: account.platform,

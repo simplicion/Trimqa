@@ -45,16 +45,16 @@ function model(rows: any[] = []) {
 async function world() {
     const db: any = {
         project: model([
-            { id: 'pA', companyId: 'co1', name: `${SECRET} Coffee`, projectType: 'social_media', deletedAt: null },
-            { id: 'pB', companyId: 'co1', name: 'Bolt Gym', projectType: 'social_media', deletedAt: null },
-            { id: 'pC', companyId: 'co2', name: 'Other Co', projectType: 'social_media', deletedAt: null },
+            { id: 'pA', userId: 'co1', name: `${SECRET} Coffee`, projectType: 'social_media', deletedAt: null },
+            { id: 'pB', userId: 'co1', name: 'Bolt Gym', projectType: 'social_media', deletedAt: null },
+            { id: 'pC', userId: 'co2', name: 'Other Co', projectType: 'social_media', deletedAt: null },
         ]),
         brandVoiceProfile: model(),
         agentMemory: model(),
         mediaIndexEntry: model(),
-        socialAccount: model([{ id: 'accA', companyId: 'co1', projectId: 'pA', platform: 'instagram', isActive: true, username: `${SECRET}_ig` }]),
-        calendarContentPiece: model([{ id: 'pieceA', companyId: 'co1', headline: `${SECRET} launch`, platform: 'instagram', videoScriptOrHooks: JSON.stringify({ hook: `${SECRET} hook` }), calendar: { id: 'calA', projectId: 'pA', companyId: 'co1' } }]),
-        socialPost: model([{ id: 'postA', companyId: 'co1', projectId: 'pA', title: `${SECRET} post`, calendarPieceId: 'pieceA' }]),
+        socialAccount: model([{ id: 'accA', userId: 'co1', projectId: 'pA', platform: 'instagram', isActive: true, username: `${SECRET}_ig` }]),
+        calendarContentPiece: model([{ id: 'pieceA', userId: 'co1', headline: `${SECRET} launch`, platform: 'instagram', videoScriptOrHooks: JSON.stringify({ hook: `${SECRET} hook` }), calendar: { id: 'calA', projectId: 'pA', userId: 'co1' } }]),
+        socialPost: model([{ id: 'postA', userId: 'co1', projectId: 'pA', title: `${SECRET} post`, calendarPieceId: 'pieceA' }]),
     };
     await applyProjectBrandPatch('pA', 'co1', parseBrandPatch({ brandName: `${SECRET} Brand`, positioning: `${SECRET} positioning`, colors: { primary: '#123456' }, tone: 'warm', restrictions: { forbiddenTopics: [`${SECRET} topic`] }, autonomy: { editing: 'AUTO' } }), db);
     await applyProjectBrandPatch('pB', 'co1', parseBrandPatch({ brandName: 'Bolt', positioning: 'Gym for busy people', colors: { primary: '#FF0000' } }), db);
@@ -64,14 +64,14 @@ async function world() {
     const media = new MediaIndexService(db);
     await media.upsert('pA', 'co1', [{ assetId: 'assetA', kind: 'transcript', text: `${SECRET} espresso roasting secrets`, startMs: 0 }]);
     const events = new InMemoryAgentEventStore();
-    const run = createAgentRunEmitter({ store: events, agent: 'director', scope: { companyId: 'co1', projectId: 'pA' } });
+    const run = createAgentRunEmitter({ store: events, agent: 'director', scope: { userId: 'co1', projectId: 'pA' } });
     run.emit('AgentStarted', { note: SECRET });
     run.emit('TimelineChanged', { final: true });
     await run.flush();
     const directorDeps: DirectorContextDeps = {
-        findPost: (id, companyId) => db.socialPost.findFirst({ where: { id, companyId } }),
-        findPiece: async (id, companyId) => db.calendarContentPiece.rows.find((p: any) => p.id === id && p.companyId === companyId) ?? null,
-        getBrand: (projectId, companyId) => getProjectBrandConsciousness(projectId, companyId, db),
+        findPost: (id, userId) => db.socialPost.findFirst({ where: { id, userId } }),
+        findPiece: async (id, userId) => db.calendarContentPiece.rows.find((p: any) => p.id === id && p.userId === userId) ?? null,
+        getBrand: (projectId, userId) => getProjectBrandConsciousness(projectId, userId, db),
     };
     return { db, memory, media, events, runId: run.runId, directorDeps };
 }
@@ -96,13 +96,13 @@ test('brand bleed: nothing of project A reaches project B (same company) or comp
     assert.equal((await w.media.search('pA', 'co1', { query: 'espresso' })).results.length, 1);
 
     // Calendar piece / post of A requested for B: skipped, and B's brand is used.
-    const ctxB = await loadDirectorContext({ companyId: 'co1', projectId: 'pB', calendarPieceId: 'pieceA' }, w.directorDeps);
+    const ctxB = await loadDirectorContext({ userId: 'co1', projectId: 'pB', calendarPieceId: 'pieceA' }, w.directorDeps);
     noSecret('director context (piece)', ctxB);
     assert.equal(ctxB.brand?.name, 'Bolt');
     assert.ok(ctxB.warnings.some((x) => /another project/.test(x)));
-    const ctxPost = await loadDirectorContext({ companyId: 'co1', projectId: 'pB', postId: 'postA' }, w.directorDeps);
+    const ctxPost = await loadDirectorContext({ userId: 'co1', projectId: 'pB', postId: 'postA' }, w.directorDeps);
     noSecret('director context (post)', ctxPost);
-    const ctxC = await loadDirectorContext({ companyId: 'co2', projectId: 'pC', calendarPieceId: 'pieceA' }, w.directorDeps);
+    const ctxC = await loadDirectorContext({ userId: 'co2', projectId: 'pC', calendarPieceId: 'pieceA' }, w.directorDeps);
     noSecret('director context (company 2)', ctxC);
 
     // Director turn for B: neither the prompt nor the response carries A's data; B's autonomy (default) applies.
@@ -125,24 +125,24 @@ test('brand bleed: nothing of project A reaches project B (same company) or comp
     setPublishingDb(w.db);
     try {
         await assert.rejects(
-            PublishDispatcher.resolveAccount({ id: 'postB', companyId: 'co1', projectId: 'pB' }, { socialAccountId: 'accA', platform: 'instagram' }, 'instagram' as any),
+            PublishDispatcher.resolveAccount({ id: 'postB', userId: 'co1', projectId: 'pB' }, { socialAccountId: 'accA', platform: 'instagram' }, 'instagram' as any),
             (e: any) => e.code === 'ACCOUNT_NOT_CONNECTED',
         );
-        await assert.rejects(PublishDispatcher.resolveAccount({ id: 'postB', companyId: 'co1', projectId: 'pB' }, { platform: 'instagram' }, 'instagram' as any), (e: any) => e.code === 'ACCOUNT_NOT_CONNECTED');
-        const ok = await PublishDispatcher.resolveAccount({ id: 'postA2', companyId: 'co1', projectId: 'pA' }, { socialAccountId: 'accA', platform: 'instagram' }, 'instagram' as any);
+        await assert.rejects(PublishDispatcher.resolveAccount({ id: 'postB', userId: 'co1', projectId: 'pB' }, { platform: 'instagram' }, 'instagram' as any), (e: any) => e.code === 'ACCOUNT_NOT_CONNECTED');
+        const ok = await PublishDispatcher.resolveAccount({ id: 'postA2', userId: 'co1', projectId: 'pA' }, { socialAccountId: 'accA', platform: 'instagram' }, 'instagram' as any);
         assert.equal(ok.id, 'accA');
     } finally {
         setPublishingDb(null);
     }
 
     // Agent runs
-    assert.deepEqual(await w.events.listRuns({ companyId: 'co1', projectId: 'pB' }, 10), []);
-    assert.deepEqual(await w.events.listEvents({ companyId: 'co1', projectId: 'pB' }, w.runId), []);
+    assert.deepEqual(await w.events.listRuns({ userId: 'co1', projectId: 'pB' }, 10), []);
+    assert.deepEqual(await w.events.listEvents({ userId: 'co1', projectId: 'pB' }, w.runId), []);
 });
 
 // ─── Routes over HTTP ────────────────────────────────────────────────────────────────────────────
 
-async function server(w: Awaited<ReturnType<typeof world>>, user: { companyId?: string } | null) {
+async function server(w: Awaited<ReturnType<typeof world>>, user: { id?: string } | null) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => { if (user) (req as any).user = user; next(); });
@@ -167,7 +167,7 @@ async function server(w: Awaited<ReturnType<typeof world>>, user: { companyId?: 
 
 test('routes: run inspector, media index/search and memory are project-scoped over HTTP', async () => {
     const w = await world();
-    const a = await server(w, { companyId: 'co1' });
+    const a = await server(w, { id: 'co1' });
     try {
         const runs = await a.call('GET', '/projects/pA/agent-runs?limit=5');
         assert.equal(runs.status, 200);
@@ -200,7 +200,7 @@ test('routes: run inspector, media index/search and memory are project-scoped ov
         await a.close();
     }
 
-    const other = await server(w, { companyId: 'co2' });
+    const other = await server(w, { id: 'co2' });
     try {
         for (const [m, p, b] of [['GET', '/projects/pA/agent-runs'], ['POST', '/projects/pA/media-search', { query: 'espresso' }], ['GET', '/projects/pA/agent-memory']] as const) {
             const r = await other.call(m, p, b);

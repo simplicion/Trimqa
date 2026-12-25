@@ -4,7 +4,8 @@ export type AgentMemoryKind = 'proposal_accepted' | 'proposal_rejected' | 'prefe
 export type AgentMemoryScope = 'director' | 'strategist' | 'all';
 
 export interface RecordMemoryDto {
-    companyId: string;
+    userId?: string;
+    companyId?: string;
     projectId: string;
     kind: AgentMemoryKind;
     scope?: AgentMemoryScope;
@@ -22,9 +23,10 @@ export class AgentMemoryService {
      * Records a new memory. If a key is provided and kind is 'preference', it overwrites the existing entry for that key.
      */
     static async recordMemory(dto: RecordMemoryDto): Promise<AgentMemoryRecord> {
+        const userId = dto.userId || dto.companyId || '';
         if (dto.key && dto.kind === 'preference') {
             const existing = await prisma.agentMemory.findFirst({
-                where: { companyId: dto.companyId, projectId: dto.projectId, key: dto.key, kind: dto.kind }
+                where: { userId, projectId: dto.projectId, key: dto.key, kind: dto.kind }
             });
             if (existing) {
                 return prisma.agentMemory.update({
@@ -40,7 +42,7 @@ export class AgentMemoryService {
 
         return prisma.agentMemory.create({
             data: {
-                companyId: dto.companyId,
+                userId,
                 projectId: dto.projectId,
                 kind: dto.kind,
                 scope: dto.scope ?? 'all',
@@ -55,10 +57,10 @@ export class AgentMemoryService {
     /**
      * Retrieves memories compacted as a string context for an agent prompt.
      */
-    static async getMemoryContext(companyId: string, projectId: string, scope: AgentMemoryScope): Promise<string> {
+    static async getMemoryContext(userId: string, projectId: string, scope: AgentMemoryScope): Promise<string> {
         const memories = await prisma.agentMemory.findMany({
             where: {
-                companyId,
+                userId,
                 projectId,
                 scope: { in: ['all', scope] }
             },

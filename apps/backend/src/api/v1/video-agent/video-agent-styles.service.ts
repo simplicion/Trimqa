@@ -47,12 +47,11 @@ function toPublicStyle(row: any): PublicVideoEditingStyle {
 
 export async function listUserEditingStyles(params: {
     userId: string;
-    companyId: string;
     search?: string;
 }): Promise<PublicVideoEditingStyle[]> {
     const db = prisma as any;
     const rows: any[] = await db.videoAgentStyle.findMany({
-        where: { userId: params.userId, companyId: params.companyId },
+        where: { userId: params.userId },
         orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
     });
 
@@ -66,7 +65,6 @@ export async function listUserEditingStyles(params: {
 
 export async function createUserEditingStyle(params: {
     userId: string;
-    companyId: string;
     name: string;
     description?: string;
     guidelinesPrompt: string;
@@ -84,21 +82,19 @@ export async function createUserEditingStyle(params: {
     const guidelinesPrompt = assertSafeSkillInstructions(String(params.guidelinesPrompt || ''));
     const referenceAssets = validateStyleReferenceAssets({
         userId: params.userId,
-        companyId: params.companyId,
         rawAssets: params.referenceAssets,
     });
 
     const db = prisma as any;
     if (params.isDefault) {
         await db.videoAgentStyle.updateMany({
-            where: { userId: params.userId, companyId: params.companyId },
+            where: { userId: params.userId },
             data: { isDefault: false },
         });
     }
 
     const row = await db.videoAgentStyle.create({
         data: {
-            companyId: params.companyId,
             userId: params.userId,
             name,
             description: params.description ? String(params.description).trim() : null,
@@ -118,7 +114,6 @@ export async function createUserEditingStyle(params: {
 
 export async function updateUserEditingStyle(params: {
     userId: string;
-    companyId: string;
     styleId: string;
     name?: string;
     description?: string | null;
@@ -132,7 +127,7 @@ export async function updateUserEditingStyle(params: {
 }): Promise<PublicVideoEditingStyle> {
     const db = prisma as any;
     const existing = await db.videoAgentStyle.findFirst({
-        where: { id: params.styleId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.styleId, userId: params.userId },
     });
     if (!existing) {
         throw new VideoAgentError(404, 'STYLE_NOT_FOUND', 'Editing style not found.');
@@ -155,7 +150,6 @@ export async function updateUserEditingStyle(params: {
     if (params.referenceAssets !== undefined) {
         data.referenceAssets = validateStyleReferenceAssets({
             userId: params.userId,
-            companyId: params.companyId,
             rawAssets: params.referenceAssets,
         });
     }
@@ -170,7 +164,7 @@ export async function updateUserEditingStyle(params: {
 
     if (params.isDefault === true) {
         await db.videoAgentStyle.updateMany({
-            where: { userId: params.userId, companyId: params.companyId },
+            where: { userId: params.userId },
             data: { isDefault: false },
         });
         data.isDefault = true;
@@ -187,12 +181,11 @@ export async function updateUserEditingStyle(params: {
 
 export async function deleteUserEditingStyle(params: {
     userId: string;
-    companyId: string;
     styleId: string;
 }) {
     const db = prisma as any;
     const existing = await db.videoAgentStyle.findFirst({
-        where: { id: params.styleId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.styleId, userId: params.userId },
     });
     if (!existing) {
         throw new VideoAgentError(404, 'STYLE_NOT_FOUND', 'Editing style not found.');
@@ -203,12 +196,11 @@ export async function deleteUserEditingStyle(params: {
 
 export async function resolveEditingStyleForJob(params: {
     userId: string;
-    companyId: string;
     styleId: string;
 }): Promise<PublicVideoEditingStyle> {
     const db = prisma as any;
     const row = await db.videoAgentStyle.findFirst({
-        where: { id: params.styleId, userId: params.userId, companyId: params.companyId },
+        where: { id: params.styleId, userId: params.userId },
     });
     if (!row) {
         throw new VideoAgentError(404, 'STYLE_NOT_FOUND', 'Selected editing style not found.');
@@ -217,7 +209,6 @@ export async function resolveEditingStyleForJob(params: {
     // Re-validate ownership on read as defense-in-depth
     validateStyleReferenceAssets({
         userId: params.userId,
-        companyId: params.companyId,
         rawAssets: pub.referenceAssets,
     });
     return pub;

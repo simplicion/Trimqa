@@ -23,9 +23,8 @@ function sendError(res: Response, err: any) {
 }
 
 const ctxOf = (req: Request) => ({
-    companyId: String((req as any).user?.companyId || (req as any).companyId || ''),
+    userId: String((req as any).user?.id || ''),
     projectId: String(req.params.id),
-    userId: (req as any).user?.id || null,
 });
 
 export function createContentAutomationRouter(getService: () => ContentAutomationService = () => new ContentAutomationService()) {
@@ -35,8 +34,8 @@ export function createContentAutomationRouter(getService: () => ContentAutomatio
         async (req: Request, res: Response) => {
             try {
                 const ctx = ctxOf(req);
-                if (!ctx.companyId) {
-                    return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Company context required.' });
+                if (!ctx.userId) {
+                    return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
                 }
                 await fn(req, res, ctx);
             } catch (err) {
@@ -58,7 +57,7 @@ export function createContentAutomationRouter(getService: () => ContentAutomatio
 
     router.post('/run-now', guard(async (req, res, ctx) => {
         const now = Date.now();
-        const recent = (runNowBuckets.get(ctx.companyId) || []).filter((t) => now - t < 60_000);
+        const recent = (runNowBuckets.get(ctx.userId) || []).filter((t) => now - t < 60_000);
         if (recent.length >= RUN_NOW_MAX_PER_MIN) {
             return res.status(429).json({
                 success: false,
@@ -67,7 +66,7 @@ export function createContentAutomationRouter(getService: () => ContentAutomatio
             });
         }
         recent.push(now);
-        runNowBuckets.set(ctx.companyId, recent);
+        runNowBuckets.set(ctx.userId, recent);
         const kind = req.body?.kind === 'text' ? 'text' : 'carousel';
         const forceDraft = req.body?.forceDraft !== false;
         const result = await getService().runNow(ctx, { kind, forceDraft });

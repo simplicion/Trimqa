@@ -60,7 +60,7 @@ export function buildRepurposeSourceBrief(params: RepurposeBriefParams): { topic
 }
 
 export async function repurposeSharedContent(params: {
-  companyId: string;
+  userId: string;
   sourcePlatform: string;
   sourceFormat: string;
   sourceTitle: string;
@@ -80,7 +80,7 @@ export async function repurposeSharedContent(params: {
 
   if (targetFormat === "carousel") {
     try {
-      const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
+      const { settings } = await AICompanyConfigService.getCompanyAISettings(params.userId, { purpose: "general" });
       const res = await aiProviderService.generateWithFailover(
         settings,
         `${sourceBrief}\n\nCreate an ORIGINAL ${slideCount}-slide carousel (Slide 1 hook, Slide 2 tension, middle slides 1 idea each, proof slide, final single CTA). Return ONLY valid JSON: { "title", "caption", "hashtags": string[], "slideCount": ${slideCount}, "slides": [{ "index": 1, "role": "hook|tension|value|proof|cta", "headline", "body", "visualPrompt", "emphasisWord" }] }.`,
@@ -98,7 +98,7 @@ export async function repurposeSharedContent(params: {
       const parsed = JSON.parse(stripJson(res.text));
       const rawSlides = Array.isArray(parsed?.slides) ? parsed.slides : [];
       const designSpec = await designCarouselFromPrompt({
-        companyId: params.companyId,
+        companyId: params.userId,
         request: {
           prompt: params.request.designPrompt || "",
           slides: rawSlides.map((s: any, i: number) => ({
@@ -161,7 +161,7 @@ export async function repurposeSharedContent(params: {
 
   // Reel script / tutorial script / text post
   try {
-    const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
+    const { settings } = await AICompanyConfigService.getCompanyAISettings(params.userId, { purpose: "general" });
     const formatGuide =
       targetFormat === "tutorial_script"
         ? `Write a clear step-by-step ~${durationSec}s tutorial video script (teleprompter-ready spoken lines, 1 idea per line, zero hashtags inside script).`
