@@ -87,7 +87,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       VideoPlayerController? ctrl;
       try {
         ctrl = VideoPlayerController.networkUrl(Uri.parse(c.uri), httpHeaders: c.headers);
-        await ctrl.initialize().timeout(const Duration(seconds: 12));
+        await ctrl.initialize().timeout(const Duration(seconds: 8));
         await ctrl.setLooping(true);
         await ctrl.setPlaybackSpeed(_playbackSpeed);
         await ctrl.setVolume(_muted ? 0.0 : 1.0);

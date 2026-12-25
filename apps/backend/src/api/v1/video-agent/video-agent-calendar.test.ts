@@ -407,3 +407,45 @@ test('production engine prioritizes date ASC then Text -> Carousel -> Video, sav
     assert.ok(automations.get(vidAuto.id).delayedNotifiedAt);
     assert.equal(publishCalls.length, 1);
 });
+
+test('producePendingCalendarItems pauses automation without burning AI compute when creator subscription expired', async () => {
+    const { producePendingCalendarItems } = await import('./video-agent-calendar.service');
+    const now = new Date('2026-12-25T10:00:00.000Z');
+    const row = {
+        id: 'auto_exp_1',
+        userId: 'u_expired',
+        calendarId: 'cal_1',
+        calendarPieceId: 'p_1',
+        enabled: true,
+        contentType: 'video',
+        priorityOrder: 3,
+        provider: 'ANTIGRAVITY',
+        socialAccountIds: { instagram: 'sa_ig' },
+        scheduledPostAt: new Date('2026-12-27T18:00:00.000Z'),
+        triggerAt: new Date('2026-12-27T18:00:00.000Z'),
+        status: 'SCHEDULED',
+        calendarPiece: { id: 'p_1', headline: 'Test', updatedAt: now },
+    };
+
+    let renderCalled = false;
+    const fakeDb: any = {
+        videoCalendarAutomation: {
+            findMany: async ({ where }: any) => (where?.status === 'SCHEDULED' ? [row] : []),
+            update: async ({ data }: any) => Object.assign(row, data),
+        },
+    };
+
+    const res = await producePendingCalendarItems({
+        db: fakeDb,
+        now: () => now,
+        checkBillingFn: async () => ({ canAccess: false, message: 'Subscription expired' }),
+        createRenderJobFn: async () => {
+            renderCalled = true;
+            return { id: 'should_not_run' } as any;
+        },
+    });
+
+    assert.equal(res.billingPaused, 1);
+    assert.equal(row.status, 'PAUSED_BILLING');
+    assert.equal(renderCalled, false);
+});

@@ -39,7 +39,14 @@ Future<bool> downloadVideoToGallery(
     final savePath = '${dir.path}/$fileName';
     tempFile = File(savePath);
 
-    final dio = Dio(
+    final cdnDio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 25),
+        followRedirects: true,
+      ),
+    );
+    final apiDio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(minutes: 10),
@@ -52,7 +59,7 @@ Future<bool> downloadVideoToGallery(
 
     if (url != null && url.isNotEmpty) {
       try {
-        await dio.download(
+        await cdnDio.download(
           url,
           savePath,
           onReceiveProgress: (received, total) {
@@ -72,7 +79,7 @@ Future<bool> downloadVideoToGallery(
           ? await ref.read(tokenStoreProvider).accessToken
           : null;
       final proxyUrl = '${AppConfig.apiBaseUrl}/api/v1/video-agent/jobs/${job.id}/media';
-      await dio.download(
+      await apiDio.download(
         proxyUrl,
         savePath,
         options: Options(

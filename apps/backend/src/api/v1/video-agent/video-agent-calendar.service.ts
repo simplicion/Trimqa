@@ -11,6 +11,7 @@ import {
     type Slide,
 } from '@workspace/social-media';
 import { sendPushToUser } from '../../../services/push/fcm.service';
+import { SocialBillingService } from '../social-media/billing/social-billing.service';
 import { isR2Configured, uploadBufferToR2 } from '../../../services/storage/r2-storage';
 import {
     VideoAgentError,
@@ -69,6 +70,7 @@ export interface CalendarEngineDeps {
     getLlmFn?: (userId: string) => Promise<CreativeLlm | null>;
     loadBrandFn?: (projectId: string, userId: string) => Promise<any>;
     createRenderJobFn?: typeof createRenderJob;
+    checkBillingFn?: (userId: string) => Promise<{ canAccess: boolean; message?: string }>;
 }
 
 function asObj(val: unknown): Record<string, any> {
@@ -904,6 +906,10 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
     const db = deps.db ?? (prisma as any);
     const now = deps.now ? deps.now() : new Date();
     const pushFn = deps.pushFn ?? sendPushToUser;
+    const checkBilling =
+        deps.checkBillingFn ??
+        (deps.db ? async () => ({ canAccess: true }) : (uid: string) => SocialBillingService.checkAccess(uid));
+    const billingCache = new Map<string, { canAccess: boolean; message?: string }>();
 
     const stats = {
         recoveredQuota: 0,
@@ -912,6 +918,7 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
         producedCarousel: 0,
         queuedVideo: 0,
         quotaPaused: 0,
+        billingPaused: 0,
         deferredConcurrency: 0,
         errors: 0,
     };
@@ -995,6 +1002,25 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
 
         const piece = row.calendarPiece;
         if (!piece) continue;
+
+        let access = billingCache.get(row.userId);
+        if (!access) {
+            access = await checkBilling(row.userId).catch(() => ({ canAccess: true }));
+            billingCache.set(row.userId, access);
+        }
+        if (!access.canAccess) {
+            await db.videoCalendarAutomation.update({
+                where: { id: row.id },
+                data: {
+                    status: 'PAUSED_BILLING',
+                    generationStatus: 'Pending',
+                    publishingStatus: 'Needs Attention',
+                    lastError: access.message || 'Active creator subscription or pass required.',
+                },
+            });
+            stats.billingPaused++;
+            continue;
+        }
 
         // Verify connected target accounts before burning AI compute
         const accountIdsMap = asObj(row.socialAccountIds);
