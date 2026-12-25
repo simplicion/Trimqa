@@ -301,7 +301,7 @@ class VideoRenderJob {
   String get stageLabel {
     switch (status) {
       case 'QUEUED':
-        return 'Queued';
+        return 'Pending';
       case 'PREPARING_SANDBOX':
         return 'Setting up private workspace';
       case 'PLANNING':

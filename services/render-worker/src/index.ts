@@ -9,7 +9,9 @@ import { parseWorkerQuotaError } from './quota-parser';
 const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || 1));
+const MAX_ACTIVE_PER_USER = Math.max(1, Number(process.env.MAX_ACTIVE_RENDERS_PER_USER || 2));
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.RENDER_POLL_INTERVAL_MS || 3000));
+const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
 
 let activeJobs = 0;
 let shuttingDown = false;
@@ -29,15 +31,30 @@ async function notifyBackend(jobId: string): Promise<void> {
 }
 
 async function claimNextJob(): Promise<any | null> {
-    const candidate = await prisma.videoRenderJob.findFirst({
+    const candidates: any[] = await prisma.videoRenderJob.findMany({
         where: { status: 'QUEUED' },
         orderBy: { queuedAt: 'asc' },
+        take: 25,
     });
-    if (!candidate) return null;
+    if (!candidates || candidates.length === 0) return null;
+
+    // Count actively rendering jobs per user so each user runs at most MAX_ACTIVE_PER_USER (2)
+    // concurrently, while additional jobs stay cleanly Pending (`QUEUED`) until a slot opens.
+    const activeRows: Array<{ userId: string }> = await prisma.videoRenderJob.findMany({
+        where: { status: { in: RUNNING_STATUSES } },
+        select: { userId: true },
+    });
+    const activeByUser = new Map<string, number>();
+    for (const r of activeRows) {
+        activeByUser.set(r.userId, (activeByUser.get(r.userId) || 0) + 1);
+    }
+
+    const eligible = candidates.find((c) => (activeByUser.get(c.userId) || 0) < MAX_ACTIVE_PER_USER);
+    if (!eligible) return null;
 
     // Atomic claim so multiple workers never run the same job twice
     const claimed = await prisma.videoRenderJob.updateMany({
-        where: { id: candidate.id, status: 'QUEUED' },
+        where: { id: eligible.id, status: 'QUEUED' },
         data: {
             status: 'PREPARING_SANDBOX',
             startedAt: new Date(),
@@ -48,7 +65,7 @@ async function claimNextJob(): Promise<any | null> {
     });
     if (claimed.count === 0) return null;
 
-    return prisma.videoRenderJob.findUnique({ where: { id: candidate.id } });
+    return prisma.videoRenderJob.findUnique({ where: { id: eligible.id } });
 }
 
 async function processJob(job: any): Promise<void> {

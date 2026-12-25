@@ -16,7 +16,8 @@ export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY' | 'DEVIN';
 export const SUPPORTED_PROVIDERS: VideoAgentProvider[] = ['CLAUDE_CODE', 'ANTIGRAVITY', 'DEVIN'];
 export const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const AUTH_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
-const MAX_ACTIVE_JOBS_PER_USER = 2;
+const MAX_CONCURRENT_ACTIVE_JOBS_PER_USER = 2;
+const MAX_PENDING_QUEUE_PER_USER = 30;
 
 export function getProviderDisplayName(provider: VideoAgentProvider): string {
     switch (provider) {
@@ -606,20 +607,32 @@ export async function createRenderJob(params: {
 
     const db = prisma as any;
 
-    // Enforce bounded active jobs per user.
-    const activeCount = await db.videoRenderJob.count({
-        where: {
-            userId: params.userId,
-            status: { in: ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
-        },
-    });
-    if (activeCount >= MAX_ACTIVE_JOBS_PER_USER) {
+    // Allow queueing additional jobs as Pending (`QUEUED`) when active renders are in flight
+    // instead of rejecting the 3rd+ job with 429; worker starts them FIFO after earlier jobs finish.
+    const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
+    const [runningCount, queuedCount] = await Promise.all([
+        db.videoRenderJob.count({
+            where: { userId: params.userId, status: { in: RUNNING_STATUSES } },
+        }),
+        db.videoRenderJob.count({
+            where: { userId: params.userId, status: 'QUEUED' },
+        }),
+    ]);
+    const totalInFlight = Number(runningCount || 0) + Number(queuedCount || 0);
+    if (totalInFlight >= MAX_PENDING_QUEUE_PER_USER) {
         throw new VideoAgentError(
             429,
-            'TOO_MANY_ACTIVE_JOBS',
-            `You already have ${activeCount} video renders in progress. Wait for one to finish before starting another.`
+            'TOO_MANY_PENDING_JOBS',
+            `You already have ${totalInFlight} videos queued. Wait for some pending renders to finish first.`
         );
     }
+    const queuePosition = Number(queuedCount || 0) + 1;
+    const initialProgressMessage =
+        totalInFlight >= MAX_CONCURRENT_ACTIVE_JOBS_PER_USER
+            ? `Pending (#${queuePosition}) — waiting for current renders to finish...`
+            : totalInFlight > 0
+                ? `Pending (#${queuePosition}) — will start right after current video...`
+                : 'Queued to start...';
 
     // Resolve owning user's connected agent account (strict userId isolation).
     let account: any = null;
@@ -704,7 +717,7 @@ export async function createRenderJob(params: {
                 : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 18) : []),
             status: 'QUEUED',
             progressPercent: 0,
-            progressMessage: 'Queued to start...',
+            progressMessage: initialProgressMessage,
         },
     });
 

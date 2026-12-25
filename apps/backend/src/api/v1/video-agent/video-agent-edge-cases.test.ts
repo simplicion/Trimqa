@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { prisma } from '@workspace/db';
 import {
     producePendingCalendarItems,
     handleCalendarVideoOutcome,
 } from './video-agent-calendar.service';
 import { getAccountQuotaStatus } from './video-agent-quota';
+import { createRenderJob } from './video-agent.service';
 
 test('quota-paused video resumes automatically only after quota resets (never silently falls back to another provider)', async () => {
     let now = new Date('2026-12-25T10:00:00.000Z');
@@ -336,4 +338,59 @@ test('maxTextLength, validation, generation retry backoff, and scope/URN capabil
     assert.equal(row.generationStatus, 'Ready');
     assert.equal(row.publishingStatus, 'Scheduled');
     assert.ok(createdPosts[0].content.length <= 60);
+});
+
+test('createRenderJob queues 3rd+ render as Pending (QUEUED) instead of throwing 429 TOO_MANY_ACTIVE_JOBS', async () => {
+    const db = prisma as any;
+    const origJob = db.videoRenderJob;
+    const origAcc = db.userVideoAgentAccount;
+    const origStyle = db.videoAgentStyle;
+    const createdRows: any[] = [];
+
+    db.videoRenderJob = {
+        count: async ({ where }: any) => {
+            if (where?.status === 'QUEUED') return 0;
+            return 2; // User already has 2 active renders running
+        },
+        create: async ({ data }: any) => {
+            const row = {
+                id: 'job_pending_3',
+                ...data,
+                queuedAt: new Date(),
+                updatedAt: new Date(),
+            };
+            createdRows.push(row);
+            return row;
+        },
+    };
+    db.userVideoAgentAccount = {
+        findFirst: async () => ({
+            id: 'acc_agy_1',
+            userId: 'u_pending',
+            provider: 'ANTIGRAVITY',
+            status: 'CONNECTED',
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+        }),
+    };
+    db.videoAgentStyle = {
+        findFirst: async () => null,
+    };
+
+    try {
+        const res = await createRenderJob({
+            userId: 'u_pending',
+            provider: 'ANTIGRAVITY',
+            prompt: 'Create a third 2D animation that waits automatically in pending queue.',
+            instructions: { durationSec: 30, aspectRatio: '9:16', voiceMode: 'ai_voice', voiceId: 'ryan' },
+        });
+        assert.equal(res.status, 'QUEUED');
+        assert.equal(res.progressPercent, 0);
+        assert.match(String(res.progressMessage || ''), /^Pending \(#1\)/);
+        assert.equal(createdRows.length, 1);
+    } finally {
+        db.videoRenderJob = origJob;
+        db.userVideoAgentAccount = origAcc;
+        db.videoAgentStyle = origStyle;
+    }
 });

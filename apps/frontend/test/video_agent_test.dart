@@ -656,6 +656,19 @@ void main() {
         'Uploading (45%)...',
       );
     });
+
+    test('VideoRenderJob maps QUEUED status to Pending stageLabel for 3rd+ waiting renders', () {
+      const job = VideoRenderJob(
+        id: 'j_pending',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Queue third animation cleanly',
+        status: 'QUEUED',
+        progressPercent: 0,
+        progressMessage: 'Pending (#1) — waiting for current renders to finish...',
+      );
+      expect(job.isActive, isTrue);
+      expect(job.stageLabel, 'Pending');
+    });
   });
 }
 
