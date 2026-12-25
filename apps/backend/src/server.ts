@@ -31,6 +31,7 @@ const desktopRoutes = require('./api/v1/desktop/desktop.routes').default;
 const videoAgentModule = require('./api/v1/video-agent/video-agent.routes');
 const videoAgentRoutes = videoAgentModule.default;
 const videoAgentInternalRouter = videoAgentModule.videoAgentInternalRouter;
+const { VideoAgentCalendarScheduler } = require('./api/v1/video-agent/video-agent-calendar.service');
 
 const app = express();
 const server = http.createServer(app);
@@ -329,6 +330,11 @@ server.listen(PORT, () => {
         } catch (err: any) {
             console.warn('[Trimqa] Could not start SocialPublishScheduler:', err?.message || err);
         }
+        try {
+            VideoAgentCalendarScheduler.start(30_000);
+        } catch (err: any) {
+            console.warn('[Trimqa] Could not start VideoAgentCalendarScheduler:', err?.message || err);
+        }
     }
 });
 
@@ -337,6 +343,7 @@ const shutdown = (signal: string) => {
     try {
         const { SocialPublishScheduler } = require('@workspace/social-media');
         SocialPublishScheduler.stop?.();
+        VideoAgentCalendarScheduler.stop?.();
     } catch {}
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 10_000).unref();

@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:social_studio_mobile/core/services/push_notifications.dart';
+import 'package:social_studio_mobile/data/models/content_calendar.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/calendar_ai_automation_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/editing_style_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
@@ -350,6 +352,143 @@ void main() {
       expect(find.text('1 ref files'), findsOneWidget);
       expect(find.text('3 uses'), findsOneWidget);
       expect(find.text('Memory learned'), findsOneWidget);
+    });
+
+    test('parses CalendarAutomationOverview, status chips, and connected target platforms', () {
+      final overview = CalendarAutomationOverview.fromJson({
+        'calendarId': 'cal_1',
+        'projectId': 'proj_1',
+        'defaultTimezone': 'Asia/Kolkata',
+        'connectedAccounts': [
+          {
+            'id': 'acc_ig',
+            'platform': 'instagram',
+            'accountName': 'Trimqa Studio',
+            'username': 'trimqa.ai',
+            'reauthRequired': false,
+          },
+          {
+            'id': 'acc_yt',
+            'platform': 'youtube',
+            'accountName': 'Trimqa Channel',
+            'username': 'TrimqaYT',
+            'reauthRequired': false,
+          },
+        ],
+        'automations': [
+          {
+            'id': 'auto_1',
+            'calendarId': 'cal_1',
+            'calendarPieceId': 'piece_1',
+            'enabled': true,
+            'provider': 'ANTIGRAVITY',
+            'postingTime': '18:30',
+            'timezone': 'Asia/Kolkata',
+            'leadMinutes': 30,
+            'targetPlatforms': ['instagram', 'youtube'],
+            'socialAccountIds': {'instagram': 'acc_ig', 'youtube': 'acc_yt'},
+            'status': 'SCHEDULED',
+          },
+          {
+            'id': 'auto_2',
+            'calendarId': 'cal_1',
+            'calendarPieceId': 'piece_2',
+            'enabled': true,
+            'provider': 'ANTIGRAVITY',
+            'postingTime': '19:00',
+            'timezone': 'Asia/Kolkata',
+            'leadMinutes': 30,
+            'targetPlatforms': ['linkedin'],
+            'socialAccountIds': {'linkedin': 'acc_li'},
+            'status': 'POSTED',
+          },
+        ],
+      });
+
+      expect(overview.defaultTimezone, 'Asia/Kolkata');
+      expect(overview.connectedAccounts.length, 2);
+      expect(overview.connectedAccounts.first.platformTitle, 'Instagram');
+      expect(overview.byPieceId['piece_1']?.shortStatusLabel, 'AI 2D · 18:30');
+      expect(overview.byPieceId['piece_1']?.leadMinutes, 30);
+      expect(overview.byPieceId['piece_2']?.isPosted, isTrue);
+      expect(overview.byPieceId['piece_2']?.shortStatusLabel, 'Auto-Posted');
+    });
+
+    testWidgets('CalendarAiAutomationSheet configures multi-date AI video schedule and target platforms',
+        (tester) async {
+      final mockAccounts = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: [
+          const VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            accountLabel: 'user@gmail.com',
+          ),
+        ],
+      );
+
+      final mockOverview = CalendarAutomationOverview.fromJson({
+        'calendarId': 'cal_test',
+        'defaultTimezone': 'Asia/Kolkata',
+        'connectedAccounts': [
+          {'id': 'acc_ig', 'platform': 'instagram', 'accountName': 'Brand IG', 'username': 'brandig'},
+          {'id': 'acc_yt', 'platform': 'youtube', 'accountName': 'Brand YT', 'username': 'brandyt'},
+          {'id': 'acc_fb', 'platform': 'facebook', 'accountName': 'Brand FB'},
+          {'id': 'acc_li', 'platform': 'linkedin', 'accountName': 'Brand LI'},
+        ],
+        'automations': const [],
+      });
+
+      final pieces = [
+        CalendarPiece.fromJson({
+          'id': 'piece_day1',
+          'calendarId': 'cal_test',
+          'dateScheduled': '2026-12-26T00:00:00.000Z',
+          'platform': 'instagram',
+          'contentType': 'reel',
+          'headline': 'Day 1 Hook Script',
+        }),
+        CalendarPiece.fromJson({
+          'id': 'piece_day2',
+          'calendarId': 'cal_test',
+          'dateScheduled': '2026-12-27T00:00:00.000Z',
+          'platform': 'youtube',
+          'contentType': 'video',
+          'headline': 'Day 2 Explainer Script',
+        }),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => mockAccounts),
+            videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[]),
+            videoAgentCalendarAutomationsProvider('cal_test').overrideWith((ref) async => mockOverview),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: CalendarAiAutomationSheet(
+                calendarId: 'cal_test',
+                pieces: pieces,
+                initialOverview: mockOverview,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Set 2D Video Automation (2 dates)'), findsOneWidget);
+      expect(find.text('30m (Default)'), findsOneWidget);
+      expect(find.textContaining('AI triggers at 17:30 (Asia/Kolkata)'), findsOneWidget);
+      expect(find.text('Instagram'), findsOneWidget);
+      expect(find.text('YouTube'), findsOneWidget);
+      expect(find.text('Facebook'), findsOneWidget);
+      expect(find.text('LinkedIn'), findsOneWidget);
+      expect(find.text('Enable AI 2D Auto-Pilot (2 Dates)'), findsOneWidget);
     });
   });
 }

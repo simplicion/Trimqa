@@ -42,6 +42,12 @@ import {
     resolveEditingStyleForJob,
     updateUserEditingStyle,
 } from './video-agent-styles.service';
+import {
+    disableCalendarAi2dBatch,
+    listCalendarAi2dAutomations,
+    scheduleCalendarAi2dBatch,
+    triggerCalendarAutomationNow,
+} from './video-agent-calendar.service';
 
 const router = Router();
 const WORKER_HEALTH_KEY = 'trimqa:video_agent:worker_health';
@@ -333,6 +339,78 @@ router.delete('/styles/:id', async (req: AuthenticatedRequest, res: Response) =>
         const { userId, companyId } = requireIdentity(req);
         const out = await deleteUserEditingStyle({ userId, companyId, styleId: String(req.params.id) });
         return res.json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+// ─── Content Calendar Multi-Date AI 2D Auto-Pilot ────────────────────────────
+
+router.get('/calendar-automation/:calendarId', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { companyId } = requireIdentity(req);
+        const data = await listCalendarAi2dAutomations({
+            companyId,
+            calendarId: String(req.params.calendarId),
+        });
+        return res.json({ success: true, ...data });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/calendar-automation/batch', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        const body = req.body || {};
+        const out = await scheduleCalendarAi2dBatch({
+            userId,
+            companyId,
+            calendarId: String(body.calendarId || ''),
+            calendarPieceIds: Array.isArray(body.calendarPieceIds) ? body.calendarPieceIds.map(String) : [],
+            provider: body.provider ? normalizeProvider(String(body.provider)) : undefined,
+            styleId: body.styleId ? String(body.styleId) : null,
+            skillIds: Array.isArray(body.skillIds) ? body.skillIds.map(String) : [],
+            voiceMode: body.voiceMode ? String(body.voiceMode) : undefined,
+            voiceId: body.voiceId ? String(body.voiceId) : undefined,
+            aspectRatio: body.aspectRatio ? String(body.aspectRatio) : undefined,
+            durationSec: body.durationSec !== undefined ? Number(body.durationSec) : undefined,
+            postingTime: String(body.postingTime || '18:00'),
+            timezone: body.timezone ? String(body.timezone) : undefined,
+            leadMinutes: body.leadMinutes !== undefined ? Number(body.leadMinutes) : undefined,
+            socialAccountIds: Array.isArray(body.socialAccountIds) ? body.socialAccountIds.map(String) : [],
+        });
+        return res.status(201).json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.delete('/calendar-automation/:calendarId/pieces', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { companyId } = requireIdentity(req);
+        const body = req.body || {};
+        const pieceIds = Array.isArray(body.calendarPieceIds) ? body.calendarPieceIds.map(String) : [];
+        const out = await disableCalendarAi2dBatch({
+            companyId,
+            calendarId: String(req.params.calendarId),
+            calendarPieceIds: pieceIds,
+        });
+        return res.json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/calendar-automation/:id/trigger-now', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { userId, companyId } = requireIdentity(req);
+        const out = await triggerCalendarAutomationNow({
+            userId,
+            companyId,
+            automationId: String(req.params.id),
+        });
+        return res.status(201).json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
     }

@@ -820,7 +820,7 @@ export async function resumeRenderJob(params: {
             ? { ...(prev.instructions as Record<string, unknown>) }
             : {};
 
-    return createRenderJob({
+    const createdJob = await createRenderJob({
         userId: params.userId,
         companyId: params.companyId,
         provider: params.provider, // Defaults to user's currently active/default connected account
@@ -836,6 +836,17 @@ export async function resumeRenderJob(params: {
         },
         sourceAssetUrls: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls : [],
     });
+
+    if (prev.calendarPieceId) {
+        await db.videoCalendarAutomation
+            .updateMany({
+                where: { calendarPieceId: prev.calendarPieceId, companyId: params.companyId },
+                data: { renderJobId: createdJob.id, status: 'RENDERING', lastError: null },
+            })
+            .catch(() => {});
+    }
+
+    return createdJob;
 }
 
 export async function reviseRenderJob(params: {
@@ -888,8 +899,22 @@ export async function notifyJobOutcome(job: {
     status: string;
     errorCode?: string | null;
     errorMessage?: string | null;
+    outputVideoUrl?: string | null;
+    outputThumbnailUrl?: string | null;
+    calendarPieceId?: string | null;
 }): Promise<void> {
+    let handledByCalendarAuto: { automationId: string; postId: string } | null = null;
+    try {
+        // Lazy require prevents circular initialization between calendar service & video-agent service
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { handleCalendarVideoOutcome } = require('./video-agent-calendar.service');
+        handledByCalendarAuto = await handleCalendarVideoOutcome(job);
+    } catch (calErr: any) {
+        console.warn('[video-agent] Calendar automation outcome hook error:', calErr?.message || calErr);
+    }
+
     if (job.status === 'COMPLETED') {
+        if (handledByCalendarAuto) return; // Calendar automation already sent rich auto-scheduled/published push
         await sendPushToUser({
             companyId: job.companyId,
             userId: job.userId,

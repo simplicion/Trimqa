@@ -283,4 +283,64 @@ class VideoAgentApi {
   Future<void> deleteJob(String jobId) async {
     await _client.delete('$_base/jobs/$jobId');
   }
+
+  Future<CalendarAutomationOverview> listCalendarAutomations(String calendarId) async {
+    final json = await _client.get('$_base/calendar-automation/$calendarId');
+    return CalendarAutomationOverview.fromJson(json);
+  }
+
+  Future<List<VideoCalendarAutomation>> scheduleCalendarAi2dBatch({
+    required String calendarId,
+    required List<String> calendarPieceIds,
+    VideoAgentProvider? provider,
+    String? styleId,
+    List<String> skillIds = const [],
+    String voiceMode = 'ai_voice',
+    String voiceId = 'ryan',
+    String aspectRatio = '9:16',
+    int durationSec = 60,
+    required String postingTime,
+    required String timezone,
+    int leadMinutes = 30,
+    required List<String> socialAccountIds,
+  }) async {
+    final json = await _client.post(
+      '$_base/calendar-automation/batch',
+      body: {
+        'calendarId': calendarId,
+        'calendarPieceIds': calendarPieceIds,
+        if (provider != null) 'provider': provider.apiValue,
+        if (styleId != null && styleId.isNotEmpty) 'styleId': styleId,
+        'skillIds': skillIds,
+        'voiceMode': voiceMode,
+        'voiceId': voiceId,
+        'aspectRatio': aspectRatio,
+        'durationSec': durationSec,
+        'postingTime': postingTime,
+        'timezone': timezone,
+        'leadMinutes': leadMinutes,
+        'socialAccountIds': socialAccountIds,
+      },
+    );
+    final rawList = (json['automations'] as List?) ?? const [];
+    return rawList
+        .whereType<Map>()
+        .map((e) => VideoCalendarAutomation.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  Future<int> disableCalendarAi2dBatch({
+    required String calendarId,
+    required List<String> calendarPieceIds,
+  }) async {
+    final json = await _client.delete(
+      '$_base/calendar-automation/$calendarId/pieces',
+      body: {'calendarPieceIds': calendarPieceIds},
+    );
+    return (json['removedCount'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<Map<String, dynamic>> triggerCalendarAutomationNow(String automationId) async {
+    return _client.post('$_base/calendar-automation/$automationId/trigger-now');
+  }
 }

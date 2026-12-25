@@ -470,3 +470,205 @@ class VideoAgentEditingStyle {
     );
   }
 }
+
+class ConnectedSocialChannel {
+  const ConnectedSocialChannel({
+    required this.id,
+    required this.platform,
+    required this.accountName,
+    this.username,
+    this.reauthRequired = false,
+  });
+
+  final String id;
+  final String platform;
+  final String accountName;
+  final String? username;
+  final bool reauthRequired;
+
+  String get platformTitle {
+    switch (platform.toLowerCase()) {
+      case 'instagram':
+        return 'Instagram';
+      case 'youtube':
+        return 'YouTube';
+      case 'facebook':
+        return 'Facebook';
+      case 'linkedin':
+        return 'LinkedIn';
+      default:
+        return platform;
+    }
+  }
+
+  factory ConnectedSocialChannel.fromJson(Map<String, dynamic> json) {
+    return ConnectedSocialChannel(
+      id: json['id']?.toString() ?? '',
+      platform: json['platform']?.toString() ?? '',
+      accountName: json['accountName']?.toString() ?? '',
+      username: json['username']?.toString(),
+      reauthRequired: json['reauthRequired'] == true,
+    );
+  }
+}
+
+class VideoCalendarAutomation {
+  const VideoCalendarAutomation({
+    required this.id,
+    required this.calendarId,
+    required this.calendarPieceId,
+    this.projectId,
+    this.enabled = true,
+    this.provider,
+    this.styleId,
+    this.skillIds = const [],
+    this.voiceMode = 'ai_voice',
+    this.voiceId = 'ryan',
+    this.aspectRatio = '9:16',
+    this.durationSec = 60,
+    this.postingTime = '18:00',
+    this.timezone = 'UTC',
+    this.leadMinutes = 30,
+    this.targetPlatforms = const [],
+    this.socialAccountIds = const {},
+    this.scheduledPostAt,
+    this.triggerAt,
+    this.status = 'SCHEDULED',
+    this.renderJobId,
+    this.socialPostId,
+    this.lastError,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String calendarId;
+  final String calendarPieceId;
+  final String? projectId;
+  final bool enabled;
+  final VideoAgentProvider? provider;
+  final String? styleId;
+  final List<String> skillIds;
+  final String voiceMode;
+  final String voiceId;
+  final String aspectRatio;
+  final int durationSec;
+  final String postingTime;
+  final String timezone;
+  final int leadMinutes;
+  final List<String> targetPlatforms;
+  final Map<String, String> socialAccountIds;
+  final DateTime? scheduledPostAt;
+  final DateTime? triggerAt;
+  final String status;
+  final String? renderJobId;
+  final String? socialPostId;
+  final String? lastError;
+  final DateTime? updatedAt;
+
+  bool get isQuotaPaused => status == 'PAUSED_QUOTA' || status == 'QUOTA_PAUSED';
+  bool get isRendering => status == 'RENDERING';
+  bool get isPosted => status == 'POSTED';
+  bool get isScheduledPost => status == 'READY_TO_POST' || status == 'POST_SCHEDULED' || status == 'VIDEO_READY';
+  bool get isFailed => status == 'FAILED' || isQuotaPaused;
+
+  String get shortStatusLabel {
+    switch (status) {
+      case 'SCHEDULED':
+        return 'AI 2D · $postingTime';
+      case 'RENDERING':
+        return 'AI Rendering';
+      case 'VIDEO_READY':
+        return 'Video Ready';
+      case 'READY_TO_POST':
+      case 'POST_SCHEDULED':
+        return 'Queued · $postingTime';
+      case 'POSTED':
+        return 'Auto-Posted';
+      case 'PAUSED_QUOTA':
+      case 'QUOTA_PAUSED':
+        return 'Quota Paused';
+      case 'FAILED':
+        return 'AI Failed';
+      case 'DISABLED':
+        return 'AI Off';
+      default:
+        return status;
+    }
+  }
+
+  factory VideoCalendarAutomation.fromJson(Map<String, dynamic> json) {
+    final rawSkills = (json['skillIds'] as List?) ?? const [];
+    final rawPlatforms = (json['targetPlatforms'] as List?) ?? const [];
+    final rawAcctMap = json['socialAccountIds'];
+    final acctMap = <String, String>{};
+    if (rawAcctMap is Map) {
+      for (final entry in rawAcctMap.entries) {
+        acctMap[entry.key.toString()] = entry.value.toString();
+      }
+    }
+    return VideoCalendarAutomation(
+      id: json['id']?.toString() ?? '',
+      calendarId: json['calendarId']?.toString() ?? '',
+      calendarPieceId: json['calendarPieceId']?.toString() ?? '',
+      projectId: json['projectId']?.toString(),
+      enabled: json['enabled'] != false,
+      provider: json['provider'] != null ? VideoAgentProvider.fromApi(json['provider'].toString()) : null,
+      styleId: json['styleId']?.toString(),
+      skillIds: rawSkills.map((e) => e.toString()).toList(),
+      voiceMode: json['voiceMode']?.toString() ?? 'ai_voice',
+      voiceId: json['voiceId']?.toString() ?? 'ryan',
+      aspectRatio: json['aspectRatio']?.toString() ?? '9:16',
+      durationSec: (json['durationSec'] as num?)?.toInt() ?? 60,
+      postingTime: json['postingTime']?.toString() ?? '18:00',
+      timezone: json['timezone']?.toString() ?? 'UTC',
+      leadMinutes: (json['leadMinutes'] as num?)?.toInt() ?? 30,
+      targetPlatforms: rawPlatforms.map((e) => e.toString()).toList(),
+      socialAccountIds: acctMap,
+      scheduledPostAt: DateTime.tryParse(json['scheduledPostAt']?.toString() ?? ''),
+      triggerAt: DateTime.tryParse(json['triggerAt']?.toString() ?? ''),
+      status: json['status']?.toString() ?? 'SCHEDULED',
+      renderJobId: json['renderJobId']?.toString(),
+      socialPostId: json['socialPostId']?.toString(),
+      lastError: json['lastError']?.toString(),
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
+    );
+  }
+}
+
+class CalendarAutomationOverview {
+  const CalendarAutomationOverview({
+    required this.calendarId,
+    this.projectId,
+    this.defaultTimezone = 'UTC',
+    this.automations = const [],
+    this.connectedAccounts = const [],
+  });
+
+  final String calendarId;
+  final String? projectId;
+  final String defaultTimezone;
+  final List<VideoCalendarAutomation> automations;
+  final List<ConnectedSocialChannel> connectedAccounts;
+
+  Map<String, VideoCalendarAutomation> get byPieceId => {
+        for (final item in automations) item.calendarPieceId: item,
+      };
+
+  factory CalendarAutomationOverview.fromJson(Map<String, dynamic> json) {
+    final rawAuto = (json['automations'] as List?) ?? const [];
+    final rawAccts = (json['connectedAccounts'] as List?) ?? const [];
+    return CalendarAutomationOverview(
+      calendarId: json['calendarId']?.toString() ?? '',
+      projectId: json['projectId']?.toString(),
+      defaultTimezone: json['defaultTimezone']?.toString() ?? 'UTC',
+      automations: rawAuto
+          .whereType<Map>()
+          .map((e) => VideoCalendarAutomation.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      connectedAccounts: rawAccts
+          .whereType<Map>()
+          .map((e) => ConnectedSocialChannel.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+}

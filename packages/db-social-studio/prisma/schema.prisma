@@ -300,8 +300,9 @@ model CalendarContentPiece {
   thumbnailUrl                               String?
   createdAt                                  DateTime        @default(now())
   updatedAt                                  DateTime        @updatedAt
-  calendar                                   ContentCalendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
-  socialPost                                 SocialPost?     @relation("PieceSocialPost")
+  calendar                                   ContentCalendar          @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  socialPost                                 SocialPost?              @relation("PieceSocialPost")
+  videoAutomation                            VideoCalendarAutomation?
   companyId   String?
   company     Company? @relation("CompanyCalendarContentPieces", fields: [companyId], references: [id], onDelete: Cascade)
 
@@ -1235,4 +1236,44 @@ model VideoAgentStyle {
 
   @@index([companyId, userId])
   @@map("video_agent_styles")
+}
+
+/// Autonomous Content Calendar AI 2D Video schedule + auto-publishing pipeline.
+/// Allows multi-date selection in a calendar, triggers 2D creation N mins (default 30)
+/// before posting time, auto-writes captions/titles, and schedules/publishes to selected social accounts.
+model VideoCalendarAutomation {
+  id               String              @id @default(uuid())
+  companyId        String
+  userId           String
+  calendarId       String
+  calendarPieceId  String              @unique
+  projectId        String?
+  enabled          Boolean             @default(true)
+  provider         VideoAgentProvider?
+  styleId          String?
+  skillIds         String[]            @default([])
+  voiceMode        String              @default("ai_voice")
+  voiceId          String              @default("ryan")
+  aspectRatio      String              @default("9:16")
+  durationSec      Int                 @default(60)
+  postingTime      String
+  timezone         String              @default("UTC")
+  leadMinutes      Int                 @default(30)
+  targetPlatforms  String[]            @default([])
+  socialAccountIds Json                @default("{}")
+  scheduledPostAt  DateTime
+  triggerAt        DateTime
+  status           String              @default("SCHEDULED") // SCHEDULED | RENDERING | PAUSED_QUOTA | READY_TO_POST | POSTED | FAILED
+  renderJobId      String?
+  socialPostId     String?
+  lastError        String?             @db.Text
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  calendarPiece    CalendarContentPiece @relation(fields: [calendarPieceId], references: [id], onDelete: Cascade)
+
+  @@index([status, triggerAt])
+  @@index([companyId, calendarId])
+  @@index([companyId, userId])
+  @@map("video_calendar_automations")
 }
