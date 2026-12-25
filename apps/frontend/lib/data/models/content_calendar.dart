@@ -98,7 +98,6 @@ class ContentCalendar {
     this.isTemplate = false,
     this.templateName,
     this.projectId,
-    this.clientId,
     this.startDate,
     this.endDate,
     this.createdAt,
@@ -130,7 +129,6 @@ class ContentCalendar {
   final bool isTemplate;
   final String? templateName;
   final String? projectId;
-  final String? clientId;
   final DateTime? startDate;
   final DateTime? endDate;
   final DateTime? createdAt;
@@ -164,7 +162,6 @@ class ContentCalendar {
         isTemplate: jBool(j['isTemplate']),
         templateName: jStr(j['templateName']),
         projectId: jStr(j['projectId']),
-        clientId: jStr(j['clientId']),
         startDate: jDate(j['startDate']),
         endDate: jDate(j['endDate']),
         createdAt: jDate(j['createdAt']),

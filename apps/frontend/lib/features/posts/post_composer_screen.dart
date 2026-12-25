@@ -762,7 +762,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       ],
       if (_p == null) ...{
         'projectId': project?.id,
-        'clientId': project?.primaryClientId,
         'calendarId': widget.calendarId,
         'calendarPieceId': widget.pieceId,
       },

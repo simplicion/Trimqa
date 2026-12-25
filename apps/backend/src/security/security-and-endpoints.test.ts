@@ -184,8 +184,6 @@ before(async () => {
     guardedRouter.use(requireActiveSubscriptionOrPass);
     for (const prefix of [
         '/projects',
-        '/saved-banks',
-        '/assets',
         '/content-calendar',
         '/posts',
         '/calendar-pieces',
@@ -467,7 +465,6 @@ test('security: /api/auth/me reflects real unpaid->paid billing and isolates use
     // Full route-group sweep: Tenant B (unpaid) blocked with 403 across all social routes, Tenant A (paid) allowed
     for (const pathItem of [
         '/api/v1/social-media/projects',
-        '/api/v1/social-media/saved-banks',
         '/api/v1/social-media/content-calendar',
         '/api/v1/social-media/posts',
         '/api/v1/social-media/calendar-pieces',

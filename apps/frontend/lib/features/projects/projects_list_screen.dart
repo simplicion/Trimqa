@@ -125,8 +125,12 @@ class _ProjectCard extends ConsumerWidget {
         ]),
         SizedBox(height: 4),
         Text(
-          project.client?.name ?? (project.clientIds.isEmpty ? 'Internal project' : 'Client project'),
+          (project.description != null && project.description!.trim().isNotEmpty)
+              ? project.description!.trim()
+              : project.status.label,
           style: Theme.of(context).textTheme.bodyMedium,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
         SizedBox(height: 10),
         Row(children: [
@@ -135,7 +139,7 @@ class _ProjectCard extends ConsumerWidget {
           if (project.socialAccounts.isEmpty) Text('No social accounts', style: Theme.of(context).textTheme.labelSmall),
           Spacer(),
           _Count(Icons.event_rounded, m.scheduledPosts, 'scheduled'),
-          _Count(Icons.assignment_rounded, m.outstandingTasks, 'tasks'),
+          _Count(Icons.check_circle_outline_rounded, m.publishedPosts, 'published'),
         ]),
       ]),
     );

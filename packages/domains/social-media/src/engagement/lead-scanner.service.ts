@@ -86,6 +86,8 @@ export interface LeadMetadataTag {
     handle: string;
     profileUrl?: string | null;
     sourceKind: 'dm' | 'comment';
+    sourcePostId?: string | null;
+    recipientId?: string | null;
     sourcePostTitle?: string | null;
     sourcePostUrl?: string | null;
     sourceCommentId?: string | null;

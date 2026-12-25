@@ -132,15 +132,12 @@ export class SocialProjectService {
                 startDate: p.startDate,
                 deadline: p.deadline,
                 ownerId: p.ownerId,
-                memberIds: p.memberIds || [],
                 socialServices: p.socialServices || ['content_calendar', 'publishing', 'analytics'],
                 socialSettings: p.socialSettings || {},
                 socialAccounts: p.socialAccounts || [],
                 brandVoiceProfile: p.brandVoiceProfile,
                 metrics: {
                     scheduledPosts: scheduledCount,
-                    pendingApprovals: 0,
-                    outstandingTasks: 0,
                     publishedPosts: publishedCount,
                     totalPosts: posts.length
                 },
@@ -200,8 +197,6 @@ export class SocialProjectService {
         if (!data?.name || typeof data.name !== 'string' || !data.name.trim()) throw new Error('Project name is required');
         const brand = brandPatchFromCreateBody(data);
 
-        const memberIds = userId ? [userId] : [];
-
         const project = await (prisma as any).project.create({
             data: {
                 userId,
@@ -213,7 +208,6 @@ export class SocialProjectService {
                 startDate: data.startDate ? new Date(data.startDate) : new Date(),
                 deadline: data.endDate ? new Date(data.endDate) : null,
                 ownerId: userId || null,
-                memberIds,
                 socialServices: ['content_calendar', 'short_form_video', 'publishing'],
                 socialSettings: {
                     ...(data.settings || {}),

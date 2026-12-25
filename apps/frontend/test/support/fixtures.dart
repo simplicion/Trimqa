@@ -43,7 +43,6 @@ Map<String, dynamic> accountJson({
 Map<String, dynamic> projectJson({
   String id = 'p1',
   String name = 'Acme Launch',
-  String? clientId = 'c1',
   List<Map<String, dynamic>>? accounts,
 }) =>
     {
@@ -54,14 +53,10 @@ Map<String, dynamic> projectJson({
       'priority': 'high',
       'startDate': '2026-09-01T00:00:00.000Z',
       'deadline': '2026-12-31T00:00:00.000Z',
-      'clientIds': clientId == null ? <String>[] : [clientId],
-      'memberIds': ['u1'],
       'socialServices': ['content_calendar', 'publishing'],
       'socialSettings': {'approvalRequired': true, 'defaultTimezone': 'UTC', 'storageRetentionDays': 30},
       'socialAccounts': accounts ?? [accountJson()],
-      'metrics': {'scheduledPosts': 3, 'pendingApprovals': 1, 'outstandingTasks': 2, 'publishedPosts': 4, 'totalPosts': 10},
-      'pendingReviewSessions': [],
-      'client': clientId == null ? null : {'id': clientId, 'name': 'Acme Corp', 'email': 'marketing@acme.test'},
+      'metrics': {'scheduledPosts': 3, 'publishedPosts': 4, 'totalPosts': 10},
       'createdAt': '2026-08-20T10:00:00.000Z',
     };
 
@@ -87,8 +82,6 @@ Map<String, dynamic> postJson({
       'metadata': {'hook': 'Wait for it'},
       'projectId': projectId,
       'project': {'id': projectId, 'name': 'Acme Launch'},
-      'clientId': 'c1',
-      'client': {'id': 'c1', 'name': 'Acme Corp'},
       'socialAccountId': 'a1',
       'socialAccount': {'id': 'a1', 'platform': 'instagram', 'accountName': 'Acme IG'},
       'variants': [
@@ -99,12 +92,10 @@ Map<String, dynamic> postJson({
       'updatedAt': '2026-09-20T10:00:00.000Z',
     };
 
-Map<String, dynamic> projectDetailJson({List<Map<String, dynamic>>? posts, List<Map<String, dynamic>>? sessions, String? clientId = 'c1'}) => {
-      ...projectJson(clientId: clientId),
+Map<String, dynamic> projectDetailJson({List<Map<String, dynamic>>? posts}) => {
+      ...projectJson(),
       'contentCalendars_ProjectContentCalendars': [],
       'socialPosts': posts ?? [postJson()],
-      'tasks': [],
-      'clientReviewSessions': sessions ?? [],
       'socialConversations': [],
     };
 
@@ -241,14 +232,6 @@ FakeBackend seededBackend() {
   b.json('GET', '$sm/content-calendar/:id', {'calendar': calendarJson(), 'pieces': [pieceJson()]});
   b.json('GET', '$sm/inbox/conversations', {'success': true, 'conversations': [conversationJson()]});
   b.json('GET', '$sm/inbox/conversations/:id', {'success': true, 'conversation': conversationJson(withMessages: true)});
-  b.json('GET', '$sm/assets', {'success': true, 'assets': [
-    {'id': 'as1', 'url': 'https://drive.google.com/brandkit', 'type': 'folder', 'title': 'Brand kit', 'tags': []},
-    {'id': 'bk1', 'type': 'hashtag', 'name': 'Core', 'content': '#a #b'},
-  ]});
-  b.json('GET', '$sm/saved-banks', {'success': true, 'banks': [
-    {'id': 'bk1', 'type': 'hashtag', 'name': 'Core tags', 'content': '#acme #retail', 'tags': []},
-    {'id': 'bk2', 'type': 'hook', 'name': 'Myth opener', 'content': 'Everyone gets this wrong…', 'tags': []},
-  ]});
   b.json('GET', '/api/v1/video-agent/accounts', {
     'success': true,
     'accounts': [],

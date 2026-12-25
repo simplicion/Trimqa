@@ -12,7 +12,6 @@ class SocialAccount {
     this.profileImageUrl,
     this.projectId,
     this.projectName,
-    this.clientName,
     this.isActive = true,
     this.reauthRequired = false,
     this.tokenExpiresAt,
@@ -33,7 +32,6 @@ class SocialAccount {
   final String? profileImageUrl;
   final String? projectId;
   final String? projectName;
-  final String? clientName;
   final bool isActive;
   final bool reauthRequired;
   final DateTime? tokenExpiresAt;
@@ -55,7 +53,6 @@ class SocialAccount {
 
   factory SocialAccount.fromJson(Json j) {
     final project = jMapOrNull(j['project']);
-    final client = jMapOrNull(j['client']);
     final meta = jMap(j['metadata']);
     return SocialAccount(
       id: jStrOr(j['id'], ''),
@@ -65,7 +62,6 @@ class SocialAccount {
       profileImageUrl: jStr(j['profileImageUrl']),
       projectId: jStr(j['projectId']),
       projectName: project == null ? null : jStr(project['name']),
-      clientName: client == null ? null : jStr(client['name']),
       isActive: jBool(j['isActive'], true),
       reauthRequired: jBool(j['reauthRequired']),
       tokenExpiresAt: jDate(j['tokenExpiresAt']),

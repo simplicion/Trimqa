@@ -7,7 +7,7 @@
     "scripts": {
         "build": "echo '@workspace/ai ready for tsx runtime'",
         "dev": "echo '@workspace/ai ready'",
-        "test": "node tests/run-100-tests.js"
+        "test": "npx tsx --test tests/*.test.ts"
     },
     "dependencies": {
         "@anthropic-ai/sdk": "^0.36.1",

@@ -55,9 +55,6 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
     final input = CreateProjectInput(
       name: _name.text.trim(),
       description: '',
-      clientId: null,
-      clientName: null,
-      clientEmail: null,
       socialServices: const ['content_calendar', 'short_form_video', 'publishing'],
       brandVoice: _voice,
       connectedAccountIds: const [],

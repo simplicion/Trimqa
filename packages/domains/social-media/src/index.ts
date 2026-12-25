@@ -1,5 +1,4 @@
 export * from './content-calendar.service';
-export * from './saved-banks/saved-banks.service';
 export * from './brand-voice.service';
 export * from './social-account.service';
 export * from './social-post.service';

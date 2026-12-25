@@ -1,6 +1,5 @@
 import { EditIR, RationalTimeMath, MobileAIDirectRequest, DirectorContext } from "@workspace/video-contracts";
 import { videoAIDirectorService } from "@workspace/ai";
-import { prisma } from "@workspace/db";
 import * as crypto from "crypto";
 
 export interface VideoStudioProjectRecord {
@@ -20,66 +19,16 @@ const projectStore: Map<string, VideoStudioProjectRecord> = new Map();
 
 export class VideoStudioService {
   static async listProjects(userId: string): Promise<VideoStudioProjectRecord[]> {
-    try {
-      if ((prisma as any)?.videoStudioProject) {
-        const rows = await (prisma as any).videoStudioProject.findMany({
-          where: { userId },
-          orderBy: { updatedAt: "desc" },
-        });
-
-        if (Array.isArray(rows) && rows.length > 0) {
-          return rows.map((r: any) => ({
-            id: r.id,
-            userId: r.userId,
-            name: r.name,
-            templatePreset: r.templatePreset || "MRBEAST_FAST",
-            aspectRatio: r.aspectRatio || "16:9",
-            durationSeconds: Number(r.durationSeconds) || 0,
-            editIR: r.editIR as EditIR,
-            metadata: r.metadata,
-            createdAt: r.createdAt.toISOString(),
-            updatedAt: r.updatedAt.toISOString(),
-          }));
-        }
-      }
-    } catch (err) {
-      console.warn("[VideoStudioService] DB query failed, falling back to cache:", (err as any).message);
-    }
-
     const list: VideoStudioProjectRecord[] = [];
     for (const proj of projectStore.values()) {
       if (proj.userId === userId) {
         list.push(proj);
       }
     }
-    return list;
+    return list.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   }
 
   static async getProject(id: string, userId: string): Promise<VideoStudioProjectRecord | null> {
-    try {
-      if ((prisma as any)?.videoStudioProject) {
-        const row = await (prisma as any).videoStudioProject.findFirst({
-          where: { id, userId },
-        });
-        if (row) {
-          return {
-            id: row.id,
-            userId: row.userId,
-            name: row.name,
-            templatePreset: row.templatePreset || "MRBEAST_FAST",
-            aspectRatio: row.aspectRatio || "16:9",
-            durationSeconds: Number(row.durationSeconds) || 0,
-            editIR: row.editIR as EditIR,
-            metadata: row.metadata,
-            createdAt: row.createdAt.toISOString(),
-            updatedAt: row.updatedAt.toISOString(),
-          };
-        }
-      }
-    } catch (err) {
-      console.warn("[VideoStudioService] DB getProject failed, checking cache:", (err as any).message);
-    }
-
     const proj = projectStore.get(id);
     if (!proj || proj.userId !== userId) return null;
     return proj;
@@ -106,34 +55,6 @@ export class VideoStudioService {
     };
 
     projectStore.set(id, record);
-
-    try {
-      if ((prisma as any)?.videoStudioProject) {
-        await (prisma as any).videoStudioProject.upsert({
-          where: { id },
-          create: {
-            id,
-            userId,
-            name: record.name,
-            templatePreset: record.templatePreset,
-            aspectRatio: record.aspectRatio,
-            durationSeconds: record.durationSeconds,
-            editIR: record.editIR as any,
-            metadata: record.metadata,
-          },
-          update: {
-            name: record.name,
-            templatePreset: record.templatePreset,
-            aspectRatio: record.aspectRatio,
-            durationSeconds: record.durationSeconds,
-            editIR: record.editIR as any,
-            metadata: record.metadata,
-          },
-        });
-      }
-    } catch (err) {
-      console.warn("[VideoStudioService] DB upsert failed, preserved in cache:", (err as any).message);
-    }
 
     return record;
   }

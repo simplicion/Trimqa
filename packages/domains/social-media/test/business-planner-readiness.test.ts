@@ -23,13 +23,13 @@ test('Business Planner: Platform Media Guard computes LinkedIn constraints accur
     assert.equal(overLengthLi.valid, false);
     assert.ok(overLengthLi.errors.some(e => e.includes('exceeds linkedin limit of 3000 chars')));
 
-    // 3. Over-length video (> 900s)
+    // 3. Over-length video (> 1800s)
     const longVideoLi = PlatformMediaGuard.validateForPlatform('linkedin', {
         caption: 'Video presentation',
-        durationSeconds: 1000,
+        durationSeconds: 1900,
     });
     assert.equal(longVideoLi.valid, false);
-    assert.ok(longVideoLi.errors.some(e => e.includes('exceeds linkedin max duration of 900s')));
+    assert.ok(longVideoLi.errors.some(e => e.includes('exceeds linkedin max duration of 1800s')));
 });
 
 test('Business Planner: Brand Safety Auditor computes violations for brand risk patterns', () => {

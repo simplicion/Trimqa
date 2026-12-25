@@ -5,10 +5,8 @@ import '../../core/util/json.dart';
 import 'brand_voice.dart';
 import 'content_calendar.dart';
 import 'inbox.dart';
-import 'review.dart';
 import 'social_account.dart';
 import 'social_post.dart';
-import 'task.dart';
 
 enum ProjectStatus {
   inProgress('in_progress', 'In progress'),
@@ -61,22 +59,16 @@ const timezoneOptions = [
 class ProjectMetrics {
   const ProjectMetrics({
     this.scheduledPosts = 0,
-    this.pendingApprovals = 0,
-    this.outstandingTasks = 0,
     this.publishedPosts = 0,
     this.totalPosts = 0,
   });
 
   final int scheduledPosts;
-  final int pendingApprovals;
-  final int outstandingTasks;
   final int publishedPosts;
   final int totalPosts;
 
   factory ProjectMetrics.fromJson(Json j) => ProjectMetrics(
         scheduledPosts: jInt(j['scheduledPosts']) ?? 0,
-        pendingApprovals: jInt(j['pendingApprovals']) ?? 0,
-        outstandingTasks: jInt(j['outstandingTasks']) ?? 0,
         publishedPosts: jInt(j['publishedPosts']) ?? 0,
         totalPosts: jInt(j['totalPosts']) ?? 0,
       );
@@ -110,19 +102,6 @@ class ProjectSettings {
       });
 }
 
-class ClientRef {
-  ClientRef({required this.id, required this.name, this.email});
-  final String id;
-  final String name;
-  final String? email;
-
-  factory ClientRef.fromJson(Json j) => ClientRef(
-        id: jStrOr(j['id'] ?? j['_id'], ''),
-        name: jStr(j['name']) ?? jStr(j['companyName']) ?? jStr(j['clientName']) ?? 'Unnamed client',
-        email: jStr(j['email']),
-      );
-}
-
 class Project {
   Project({
     required this.id,
@@ -132,15 +111,11 @@ class Project {
     this.priority,
     this.startDate,
     this.deadline,
-    this.clientIds = const [],
-    this.memberIds = const [],
     this.socialServices = const [],
     this.settings = const ProjectSettings(),
     this.socialAccounts = const [],
     this.brandVoice,
     this.metrics = const ProjectMetrics(),
-    this.pendingReviewSessions = 0,
-    this.client,
     this.createdAt,
   });
 
@@ -151,23 +126,15 @@ class Project {
   final String? priority;
   final DateTime? startDate;
   final DateTime? deadline;
-  final List<String> clientIds;
-  final List<String> memberIds;
   final List<String> socialServices;
   final ProjectSettings settings;
   final List<SocialAccount> socialAccounts;
   final BrandVoice? brandVoice;
   final ProjectMetrics metrics;
-  final int pendingReviewSessions;
-  final ClientRef? client;
   final DateTime? createdAt;
-
-  String? get primaryClientId => client?.id ?? (clientIds.isEmpty ? null : clientIds.first);
 
   factory Project.fromJson(Json j) {
     final bv = jMapOrNull(j['brandVoiceProfile']);
-    final client = jMapOrNull(j['client']);
-    final pending = j['pendingReviewSessions'];
     return Project(
       id: jStrOr(j['id'], ''),
       name: jStr(j['name']) ?? 'Untitled project',
@@ -176,15 +143,11 @@ class Project {
       priority: jStr(j['priority']),
       startDate: jDate(j['startDate']),
       deadline: jDate(j['deadline'] ?? j['endDate']),
-      clientIds: jStrList(j['clientIds']),
-      memberIds: jStrList(j['memberIds']),
       socialServices: jStrList(j['socialServices']),
       settings: ProjectSettings.fromJson(jMap(j['socialSettings'])),
       socialAccounts: jList(j['socialAccounts'], SocialAccount.fromJson),
       brandVoice: bv == null ? null : BrandVoice.fromJson(bv, projectId: jStr(j['id'])),
       metrics: ProjectMetrics.fromJson(jMap(j['metrics'])),
-      pendingReviewSessions: pending is List ? pending.length : (jInt(pending) ?? 0),
-      client: client == null ? null : ClientRef.fromJson(client),
       createdAt: jDate(j['createdAt']),
     );
   }
@@ -196,24 +159,18 @@ class ProjectDetail {
     required this.project,
     this.calendars = const [],
     this.posts = const [],
-    this.tasks = const [],
-    this.reviewSessions = const [],
     this.conversations = const [],
   });
 
   final Project project;
   final List<ContentCalendar> calendars;
   final List<SocialPost> posts;
-  final List<EditingTask> tasks;
-  final List<ReviewSession> reviewSessions;
   final List<Conversation> conversations;
 
   factory ProjectDetail.fromJson(Json j) => ProjectDetail(
         project: Project.fromJson(j),
         calendars: jList(j['contentCalendars_ProjectContentCalendars'], ContentCalendar.fromJson),
         posts: jList(j['socialPosts'], SocialPost.fromJson),
-        tasks: jList(j['tasks'], EditingTask.fromJson),
-        reviewSessions: jList(j['clientReviewSessions'], ReviewSession.fromJson),
         conversations: jList(j['socialConversations'], Conversation.fromJson),
       );
 }

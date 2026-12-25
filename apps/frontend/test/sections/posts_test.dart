@@ -24,7 +24,7 @@ Future<void> _tapCreate(WidgetTester tester) async {
 }
 
 void main() {
-  appTest('Composer: create sends projectId, clientId, variants and metadata, then opens the post', (tester) async {
+  appTest('Composer: create sends projectId, variants and metadata, then opens the post', (tester) async {
     final b = seededBackend()
       ..json('POST', '$sm/posts', {'success': true, 'post': postJson(id: 'post9', title: 'New drop')}, status: 201)
       ..json('GET', '$sm/posts/post9', {'success': true, 'post': postJson(id: 'post9', title: 'New drop')});
@@ -34,7 +34,7 @@ void main() {
 
     final req = b.last('POST', '$sm/posts')!;
     expect(req.json['projectId'], 'p1');
-    expect(req.json['clientId'], 'c1');
+    expect(req.json.containsKey('clientId'), isFalse);
     expect(req.json['content'], 'Our new drop lands Friday.');
     expect(req.json['mediaType'], 'video');
     expect(req.json['variants'], [

@@ -19,16 +19,12 @@ model User {
   email              String    @unique
   password           String?
   avatarUrl          String?   @default("")
-  age                Int?
   role               String    @default("user")
-  permissions        String[]  @default([])
   image              String?
   photoUrl           String?
   phone              String?
   isActive           Boolean   @default(true)
   username           String?   @unique
-  headline           String?
-  title              String?
   bio                String?
   city               String?
   country            String?
@@ -44,7 +40,6 @@ model User {
   milestonesCreated      Milestone[]             @relation("MilestoneCreator")
   milestones             Milestone[]             @relation("UserMilestones")
   notifications          Notification[]          @relation("UserNotification")
-  savedBanks             SavedBank[]             @relation("UserSavedBanks")
   calendarContentPieces  CalendarContentPiece[]  @relation("UserCalendarContentPieces")
   contentCalendars       ContentCalendar[]       @relation("UserContentCalendars")
   leads                  Lead[]                  @relation("UserLeads")
@@ -60,21 +55,6 @@ model User {
   @@index([createdAt])
 }
 
-model SavedBank {
-  id        String   @id @default(uuid())
-  userId    String
-  type      String
-  name      String
-  content   String
-  tags      String[] @default([])
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  user User @relation("UserSavedBanks", fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-}
-
 model Project {
   id             String    @id @default(uuid())
   name           String
@@ -83,12 +63,8 @@ model Project {
   priority       String    @default("medium")
   deadline       DateTime?
   startDate      DateTime  @default(now())
-  progress       Int       @default(0)
-  budget         Float     @default(0)
   projectType    String    @default("internal")
-  visibility     String    @default("public")
   ownerId        String?
-  memberIds      String[]  @default([])
   tags           String[]  @default([])
   userId         String
   createdAt      DateTime  @default(now())
@@ -231,7 +207,6 @@ model Lead {
   name            String
   email           String?
   phone           String?
-  company         String?
   industry        String?
   source          String?
   status          String    @default("new")
@@ -249,23 +224,6 @@ model Lead {
   @@index([status])
   @@index([createdAt(sort: Desc), id])
   @@index([userId])
-}
-
-model VideoStudioProject {
-  id              String   @id @default(uuid())
-  userId          String
-  name            String
-  templatePreset  String?  @default("MRBEAST_FAST")
-  aspectRatio     String   @default("16:9")
-  durationSeconds Float    @default(0)
-  editIR          Json
-  metadata        Json?    @default("{}")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-
-  @@index([userId])
-  @@index([userId, createdAt])
-  @@map("video_studio_projects")
 }
 
 model SocialAccount {

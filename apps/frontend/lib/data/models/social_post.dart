@@ -234,8 +234,6 @@ class SocialPost {
     this.revisionNotes,
     this.projectId,
     this.projectName,
-    this.clientId,
-    this.clientName,
     this.calendarId,
     this.calendarPieceId,
     this.socialAccountId,
@@ -269,8 +267,6 @@ class SocialPost {
   final String? revisionNotes;
   final String? projectId;
   final String? projectName;
-  final String? clientId;
-  final String? clientName;
   final String? calendarId;
   final String? calendarPieceId;
   final String? socialAccountId;
@@ -318,7 +314,6 @@ class SocialPost {
 
   factory SocialPost.fromJson(Json j) {
     final project = jMapOrNull(j['project']);
-    final client = jMapOrNull(j['client']);
     final account = jMapOrNull(j['socialAccount']);
     final links = jMap(j['publishedLinks']);
     final parsedVariants = jList(j['variants'], PostVariant.fromJson);
@@ -349,8 +344,6 @@ class SocialPost {
       revisionNotes: jStr(j['revisionNotes']),
       projectId: jStr(j['projectId']) ?? (project == null ? null : jStr(project['id'])),
       projectName: project == null ? null : jStr(project['name']),
-      clientId: jStr(j['clientId']),
-      clientName: client == null ? null : jStr(client['name']),
       calendarId: jStr(j['calendarId']),
       calendarPieceId: jStr(j['calendarPieceId']),
       socialAccountId: jStr(j['socialAccountId']),

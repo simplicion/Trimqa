@@ -15,7 +15,6 @@ import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
 import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
-import '../../data/models/task.dart';
 import '../../data/models/creator_billing.dart';
 import '../config/app_config.dart';
 import '../offline/outbox.dart';
@@ -39,39 +38,28 @@ class MutationOutcome {
 class CreateProjectInput {
   CreateProjectInput({
     required this.name,
-    this.clientId,
-    this.clientName,
-    this.clientEmail,
     this.description = '',
     this.startDate,
     this.endDate,
     this.socialServices = const [],
     required this.brandVoice,
     this.connectedAccountIds = const [],
-    this.teamMemberIds = const [],
     this.settings = const ProjectSettings(),
   });
 
   final String name;
-  final String? clientId;
-  final String? clientName;
-  final String? clientEmail;
   final String description;
   final DateTime? startDate;
   final DateTime? endDate;
   final List<String> socialServices;
   final BrandVoice brandVoice;
   final List<String> connectedAccountIds;
-  final List<String> teamMemberIds;
   final ProjectSettings settings;
 
   Json toJson() {
     final bv = brandVoice.toJson();
     return compact({
       'name': name.trim(),
-      'clientId': clientId,
-      'clientName': clientId == null && (clientName?.trim().isNotEmpty ?? false) ? clientName!.trim() : null,
-      'clientEmail': clientId == null && (clientEmail?.trim().isNotEmpty ?? false) ? clientEmail!.trim() : null,
       'description': description.trim(),
       'startDate': isoOrNull(startDate),
       'endDate': isoOrNull(endDate),
@@ -82,7 +70,6 @@ class CreateProjectInput {
         'contentPillars': brandVoice.contentPillars,
       },
       'connectedAccountIds': connectedAccountIds,
-      'teamMemberIds': teamMemberIds,
       'settings': settings.toJson(),
     });
   }
@@ -570,7 +557,6 @@ class SocialApi {
 
   Future<List<SocialPost>> listPosts({
     String? projectId,
-    String? clientId,
     String? status,
     String? calendarId,
     DateTime? from,
@@ -580,7 +566,6 @@ class SocialApi {
   }) async {
     final r = await _api.get('$base/posts', query: compact({
       'projectId': projectId,
-      'clientId': clientId,
       'status': status,
       'calendarId': calendarId,
       // Proposed range filter (FEATURE_PARITY F1); ignored by servers that lack it.
@@ -757,26 +742,6 @@ class SocialApi {
       'newContent': newContent,
     }));
     return SocialPost.fromJson(jMap(r['post']));
-  }
-
-  // ── Tasks / users / clients (other modules) ────────────────────────────────
-
-  Future<List<EditingTask>> listTasks(String projectId) async {
-    final r = await _api.get('/api/tasks', query: {'projectId': projectId});
-    return jList(r['tasks'], EditingTask.fromJson);
-  }
-
-  Future<Json> createTask(Json body) => _api.post('/api/tasks', body: body);
-
-  Future<List<WorkspaceUser>> listUsers() async {
-    final r = await _api.get('/api/users');
-    final list = r['users'] ?? r['data'];
-    return jList(list, WorkspaceUser.fromJson);
-  }
-
-  Future<List<ClientRef>> listClients() async {
-    final r = await _api.get('/api/clients');
-    return jList(r['clients'] ?? r['data'], ClientRef.fromJson);
   }
 
   // ── Inbox ──────────────────────────────────────────────────────────────────
@@ -1008,38 +973,6 @@ class SocialApi {
     final r = await _api.post('$base/manager/video-intel', body: data);
     return jMap(r['traits']);
   }
-
-  // ── Assets & banks ─────────────────────────────────────────────────────────
-
-  Future<List<LinkedAsset>> listAssets({String? type}) async {
-    final r = await _api.get('$base/assets', query: compact({'type': type}));
-    return jList(r['assets'], LinkedAsset.fromJson).where((a) => !a.isBankItem).toList();
-  }
-
-  Future<MutationOutcome> createAsset({
-    required String url,
-    required String type,
-    String? title,
-    String? description,
-    List<String> tags = const [],
-  }) =>
-      _mutate('POST', '$base/assets',
-          body: compact({'url': url, 'type': type, 'title': title, 'description': description, 'tags': tags}),
-          label: 'Link asset');
-
-  Future<void> deleteAsset(String id) => _api.delete('$base/assets/$id');
-
-  Future<List<SavedBankItem>> listBanks({String? type}) async {
-    final r = await _api.get('$base/saved-banks');
-    final all = jList(r['banks'], SavedBankItem.fromJson);
-    return type == null ? all : all.where((b) => b.type == type).toList();
-  }
-
-  Future<MutationOutcome> createBank({required String type, required String name, required String content, List<String> tags = const []}) =>
-      _mutate('POST', '$base/saved-banks',
-          body: {'type': type, 'name': name, 'content': content, 'tags': tags}, label: 'Save $type');
-
-  Future<void> deleteBank(String id) => _api.delete('$base/saved-banks/$id');
 
   // ── Storage ────────────────────────────────────────────────────────────────
 

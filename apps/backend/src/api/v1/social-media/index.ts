@@ -1,11 +1,9 @@
 import { Router } from 'express';
-import savedBanksRoutes from './saved-banks/saved-banks.routes';
 import contentCalendarRoutes from './content-calendar/content-calendar.routes';
 import socialPostRoutes from './posts/social-post.routes';
 import socialAccountRoutes from './accounts/social-account.routes';
 import brandVoiceRoutes from './brand-voice/brand-voice.routes';
 import socialInboxRoutes from './inbox/social-inbox.routes';
-import socialAssetsRoutes from './assets/social-assets.routes';
 import socialProjectRoutes from './projects/social-project.routes';
 import calendarPieceRoutes from './calendar-pieces/calendar-piece.routes';
 import autopilotRoutes from './autopilot/autopilot.routes';
@@ -55,8 +53,6 @@ router.use('/notifications', notificationsRoutes);
 // Social OS: run inspector, media index/search, agent memory (/projects/:id/agent-runs, /media-*, /agent-memory).
 router.use('/projects/:id', agentOsRoutes);
 router.use('/projects', socialProjectRoutes);
-router.use('/saved-banks', savedBanksRoutes);
-router.use('/assets', socialAssetsRoutes);
 router.use('/content-calendar', contentCalendarRoutes);
 router.use('/posts', socialPostRoutes);
 router.use('/calendar-pieces', calendarPieceRoutes);
