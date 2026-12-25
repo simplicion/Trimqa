@@ -426,6 +426,23 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Ideal for fast pre-cutting multi-clip B-roll, NumPy alpha matte passes, or combining Manim/Blender layers before final Remotion/FFmpeg assembly.',
         ].join('\n'),
     },
+    {
+        slug: 'media-upscale-voice-beauty',
+        name: 'Auto Upscale, Beauty & Voice Clean (DeepFilterNet3)',
+        category: 'reel_engine',
+        source: 'core_base',
+        isBase: false,
+        description: 'Inspects source quality, removes voice background noise via DeepFilterNet3, balances lighting/beauty, and upscales up to 1080p/2K QHD.',
+        tags: ['upscale', 'enhance', 'beauty', 'denoise', 'deepfilter', 'voice-clarity', 'cas'],
+        instructionsMd: [
+            '# Studio Upscale, Beauty Grade & DeepFilterNet3 Voice Clarity',
+            '- Automatically runs `/usr/local/bin/enhance-media` when `instructions.enhanceMedia` is enabled (default `true`; skipped when user toggles it OFF).',
+            '- Before editing user clips or running Whisper transcription:',
+            '  - Inspect `/workspace/assets/ENHANCEMENT_REPORT.json` and `/workspace/assets/MANIFEST.json`.',
+            '  - Use **`enhancedPath`** (`public/enhanced_*.mp4` / `.wav` / `.png`) for Remotion `<OffthreadVideo>` and `/usr/local/bin/whisper-transcribe`, which already contain **DeepFilterNet3 48kHz voice noise cancellation**, broadcast vocal EQ/loudnorm (-14 LUFS), compression cleanup (`hqdn3d`), gradient debanding (`deband`), adaptive exposure beauty (`eq`), and crisp `zscale` Lanczos + AMD `cas` upscaling.',
+            '- Avoid double-filtering enhanced tracks manually inside Remotion; `/usr/local/bin/render-final` applies final studio CAS polish and optional 2K upscale cleanly.',
+        ].join('\n'),
+    },
 
     // ── SCRIPTING, HOOKS & STORYTELLING (from video editing) ─────────────────
     {
@@ -693,6 +710,14 @@ export const SANDBOX_TOOL_CAPABILITIES: ToolCapabilityEntry[] = [
         guardrail: 'Respect voiceMode=original_audio / custom_audio (never overwrite user speech).',
         recommendedSkills: ['reel-caption-sync-engine', 'ai-voice-audio-mastery'],
     },
+    {
+        id: 'enhance_upscale',
+        name: 'Auto Video Upscale, Beauty Grade & DeepFilterNet3 Voice Denoise',
+        commandOrPackage: '/usr/local/bin/enhance-media + /usr/local/bin/deep-filter + ffmpeg (zscale lanczos + cas + hqdn3d + deband + eq)',
+        whenToUse: 'Automatic source quality inspection, 48kHz DeepFilterNet3 background noise removal, adaptive beauty contrast/lighting, and 1080p/2K upscaling (when enhanceMedia !== false).',
+        guardrail: 'Prefer enhancedPath from MANIFEST.json. Respect enhanceMedia=false when user disables auto-enhance.',
+        recommendedSkills: ['media-upscale-voice-beauty'],
+    },
 ];
 
 export interface ResolvedSkillPayload {
@@ -713,6 +738,7 @@ export function resolveBuiltInSkillsForJob(params: {
     skillIds?: string[];
     prompt?: string;
     stylePreset?: string;
+    enhanceMedia?: boolean;
 }): { resolved: ResolvedSkillPayload[]; customIds: string[] } {
     const resolved: ResolvedSkillPayload[] = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase).map((s) => ({
         slug: s.slug,
@@ -755,6 +781,9 @@ export function resolveBuiltInSkillsForJob(params: {
     }
     if (AUTO_BLENDER_HINT_RE.test(promptText)) {
         ensureSkill('blender-headless-cgi');
+    }
+    if (params.enhanceMedia !== false) {
+        ensureSkill('media-upscale-voice-beauty');
     }
 
     const builtInMap = new Map(BUILT_IN_VIDEO_SKILLS.map((s) => [`builtin:${s.slug}`, s]));

@@ -43,6 +43,13 @@ if [ -d /workspace/style/references ]; then
 fi
 cd /workspace/project
 
+# Automatically inspect user footage/audio, cancel background voice noise (DeepFilterNet3),
+# balance exposure/beauty, and upscale sub-HD sources when instructions.enhanceMedia is ON (default).
+if [ -f /workspace/assets/MANIFEST.json ]; then
+  printf '{"percent":19,"status":"PLANNING","message":"Checking quality, cleaning voice & upscaling assets..."}\n' > "${OUT_DIR:-/workspace/out}/progress.json" || true
+  /usr/local/bin/enhance-media --pre --assets-dir /workspace/assets --public-dir /workspace/project/public --request /workspace/REQUEST.json || true
+fi
+
 PROMPT_FILE="/workspace/agent_prompt.txt"
 cat <<'EOF' > "$PROMPT_FILE"
 You are building a studio-grade 2D/3D motion-graphics video inside /workspace/project.
@@ -75,11 +82,13 @@ Requirements:
    - If `ai_voice` (default) and no spoken user narration was attached: write a crisp spoken narration script matching the target duration and synthesize speech via:
      `tts-generate --voice <gemini_kore|gemini_puck|gemini_charon|gemini_aoede|gemini_fenrir|gemini_sulafat|ryan|amy|lessac|rohan> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav` (add `--style "<mood>"` when Gemini voice is chosen).
      Then run `/usr/local/bin/whisper-transcribe --audio /workspace/project/vo.wav --out /workspace/project/captions.json` so kinetic word captions stay 100% synced to the exact spoken words.
-6. ATTACHED FOOTAGE & MEMORY SAFETY:
-   - For user-attached videos in /workspace/assets/, first pre-normalize to clean 30fps CFR MP4 in /workspace/project/public/ via `ffmpeg -y -i <src> -r 30 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k <dest>.mp4` and reference with Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
+6. ATTACHED FOOTAGE, AUTO-ENHANCEMENT & MEMORY SAFETY:
+   - Check `/workspace/assets/ENHANCEMENT_REPORT.json` and `/workspace/assets/MANIFEST.json`. When `instructions.enhanceMedia` is enabled (default `true`), attached user videos/audio/images have ALREADY been quality-inspected, background voice noise removed via **DeepFilterNet3**, brightness/color beauty balanced, and sub-HD clips upscaled into `public/` (`enhancedPath`).
+   - Prefer `enhancedPath` (already in `/workspace/project/public/` with `staticFile(...)`) for `<OffthreadVideo>` and `/usr/local/bin/whisper-transcribe` so you never waste time re-cleaning or transcribing noisy raw audio. Only copy/normalize `path` manually if `enhanceMedia` is `false` or `enhancedPath` is absent.
+   - Always use Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
    - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
 7. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
-8. Update `src/Composition.tsx` / `src/Root.tsx` (and copy any needed assets into `public/` so `staticFile()` works), run `npx tsc --noEmit`, inspect **at most 2–3 key stills** (e.g., hook + main hero frame via `npx remotion still` with `--log=error`), and then run **`/usr/local/bin/render-final src/index.ts Main`** synchronously in the foreground (do NOT spawn background render polling loops, do NOT call `npx remotion render` manually when `/usr/local/bin/render-final` already handles `--gl`, `+faststart`, `thumb.jpg`, and `ffprobe` in one fast pass).
+8. Update `src/Composition.tsx` / `src/Root.tsx` (and copy any needed assets into `public/` so `staticFile()` works), run `npx tsc --noEmit`, inspect **at most 2–3 key stills** (e.g., hook + main hero frame via `npx remotion still` with `--log=error`), and then run **`/usr/local/bin/render-final src/index.ts Main`** synchronously in the foreground (do NOT spawn background render polling loops, do NOT call `npx remotion render` manually when `/usr/local/bin/render-final` already handles `--gl`, `+faststart`, final upscale/beauty polish, `thumb.jpg`, and `ffprobe` in one fast pass).
 9. Write a concise <= 25-line style summary to `/workspace/out/style_notes.md` and confirm `/workspace/out/final.mp4` and `/workspace/out/thumb.jpg` exist before finishing.
 EOF
 

@@ -199,3 +199,33 @@ test('allows 110 MB to 300 MB video upload classification and generates valid S3
     assert.ok(presigned.uploadUrl.includes('X-Amz-Signature='));
     assert.equal(presigned.key, 'video-agent-uploads/u_1/job_1/founder_shoot.mp4');
 });
+
+test('defaults auto-enhance/upscale/voice-clean ON and disables sub-flags cleanly when toggled OFF', () => {
+    const def = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { durationSec: 30 },
+    });
+    assert.equal(def.instructions.enhanceMedia, true);
+    assert.equal(def.instructions.denoiseVoice, true);
+    assert.equal(def.instructions.enhanceBeauty, true);
+    assert.equal(def.instructions.upscaleQuality, 'hd_1080');
+
+    const uhd = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { durationSec: 60, enhanceMedia: true, upscaleQuality: 'uhd_2k' },
+    });
+    assert.equal(uhd.instructions.upscaleQuality, 'uhd_2k');
+
+    const off = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { durationSec: 30, enhanceMedia: false, denoiseVoice: true, enhanceBeauty: true },
+    });
+    assert.equal(off.instructions.enhanceMedia, false);
+    assert.equal(off.instructions.denoiseVoice, false);
+    assert.equal(off.instructions.enhanceBeauty, false);
+
+    assert.throws(
+        () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { upscaleQuality: '8k_ultra' } }),
+        { code: 'INVALID_UPSCALE_QUALITY' }
+    );
+});

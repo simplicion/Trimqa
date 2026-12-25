@@ -565,6 +565,19 @@ void main() {
       expect(find.text('White & Orange (Default)'), findsOneWidget);
       expect(find.text('6 Base + 2'), findsOneWidget);
       expect(find.textContaining('Dark Cyan'), findsNothing);
+
+      // Auto Enhance, Upscale & Voice Clean toggle starts ON with 1080p HD / 2K QHD chips
+      final enhanceSwitch = find.byKey(const Key('videoAgent.enhanceToggle'));
+      expect(enhanceSwitch, findsOneWidget);
+      expect(tester.widget<Switch>(enhanceSwitch).value, isTrue);
+      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.upscale2k')), findsOneWidget);
+
+      await tester.ensureVisible(enhanceSwitch);
+      await tester.tap(enhanceSwitch);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(enhanceSwitch).value, isFalse);
+      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsNothing);
     });
 
     testWidgets('RenderJobsSection shows compact Antigravity & Claude progress bars and hides failed/cancelled cards',

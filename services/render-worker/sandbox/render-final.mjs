@@ -139,12 +139,37 @@ async function main() {
     process.exit(renderCode || 1);
   }
 
-  writeProgress(84, 'RENDERING', 'Finalizing faststart MP4 & thumbnail...');
-  const fastCode = await runCommand(
-    'ffmpeg',
-    ['-y', '-i', RAW_MP4, '-c', 'copy', '-movflags', '+faststart', FINAL_MP4],
-    PROJECT_DIR
+  let shouldEnhancePost = true;
+  try {
+    const reqJson = JSON.parse(fs.readFileSync('/workspace/REQUEST.json', 'utf8'));
+    if (reqJson?.instructions?.enhanceMedia === false) {
+      shouldEnhancePost = false;
+    }
+  } catch {
+    // Default ON
+  }
+
+  writeProgress(
+    84,
+    'RENDERING',
+    shouldEnhancePost ? 'Upscaling video, enhancing clarity & mastering audio...' : 'Finalizing faststart MP4 & thumbnail...'
   );
+
+  let fastCode = 1;
+  if (shouldEnhancePost && fs.existsSync('/usr/local/bin/enhance-media')) {
+    fastCode = await runCommand(
+      '/usr/local/bin/enhance-media',
+      ['--post', '--input', RAW_MP4, '--output', FINAL_MP4, '--request', '/workspace/REQUEST.json'],
+      PROJECT_DIR,
+      (chunk) => process.stdout.write(chunk)
+    );
+  } else {
+    fastCode = await runCommand(
+      'ffmpeg',
+      ['-y', '-i', RAW_MP4, '-c', 'copy', '-movflags', '+faststart', FINAL_MP4],
+      PROJECT_DIR
+    );
+  }
   if (fastCode !== 0 || !fs.existsSync(FINAL_MP4)) {
     fs.renameSync(RAW_MP4, FINAL_MP4);
   } else {

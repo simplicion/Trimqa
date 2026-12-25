@@ -554,6 +554,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             skillIds: effectiveSkillIds,
             prompt: String(prompt || ''),
             stylePreset: typeof (instructions as any)?.style === 'string' ? String((instructions as any).style) : undefined,
+            enhanceMedia: (instructions as any)?.enhanceMedia !== false,
         });
         const mergedInstructions = {
             ...(instructions && typeof instructions === 'object' ? instructions : {}),

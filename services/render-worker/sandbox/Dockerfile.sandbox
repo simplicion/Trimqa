@@ -100,18 +100,23 @@ RUN cd /opt/template-remotion \
     && npm run typecheck \
     && chown -R renderuser:renderuser /opt/template-remotion
 
+# Install DeepFilterNet3 static CPU Rust binary for studio-grade 48kHz voice noise cancellation
+RUN curl -fsSL "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl" -o /usr/local/bin/deep-filter \
+    && chmod 755 /usr/local/bin/deep-filter
+
 COPY tts-generate.sh /usr/local/bin/tts-generate
 COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
+COPY enhance-media.py /usr/local/bin/enhance-media
 COPY sfx-synth.mjs /usr/local/bin/sfx-synth
 COPY render-final.mjs /usr/local/bin/render-final
 COPY run-job.sh /usr/local/bin/run-job.sh
 COPY video-skills /opt/video-skills
 RUN mkdir -p /opt/video-tools \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh \
+    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
     && chmod -R a+rX /opt/video-skills /opt/video-tools
 
 USER renderuser

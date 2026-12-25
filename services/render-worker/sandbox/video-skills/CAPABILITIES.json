@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-25T07:59:41.912Z",
-  "totalSkills": 38,
+  "generatedAt": "2026-12-25T21:00:00.000Z",
+  "totalSkills": 39,
   "baseSkills": [
     "base-deterministic-frames",
     "base-beat-sheet",
@@ -104,6 +104,16 @@
       "recommendedSkills": [
         "reel-caption-sync-engine",
         "ai-voice-audio-mastery"
+      ]
+    },
+    {
+      "id": "enhance_upscale",
+      "name": "Auto Video Upscale, Beauty Grade & DeepFilterNet3 Voice Denoise",
+      "commandOrPackage": "/usr/local/bin/enhance-media + /usr/local/bin/deep-filter + ffmpeg (zscale lanczos + cas + hqdn3d + deband + eq)",
+      "whenToUse": "Automatic source quality inspection, 48kHz DeepFilterNet3 background noise removal, adaptive beauty contrast/lighting, and 1080p/2K upscaling (when enhanceMedia !== false).",
+      "guardrail": "Prefer enhancedPath from MANIFEST.json. Respect enhanceMedia=false when user disables auto-enhance.",
+      "recommendedSkills": [
+        "media-upscale-voice-beauty"
       ]
     }
   ]

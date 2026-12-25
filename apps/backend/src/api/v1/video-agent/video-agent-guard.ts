@@ -28,6 +28,9 @@ export const GEMINI_VOICES = [
 export const VOICE_CATALOG = [...GEMINI_VOICES, ...PIPER_VOICES] as const;
 export const ALLOWED_VOICE_IDS: ReadonlySet<string> = new Set(VOICE_CATALOG.map((v) => v.id));
 
+export const ALLOWED_UPSCALE_QUALITIES = ['hd_1080', 'uhd_2k'] as const;
+export type VideoUpscaleQuality = (typeof ALLOWED_UPSCALE_QUALITIES)[number];
+
 export const VIDEO_DURATION_MIN_SEC = 5;
 export const VIDEO_DURATION_MAX_SEC = 300; // Up to 5 minutes
 
@@ -164,6 +167,22 @@ export function validateJobInstructionsAndAssets(params: {
         raw.voiceStyle = String(raw.voiceStyle || '').trim().slice(0, 120);
     }
 
+    // Studio Auto-Enhance, Upscale & Voice Denoise defaults to ON unless explicitly turned OFF by user
+    const enhanceMedia = raw.enhanceMedia !== false;
+    raw.enhanceMedia = enhanceMedia;
+    raw.denoiseVoice = enhanceMedia ? raw.denoiseVoice !== false : false;
+    raw.enhanceBeauty = enhanceMedia ? raw.enhanceBeauty !== false : false;
+
+    const rawUpscale = String(raw.upscaleQuality || 'hd_1080').toLowerCase().trim();
+    if (!['hd_1080', 'uhd_2k'].includes(rawUpscale)) {
+        throw new VideoAgentGuardError(
+            400,
+            'INVALID_UPSCALE_QUALITY',
+            'upscaleQuality must be hd_1080 or uhd_2k.'
+        );
+    }
+    raw.upscaleQuality = rawUpscale;
+
     const expectedPrefix = `video-agent-uploads/${params.userId}/`;
     const validated = validateAttachmentList({
         rawAssets: params.sourceAssets,
@@ -288,7 +307,7 @@ const SERVER_FILE_MUTATION_PATTERN =
     /\b(write|create|add|edit|modify|delete|append|overwrite)\s+(a\s+)?(new\s+)?(file|script|config|route|endpoint|server|cron|daemon)\s+(in|on|to)\s+(the\s+)?(server|system|host|backend|\/etc|\/usr|\/var|\/opt|\/root)\b/i;
 
 const VIDEO_INTENT_HINTS =
-    /\b(video|2d|3d|animat|motion|reel|short|youtube|instagram|facebook|linkedin|tiktok|explainer|story|script|scene|hook|caption|subtitle|title|chart|graph|diagram|slide|intro|outro|promo|ad|commercial|typography|kinetic|visual|character|voice|narrat|audio|music|sfx|edit|render|remotion|brand|product|saas|tutorial|demo|cta|comparison|timeline|frame|seconds?|sec|mins?|minute|bigger|smaller|color|font|faster|slower|brighter|darker)\b/i;
+    /\b(video|2d|3d|animat|motion|reel|short|youtube|instagram|facebook|linkedin|tiktok|explainer|story|script|scene|hook|caption|subtitle|title|chart|graph|diagram|slide|intro|outro|promo|ad|commercial|typography|kinetic|visual|character|voice|narrat|audio|music|sfx|edit|render|remotion|brand|product|saas|tutorial|demo|cta|comparison|timeline|frame|seconds?|sec|mins?|minute|bigger|smaller|color|font|faster|slower|brighter|darker|upscale|enhance|denoise|clarity|beauty)\b/i;
 
 /**
  * Validates that a user prompt (or revision instruction) is strictly about

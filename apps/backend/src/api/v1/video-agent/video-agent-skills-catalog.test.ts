@@ -93,3 +93,11 @@ test('exported /opt/video-skills disk catalog and CAPABILITIES.json are 100% in 
         assert.ok(fs.existsSync(path.join(diskDir, `${s.slug}.md`)), `Missing skill file ${s.slug}.md`);
     }
 });
+
+test('auto-attaches media-upscale-voice-beauty when enhanceMedia is enabled and omits when disabled', () => {
+    const enabled = resolveBuiltInSkillsForJob({ prompt: 'Create a 2D explainer video' });
+    assert.ok(enabled.resolved.some((s) => s.slug === 'media-upscale-voice-beauty'));
+
+    const disabled = resolveBuiltInSkillsForJob({ prompt: 'Create a 2D explainer video', enhanceMedia: false });
+    assert.equal(disabled.resolved.some((s) => s.slug === 'media-upscale-voice-beauty'), false);
+});

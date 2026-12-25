@@ -30,6 +30,7 @@ Explore and `cat /opt/video-skills/<slug>.md` whenever the user prompt calls for
 | `reel-ig-pacing-125x` | `reel_engine` | auto/opt | Energetic 1.15x-1.25x voice tempo via pitch-preserving FFmpeg atempo for Reels/Shorts. |
 | `reel-campaign-creatives` | `reel_engine` | auto/opt | Export matching dark/light banners (1920x1080) and carousel slide frames (1080x1350). |
 | `moviepy-python-compositor` | `reel_engine` | auto/opt | Programmatic Python v2 clip slicing, NumPy pixel/luma masks, Ken Burns pans, and audio layering via /usr/local/bin/motion-python. |
+| `media-upscale-voice-beauty` | `reel_engine` | auto/opt | Inspects source quality, removes voice background noise via DeepFilterNet3, balances lighting/beauty, and upscales up to 1080p/2K QHD. |
 | `script-hooks-and-storytelling` | `scripting` | auto/opt | High-CTR opening hooks, Video Framing, tension-to-proof arcs, and chain Shorts. |
 | `script-doctor` | `scripting` | auto/opt | Eliminate fluff, add punchy pattern interrupts, and sharpen technical explainer pacing. |
 | `plain-script` | `scripting` | auto/opt | Break complex topics down to crisp 16-year-old-friendly language with clear analogies. |

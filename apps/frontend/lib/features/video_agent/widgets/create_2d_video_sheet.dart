@@ -80,6 +80,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   bool _appliedDefaultStyle = false;
   String _voiceMode = 'ai_voice';
   String _voiceId = 'ryan';
+  bool _enhanceMedia = true;
+  String _upscaleQuality = 'hd_1080';
   final _voiceStyleController = TextEditingController();
   Set<String> _selectedSkillIds = {
     'builtin:reel-caption-sync-engine',
@@ -345,6 +347,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               'style': _stylePreset,
               'voiceMode': _voiceMode,
               'voiceId': _voiceId,
+              'enhanceMedia': _enhanceMedia,
+              'denoiseVoice': _enhanceMedia,
+              'enhanceBeauty': _enhanceMedia,
+              'upscaleQuality': _upscaleQuality,
               if (_voiceMode == 'ai_voice' &&
                   _voiceId.startsWith('gemini_') &&
                   _voiceStyleController.text.trim().isNotEmpty)
@@ -751,11 +757,107 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         ),
                       ),
                     ],
-                    Padding(
+                      Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         'Limits: 3 videos (300 MB ea) · 10 images (2 MB ea) · 5 audio (10 MB ea)',
                         style: TextStyle(fontSize: 11, color: textSecondary),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _enhanceMedia ? AppTheme.primary.withValues(alpha: 0.45) : border,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.auto_fix_high_rounded,
+                                size: 18,
+                                color: _enhanceMedia ? AppTheme.primary : textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Auto Enhance, Upscale & Voice Clean',
+                                      style: TextStyle(
+                                        color: textPrimary,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      _enhanceMedia
+                                          ? 'Upscale video, remove voice noise & balance beauty'
+                                          : 'Off — keep original footage quality & raw audio',
+                                      style: TextStyle(color: textSecondary, fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch.adaptive(
+                                key: const Key('videoAgent.enhanceToggle'),
+                                value: _enhanceMedia,
+                                activeTrackColor: AppTheme.primary,
+                                onChanged: (val) => setState(() => _enhanceMedia = val),
+                              ),
+                            ],
+                          ),
+                          if (_enhanceMedia) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Text(
+                                  'Upscale:',
+                                  style: TextStyle(color: textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(width: 8),
+                                ChoiceChip(
+                                  key: const Key('videoAgent.upscale1080p'),
+                                  label: const Text('1080p HD'),
+                                  selected: _upscaleQuality == 'hd_1080',
+                                  onSelected: (_) => setState(() => _upscaleQuality = 'hd_1080'),
+                                  selectedColor: AppTheme.primary,
+                                  backgroundColor: bg,
+                                  side: BorderSide(color: _upscaleQuality == 'hd_1080' ? AppTheme.primary : border),
+                                  labelStyle: TextStyle(
+                                    color: _upscaleQuality == 'hd_1080' ? Colors.white : textPrimary,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                const SizedBox(width: 6),
+                                ChoiceChip(
+                                  key: const Key('videoAgent.upscale2k'),
+                                  label: const Text('2K QHD'),
+                                  selected: _upscaleQuality == 'uhd_2k',
+                                  onSelected: (_) => setState(() => _upscaleQuality = 'uhd_2k'),
+                                  selectedColor: AppTheme.primary,
+                                  backgroundColor: bg,
+                                  side: BorderSide(color: _upscaleQuality == 'uhd_2k' ? AppTheme.primary : border),
+                                  labelStyle: TextStyle(
+                                    color: _upscaleQuality == 'uhd_2k' ? Colors.white : textPrimary,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                     if (_attachments.isNotEmpty) ...[

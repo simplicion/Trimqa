@@ -216,11 +216,13 @@ export async function resolveSkillsForJob(params: {
     skillIds?: string[];
     prompt?: string;
     stylePreset?: string;
+    enhanceMedia?: boolean;
 }): Promise<ResolvedSkillPayload[]> {
     const { resolved, customIds } = resolveBuiltInSkillsForJob({
         skillIds: params.skillIds,
         prompt: params.prompt,
         stylePreset: params.stylePreset,
+        enhanceMedia: params.enhanceMedia,
     });
     const seen = new Set(resolved.map((s) => s.slug));
 

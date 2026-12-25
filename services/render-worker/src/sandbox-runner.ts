@@ -93,6 +93,13 @@ export function parseStageFromLogs(
             };
         }
     }
+    if (/\[enhance-media\]|Upscaling video|Cleaning voice/i.test(chunk)) {
+        return {
+            status: lastPct >= 80 ? 'RENDERING' : 'PLANNING',
+            percent: lastPct >= 80 ? Math.max(lastPct, 85) : Math.max(lastPct, 19),
+            message: lastPct >= 80 ? 'Upscaling video & mastering clarity...' : 'Enhancing source video quality & voice clarity...',
+        };
+    }
     if (/Finalizing faststart|Encoding audio|loudnorm|ffmpeg.*final\.mp4/i.test(chunk)) {
         return { status: 'RENDERING', percent: Math.max(lastPct, 84), message: 'Mastering audio (-14 LUFS) & finalizing MP4...' };
     }
