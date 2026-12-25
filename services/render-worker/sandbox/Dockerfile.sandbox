@@ -35,10 +35,10 @@ RUN mkdir -p /opt/piper /opt/piper-voices \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx.json -o /opt/piper-voices/hi_IN-rohan-medium.onnx.json \
     && chmod -R a+rX /opt/piper /opt/piper-voices
 
-# Install faster-whisper in isolated venv & bake offline CTranslate2 base INT8 model
+# Install faster-whisper + piper-tts in isolated venv & bake offline CTranslate2 base INT8 model
 ENV WHISPER_MODELS_DIR=/opt/whisper-models
 RUN python3 -m venv /opt/whisper-venv \
-    && /opt/whisper-venv/bin/pip install --no-cache-dir faster-whisper \
+    && /opt/whisper-venv/bin/pip install --no-cache-dir faster-whisper piper-tts \
     && mkdir -p /opt/whisper-models \
     && /opt/whisper-venv/bin/python3 -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8', download_root='/opt/whisper-models')" \
     && chmod -R a+rX /opt/whisper-venv /opt/whisper-models

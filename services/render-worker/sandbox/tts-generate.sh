@@ -124,9 +124,9 @@ case "${VOICE}" in
 esac
 
 if [[ -n "${TEXT_FILE}" ]]; then
-  /opt/piper/piper --model "${MODEL}" --output_file "${OUT}" < "${TEXT_FILE}"
+  /opt/whisper-venv/bin/python3 -m piper --model "${MODEL}" --output_file "${OUT}" < "${TEXT_FILE}"
 elif [[ -n "${TEXT}" ]]; then
-  printf '%s\n' "${TEXT}" | /opt/piper/piper --model "${MODEL}" --output_file "${OUT}"
+  printf '%s\n' "${TEXT}" | /opt/whisper-venv/bin/python3 -m piper --model "${MODEL}" --output_file "${OUT}"
 else
-  /opt/piper/piper --model "${MODEL}" --output_file "${OUT}"
+  /opt/whisper-venv/bin/python3 -m piper --model "${MODEL}" --output_file "${OUT}"
 fi
