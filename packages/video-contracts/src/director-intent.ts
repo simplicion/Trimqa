@@ -53,7 +53,7 @@ export type OfflineIntent = DirectorIntent & { unknown?: boolean };
 /** Tools that act on each kind of target. A scoped turn only offers these (plus reply / finish). */
 export const TOOLS_BY_TARGET: Record<IntentTargetKind, readonly string[]> = {
   caption: ["autoCaptions", "applyCaptionTemplate", "styleCaption", "addCaption", "editText", "updateTextStyle", "emphasizeWord", "translateCaptions", "retimeItem", "removeItem"],
-  title: ["addText", "renderMotionGraphic", "addScene2D", "applyProTemplate", "editText", "updateTextStyle", "retimeItem", "removeItem"],
+  title: ["addText", "renderMotionGraphic", "addScene2D", "applyProTemplate", "applyEditTemplate", "editText", "updateTextStyle", "retimeItem", "removeItem"],
   music: ["addBackgroundMusic", "updateMusic", "changeMusicTrack", "adjustVolume", "duckAudio", "muteTrack", "removeItem"],
   zoom: ["addZoom", "updateZoom", "retimeItem", "removeItem"],
   broll: ["insertBroll", "updateOverlay", "setKeyframe", "removeKeyframe", "retimeItem", "removeItem", "processFootage", "proLayerFx", "proComposition"],
@@ -61,10 +61,10 @@ export const TOOLS_BY_TARGET: Record<IntentTargetKind, readonly string[]> = {
   sfx: ["addSoundEffect", "autoSoundDesign", "setSfxVolume", "muteTrack", "retimeItem", "removeItem"],
   effect: ["addEffect", "updateEffect", "proEffect", "proLayerFx", "proComposition", "retimeItem", "removeItem"],
   transition: ["addTransition", "proTransition"],
-  color: ["applyFilter", "proChromaKey"],
+  color: ["applyFilter", "applyEditTemplate", "proChromaKey"],
   clip: [
     "removeRange", "removeSilences", "cleanFillers", "trimClip", "rippleDelete", "splitClip", "moveClip", "reorderSegment", "changeSpeed",
-    "speedRamp", "proMotionAndSpeed", "proUtility", "proComposition", "duplicateClip", "freezeFrame", "replaceClip", "rotateClip", "setCrop", "panClip", "beatAlign", "processFootage", "jlCut",
+    "speedRamp", "proMotionAndSpeed", "proUtility", "proComposition", "duplicateClip", "freezeFrame", "replaceClip", "rotateClip", "setClipOpacity", "setCrop", "panClip", "beatAlign", "processFootage", "jlCut",
   ],
   canvas: ["reframeSubject", "changeAspectRatio", "setCrop", "panClip", "proExportConfig", "proComposition"],
   audio: ["adjustVolume", "cleanVoice", "fadeClipAudio", "setClipVolume", "muteTrack", "jlCut", "proAudioMaster", "proUtility"],
@@ -81,7 +81,7 @@ const TRACK_OF: Partial<Record<IntentTargetKind, DirectorLockableTrack>> = {
 /** Tools that create new items. A request to change what is there does not get them ("make the title bigger" never adds a title). */
 export const CREATION_TOOLS = new Set([
   "addText", "addZoom", "insertBroll", "addSticker", "addSoundEffect", "autoSoundDesign", "addEffect", "addCaption", "autoCaptions",
-  "addBackgroundMusic", "addNarration", "renderMotionGraphic", "addScene2D", "applyProTemplate", "addImage", "proEffect", "proLayerFx", "proComposition",
+  "addBackgroundMusic", "addNarration", "renderMotionGraphic", "addScene2D", "applyProTemplate", "applyEditTemplate", "addImage", "proEffect", "proLayerFx", "proComposition",
 ]);
 
 /** Tools a scoped intent may use: the ones it names that exist, plus those of its targets. */

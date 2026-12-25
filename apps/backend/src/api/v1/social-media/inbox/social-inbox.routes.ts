@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { SocialInboxService, AiReplyAllService, AiInboxService } from '@workspace/social-media';
+import { SocialInboxService, AiReplyAllService, AiInboxService, MetaEngagementPoller } from '@workspace/social-media';
 import { prisma, requestContext } from '@workspace/db';
 import { sendRouteError } from '../route-errors';
 
@@ -193,13 +193,16 @@ router.post('/sync', async (req: Request, res: Response) => {
         const userId = getUserId(req);
         const { projectId, platform, includeSample } = req.body || {};
         const allowSample = process.env.NODE_ENV === 'test' && Boolean(includeSample);
-        const result = await SocialInboxService.syncConversations({
-            userId,
-            projectId: projectId ? String(projectId) : undefined,
-            platform: platform ? String(platform) : undefined,
-            includeSample: allowSample,
-        });
-        res.json({ success: true, ...result });
+        const [result, comments] = await Promise.all([
+            SocialInboxService.syncConversations({
+                userId,
+                projectId: projectId ? String(projectId) : undefined,
+                platform: platform ? String(platform) : undefined,
+                includeSample: allowSample,
+            }),
+            MetaEngagementPoller.pollActiveComments({ userId, force: true }).catch(() => null),
+        ]);
+        res.json({ success: true, ...result, comments });
     } catch (error: any) {
         sendRouteError(res, error, 'inbox');
     }

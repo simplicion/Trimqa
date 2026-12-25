@@ -18,6 +18,8 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/projects/project_provider.dart';
+import 'features/shared_content/shared_content_popup.dart';
+import 'features/shared_content/shared_content_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -62,18 +64,16 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
       unawaited(ref.read(pushServiceProvider.notifier).init(navigate: (location) => ref.read(routerProvider).push(location)).then((_) {
         if (ref.read(sessionProvider).valueOrNull != null) unawaited(ref.read(pushServiceProvider.notifier).enable());
       }));
-      // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> Shared Content).
+      // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> instant popup + Shared Content).
       unawaited(ref.read(shareIntakeProvider).start(
-        onIngested: (projectId, platform) {
-          final label = switch (platform) {
-            'instagram' => 'Instagram',
-            'youtube' => 'YouTube',
-            'facebook' => 'Facebook',
-            'linkedin' => 'LinkedIn',
-            _ => 'shared',
-          };
-          showGlobalInfo('Received $label post — analyzing in Shared Content...', icon: Icons.share_rounded);
-          ref.read(routerProvider).push('/projects/$projectId/shared_content');
+        onShareStarted: (shareSession) {
+          final navCtx = ref.read(routerProvider).routerDelegate.navigatorKey.currentContext;
+          if (navCtx != null && navCtx.mounted) {
+            unawaited(showInstantSharedContentPopup(navCtx, shareSession));
+          }
+        },
+        onIngested: (projectId, _) {
+          ref.invalidate(sharedContentListProvider(projectId));
         },
       ));
     });

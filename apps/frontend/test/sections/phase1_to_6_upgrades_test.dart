@@ -35,33 +35,16 @@ void main() {
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);
   });
 
-  appTest('V3 Phase 2: Auto Clipper sheet shows unified title and all platforms supported badge', (tester) async {
+  appTest('V3 Phase 2: Auto Clipper section shows Coming Soon', (tester) async {
     final b = seededBackend();
     await pumpApp(tester, b, location: '/projects/p1/auto_clipper');
 
     expect(find.text('Auto Clipper'), findsWidgets);
-    expect(find.text('All platforms supported'), findsOneWidget);
-    expect(find.textContaining('Convert long videos into viral'), findsNothing);
+    expect(find.text('COMING SOON'), findsOneWidget);
   });
 
-  appTest('Phase 3: Inbox Reply All opens chat selection with Select All & Conversation shows AI toggle beside input', (tester) async {
+  appTest('Phase 3: Engagement replaces Inbox Reply All & Conversation deep-link shows AI toggle beside input', (tester) async {
     final b = seededBackend()
-      ..json('GET', '$sm/inbox/conversations', {
-        'success': true,
-        'conversations': [
-          {
-            'id': 'c1',
-            'platform': 'instagram',
-            'participantName': 'Jamie Doe',
-            'participantHandle': 'jamiedoe',
-            'lastMessageSnippet': 'Pricing details?',
-            'isRead': false,
-            'aiAgentActive': false,
-            'isHumanTakeover': false,
-            'lastMessageAt': '2026-12-20T00:00:00Z',
-          },
-        ],
-      })
       ..json('GET', '$sm/inbox/conversations/c1', {
         'success': true,
         'conversation': {
@@ -79,15 +62,11 @@ void main() {
         },
       });
 
-    await pumpApp(tester, b, location: '/inbox');
-    await tester.tap(find.text('Reply All'));
-    await settle(tester);
+    await pumpApp(tester, b, location: '/engagement');
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+    expect(find.text('Reply All'), findsNothing);
 
-    expect(find.text('Select Chats for AI Reply'), findsOneWidget);
-    expect(find.text('Jamie Doe'), findsWidgets);
-    expect(find.text('Auto-Reply (1)'), findsOneWidget);
-
-    // Navigate directly to conversation screen and check clean unboxed AI toggle in AppBar & reply field
+    // Navigate directly to conversation deep link and check clean unboxed AI toggle in AppBar & reply field
     await pumpApp(tester, b, location: '/inbox/c1');
     expect(find.byTooltip('Enable AI for this chat'), findsOneWidget);
     expect(find.text('Take over'), findsNothing);
@@ -305,7 +284,7 @@ void main() {
     expect(find.textContaining('Visibility'), findsNothing);
   });
 
-  appTest('V2 Phase 5: Inbox Auto-DM sheet shows master toggle & platform checkboxes; Engagement omits Quick Templates', (tester) async {
+  appTest('V2 Phase 5: Engage Auto-DM sheet shows master toggle & platform checkboxes; Engagement omits Quick Templates', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/inbox/ai-settings', {
         'success': true,
@@ -319,15 +298,15 @@ void main() {
       })
       ..json('GET', '$sm/engagement/rules', {'success': true, 'rules': []});
 
-    await pumpApp(tester, b, location: '/inbox');
-    await tester.tap(find.text('Auto-DM'));
+    await pumpApp(tester, b, location: '/engagement');
+    await tester.tap(find.byKey(const Key('engagement.autoDmCard')));
     await settle(tester);
     expect(find.text('Enable Auto-DM'), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsWidgets);
 
     await pumpApp(tester, b, location: '/projects/p1/engagement');
     expect(find.text('Automations'), findsOneWidget);
-    expect(find.text('Leads'), findsOneWidget);
+    expect(find.text('Leads'), findsWidgets);
     expect(find.text('Network metrics'), findsNothing);
 
     await tester.tap(find.text('New Automation'));

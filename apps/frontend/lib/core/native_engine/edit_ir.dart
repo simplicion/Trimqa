@@ -503,6 +503,8 @@ class EditIrFilter {
     this.highlights = 0,
     this.shadows = 0,
     this.whites = 0,
+    this.blacks = 0,
+    this.clarity = 0,
     this.vibrance = 0,
     this.sharpen = 0,
     this.noiseReduction = 0,
@@ -516,8 +518,8 @@ class EditIrFilter {
   /// Stops (-2..2), cool/warm and green/magenta (-1..1), edge darkening (0..1), black-lift fade (0..1). See color_grade.dart.
   final double exposure, temperature, tint, vignette, fade;
 
-  /// Pro GLSL grading (ColorGradeGl.kt ⇄ shaders/color_grade.frag).
-  final double highlights, shadows, whites, vibrance, sharpen, noiseReduction;
+  /// Pro GLSL grading (ProAdjustGlEffect.kt).
+  final double highlights, shadows, whites, blacks, clarity, vibrance, sharpen, noiseReduction;
   final Map<String, HslBand> hsl;
   final IrColorWheels? colorWheels;
   final IrRgbCurves? rgbCurves;
@@ -526,6 +528,8 @@ class EditIrFilter {
       highlights != 0 ||
       shadows != 0 ||
       whites != 0 ||
+      blacks != 0 ||
+      clarity != 0 ||
       vibrance != 0 ||
       sharpen != 0 ||
       noiseReduction != 0 ||
@@ -546,6 +550,8 @@ class EditIrFilter {
         highlights: ((j['highlights'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
         shadows: ((j['shadows'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
         whites: ((j['whites'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        blacks: ((j['blacks'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
+        clarity: ((j['clarity'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
         vibrance: ((j['vibrance'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0),
         sharpen: ((j['sharpen'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
         noiseReduction: ((j['noiseReduction'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
@@ -576,6 +582,8 @@ class EditIrFilter {
     double? highlights,
     double? shadows,
     double? whites,
+    double? blacks,
+    double? clarity,
     double? vibrance,
     double? sharpen,
     double? noiseReduction,
@@ -598,6 +606,8 @@ class EditIrFilter {
         highlights: highlights ?? this.highlights,
         shadows: shadows ?? this.shadows,
         whites: whites ?? this.whites,
+        blacks: blacks ?? this.blacks,
+        clarity: clarity ?? this.clarity,
         vibrance: vibrance ?? this.vibrance,
         sharpen: sharpen ?? this.sharpen,
         noiseReduction: noiseReduction ?? this.noiseReduction,
@@ -632,6 +642,8 @@ class EditIrFilter {
         if (highlights != 0) 'highlights': highlights,
         if (shadows != 0) 'shadows': shadows,
         if (whites != 0) 'whites': whites,
+        if (blacks != 0) 'blacks': blacks,
+        if (clarity != 0) 'clarity': clarity,
         if (vibrance != 0) 'vibrance': vibrance,
         if (sharpen != 0) 'sharpen': sharpen,
         if (noiseReduction != 0) 'noiseReduction': noiseReduction,

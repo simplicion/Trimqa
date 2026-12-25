@@ -50,7 +50,7 @@
     "setAspect": "changeAspectRatio",
     "setClipAudioFades": "fadeClipAudio",
     "setClipAudioFx": "ui-only: on-device DSP voice effect preset selector",
-    "setClipOpacity": "ui-only: clip picture opacity slider on the phone editor",
+    "setClipOpacity": "setClipOpacity",
     "setClipVolume": "setClipVolume",
     "setCrop": "setCrop",
     "setEffectIntensity": "updateEffect",

@@ -584,6 +584,46 @@ export function audioUpload(req: Request, res: Response, next: NextFunction) {
   });
 }
 
+export function formatTranscriptionWords(
+  words: Array<{ text: string; startMs: number; endMs: number; speaker?: string }>,
+  opts: { punctuation?: boolean; titleCase?: boolean; showCurseWords?: boolean }
+) {
+  const punctuation = opts.punctuation !== false;
+  const titleCase = opts.titleCase === true;
+  const showCurseWords = opts.showCurseWords !== false;
+  const curseRoots = new Set([
+    "fuck", "fucking", "fucked", "fucker", "motherfucker",
+    "shit", "shitty", "bullshit", "bitch", "bitches",
+    "asshole", "bastard", "dick", "pussy", "cunt", "whore", "slut", "damn", "crap",
+    "mc", "bc", "bhenchod", "madarchod", "chutiya", "gandu", "harami", "kamina", "saala",
+  ]);
+  const out: typeof words = [];
+  for (const w of words) {
+    let token = String(w.text || "").trim();
+    if (!token) continue;
+    if (!showCurseWords) {
+      const bare = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase();
+      if (curseRoots.has(bare) && bare.length >= 2) {
+        const masked = bare[0] + "*".repeat(bare.length - 1);
+        token = token.replace(new RegExp(bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), masked);
+      }
+    }
+    if (!punctuation) {
+      token = token.replace(/(?<!\d)[.,!?;:…"'“”‘’()[\]{}—–]+|[.,!?;:…"'“”‘’()[\]{}—–]+(?!\d)/g, "");
+      if (!token.trim()) continue;
+    }
+    if (titleCase && token.length > 0) {
+      const core = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+      if (core && !(core.length >= 2 && core.length <= 5 && /^[A-Z]+$/.test(core))) {
+        const titled = core[0].toUpperCase() + core.slice(1).toLowerCase();
+        token = token.replace(core, titled);
+      }
+    }
+    out.push({ ...w, text: token });
+  }
+  return out;
+}
+
 export async function transcribeHandler(req: Request, res: Response) {
   const file = (req as any).file as { buffer: Buffer; originalname: string; mimetype: string } | undefined;
   if (!file) {
@@ -592,6 +632,9 @@ export async function transcribeHandler(req: Request, res: Response) {
   const language = normalizeRequestLanguage(req.body?.language);
   const scriptMode = normalizeScriptMode(req.body?.scriptMode);
   const wantEnhance = req.body?.enhanceAudio === true || String(req.body?.enhanceAudio || "").toLowerCase() === "true";
+  const punctuation = String(req.body?.punctuation ?? "true").toLowerCase() !== "false";
+  const titleCase = String(req.body?.titleCase ?? "true").toLowerCase() !== "false";
+  const showCurseWords = String(req.body?.showCurseWords ?? "true").toLowerCase() !== "false";
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 500) : "";
   const prompt = buildTranscriptionPrompt(rawPrompt, scriptMode);
 
@@ -631,7 +674,7 @@ export async function transcribeHandler(req: Request, res: Response) {
   }
 
   try {
-    const data = await transcribeWithSpeakers(
+    const rawData = await transcribeWithSpeakers(
       audioBuffer,
       audioFilename,
       audioMime,
@@ -641,7 +684,9 @@ export async function transcribeHandler(req: Request, res: Response) {
       process.env,
       prompt
     );
-    return res.status(200).json({ success: true, data: { ...data, enhanced, scriptMode } });
+    const words = formatTranscriptionWords(rawData.words, { punctuation, titleCase, showCurseWords });
+    const data = { ...rawData, words, text: words.map((w) => w.text).join(" ") };
+    return res.status(200).json({ success: true, data: { ...data, enhanced, scriptMode, punctuation, titleCase, showCurseWords } });
   } catch (err: any) {
     if (err instanceof TranscriptionUnavailableError) {
       return res.status(503).json({ success: false, error: "TRANSCRIPTION_UNAVAILABLE", message: "Transcription is not configured on the server." });

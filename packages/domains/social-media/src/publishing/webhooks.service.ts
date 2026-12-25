@@ -347,14 +347,26 @@ export class MetaWebhooksService {
                 }
 
                 // 2. Changes (IG comments, FB feed comments, Threads replies)
+                const accMeta = (account.metadata && typeof account.metadata === 'object' ? account.metadata : {}) as Record<string, any>;
+                const selfCommentIds = new Set<string>([
+                    platformAccountId,
+                    String(account.platformAccountId || ''),
+                    String(accMeta.igMessagingId || ''),
+                    String(accMeta.igUserId || ''),
+                    String(accMeta.pageId || ''),
+                ].filter(Boolean));
+                const selfUsername = String(account.username || '').replace(/^@/, '').trim().toLowerCase();
+
                 for (const ch of Array.isArray(entry.changes) ? entry.changes : []) {
                     const val = ch?.value;
                     if (!val || !['comments', 'feed', 'replies'].includes(ch.field)) continue;
                     if (ch.field === 'feed' && (val.item !== 'comment' || (val.verb && val.verb !== 'add'))) continue;
                     const commentText = val.text || val.message || '';
                     const commentId = String(val.comment_id || val.id || '');
-                    const fromId = String(val.from?.id || '');
-                    if (!commentText || !commentId || !fromId || fromId === platformAccountId) continue; // our own replies never trigger rules
+                    const fromId = String(val.from?.id || val.from?.username || '');
+                    const fromHandleRaw = String(val.from?.username || fromId || '').replace(/^@/, '').trim().toLowerCase();
+                    if (!commentText || !commentId || !fromId) continue;
+                    if (selfCommentIds.has(fromId) || (selfUsername && fromHandleRaw && fromHandleRaw === selfUsername)) continue; // our own replies never trigger rules
                     if (!(await claim(commentId))) {
                         duplicates++;
                         continue;

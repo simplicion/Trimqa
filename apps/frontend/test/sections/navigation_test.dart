@@ -3,9 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/features/auth/login_screen.dart';
 import 'package:social_studio_mobile/features/common/feature_lock_view.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
-import 'package:social_studio_mobile/features/inbox/inbox_screen.dart';
 import 'package:social_studio_mobile/features/library/library_screen.dart';
 import 'package:social_studio_mobile/features/planner/planner_screen.dart';
+import 'package:social_studio_mobile/features/shell/extra_routes.dart';
+import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_screen.dart';
 import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
 
@@ -26,7 +27,7 @@ void main() {
     await pumpApp(tester, seededBackend());
     final screens = {
       'Planner': PlannerScreen,
-      'Inbox': InboxScreen,
+      'Engage': EngagementNavScreen,
       'Library': LibraryScreen,
       'Studio': StudioScreen,
       'Home': StudioDashboardScreen,
@@ -118,7 +119,7 @@ void main() {
     expect(find.textContaining('Unknown section'), findsOneWidget);
   });
 
-  appTest('bottom navigation displays dynamic unread notification badge on Inbox icon', (tester) async {
+  appTest('bottom navigation shows Engage tab (with Auto-DM & Leads) and no unread Inbox badge', (tester) async {
     final b = seededBackend();
     b.json('GET', '$sm/projects/:id/dashboard', {
       'success': true,
@@ -132,16 +133,7 @@ void main() {
           'publishingFailures': 0,
           'unreadInboxCount': 26,
         },
-        'attentionItems': [
-          {
-            'id': 'unread-convs',
-            'type': 'unread_inbox',
-            'title': '26 Unread Social Inquiries',
-            'description': 'Comments or messages awaiting community team response.',
-            'priority': 'medium',
-            'actionLink': '/social-projects/p1?tab=inbox'
-          }
-        ],
+        'attentionItems': [],
         'upcomingContent': [],
       },
     });
@@ -149,24 +141,23 @@ void main() {
     await pumpApp(tester, b);
     expect(find.byType(StudioDashboardScreen), findsOneWidget);
 
-    // Verify '26' badge on Inbox destination in bottom navigation bar
     final navBar = find.byType(NavigationBar);
-    final inboxBadge = find.descendant(of: navBar, matching: find.text('26'));
-    expect(inboxBadge, findsOneWidget);
+    expect(find.descendant(of: navBar, matching: find.text('26')), findsNothing);
+    expect(find.descendant(of: navBar, matching: find.text('Inbox')), findsNothing);
+    expect(find.descendant(of: navBar, matching: find.text('Engage')), findsOneWidget);
+    expect(find.text('SOON'), findsOneWidget);
 
-    // Planner has no client-approval badge once approval workflow is removed
-    final plannerBadge = find.descendant(of: navBar, matching: find.text('3'));
-    expect(plannerBadge, findsNothing);
-
-    // Tapping the Inbox destination with badge navigates to Inbox
-    b.json('GET', '$sm/inbox/conversations', {'success': true, 'conversations': []});
-    await tester.tap(find.descendant(of: navBar, matching: find.text('Inbox')));
+    await tester.tap(find.descendant(of: navBar, matching: find.text('Engage')));
     await settle(tester);
-    expect(find.byType(InboxScreen), findsOneWidget);
+    expect(find.byType(EngagementNavScreen), findsOneWidget);
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
+  });
 
-    // In InboxScreen, filter chip also highlights the unread count '26'
-    await tester.drag(find.byType(ListView).first, const Offset(-100, 0));
-    await settle(tester);
-    expect(find.text('Unread (26)'), findsOneWidget);
+  appTest('Auto Clipper section shows Coming Soon', (tester) async {
+    await pumpApp(tester, seededBackend(), location: '/projects/p1/auto_clipper');
+    expect(find.byType(AutoClipperComingSoonView), findsOneWidget);
+    expect(find.text('COMING SOON'), findsOneWidget);
+    expect(find.text('Auto Clipper'), findsWidgets);
   });
 }

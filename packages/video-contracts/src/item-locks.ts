@@ -37,7 +37,7 @@ const LABEL: Record<string, string> = {
 };
 
 /** Ops that take a main clip id and accept "all". */
-const CLIP_ALL_OPS = new Set(["changeSpeed", "rotateClip", "cleanVoice", "fadeClipAudio", "setClipVolume", "panClip"]);
+const CLIP_ALL_OPS = new Set(["changeSpeed", "rotateClip", "cleanVoice", "fadeClipAudio", "setClipVolume", "setClipOpacity", "panClip"]);
 /** Ops that cut / split / re-time footage in a time range: forbidden over a locked clip. */
 const CUT_OPS = new Set(["removeRange", "trimClip", "reorderSegment", "moveClip", "rippleDelete", "splitClip", "speedRamp", "changeSpeed", "freezeFrame"]);
 /** Ops that change the music bed. */

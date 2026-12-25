@@ -241,7 +241,7 @@ void main() {
       expect(pausedJob.hasSourceBundle, isTrue);
     });
 
-    testWidgets('VideoAgentSettingsScreen displays AI credits usage summary and Switch / New ID button', (tester) async {
+    testWidgets('VideoAgentSettingsScreen shows AI 2D Studio usage stats without duplicate Claude/encryption clutter', (tester) async {
       final futureReset = DateTime.now().toUtc().add(const Duration(hours: 4));
       final mockSnapshot = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
@@ -277,16 +277,23 @@ void main() {
         ProviderScope(
           overrides: [
             videoAgentAccountsProvider.overrideWith((ref) async => mockSnapshot),
+            videoRenderJobsProvider.overrideWith((ref) async => const <VideoRenderJob>[]),
           ],
-          child: const MaterialApp(home: VideoAgentSettingsScreen()),
+          child: const MaterialApp(
+            home: VideoAgentSettingsScreen(focusProvider: VideoAgentProvider.antigravity),
+          ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Your AI Credits & Render Usage'), findsOneWidget);
-      expect(find.text('Videos Ready'), findsOneWidget);
+      expect(find.text('AI 2D Studio'), findsOneWidget);
+      expect(find.text('Usage Statistics'), findsOneWidget);
+      expect(find.text('Videos Created'), findsOneWidget);
       expect(find.text('4'), findsOneWidget);
-      expect(find.text('Switch / New ID'), findsOneWidget);
+      expect(find.text('Editing Style'), findsOneWidget);
+      expect(find.textContaining('AES-256-GCM'), findsNothing);
+      expect(find.text('Claude Code'), findsNothing);
+      expect(find.byIcon(Icons.refresh_rounded), findsNothing);
     });
 
     test('parses VideoAgentEditingStyle with MP4 references and learned memory', () {
@@ -410,13 +417,13 @@ void main() {
       expect(overview.defaultTimezone, 'Asia/Kolkata');
       expect(overview.connectedAccounts.length, 2);
       expect(overview.connectedAccounts.first.platformTitle, 'Instagram');
-      expect(overview.byPieceId['piece_1']?.shortStatusLabel, 'AI 2D · 18:30');
+      expect(overview.byPieceId['piece_1']?.shortStatusLabel, 'Video · 18:30');
       expect(overview.byPieceId['piece_1']?.leadMinutes, 30);
       expect(overview.byPieceId['piece_2']?.isPosted, isTrue);
       expect(overview.byPieceId['piece_2']?.shortStatusLabel, 'Auto-Posted');
     });
 
-    testWidgets('CalendarAiAutomationSheet configures multi-date AI video schedule and target platforms',
+    testWidgets('CalendarAiAutomationSheet configures AI Auto Post with conditional sections & Set Automation CTA',
         (tester) async {
       final mockAccounts = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
@@ -457,9 +464,9 @@ void main() {
           'id': 'piece_day2',
           'calendarId': 'cal_test',
           'dateScheduled': '2026-12-27T00:00:00.000Z',
-          'platform': 'youtube',
-          'contentType': 'video',
-          'headline': 'Day 2 Explainer Script',
+          'platform': 'linkedin',
+          'contentType': 'Text Post',
+          'headline': 'Day 2 Text Insight',
         }),
       ];
 
@@ -483,14 +490,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Set 2D Video Automation (2 dates)'), findsOneWidget);
-      expect(find.text('30m (Default)'), findsOneWidget);
-      expect(find.textContaining('AI triggers at 17:30 (Asia/Kolkata)'), findsOneWidget);
+      expect(find.text('AI Auto Post'), findsOneWidget);
+      expect(find.text('Text Post Settings'), findsOneWidget);
+      expect(find.text('Video Settings'), findsOneWidget);
+      expect(find.text('Carousel Settings'), findsNothing); // Only shown when carousels selected
+      expect(find.text('Create Video Before'), findsNothing); // Removed completely
       expect(find.text('Instagram'), findsOneWidget);
-      expect(find.text('YouTube'), findsOneWidget);
       expect(find.text('Facebook'), findsOneWidget);
       expect(find.text('LinkedIn'), findsOneWidget);
-      expect(find.text('Enable AI 2D Auto-Pilot (2 Dates)'), findsOneWidget);
+      expect(find.text('Set Automation'), findsOneWidget);
     });
 
     test('exposes both Gemini Studio and local Piper voices in kVideoAgentVoices', () {

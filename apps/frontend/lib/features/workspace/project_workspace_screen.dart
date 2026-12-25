@@ -87,7 +87,7 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
     'engagement' => EngagementTab(project: d.project),
     'brand' => BrandTab(project: d.project),
     'accounts' => AccountsTab(project: d.project),
-    'auto_clipper' => AutoClipperStudioSheet(projectId: d.project.id),
+    'auto_clipper' => const AutoClipperComingSoonView(),
     'shared_content' => SharedContentTab(projectId: d.project.id),
     _ => SizedBox.shrink(),
   };

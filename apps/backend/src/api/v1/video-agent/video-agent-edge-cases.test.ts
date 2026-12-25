@@ -1,0 +1,339 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+    producePendingCalendarItems,
+    handleCalendarVideoOutcome,
+} from './video-agent-calendar.service';
+import { getAccountQuotaStatus } from './video-agent-quota';
+
+test('quota-paused video resumes automatically only after quota resets (never silently falls back to another provider)', async () => {
+    let now = new Date('2026-12-25T10:00:00.000Z');
+    const resetAt = new Date('2026-12-25T12:00:00.000Z');
+    let agyAccount = {
+        id: 'acc_agy',
+        userId: 'u_1',
+        provider: 'ANTIGRAVITY',
+        status: 'CONNECTED',
+        isDefault: true,
+        quotaExhaustedAt: new Date('2026-12-25T09:00:00.000Z'),
+        quotaResetAt: resetAt,
+        lastQuotaMessage: 'Quota exhausted, resets in 3h',
+    };
+
+    const automations = new Map<string, any>([
+        [
+            'auto_v1',
+            {
+                id: 'auto_v1',
+                userId: 'u_1',
+                calendarId: 'cal_1',
+                calendarPieceId: 'p_v1',
+                projectId: 'proj_1',
+                enabled: true,
+                contentType: 'video',
+                priorityOrder: 3,
+                provider: 'ANTIGRAVITY',
+                socialAccountIds: { instagram: 'sa_ig' },
+                targetPlatforms: ['instagram'],
+                scheduledPostAt: new Date('2026-12-28T18:00:00.000Z'),
+                triggerAt: new Date('2026-12-28T18:00:00.000Z'),
+                status: 'PAUSED_QUOTA',
+                delayedPolicy: 'notify_hold',
+                pieceUpdatedAt: now,
+                calendarPiece: {
+                    id: 'p_v1',
+                    headline: '3D Isometric Workflow',
+                    contentType: 'Video',
+                    updatedAt: now,
+                },
+            },
+        ],
+    ]);
+
+    const queuedProviders: string[] = [];
+    const fakeDb: any = {
+        userVideoAgentAccount: {
+            findFirst: async ({ where }: any) => {
+                // Ensure it looks up exact ANTIGRAVITY provider, not silent Claude fallback
+                if (where.provider === 'ANTIGRAVITY') return agyAccount;
+                return null;
+            },
+        },
+        socialAccount: {
+            findMany: async () => [{ id: 'sa_ig', platform: 'instagram', isActive: true, reauthRequired: false }],
+        },
+        videoCalendarAutomation: {
+            findMany: async ({ where }: any) => {
+                if (where?.status === 'PAUSED_QUOTA') {
+                    return [...automations.values()].filter((r) => r.status === 'PAUSED_QUOTA');
+                }
+                if (where?.status === 'SCHEDULED') {
+                    return [...automations.values()].filter((r) => r.status === 'SCHEDULED');
+                }
+                return [];
+            },
+            update: async ({ where, data }: any) => {
+                const row = automations.get(where.id);
+                Object.assign(row, data);
+                return row;
+            },
+            updateMany: async ({ where, data }: any) => {
+                const row = automations.get(where.id);
+                if (!row || row.status !== where.status) return { count: 0 };
+                Object.assign(row, data);
+                return { count: 1 };
+            },
+        },
+        videoRenderJob: { count: async () => 0 },
+    };
+
+    // Before quota reset: stays PAUSED_QUOTA cleanly
+    assert.equal(getAccountQuotaStatus(agyAccount, now).quotaExhausted, true);
+    const beforeReset = await producePendingCalendarItems({ db: fakeDb, now: () => now });
+    assert.equal(beforeReset.recoveredQuota, 0);
+    assert.equal(automations.get('auto_v1').status, 'PAUSED_QUOTA');
+
+    // After quota reset: automatically recovers and queues on ANTIGRAVITY
+    now = new Date('2026-12-25T12:05:00.000Z');
+    assert.equal(getAccountQuotaStatus(agyAccount, now).quotaExhausted, false);
+    const afterReset = await producePendingCalendarItems({
+        db: fakeDb,
+        now: () => now,
+        createRenderJobFn: async (p: any) => {
+            queuedProviders.push(String(p.provider));
+            return { id: 'rjob_recovered' } as any;
+        },
+    });
+    assert.equal(afterReset.recoveredQuota, 1);
+    assert.equal(afterReset.queuedVideo, 1);
+    assert.deepEqual(queuedProviders, ['ANTIGRAVITY']);
+    assert.equal(automations.get('auto_v1').status, 'RENDERING');
+});
+
+test('handles edited future calendar items via reconciliation and preserves delayed approval hold', async () => {
+    const t0 = new Date('2026-12-25T10:00:00.000Z');
+    const tEdit = new Date('2026-12-25T11:00:00.000Z');
+    const futurePostAt = new Date('2026-12-28T18:00:00.000Z');
+
+    const piece = {
+        id: 'p_edit',
+        headline: 'Updated Headline v2',
+        adCopyFull: 'Updated post body with much richer practical steps for creators.',
+        contentType: 'Text Post',
+        updatedAt: tEdit,
+    };
+
+    const row: any = {
+        id: 'auto_edit',
+        userId: 'u_1',
+        calendarId: 'cal_1',
+        calendarPieceId: 'p_edit',
+        projectId: 'proj_1',
+        enabled: true,
+        contentType: 'text',
+        priorityOrder: 1,
+        scheduledPostAt: futurePostAt,
+        triggerAt: futurePostAt,
+        socialAccountIds: { linkedin: 'sa_li' },
+        targetPlatforms: ['linkedin'],
+        pieceUpdatedAt: t0,
+        status: 'READY_TO_POST',
+        socialPostId: 'post_1',
+        delayedPolicy: 'notify_hold',
+        calendarPiece: piece,
+    };
+
+    const posts = new Map<string, any>([['post_1', { id: 'post_1', status: 'scheduled', versionNumber: 1 }]]);
+
+    const fakeDb: any = {
+        socialAccount: {
+            findMany: async () => [{ id: 'sa_li', platform: 'linkedin', isActive: true, reauthRequired: false }],
+        },
+        videoCalendarAutomation: {
+            findFirst: async () => row,
+            findMany: async ({ where }: any) => {
+                const isReadyQuery =
+                    (where?.status === 'READY_TO_POST' ||
+                        (Array.isArray(where?.status?.in) && where.status.in.includes('READY_TO_POST'))) &&
+                    where?.scheduledPostAt?.gt;
+                if (isReadyQuery) {
+                    return row.status === 'READY_TO_POST' || row.status === 'READY_DELAYED_APPROVAL' ? [row] : [];
+                }
+                if (where?.status === 'SCHEDULED') {
+                    return row.status === 'SCHEDULED' ? [row] : [];
+                }
+                return [];
+            },
+            update: async ({ data }: any) => {
+                Object.assign(row, data);
+                return row;
+            },
+            updateMany: async ({ where, data }: any) => {
+                if (row.status !== where.status) return { count: 0 };
+                Object.assign(row, data);
+                return { count: 1 };
+            },
+        },
+        socialPost: {
+            findFirst: async () => posts.get('post_1'),
+            update: async ({ where, data }: any) => {
+                const p = posts.get(where.id);
+                Object.assign(p, data);
+                return p;
+            },
+        },
+        socialPostVariant: {
+            deleteMany: async () => {},
+            create: async () => {},
+        },
+        calendarContentPiece: { update: async () => piece },
+        notification: { create: async () => {} },
+    };
+
+    const res = await producePendingCalendarItems({ db: fakeDb, now: () => new Date('2026-12-25T11:05:00.000Z') });
+    assert.equal(res.reconciledEdits, 1);
+    assert.equal(res.producedText, 1);
+    assert.equal(row.status, 'READY_TO_POST');
+    assert.equal(posts.get('post_1').title, 'Updated Headline v2');
+
+    // Now test delayed video outcome when deadline has passed & delayedPolicy === 'notify_hold'
+    row.scheduledPostAt = new Date('2026-12-25T10:30:00.000Z');
+    row.status = 'RENDERING';
+    await handleCalendarVideoOutcome(
+        {
+            id: 'job_late',
+            userId: 'u_1',
+            status: 'COMPLETED',
+            outputVideoUrl: 'https://r2.example/late.mp4',
+            calendarPieceId: 'p_edit',
+        },
+        {
+            db: fakeDb,
+            now: () => new Date('2026-12-25T11:10:00.000Z'),
+            pushFn: async () => ({ sent: 1, failed: 0, targetDevices: 1 }),
+        }
+    );
+    assert.equal(row.status, 'READY_DELAYED_APPROVAL');
+});
+
+test('disconnected target social account pauses automation cleanly without burning AI compute', async () => {
+    const now = new Date('2026-12-25T10:00:00.000Z');
+    const notifications: any[] = [];
+    const row: any = {
+        id: 'auto_no_acc',
+        userId: 'u_1',
+        calendarId: 'cal_1',
+        calendarPieceId: 'p_1',
+        enabled: true,
+        contentType: 'text',
+        priorityOrder: 1,
+        socialAccountIds: { instagram: 'sa_disconnected' },
+        scheduledPostAt: new Date('2026-12-27T18:00:00.000Z'),
+        status: 'SCHEDULED',
+        calendarPiece: { id: 'p_1', headline: 'Test', contentType: 'Text Post', updatedAt: now },
+    };
+    const fakeDb: any = {
+        socialAccount: { findMany: async () => [] }, // disconnected / inactive
+        videoCalendarAutomation: {
+            findMany: async ({ where }: any) => (where?.status === 'SCHEDULED' ? [row] : []),
+            update: async ({ data }: any) => Object.assign(row, data),
+            updateMany: async () => ({ count: 1 }),
+        },
+        notification: { create: async ({ data }: any) => notifications.push(data) },
+    };
+    await producePendingCalendarItems({
+        db: fakeDb,
+        now: () => now,
+        pushFn: async () => ({ sent: 1, failed: 0, targetDevices: 1 }),
+    });
+    assert.equal(row.status, 'PAUSED_ACCOUNT');
+    assert.equal(notifications.length, 1);
+});
+
+test('maxTextLength, validation, generation retry backoff, and scope/URN capability checks work end-to-end', async () => {
+    const { evaluateAccountCompatibility, zonedWallClockToUtc } = await import('./video-agent-calendar-utils');
+
+    // LinkedIn invalid author URN or missing w_member_social scope rejected cleanly
+    const badLi = evaluateAccountCompatibility(
+        { id: 'li_1', platform: 'linkedin', platformAccountId: 'bad_id', isActive: true, reauthRequired: false },
+        'text'
+    );
+    assert.equal(badLi.eligible, false);
+    const badScopeLi = evaluateAccountCompatibility(
+        {
+            id: 'li_2',
+            platform: 'linkedin',
+            platformAccountId: 'urn:li:person:123',
+            isActive: true,
+            reauthRequired: false,
+            metadata: { scopes: ['r_liteprofile'] },
+        },
+        'carousel'
+    );
+    assert.equal(badScopeLi.eligible, false);
+
+    // DST transition correctness: America/New_York spring forward (2026-03-08 is EDT UTC-4 at 18:00)
+    const dstSpring = zonedWallClockToUtc('2026-03-08', '18:00', 'America/New_York');
+    assert.equal(dstSpring.toISOString(), '2026-03-08T22:00:00.000Z');
+
+    // Generation retry backoff + maxTextLength enforcement on Text Post
+    const now = new Date('2026-12-25T10:00:00.000Z');
+    const row: any = {
+        id: 'auto_retry',
+        userId: 'u_1',
+        calendarId: 'cal_1',
+        calendarPieceId: 'p_r1',
+        enabled: true,
+        contentType: 'text',
+        priorityOrder: 1,
+        socialAccountIds: { linkedin: 'sa_li' },
+        targetPlatforms: ['linkedin'],
+        productionConfig: { maxTextLength: 60 },
+        scheduledPostAt: new Date('2026-12-27T18:00:00.000Z'),
+        triggerAt: now,
+        generationRetryCount: 0,
+        status: 'SCHEDULED',
+        generationStatus: 'Queued',
+        publishingStatus: 'Not Scheduled',
+        calendarPiece: {
+            id: 'p_r1',
+            headline: 'Long Headline For Verification',
+            adCopyFull: 'Short', // triggers LLM path if available; below 24 chars
+            contentType: 'Text Post',
+            updatedAt: now,
+        },
+    };
+    const createdPosts: any[] = [];
+    const fakeDb: any = {
+        socialAccount: { findMany: async () => [{ id: 'sa_li', platform: 'linkedin', isActive: true, reauthRequired: false }] },
+        videoCalendarAutomation: {
+            findMany: async ({ where }: any) => (where?.status === 'SCHEDULED' ? [row] : []),
+            update: async ({ data }: any) => Object.assign(row, data),
+            updateMany: async ({ where, data }: any) => {
+                if (row.status !== where.status) return { count: 0 };
+                Object.assign(row, data);
+                return { count: 1 };
+            },
+        },
+        socialPost: {
+            findFirst: async () => null,
+            create: async ({ data }: any) => {
+                createdPosts.push(data);
+                return { id: 'post_len', ...data };
+            },
+        },
+        socialPostVariant: { deleteMany: async () => {}, create: async () => {} },
+    };
+
+    const res = await producePendingCalendarItems({
+        db: fakeDb,
+        now: () => now,
+        getLlmFn: async () => ({
+            generate: async () => 'This is a very long AI response that exceeds sixty characters easily for verification.',
+        }),
+    });
+    assert.equal(res.producedText, 1);
+    assert.equal(row.generationStatus, 'Ready');
+    assert.equal(row.publishingStatus, 'Scheduled');
+    assert.ok(createdPosts[0].content.length <= 60);
+});

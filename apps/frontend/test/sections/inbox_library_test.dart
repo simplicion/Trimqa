@@ -1,47 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/core/widgets/universal_skeleton.dart';
 import 'package:social_studio_mobile/data/models/vault_item.dart';
 import 'package:social_studio_mobile/features/inbox/conversation_screen.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
-import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
+import 'package:social_studio_mobile/features/shell/extra_routes.dart';
 
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
 
 void main() {
-  group('Inbox', () {
-    appTest('skeleton, then conversations; tapping one opens the thread', (tester) async {
+  group('Engagement & Deep-Link Threads', () {
+    appTest('/inbox redirects cleanly to Engagement tab with Auto-DM & Leads', (tester) async {
       final b = seededBackend();
-      final gate = b.hold('GET', '$sm/inbox/conversations', {'success': true, 'conversations': [conversationJson()]});
       final h = await pumpApp(tester, b);
       h.router.go('/inbox');
       await settle(tester);
-      expect(find.byType(UniversalSkeleton), findsWidgets);
-      gate.complete();
-      await settle(tester);
-      await tester.tap(find.text('Jordan Fan'));
-      await settle(tester);
-      expect(find.byType(ConversationScreen), findsOneWidget);
-      expect(find.text('Do you ship to Canada?'), findsWidgets);
-    });
-
-    appTest('empty inbox offers "Manage social accounts" for the active project', (tester) async {
-      final b = seededBackend()..json('GET', '$sm/inbox/conversations', {'success': true, 'conversations': []});
-      await pumpApp(tester, b, location: '/inbox');
-      expect(find.text('Inbox zero'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Manage social accounts'));
-      await settle(tester);
-      expect(find.byType(ProjectWorkspaceScreen), findsOneWidget);
-      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Social Accounts')), findsOneWidget);
-    });
-
-    appTest('list error offers retry', (tester) async {
-      final b = seededBackend()..fail('GET', '$sm/inbox/conversations', 400, 'Invalid platform');
-      await pumpApp(tester, b, location: '/inbox');
-      expect(find.text('Invalid platform'), findsOneWidget);
-      expect(find.text('Try again'), findsOneWidget);
+      expect(find.byType(EngagementNavScreen), findsOneWidget);
+      expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+      expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
     });
 
     appTest('reply posts {content, senderType:agent} and reloads the thread', (tester) async {

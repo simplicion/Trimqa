@@ -501,6 +501,22 @@ export const ApplyFilterOpSchema = z.object({
   tint: z.number().min(-1).max(1).optional(),
   /** Edge darkening 0..1. */
   vignette: z.number().min(0).max(1).optional(),
+  /** Black-lift fade 0..1. */
+  fade: z.number().min(0).max(1).optional(),
+  highlights: z.number().min(-1).max(1).optional(),
+  shadows: z.number().min(-1).max(1).optional(),
+  whites: z.number().min(-1).max(1).optional(),
+  blacks: z.number().min(-1).max(1).optional(),
+  clarity: z.number().min(-1).max(1).optional(),
+  vibrance: z.number().min(-1).max(1).optional(),
+  sharpen: z.number().min(0).max(1).optional(),
+  noiseReduction: z.number().min(0).max(1).optional(),
+  hsl: z
+    .record(
+      z.enum(["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]),
+      z.object({ h: z.number().min(-1).max(1).optional(), s: z.number().min(-1).max(1).optional(), l: z.number().min(-1).max(1).optional() })
+    )
+    .optional(),
   reason: z.string().optional(),
 });
 
@@ -610,6 +626,12 @@ export const AutoCaptionsOpSchema = z.object({
    * a timeline that already has captions only restyles them: hand-fixed text, translations and positions stay.
    */
   replaceExisting: z.boolean().optional().describe("true ONLY when the creator explicitly asks to redo/regenerate the captions from scratch. Otherwise existing captions are restyled, never rewritten."),
+  /** Keep punctuation in generated captions (default true). */
+  punctuation: z.boolean().default(true).optional(),
+  /** Format generated captions in Title Case (default true). */
+  titleCase: z.boolean().default(true).optional(),
+  /** Show curse/profane words unmasked (default true; false masks them). */
+  showCurseWords: z.boolean().default(true).optional(),
   reason: z.string().optional(),
 });
 
@@ -778,6 +800,13 @@ export const SetClipVolumeOpSchema = z.object({
   volumeDb: z.number().min(-60).max(12),
 });
 
+export const SetClipOpacityOpSchema = z.object({
+  type: z.literal("setClipOpacity"),
+  clipId: z.string().min(1).describe('Main clip id, or "all".'),
+  opacity: z.number().min(0).max(1).describe("Picture opacity 0..1 (1 = fully opaque)."),
+  reason: z.string().optional(),
+});
+
 export const SetCropOpSchema = z.object({
   type: z.literal("setCrop"),
   clipId: z.string().min(1),
@@ -843,9 +872,25 @@ export const ApplyProTemplateOpSchema = z.object({
   reason: z.string().optional(),
 });
 
+export const EditRecipeIdSchema = z.enum([
+  "clean_founder",
+  "fast_viral",
+  "podcast_gold",
+  "minimal_white_orange",
+  "cinematic_film",
+]);
+
+export const ApplyEditTemplateOpSchema = z.object({
+  type: z.literal("applyEditTemplate"),
+  templateId: EditRecipeIdSchema.describe("Curated 1-tap Pro Edit Template: clean_founder, fast_viral, podcast_gold, minimal_white_orange, or cinematic_film."),
+  hookText: z.string().max(120).optional(),
+  reason: z.string().optional(),
+});
+
 export type RenderMotionGraphicOp = z.infer<typeof RenderMotionGraphicOpSchema>;
 export type AddScene2DOp = z.infer<typeof AddScene2DOpSchema>;
 export type ApplyProTemplateOp = z.infer<typeof ApplyProTemplateOpSchema>;
+export type ApplyEditTemplateOp = z.infer<typeof ApplyEditTemplateOpSchema>;
 
 export const CreativeOperationSchema = z.discriminatedUnion("type", [
   RemoveRangeOpSchema,
@@ -907,6 +952,7 @@ export const CreativeOperationSchema = z.discriminatedUnion("type", [
   ChangeMusicTrackOpSchema,
   SetSfxVolumeOpSchema,
   SetClipVolumeOpSchema,
+  SetClipOpacityOpSchema,
   SetCropOpSchema,
   PanClipOpSchema,
   MuteTrackOpSchema,
@@ -914,6 +960,7 @@ export const CreativeOperationSchema = z.discriminatedUnion("type", [
   JLCutOpSchema,
   AddScene2DOpSchema,
   ApplyProTemplateOpSchema,
+  ApplyEditTemplateOpSchema,
   ProEffectOpSchema,
   ProTransitionOpSchema,
   ProChromaKeyOpSchema,

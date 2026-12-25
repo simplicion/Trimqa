@@ -287,6 +287,15 @@ export function applyUpdateOp(ir: EditIR, op: CreativeOperation, opts: { sources
       return { ok: true, message: `Set the sound of ${op.clipId === "all" ? "every clip" : `clip ${op.clipId}`} to ${op.volumeDb} dB` };
     }
 
+    case "setClipOpacity": {
+      const clips = mainClips(ir).filter((c) => op.clipId === "all" || c.id === op.clipId);
+      if (!clips.length) return { ok: false, message: `no main clip "${op.clipId}"` };
+      for (const c of clips) {
+        c.transform = { ...c.transform, opacity: Math.min(1, Math.max(0, op.opacity)) };
+      }
+      return { ok: true, message: `Set opacity of ${op.clipId === "all" ? "every clip" : `clip ${op.clipId}`} to ${Math.round(op.opacity * 100)}%` };
+    }
+
     case "jlCut": {
       const clips = [...mainClips(ir)].sort((a, b) => sec(a.timelineRange.start) - sec(b.timelineRange.start));
       const i = clips.findIndex((x) => x.id === op.clipId);

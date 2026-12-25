@@ -298,6 +298,128 @@ export class ContentCalendarService {
             }
         });
 
+        await this.recalculateCalendarCounts(piece.calendarId);
         return mappedPiece;
+    }
+
+    static async recalculateCalendarCounts(calendarId: string) {
+        const db = getDb();
+        const rows: any[] = await db.calendarContentPiece
+            .findMany({
+                where: { calendarId },
+                select: { contentType: true },
+            })
+            .catch(() => []);
+        const norm = (v: unknown) => String(v || '').toLowerCase().trim();
+        const reelsCount = rows.filter((p) => ['reel', 'video', 'tiktok', 'short'].some((k) => norm(p.contentType).includes(k))).length;
+        const carouselsCount = rows.filter((p) => norm(p.contentType).includes('carousel') || norm(p.contentType) === 'slides').length;
+        const postsCount = rows.length - reelsCount - carouselsCount;
+        await db.contentCalendar
+            .update({
+                where: { id: calendarId },
+                data: {
+                    totalPieces: rows.length,
+                    reelsCount,
+                    postsCount,
+                    carouselsCount,
+                },
+            })
+            .catch(() => {});
+    }
+
+    static async createCalendarPiece(calendarId: string, body: any, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        const calendar = await this.ownedCalendar(calendarId, userId);
+        const db = getDb();
+
+        const rawType = String(body.contentType || 'Text Post').trim();
+        const tagsStr = Array.isArray(body.hashtags)
+            ? body.hashtags.join(', ')
+            : String(body.hashtags || body.hashtagsResearched || '');
+        const dateVal = body.dateScheduled ? new Date(body.dateScheduled) : new Date();
+        const start = calendar.startDate ? new Date(calendar.startDate) : dateVal;
+        const weekNumber = Math.max(
+            1,
+            Number(body.weekNumber) || Math.floor(Math.max(0, dateVal.getTime() - start.getTime()) / (7 * 86_400_000)) + 1
+        );
+
+        const created = await db.calendarContentPiece.create({
+            data: {
+                calendarId: calendar.id,
+                userId,
+                dateScheduled: dateVal,
+                platform: String(body.platform || 'Multi').trim() || 'Multi',
+                contentType: rawType || 'Text Post',
+                pillar: String(body.pillar || 'General').trim() || 'General',
+                headline: String(body.headline || '').trim(),
+                adCopyFull: String(body.adCopyFull || '').trim(),
+                videoScriptOrHooks:
+                    typeof body.videoScriptOrHooks === 'object'
+                        ? JSON.stringify(body.videoScriptOrHooks)
+                        : String(body.videoScriptOrHooks || ''),
+                visualAssetsBrief:
+                    typeof body.visualAssetsBrief === 'object'
+                        ? JSON.stringify(body.visualAssetsBrief)
+                        : String(body.visualAssetsBrief || ''),
+                hashtagsResearched: tagsStr,
+                callToAction: String(body.callToAction || '').trim(),
+                postingTimeTz: String(body.postingTimeTz || '').trim(),
+                notes: String(body.notes || '').trim(),
+                status: String(body.status || 'ready').trim() || 'ready',
+                weekNumber,
+                viralScore: Number(body.viralScore || 5),
+            },
+        });
+
+        await this.recalculateCalendarCounts(calendar.id);
+        return expandAutopilotFields({
+            ...created,
+            _id: created.id,
+            hashtags: tagsStr
+                ? tagsStr.split(',').map((s: string) => s.trim()).filter(Boolean)
+                : [],
+            engagementTarget: {
+                estimatedImpressions: created.engagementTargetEstimatedImpressions || 0,
+                estimatedEngagementPercent: created.engagementTargetEstimatedEngagementPercent || 0,
+            },
+        });
+    }
+
+    static async deleteCalendarPiece(calendarId: string, pieceId: string, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        await this.ownedCalendar(calendarId, userId);
+        const db = getDb();
+        const scope: any = { ...pieceScope(pieceId, userId), calendarId };
+        const existing = await db.calendarContentPiece.findFirst({ where: scope, select: { id: true } });
+        if (!existing) throw notFound('Calendar piece');
+
+        // Reconcile pending automation work: cancel active render jobs and un-published scheduled posts for this piece.
+        if (db.videoRenderJob?.updateMany) {
+            await db.videoRenderJob
+                .updateMany({
+                    where: {
+                        userId,
+                        calendarPieceId: existing.id,
+                        status: { in: ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
+                    },
+                    data: { status: 'CANCELLED', progressMessage: 'Calendar piece deleted by user.', completedAt: new Date() },
+                })
+                .catch(() => null);
+        }
+        if (db.socialPost?.deleteMany) {
+            await db.socialPost
+                .deleteMany({
+                    where: {
+                        userId,
+                        calendarPieceId: existing.id,
+                        status: { in: ['draft', 'scheduled', 'approved'] },
+                    },
+                })
+                .catch(() => null);
+        }
+
+        await db.calendarContentPiece.delete({ where: { id: existing.id } });
+        await this.recalculateCalendarCounts(calendarId);
+        return { deleted: true, id: existing.id };
     }
 }

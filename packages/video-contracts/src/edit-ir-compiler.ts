@@ -535,6 +535,30 @@ export class EditIRCompiler {
             appliedOperations.push(`Applied '${tpl.name}' 2D Pro Template across ${updated.tracks.scenes2d.length} scene(s)`);
             break;
           }
+          case "applyEditTemplate": {
+            const presets: Record<string, { filter: any; cap: string; trans: string; fx?: { effect: string; intensity: number }; lufs: number }> = {
+              clean_founder: { filter: { preset: "NORMAL", contrast: 1.06, saturation: 1.04, highlights: -0.08, shadows: 0.14, clarity: 0.18, sharpen: 0.22, vibrance: 0.12 }, cap: "FOUNDER_PUNCH", trans: "dissolve", lufs: -14 },
+              fast_viral: { filter: { preset: "VIVID", contrast: 1.12, saturation: 1.08, clarity: 0.24, vibrance: 0.20, sharpen: 0.28, vignette: 0.18 }, cap: "SPOTLIGHT_WORD", trans: "whipPan", fx: { effect: "zoomPulse", intensity: 0.28 }, lufs: -14 },
+              podcast_gold: { filter: { preset: "NORMAL", temperature: 0.10, contrast: 1.05, shadows: 0.12, highlights: -0.10, noiseReduction: 0.20, sharpen: 0.18 }, cap: "PODCAST_DUO", trans: "dissolve", lufs: -14 },
+              minimal_white_orange: { filter: { preset: "NORMAL", exposure: 0.08, whites: 0.10, clarity: 0.12, vibrance: 0.10, vignette: 0.10 }, cap: "MUMBAI_STUDIO", trans: "fadeToBlack", lufs: -14 },
+              cinematic_film: { filter: { preset: "CINEMATIC_TEAL_ORANGE", contrast: 1.08, fade: 0.15, vignette: 0.32, highlights: -0.15, shadows: 0.16, clarity: 0.15 }, cap: "LIQUID_GLASS", trans: "fadeToBlack", fx: { effect: "filmGrain", intensity: 0.25 }, lufs: -14 },
+            };
+            const recipe = presets[op.templateId] ?? presets.clean_founder;
+            this.applyFilter(updated, { type: "applyFilter", ...recipe.filter });
+            const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
+            pro.effects = recipe.fx ? [recipe.fx as any] : [];
+            pro.transitions = [{ transitionType: recipe.trans as any, durationSec: 0.35 }];
+            pro.audioMaster = { ...(pro.audioMaster || {}), equalizerPreset: "voice_clarity", maxLoudnessLufs: recipe.lufs };
+            if (updated.tracks.captionTrack.some((c) => c.role !== "title")) {
+              const capTpl = resolveCaptionTemplate(recipe.cap);
+              if (capTpl) applyTemplateToCaptions(updated, capTpl, { owned: ownedCaptionFields });
+            }
+            if (op.hookText?.trim() && !updated.tracks.captionTrack.some((c) => c.role === "title")) {
+              this.applyAddText(updated, { type: "addText", text: op.hookText.trim(), startSec: 0, durationSec: 3.0, style: "bold-banner" });
+            }
+            appliedOperations.push(`Applied '${op.templateId}' Pro Edit Template`);
+            break;
+          }
           case "proEffect": {
             const pro = (updated.tracks.proEngine = { ...(updated.tracks.proEngine || {}) });
             const base = op.clearExisting ? [] : [...(pro.effects || [])];
@@ -694,6 +718,7 @@ export class EditIRCompiler {
           case "changeMusicTrack":
           case "setSfxVolume":
           case "setClipVolume":
+          case "setClipOpacity":
           case "setCrop":
           case "panClip":
           case "muteTrack":
@@ -1798,6 +1823,16 @@ export class EditIRCompiler {
           ...(op.temperature !== undefined ? { temperature: op.temperature * 100 } : {}),
           ...(op.tint !== undefined ? { tint: op.tint * 100 } : {}),
           ...(op.vignette !== undefined ? { vignette: op.vignette * 100 } : {}),
+          ...(op.fade !== undefined ? { fade: op.fade * 100 } : {}),
+          ...(op.highlights !== undefined ? { highlights: op.highlights * 100 } : {}),
+          ...(op.shadows !== undefined ? { shadows: op.shadows * 100 } : {}),
+          ...(op.whites !== undefined ? { whites: op.whites * 100 } : {}),
+          ...(op.blacks !== undefined ? { blacks: op.blacks * 100 } : {}),
+          ...(op.clarity !== undefined ? { clarity: op.clarity * 100 } : {}),
+          ...(op.vibrance !== undefined ? { vibrance: op.vibrance * 100 } : {}),
+          ...(op.sharpen !== undefined ? { sharpen: op.sharpen * 100 } : {}),
+          ...(op.noiseReduction !== undefined ? { noiseReduction: op.noiseReduction * 100 } : {}),
+          ...(op.hsl ? { hsl: op.hsl } : {}),
         };
       }
     }

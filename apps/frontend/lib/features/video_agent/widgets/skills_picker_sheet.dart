@@ -5,15 +5,21 @@ import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 
-/// Searchable bottom sheet for selecting built-in + private custom 2D video skills.
+/// Searchable bottom sheet for selecting built-in + private custom AI skills compatible with chosen content types.
 class SkillsPickerSheet extends ConsumerStatefulWidget {
-  const SkillsPickerSheet({super.key, required this.initialSelectedIds});
+  const SkillsPickerSheet({
+    super.key,
+    required this.initialSelectedIds,
+    this.compatibleContentTypes,
+  });
 
   final Set<String> initialSelectedIds;
+  final Set<String>? compatibleContentTypes;
 
   static Future<Set<String>?> show(
     BuildContext context, {
     required Set<String> initialSelectedIds,
+    Set<String>? compatibleContentTypes,
   }) {
     return showModalBottomSheet<Set<String>>(
       context: context,
@@ -22,7 +28,10 @@ class SkillsPickerSheet extends ConsumerStatefulWidget {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      builder: (_) => SkillsPickerSheet(initialSelectedIds: initialSelectedIds),
+      builder: (_) => SkillsPickerSheet(
+        initialSelectedIds: initialSelectedIds,
+        compatibleContentTypes: compatibleContentTypes,
+      ),
     );
   }
 
@@ -242,7 +251,20 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                 child: Text('Could not load skills: $err', style: TextStyle(color: textSecondary)),
               ),
               data: (catalog) {
-                final filtered = catalog.skills.where((s) {
+                final types = widget.compatibleContentTypes;
+                final includesVideo = types == null || types.isEmpty || types.contains('video');
+                final videoOnlyCats = {'3d_cgi', '2d_animation', 'audio_voice', 'reel_engine'};
+                bool isCompatibleSkill(VideoAgentSkill s) {
+                  if (includesVideo || s.isCustom) return true;
+                  return !videoOnlyCats.contains(s.category);
+                }
+
+                final compatibleSkills = catalog.skills.where(isCompatibleSkill).toList();
+                final visibleCategories = catalog.categories
+                    .where((c) => includesVideo || !videoOnlyCats.contains(c.id))
+                    .toList();
+
+                final filtered = compatibleSkills.where((s) {
                   if (_selectedCategory != 'all') {
                     if (_selectedCategory == 'custom' && !s.isCustom) return false;
                     if (_selectedCategory != 'custom' && s.category != _selectedCategory) return false;
@@ -262,7 +284,7 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                         scrollDirection: Axis.horizontal,
                         children: [
                           _catChip('all', 'All', surface, border, textSecondary),
-                          for (final c in catalog.categories) _catChip(c.id, c.label, surface, border, textSecondary),
+                          for (final c in visibleCategories) _catChip(c.id, c.label, surface, border, textSecondary),
                         ],
                       ),
                     ),

@@ -39,8 +39,26 @@ object ShareIntakeHelper {
         return action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE
     }
 
+    data class FastShareMeta(
+        val text: String?,
+        val url: String?,
+        val mimeType: String,
+        val platformHint: String,
+        val uris: List<Uri>,
+    ) {
+        fun toPreparingMap(): Map<String, Any?> = mapOf(
+            "preparing" to true,
+            "text" to text,
+            "url" to url,
+            "mimeType" to mimeType,
+            "platformHint" to platformHint,
+            "files" to emptyList<Map<String, String>>(),
+            "receivedAtMs" to System.currentTimeMillis(),
+        )
+    }
+
     @Suppress("DEPRECATION")
-    fun extractPayload(context: Context, intent: Intent?): Map<String, Any?>? {
+    fun extractFastMeta(intent: Intent?): FastShareMeta? {
         if (intent == null || !isShareIntent(intent)) return null
         val mime = intent.type ?: "*/*"
         val extraText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -68,22 +86,37 @@ object ShareIntakeHelper {
             if (streams != null) uris.addAll(streams.take(MAX_SHARE_FILES))
         }
 
+        if (combinedText == null && uris.isEmpty()) return null
+        return FastShareMeta(
+            text = combinedText,
+            url = firstUrl,
+            mimeType = mime,
+            platformHint = detectPlatform(firstUrl, combinedText),
+            uris = uris.take(MAX_SHARE_FILES),
+        )
+    }
+
+    fun buildPayloadFromMeta(context: Context, meta: FastShareMeta): Map<String, Any?>? {
         val copiedFiles = mutableListOf<Map<String, String>>()
         val cacheDir = File(context.cacheDir, "shared_intake").apply { mkdirs() }
-        for (uri in uris.take(MAX_SHARE_FILES)) {
-            val copied = copyUriToCache(context, uri, mime, cacheDir) ?: continue
+        for (uri in meta.uris.take(MAX_SHARE_FILES)) {
+            val copied = copyUriToCache(context, uri, meta.mimeType, cacheDir) ?: continue
             copiedFiles.add(copied)
         }
-
-        if (combinedText == null && copiedFiles.isEmpty()) return null
+        if (meta.text == null && copiedFiles.isEmpty()) return null
         return mapOf(
-            "text" to combinedText,
-            "url" to firstUrl,
-            "mimeType" to mime,
-            "platformHint" to detectPlatform(firstUrl, combinedText),
+            "text" to meta.text,
+            "url" to meta.url,
+            "mimeType" to meta.mimeType,
+            "platformHint" to meta.platformHint,
             "files" to copiedFiles,
             "receivedAtMs" to System.currentTimeMillis(),
         )
+    }
+
+    fun extractPayload(context: Context, intent: Intent?): Map<String, Any?>? {
+        val meta = extractFastMeta(intent) ?: return null
+        return buildPayloadFromMeta(context, meta)
     }
 
     private fun copyUriToCache(context: Context, uri: Uri, fallbackMime: String, cacheDir: File): Map<String, String>? {

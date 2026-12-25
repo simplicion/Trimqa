@@ -343,6 +343,23 @@ class VideoAgentApi {
     await _client.delete('$_base/jobs/$jobId');
   }
 
+  Future<Map<String, dynamic>> deleteCheckpoint(String jobId) async {
+    return _client.delete('$_base/jobs/$jobId/checkpoint');
+  }
+
+  Future<Map<String, dynamic>> batchDeleteJobs({
+    required List<String> jobIds,
+    required String target, // 'history' | 'checkpoints'
+  }) async {
+    return _client.post(
+      '$_base/jobs/batch-delete',
+      body: {
+        'jobIds': jobIds,
+        'target': target,
+      },
+    );
+  }
+
   Future<CalendarAutomationOverview> listCalendarAutomations(String calendarId) async {
     final json = await _client.get('$_base/calendar-automation/$calendarId');
     return CalendarAutomationOverview.fromJson(json);
@@ -360,8 +377,9 @@ class VideoAgentApi {
     int durationSec = 60,
     required String postingTime,
     required String timezone,
-    int leadMinutes = 30,
     required List<String> socialAccountIds,
+    Map<String, dynamic> productionConfig = const {},
+    String delayedPolicy = 'notify_hold',
   }) async {
     final json = await _client.post(
       '$_base/calendar-automation/batch',
@@ -377,8 +395,9 @@ class VideoAgentApi {
         'durationSec': durationSec,
         'postingTime': postingTime,
         'timezone': timezone,
-        'leadMinutes': leadMinutes,
         'socialAccountIds': socialAccountIds,
+        if (productionConfig.isNotEmpty) 'productionConfig': productionConfig,
+        'delayedPolicy': delayedPolicy,
       },
     );
     final rawList = (json['automations'] as List?) ?? const [];
@@ -386,6 +405,10 @@ class VideoAgentApi {
         .whereType<Map>()
         .map((e) => VideoCalendarAutomation.fromJson(Map<String, dynamic>.from(e)))
         .toList();
+  }
+
+  Future<Map<String, dynamic>> publishDelayedAutomation(String automationId) {
+    return _client.post('$_base/calendar-automation/$automationId/publish-delayed');
   }
 
   Future<int> disableCalendarAi2dBatch({

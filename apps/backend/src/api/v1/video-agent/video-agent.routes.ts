@@ -17,10 +17,12 @@ import {
 } from './video-agent-guard';
 import {
     VideoAgentError,
+    batchDeleteUserRenderItems,
     cancelUserRenderJob,
     completeAgentAuthSession,
     connectAgentApiKey,
     createRenderJob,
+    deleteUserJobCheckpoint,
     deleteUserRenderJob,
     disconnectAgentProvider,
     getUserRenderJob,
@@ -48,6 +50,7 @@ import {
     updateUserEditingStyle,
 } from './video-agent-styles.service';
 import {
+    approveDelayedAutomation,
     disableCalendarAi2dBatch,
     listCalendarAi2dAutomations,
     scheduleCalendarAi2dBatch,
@@ -374,6 +377,10 @@ router.post('/calendar-automation/batch', async (req: AuthenticatedRequest, res:
             timezone: body.timezone ? String(body.timezone) : undefined,
             leadMinutes: body.leadMinutes !== undefined ? Number(body.leadMinutes) : undefined,
             socialAccountIds: Array.isArray(body.socialAccountIds) ? body.socialAccountIds.map(String) : [],
+            productionConfig:
+                body.productionConfig && typeof body.productionConfig === 'object' ? body.productionConfig : {},
+            delayedPolicy:
+                body.delayedPolicy === 'auto_publish_when_ready' ? 'auto_publish_when_ready' : 'notify_hold',
         });
         return res.status(201).json({ success: true, ...out });
     } catch (err) {
@@ -405,6 +412,19 @@ router.post('/calendar-automation/:id/trigger-now', async (req: AuthenticatedReq
             automationId: String(req.params.id),
         });
         return res.status(201).json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/calendar-automation/:id/publish-delayed', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const out = await approveDelayedAutomation({
+            userId,
+            automationId: String(req.params.id),
+        });
+        return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
     }
@@ -627,6 +647,28 @@ router.delete('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const out = await deleteUserRenderJob({ userId, jobId: String(req.params.id) });
+        return res.json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.delete('/jobs/:id/checkpoint', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const out = await deleteUserJobCheckpoint({ userId, jobId: String(req.params.id) });
+        return res.json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/jobs/batch-delete', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const jobIds = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : [];
+        const target = req.body?.target === 'checkpoints' ? 'checkpoints' : 'history';
+        const out = await batchDeleteUserRenderItems({ userId, jobIds, target });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);

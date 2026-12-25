@@ -87,7 +87,7 @@ test('instagram comment: like + public reply + private reply are real provider c
     assert.equal(out.commentLiked, true);
     assert.match(out.publicReplySent!, /@jane/);
     assert.match(out.dmSent!, /https:\/\/example\.com\/bp/);
-    assert.ok(calls.some((c) => c.endsWith('/c-1/likes')));
+    assert.ok(calls.some((c) => c.endsWith('/ig-1/likes')));
     assert.ok(calls.some((c) => c.endsWith('/c-1/replies')));
     assert.ok(calls.some((c) => c.endsWith('/ig-1/messages')));
     const log = db.socialInteractionLog.rows[0];

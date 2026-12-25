@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Size;
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:pro_video_editor/pro_video_editor.dart' as pro;
 
 import '../../core/native_engine/media_engine_service.dart';
@@ -13,8 +14,11 @@ import '../director/ai_director_service.dart';
 import '../director/local_director_planner.dart';
 import '../director/vision_service.dart';
 import 'caption_catalog.dart';
+import 'caption_formatting.dart';
 import 'caption_template_apply.dart';
+import 'caption_tools.dart';
 import 'caption_v2_painter.dart';
+import 'pro_editor/pro_clips_sync.dart';
 import 'pro_editor/pro_director_bridge.dart';
 import 'studio_drafts_service.dart';
 import 'studio_telemetry.dart';
@@ -103,6 +107,7 @@ class StudioController extends ChangeNotifier {
     this.aspect = '9:16',
     this.draftId,
     this.onDraftSaved,
+    this.requestMicPermission,
   });
 
   final AiDirectorService director;
@@ -117,6 +122,7 @@ class StudioController extends ChangeNotifier {
   final String aspect;
   String? draftId;
   final Future<void> Function(StudioDraft draft)? onDraftSaved;
+  final Future<bool> Function()? requestMicPermission;
 
   /// Injected by [StudioSessionScreen] so [ExportSheet] delegates rendering to
   /// `ProVideoEditor.instance.renderVideoToFile` with live editor parameters.
@@ -132,6 +138,30 @@ class StudioController extends ChangeNotifier {
   final Map<String, String> _sourcePaths = {};
   Map<String, String> get sourcePaths => Map.unmodifiable(_sourcePaths);
   Map<String, String> get assetPaths => sourcePaths;
+
+  void addSourcePath(String assetId, String path) {
+    if (path.isNotEmpty) _sourcePaths[assetId] = path;
+  }
+
+  int _selectedClipIndex = 0;
+  int get selectedClipIndex {
+    final len = _ir?.clips.length ?? 0;
+    if (len == 0) return 0;
+    return _selectedClipIndex.clamp(0, len - 1);
+  }
+
+  void selectClip(int index) {
+    final len = _ir?.clips.length ?? 0;
+    _selectedClipIndex = len == 0 ? 0 : index.clamp(0, len - 1);
+    _safeNotify();
+  }
+
+  int? _voiceoverStartMs;
+  int? get voiceoverStartMs => _voiceoverStartMs;
+  bool get recordingVoiceover => _voiceoverStartMs != null;
+
+  /// Optional preview playback callback hooked by StudioSessionScreen.
+  void Function(bool play)? onPreviewPlayback;
 
   VideoMetadata? _metadata;
   VideoMetadata? get metadata => _metadata;
@@ -173,6 +203,14 @@ class StudioController extends ChangeNotifier {
 
   String? _selectedCaptionTemplateId;
   String? get selectedCaptionTemplateId => _selectedCaptionTemplateId;
+
+  TranscriptionPreferences _transcriptionPrefs = TranscriptionPreferences.defaults;
+  TranscriptionPreferences get transcriptionPrefs => _transcriptionPrefs;
+
+  void setTranscriptionPreferences(TranscriptionPreferences prefs) {
+    _transcriptionPrefs = prefs;
+    _safeNotify();
+  }
 
   CaptionOverrides _pendingCaptionOverrides = const CaptionOverrides();
   CaptionOverrides get pendingCaptionOverrides => _pendingCaptionOverrides;
@@ -245,7 +283,7 @@ class StudioController extends ChangeNotifier {
     MobileEditIr? initialIr,
     int initialPlayheadMs = 0,
     String? draftId,
-    bool autoTranscribe = true,
+    bool autoTranscribe = false,
   }) async {
     _sourcePath = path;
     _sourcePaths['primary'] = path;
@@ -413,28 +451,39 @@ class StudioController extends ChangeNotifier {
     String language = 'auto',
     String scriptMode = 'native',
     bool enhanceAudio = false,
+    bool punctuation = true,
+    bool titleCase = true,
+    bool showCurseWords = true,
   }) async {
     final path = _sourcePath;
     if (path == null || _transcriptState == TranscriptState.running) return;
     _transcriptState = TranscriptState.running;
     _transcriptError = null;
     if (language != 'auto') _spokenLanguage = language;
+    _transcriptionPrefs = TranscriptionPreferences(
+      punctuation: punctuation,
+      titleCase: titleCase,
+      showCurseWords: showCurseWords,
+    );
     _safeNotify();
 
     try {
       final tmp = await getTemporaryDirectory();
       final wavPath = '${tmp.path}/stt_${DateTime.now().microsecondsSinceEpoch}.m4a';
       final audio = await MediaEngineService.extractAudio(sourcePath: path, destPath: wavPath);
-      final result = await transcriber.transcribe(
+      final rawResult = await transcriber.transcribe(
         audio.path,
         language: language,
         prompt: script,
         enhanceAudio: enhanceAudio,
         scriptMode: scriptMode,
+        punctuation: punctuation,
+        titleCase: titleCase,
+        showCurseWords: showCurseWords,
       );
-      _transcript = result;
-      if (result.language.isNotEmpty && result.language != 'und') {
-        _spokenLanguage ??= result.language;
+      _transcript = CaptionFormatting.formatTranscript(rawResult, _transcriptionPrefs);
+      if (_transcript!.language.isNotEmpty && _transcript!.language != 'und') {
+        _spokenLanguage ??= _transcript!.language;
       }
       _transcriptState = TranscriptState.ready;
       _safeNotify();
@@ -444,6 +493,55 @@ class StudioController extends ChangeNotifier {
       StudioTelemetry.recordError('studio.transcribe', e);
       _safeNotify();
     }
+  }
+
+  /// Generates formatted word-timed captions onto the timeline using the selected template & toggles.
+  void generateCaptionsFromTranscript({
+    String? templateId,
+    TranscriptionPreferences? prefs,
+    bool autoEmojis = false,
+  }) {
+    final wordsList = words;
+    if (wordsList.isEmpty || _ir == null) return;
+    final p = prefs ?? _transcriptionPrefs;
+    final chunks = <EditIrCaption>[];
+    for (var i = 0; i < wordsList.length; i += 4) {
+      final slice = wordsList.sublist(i, (i + 4).clamp(0, wordsList.length));
+      final baseWords = [
+        for (final w in slice) EditIrWord(text: w.text, startMs: w.startMs, endMs: w.endMs),
+      ];
+      final style = CaptionTemplateApply.captionStyle('CLEAN');
+      chunks.add(EditIrCaption(
+        id: 'cap_${chunks.length + 1}_${slice.first.startMs}',
+        startMs: slice.first.startMs,
+        endMs: slice.last.endMs,
+        text: slice.map((w) => w.text).join(' '),
+        words: baseWords,
+        style: style,
+        language: _spokenLanguage,
+      ));
+    }
+
+    var formattedChunks = CaptionFormatting.formatCaptions(chunks, p);
+    final chosenId = templateId ?? _selectedCaptionTemplateId ?? CaptionCatalog.templates.first.id;
+    _selectedCaptionTemplateId = chosenId;
+
+    apply(
+      (cur) {
+        var next = cur.copyWith(captions: [
+          ...cur.captions.where((c) => c.kind != 'caption'),
+          ...formattedChunks,
+        ]);
+        if (autoEmojis) next = CaptionTools.insertAutoEmojis(next);
+        return CaptionTemplateApply.applyTemplate(
+          next,
+          chosenId,
+          overrides: _pendingCaptionOverrides,
+          languageCode: _spokenLanguage,
+        );
+      },
+      done: 'Generated speech captions',
+    );
   }
 
   /// Generates word-timed captions directly from a creator-pasted script.
@@ -462,45 +560,91 @@ class StudioController extends ChangeNotifier {
       cursor = end;
       if (cursor >= totalMs) break;
     }
-    _transcript = Transcript(
-      language: _spokenLanguage ?? 'en',
-      durationMs: totalMs,
-      text: trimmed,
-      words: generatedWords,
+    _transcript = CaptionFormatting.formatTranscript(
+      Transcript(
+        language: _spokenLanguage ?? 'en',
+        durationMs: totalMs,
+        text: trimmed,
+        words: generatedWords,
+      ),
+      _transcriptionPrefs,
     );
     _transcriptState = TranscriptState.ready;
     _transcriptError = null;
+    generateCaptionsFromTranscript();
+  }
 
-    final chunks = <EditIrCaption>[];
-    for (var i = 0; i < generatedWords.length; i += 4) {
-      final slice = generatedWords.sublist(i, (i + 4).clamp(0, generatedWords.length));
-      final baseWords = [
-        for (final w in slice) EditIrWord(text: w.text, startMs: w.startMs, endMs: w.endMs),
-      ];
-      final style = CaptionTemplateApply.captionStyle('CLEAN');
-      chunks.add(EditIrCaption(
-        id: 'cap_script_${chunks.length + 1}',
-        startMs: slice.first.startMs,
-        endMs: slice.last.endMs,
-        text: slice.map((w) => w.text).join(' '),
-        words: baseWords,
-        style: style,
-        language: _spokenLanguage,
-      ));
+  // ── Voiceover Microphone Recording & AI Narration ─────────────────────────
+  Future<void> startVoiceover() async {
+    if (_ir == null || recordingVoiceover) return;
+    final granted = requestMicPermission != null
+        ? await requestMicPermission!()
+        : (await Permission.microphone.request()).isGranted;
+    if (!granted) {
+      throw MediaEngineException(
+        'PERMISSION_DENIED',
+        'Allow microphone access to record a voiceover.',
+      );
     }
+    final path = await MediaEngineService.getVoiceoverPath(
+      'vo_${DateTime.now().millisecondsSinceEpoch}.m4a',
+    );
+    _voiceoverStartMs = _playheadMs;
+    await MediaEngineService.startVoiceRecording(path);
+    _safeNotify();
+    onPreviewPlayback?.call(true);
+  }
 
-    final templateId = _selectedCaptionTemplateId ?? CaptionCatalog.templates.first.id;
+  Future<void> stopVoiceover() async {
+    final at = _voiceoverStartMs;
+    if (at == null) return;
+    _voiceoverStartMs = null;
+    onPreviewPlayback?.call(false);
+    _safeNotify();
+    final r = await MediaEngineService.stopVoiceRecording();
+    final assetId = 'vo_asset_${DateTime.now().millisecondsSinceEpoch}';
+    _sourcePaths[assetId] = r.path;
     apply(
-      (cur) {
-        final seeded = cur.copyWith(captions: [...cur.captions.where((c) => c.kind != 'caption'), ...chunks]);
-        return CaptionTemplateApply.applyTemplate(
-          seeded,
-          templateId,
-          overrides: _pendingCaptionOverrides,
-          languageCode: _spokenLanguage,
-        );
-      },
-      done: 'Captions generated from script',
+      (ir) => ProClipsSync.addVoiceover(
+        ir,
+        assetId: assetId,
+        atMs: at,
+        durationMs: r.durationMs,
+      ),
+      done: 'Recorded voiceover added',
+    );
+  }
+
+  Future<void> cancelVoiceover() async {
+    if (!recordingVoiceover) return;
+    _voiceoverStartMs = null;
+    onPreviewPlayback?.call(false);
+    _safeNotify();
+    await MediaEngineService.cancelVoiceRecording();
+  }
+
+  Future<void> addNarration(String text, {int? atMs, double rate = 1}) async {
+    if (_ir == null || text.trim().isEmpty) return;
+    final path = await MediaEngineService.getVoiceoverPath(
+      'tts_${DateTime.now().millisecondsSinceEpoch}.wav',
+    );
+    final r = await MediaEngineService.synthesizeSpeech(
+      text: text.trim(),
+      outputPath: path,
+      language: _spokenLanguage,
+      rate: rate,
+    );
+    final assetId = 'tts_asset_${DateTime.now().millisecondsSinceEpoch}';
+    _sourcePaths[assetId] = r.path;
+    final at = atMs ?? _playheadMs;
+    apply(
+      (ir) => ProClipsSync.addVoiceover(
+        ir,
+        assetId: assetId,
+        atMs: at,
+        durationMs: r.durationMs,
+      ),
+      done: 'AI narration added',
     );
   }
 
@@ -884,7 +1028,17 @@ class StudioController extends ChangeNotifier {
       audioSourcePath: src,
       videoDuration: dur,
     );
-    final allImageLayers = <pro.ImageLayer>[...layerFxLayers, ...captionLayers];
+    final overlayAndTitleLayers = await ProDirectorBridge.extractVisualOverlaysAndTitles(
+      curIr,
+      canvasSize: canvasSize,
+      sourcePaths: _sourcePaths,
+    );
+    final allImageLayers = <pro.ImageLayer>[
+      ...layerFxLayers,
+      ...overlayAndTitleLayers,
+      ...captionLayers,
+    ];
+    final adjustCustomEffects = ProDirectorBridge.extractCustomAdjustEffects(curIr);
 
     final transition = ProDirectorBridge.extractPrimaryTransition(curIr);
     final composition = ProDirectorBridge.buildComposition(
@@ -909,28 +1063,36 @@ class StudioController extends ChangeNotifier {
       videoDuration: dur,
     );
 
+    final useIosCompFallback = !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        composition != null &&
+        adjustCustomEffects.isNotEmpty;
     final renderData = pro.VideoRenderData(
       id: taskId,
       composition: composition,
       videoSegments: composition == null
-          ? [
-              pro.VideoSegment(
-                video: editorVideo,
-                equalizer: audioCfg.equalizer,
-                playbackSpeed: motion.playbackSpeed,
-                speedRamp: motion.speedRamp,
-                reverseVideo: motion.reverseVideo,
-                frameBlending: motion.frameBlending,
-                transition: transition,
-                stabilization: stabilization,
-              ),
-            ]
+          ? ProDirectorBridge.buildVideoSegments(
+              ir: curIr,
+              primaryVideo: editorVideo,
+              sourcePaths: _sourcePaths,
+              overridePlaybackSpeed: motion.playbackSpeed,
+              speedRamp: motion.speedRamp,
+              reverseVideo: motion.reverseVideo,
+              frameBlending: motion.frameBlending,
+              transition: transition,
+              equalizer: audioCfg.equalizer,
+              stabilization: stabilization,
+            )
           : null,
       effects: ProDirectorBridge.extractEffects(
         curIr,
         beatsMs: _beatsMs ?? const [],
         totalDuration: dur,
       ),
+      colorFilters: useIosCompFallback
+          ? ProDirectorBridge.extractIosColorFilterFallback(curIr)
+          : const [],
+      customEffects: adjustCustomEffects,
       chromaKey: chromaKey,
       imageLayers: allImageLayers.isEmpty ? null : allImageLayers,
       audioTracks: audioTracks,
@@ -938,7 +1100,7 @@ class StudioController extends ChangeNotifier {
       bitrate: exportMeta.bitrateBps,
       maxFrameRate: exportMeta.maxFps ?? settings.fps,
       constantFrameRate: exportMeta.constantFps,
-      toneMapHdrToSdr: exportMeta.toneMapHdr,
+      toneMapHdrToSdr: exportMeta.toneMapHdr || adjustCustomEffects.isNotEmpty,
       shouldOptimizeForNetworkUse: exportMeta.optimizeForNetwork,
       maxLoudness: settings.normalizeLoudness
           ? ExportSettings.targetLufs

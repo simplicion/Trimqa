@@ -500,6 +500,8 @@ class ConnectedSocialChannel {
     required this.accountName,
     this.username,
     this.reauthRequired = false,
+    this.eligibleFor = const {'text': true, 'carousel': true, 'video': true},
+    this.reasons = const {},
   });
 
   final String id;
@@ -507,6 +509,32 @@ class ConnectedSocialChannel {
   final String accountName;
   final String? username;
   final bool reauthRequired;
+  final Map<String, bool> eligibleFor;
+  final Map<String, String?> reasons;
+
+  bool supportsKind(String kind) {
+    if (reauthRequired) return false;
+    final key = kind.toLowerCase();
+    if (eligibleFor.containsKey(key)) return eligibleFor[key] == true;
+    final p = platform.toLowerCase();
+    if (p == 'instagram') return key != 'text';
+    if (p == 'youtube') return key == 'video';
+    return true;
+  }
+
+  String? ineligibilityReason(String kind) {
+    if (reauthRequired) return 'Reconnect account required.';
+    final key = kind.toLowerCase();
+    if (reasons.containsKey(key) && reasons[key] != null) return reasons[key];
+    final p = platform.toLowerCase();
+    if (p == 'instagram' && key == 'text') {
+      return 'Instagram API requires media and cannot publish text-only posts.';
+    }
+    if (p == 'youtube' && key != 'video') {
+      return 'YouTube Community text/carousel posts API is unavailable.';
+    }
+    return null;
+  }
 
   String get platformTitle {
     switch (platform.toLowerCase()) {
@@ -524,12 +552,28 @@ class ConnectedSocialChannel {
   }
 
   factory ConnectedSocialChannel.fromJson(Map<String, dynamic> json) {
+    final rawElig = json['eligibleFor'];
+    final elig = <String, bool>{'text': true, 'carousel': true, 'video': true};
+    if (rawElig is Map) {
+      for (final e in rawElig.entries) {
+        elig[e.key.toString()] = e.value == true;
+      }
+    }
+    final rawReasons = json['reasons'];
+    final reasonsMap = <String, String?>{};
+    if (rawReasons is Map) {
+      for (final e in rawReasons.entries) {
+        reasonsMap[e.key.toString()] = e.value?.toString();
+      }
+    }
     return ConnectedSocialChannel(
       id: json['id']?.toString() ?? '',
       platform: json['platform']?.toString() ?? '',
       accountName: json['accountName']?.toString() ?? '',
       username: json['username']?.toString(),
       reauthRequired: json['reauthRequired'] == true,
+      eligibleFor: elig,
+      reasons: reasonsMap,
     );
   }
 }
@@ -541,6 +585,8 @@ class VideoCalendarAutomation {
     required this.calendarPieceId,
     this.projectId,
     this.enabled = true,
+    this.contentType = 'video',
+    this.priorityOrder = 3,
     this.provider,
     this.styleId,
     this.skillIds = const [],
@@ -550,12 +596,18 @@ class VideoCalendarAutomation {
     this.durationSec = 60,
     this.postingTime = '18:00',
     this.timezone = 'UTC',
-    this.leadMinutes = 30,
+    this.leadMinutes = 0,
     this.targetPlatforms = const [],
     this.socialAccountIds = const {},
+    this.delayedPolicy = 'notify_hold',
     this.scheduledPostAt,
+    this.intendedPostAt,
+    this.actualPublishedAt,
     this.triggerAt,
     this.status = 'SCHEDULED',
+    this.generationStatus = 'Pending',
+    this.publishingStatus = 'Not Scheduled',
+    this.generationRetryCount = 0,
     this.renderJobId,
     this.socialPostId,
     this.lastError,
@@ -567,6 +619,8 @@ class VideoCalendarAutomation {
   final String calendarPieceId;
   final String? projectId;
   final bool enabled;
+  final String contentType;
+  final int priorityOrder;
   final VideoAgentProvider? provider;
   final String? styleId;
   final List<String> skillIds;
@@ -579,40 +633,68 @@ class VideoCalendarAutomation {
   final int leadMinutes;
   final List<String> targetPlatforms;
   final Map<String, String> socialAccountIds;
+  final String delayedPolicy;
   final DateTime? scheduledPostAt;
+  final DateTime? intendedPostAt;
+  final DateTime? actualPublishedAt;
   final DateTime? triggerAt;
   final String status;
+  final String generationStatus;
+  final String publishingStatus;
+  final int generationRetryCount;
   final String? renderJobId;
   final String? socialPostId;
   final String? lastError;
   final DateTime? updatedAt;
 
-  bool get isQuotaPaused => status == 'PAUSED_QUOTA' || status == 'QUOTA_PAUSED';
-  bool get isRendering => status == 'RENDERING';
+  bool get isQuotaPaused => status == 'PAUSED_QUOTA' || status == 'QUOTA_PAUSED' || status == 'PAUSED_ACCOUNT';
+  bool get isRendering => status == 'RENDERING' || status == 'PRODUCING';
   bool get isPosted => status == 'POSTED';
+  bool get isDelayed => status == 'DELAYED' || status == 'READY_DELAYED_APPROVAL';
+  bool get isReadyDelayedApproval => status == 'READY_DELAYED_APPROVAL';
   bool get isScheduledPost => status == 'READY_TO_POST' || status == 'POST_SCHEDULED' || status == 'VIDEO_READY';
   bool get isFailed => status == 'FAILED' || isQuotaPaused;
+
+  String get contentLabel {
+    switch (contentType) {
+      case 'text':
+        return 'Text';
+      case 'carousel':
+        return 'Carousel';
+      default:
+        return 'Video';
+    }
+  }
 
   String get shortStatusLabel {
     switch (status) {
       case 'SCHEDULED':
-        return 'AI 2D · $postingTime';
+        return '$contentLabel · $postingTime';
+      case 'PRODUCING':
+        return 'Preparing $contentLabel';
       case 'RENDERING':
-        return 'AI Rendering';
+        return 'Rendering Video';
       case 'VIDEO_READY':
-        return 'Video Ready';
       case 'READY_TO_POST':
       case 'POST_SCHEDULED':
-        return 'Queued · $postingTime';
+        return 'Ready · $postingTime';
+      case 'READY_DELAYED_APPROVAL':
+        return 'Ready (Delayed)';
+      case 'DELAYED':
+        return 'Delayed';
       case 'POSTED':
         return 'Auto-Posted';
+      case 'PARTIAL_POSTED':
+        return 'Partial Post';
       case 'PAUSED_QUOTA':
       case 'QUOTA_PAUSED':
         return 'Quota Paused';
+      case 'PAUSED_ACCOUNT':
+        return 'Account Paused';
       case 'FAILED':
-        return 'AI Failed';
+        return 'Failed';
       case 'DISABLED':
-        return 'AI Off';
+        return 'Off';
       default:
         return status;
     }
@@ -634,6 +716,8 @@ class VideoCalendarAutomation {
       calendarPieceId: json['calendarPieceId']?.toString() ?? '',
       projectId: json['projectId']?.toString(),
       enabled: json['enabled'] != false,
+      contentType: json['contentType']?.toString() ?? 'video',
+      priorityOrder: (json['priorityOrder'] as num?)?.toInt() ?? 3,
       provider: json['provider'] != null ? VideoAgentProvider.fromApi(json['provider'].toString()) : null,
       styleId: json['styleId']?.toString(),
       skillIds: rawSkills.map((e) => e.toString()).toList(),
@@ -643,12 +727,18 @@ class VideoCalendarAutomation {
       durationSec: (json['durationSec'] as num?)?.toInt() ?? 60,
       postingTime: json['postingTime']?.toString() ?? '18:00',
       timezone: json['timezone']?.toString() ?? 'UTC',
-      leadMinutes: (json['leadMinutes'] as num?)?.toInt() ?? 30,
+      leadMinutes: (json['leadMinutes'] as num?)?.toInt() ?? 0,
       targetPlatforms: rawPlatforms.map((e) => e.toString()).toList(),
       socialAccountIds: acctMap,
+      delayedPolicy: json['delayedPolicy']?.toString() ?? 'notify_hold',
       scheduledPostAt: DateTime.tryParse(json['scheduledPostAt']?.toString() ?? ''),
+      intendedPostAt: DateTime.tryParse(json['intendedPostAt']?.toString() ?? ''),
+      actualPublishedAt: DateTime.tryParse(json['actualPublishedAt']?.toString() ?? ''),
       triggerAt: DateTime.tryParse(json['triggerAt']?.toString() ?? ''),
       status: json['status']?.toString() ?? 'SCHEDULED',
+      generationStatus: json['generationStatus']?.toString() ?? 'Pending',
+      publishingStatus: json['publishingStatus']?.toString() ?? 'Not Scheduled',
+      generationRetryCount: (json['generationRetryCount'] as num?)?.toInt() ?? 0,
       renderJobId: json['renderJobId']?.toString(),
       socialPostId: json['socialPostId']?.toString(),
       lastError: json['lastError']?.toString(),

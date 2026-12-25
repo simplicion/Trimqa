@@ -75,6 +75,8 @@ export const TransformSchema = z.object({
   highlights: z.number().default(0).optional(), // -100 to +100
   shadows: z.number().default(0).optional(), // -100 to +100
   whites: z.number().default(0).optional(), // -100 to +100
+  blacks: z.number().default(0).optional(), // -100 to +100
+  clarity: z.number().default(0).optional(), // -100 to +100
   vibrance: z.number().default(0).optional(), // -100 to +100
   sharpen: z.number().default(0).optional(), // 0 to 100
   noiseReduction: z.number().default(0).optional(), // 0 to 100

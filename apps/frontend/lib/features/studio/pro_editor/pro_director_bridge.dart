@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:pro_video_editor/pro_video_editor.dart';
 
 import '../../../core/media/asset_cache.dart';
+import '../../../core/native_engine/color_grade.dart';
 import '../../../core/native_engine/edit_ir.dart';
+import '../text_motion.dart';
 
 /// Bridges AI Director's `MobileEditIr` + `proEngine` state directly to EVERY
 /// native model and hardware pipeline of `hm21/pro_video_editor`.
@@ -309,8 +311,348 @@ class ProDirectorBridge {
         endTime: s.durationMs != null ? Duration(milliseconds: s.timelineStartMs + s.durationMs!) : null,
       ));
     }
+
+    for (final v in ir.audio.voiceovers) {
+      final p = sourcePaths[v.assetId];
+      if (p == null || !File(p).existsSync()) continue;
+      final vol = math.pow(10, v.volumeDb / 20).toDouble().clamp(0.0, 2.0);
+      tracks.add(VideoAudioTrack(
+        path: p,
+        volume: vol,
+        audioStartTime: Duration(milliseconds: v.sourceStartMs),
+        startTime: Duration(milliseconds: v.timelineStartMs),
+        endTime: Duration(milliseconds: v.timelineStartMs + v.durationMs),
+        fadeInDuration: Duration(milliseconds: v.fadeInMs),
+        fadeOutDuration: Duration(milliseconds: v.fadeOutMs),
+      ));
+    }
+
+    // Per-clip audio fade-in / fade-out (VideoSegment lacks native fade fields,
+    // so segments with fades route through AudioSequenceBuilder cleanly).
+    final masterDb = ir.audio.originalVolumeDb;
+    for (final c in ir.clips) {
+      if (c.audioFadeInMs <= 0 && c.audioFadeOutMs <= 0) continue;
+      final totalDb = c.volumeDb + masterDb;
+      if (totalDb <= -59.5) continue;
+      final p = sourcePaths[c.assetId] ?? mainVideoPath;
+      if (p.isEmpty || !File(p).existsSync()) continue;
+      final tlDurMs = math.max(100, c.timelineEndMs - c.timelineStartMs);
+      final finMs = c.audioFadeInMs.clamp(0, tlDurMs ~/ 2).toInt();
+      final foutMs = c.audioFadeOutMs.clamp(0, math.max(0, tlDurMs - finMs)).toInt();
+      final vol = math.pow(10, totalDb / 20).toDouble().clamp(0.0, 2.5);
+      tracks.add(VideoAudioTrack(
+        path: p,
+        volume: vol,
+        playbackSpeed: c.speed,
+        equalizer: audioCfg.equalizer,
+        audioStartTime: Duration(milliseconds: c.sourceStartMs),
+        audioEndTime: Duration(milliseconds: c.sourceEndMs),
+        startTime: Duration(milliseconds: c.timelineStartMs),
+        endTime: Duration(milliseconds: c.timelineEndMs),
+        fadeInDuration: Duration(milliseconds: finMs),
+        fadeOutDuration: Duration(milliseconds: foutMs),
+      ));
+    }
     return tracks;
   }
+
+  /// ColorFilter matrix fallback for paths where `CustomVideoEffect` cannot run
+  /// (e.g., iOS/macOS when `VideoComposition` is active).
+  static List<ColorFilter> extractIosColorFilterFallback(MobileEditIr? ir) {
+    if (ir == null) return const [];
+    final out = <ColorFilter>[];
+    for (final c in ir.clips) {
+      final f = c.filter;
+      if (f == null || f.isNeutral) continue;
+      out.add(ColorFilter(
+        matrix: gradeMatrix(f),
+        startTime: Duration(milliseconds: c.timelineStartMs),
+        endTime: Duration(milliseconds: c.timelineEndMs),
+      ));
+    }
+    return out;
+  }
+
+  /// Extracts native `trimqa.pro_adjust` GLSL shader effects for every clip with
+  /// custom color adjustments, HSL bands, sharpen, clarity, vignette, fade, or opacity.
+  static List<CustomVideoEffect> extractCustomAdjustEffects(MobileEditIr? ir) {
+    if (ir == null) return const [];
+    final out = <CustomVideoEffect>[];
+    for (final c in ir.clips) {
+      final f = c.filter;
+      final hasGrade = f != null && !f.isNeutral;
+      final hasOpacity = c.opacity < 0.999;
+      if (!hasGrade && !hasOpacity) continue;
+      final params = <String, Object?>{
+        'preset': f?.preset ?? 'NORMAL',
+        'brightness': f?.brightness ?? 1.0,
+        'contrast': f?.contrast ?? 1.0,
+        'saturation': f?.saturation ?? 1.0,
+        'exposure': f?.exposure ?? 0.0,
+        'temperature': f?.temperature ?? 0.0,
+        'tint': f?.tint ?? 0.0,
+        'highlights': f?.highlights ?? 0.0,
+        'shadows': f?.shadows ?? 0.0,
+        'whites': f?.whites ?? 0.0,
+        'blacks': f?.blacks ?? 0.0,
+        'clarity': f?.clarity ?? 0.0,
+        'vibrance': f?.vibrance ?? 0.0,
+        'sharpen': f?.sharpen ?? 0.0,
+        'vignette': f?.vignette ?? 0.0,
+        'fade': f?.fade ?? 0.0,
+        'noiseReduction': f?.noiseReduction ?? 0.0,
+        'opacity': c.opacity,
+        if (f != null && f.hsl.isNotEmpty)
+          'hsl': {
+            for (final e in f.hsl.entries)
+              e.key: {'h': e.value.h, 's': e.value.s, 'l': e.value.l},
+          },
+      };
+      out.add(CustomVideoEffect(
+        id: 'trimqa.pro_adjust',
+        params: params,
+        startTime: Duration(milliseconds: c.timelineStartMs),
+        endTime: Duration(milliseconds: c.timelineEndMs),
+      ));
+    }
+    return out;
+  }
+
+  /// Builds contiguous multi-clip `VideoSegment[]` honoring split/cut-silence/speed/volume/mirror!
+  static List<VideoSegment> buildVideoSegments({
+    required MobileEditIr? ir,
+    required EditorVideo primaryVideo,
+    required Map<String, String> sourcePaths,
+    double? overridePlaybackSpeed,
+    VideoSpeedRamp? speedRamp,
+    bool reverseVideo = false,
+    bool frameBlending = false,
+    ClipTransition? transition,
+    AudioEqualizer? equalizer,
+    VideoStabilization? stabilization,
+  }) {
+    if (ir == null || ir.clips.isEmpty) {
+      return [
+        VideoSegment(
+          video: primaryVideo,
+          equalizer: equalizer,
+          playbackSpeed: overridePlaybackSpeed,
+          speedRamp: speedRamp,
+          reverseVideo: reverseVideo,
+          frameBlending: frameBlending,
+          transition: transition,
+          stabilization: stabilization,
+        ),
+      ];
+    }
+    final out = <VideoSegment>[];
+    final masterDb = ir.audio.originalVolumeDb;
+    for (var i = 0; i < ir.clips.length; i++) {
+      final c = ir.clips[i];
+      final localPath = sourcePaths[c.assetId];
+      final segVideo = (localPath != null && File(localPath).existsSync())
+          ? EditorVideo.file(localPath)
+          : primaryVideo;
+      final totalDb = c.volumeDb + masterDb;
+      final hasFadeAudio = (c.audioFadeInMs > 0 || c.audioFadeOutMs > 0) &&
+          totalDb > -59.5 &&
+          ((localPath != null && File(localPath).existsSync()) ||
+              (primaryVideo.file != null && File(primaryVideo.file!.path).existsSync()));
+      final vol = (totalDb <= -59.5 || hasFadeAudio)
+          ? 0.0
+          : math.pow(10, totalDb / 20).toDouble().clamp(0.0, 2.5);
+      final clipSpeed = (c.speed - 1.0).abs() > 0.01 ? c.speed : overridePlaybackSpeed;
+      out.add(VideoSegment(
+        video: segVideo,
+        startTime: Duration(milliseconds: c.sourceStartMs),
+        endTime: Duration(milliseconds: c.sourceEndMs),
+        volume: (vol - 1.0).abs() > 0.01 ? vol : null,
+        equalizer: equalizer,
+        playbackSpeed: i == 0 && speedRamp != null ? null : clipSpeed,
+        speedRamp: i == 0 ? speedRamp : null,
+        reverseVideo: reverseVideo,
+        frameBlending: frameBlending,
+        transition: transition,
+        stabilization: i == 0 ? stabilization : null,
+        transform: c.rotationDeg != 0
+            ? SegmentTransform(rotation: c.rotationDeg * math.pi / 180.0)
+            : null,
+      ));
+    }
+    return out;
+  }
+
+  /// Combines user CropRotate transforms with per-clip Mirror (`flipH`) / Rotation for `VideoRenderData.transform`.
+  static ExportTransform? buildExportTransform(
+    MobileEditIr? ir, {
+    ExportTransform? userTransform,
+  }) {
+    final anyFlipX = ir?.clips.any((c) => c.flipH) ?? false;
+    final primaryRotTurns = ((ir?.clips.firstOrNull?.rotationDeg ?? 0) ~/ 90) % 4;
+    if (userTransform == null && !anyFlipX && primaryRotTurns == 0) return null;
+    if (userTransform != null) {
+      return userTransform.copyWith(
+        flipX: userTransform.flipX || anyFlipX,
+        rotateTurns: (userTransform.rotateTurns + primaryRotTurns) % 4,
+      );
+    }
+    return ExportTransform(flipX: anyFlipX, rotateTurns: primaryRotTurns);
+  }
+
+  /// Rasterizes title overlays (`kind == 'title'`) and image overlays (`ir.overlays`)
+  /// into timed/animated `ImageLayer`s for `VideoRenderData.imageLayers`.
+  static Future<List<ImageLayer>> extractVisualOverlaysAndTitles(
+    MobileEditIr? ir, {
+    required Size canvasSize,
+    required Map<String, String> sourcePaths,
+  }) async {
+    if (ir == null) return const [];
+    final out = <ImageLayer>[];
+
+    // 1. Image overlays from Overlay sheet or AI Director
+    for (final ov in ir.overlays) {
+      if (ov.mediaType != 'image') continue;
+      final localPath = ov.source['path']?.toString() ??
+          (ov.source['assetId'] != null ? sourcePaths[ov.source['assetId']] : null);
+      if (localPath == null || !File(localPath).existsSync()) continue;
+      final isCutaway = ov.layer == null || !ov.isLayer;
+      final scale = (ov.layer?.scale ?? 1.0).clamp(0.15, 1.0);
+      final w = canvasSize.width * (isCutaway ? 1.0 : scale);
+      final h = canvasSize.height * (isCutaway ? 1.0 : scale);
+      final posX = ov.layer?.x ?? 0.5;
+      final posY = ov.layer?.y ?? 0.5;
+      final x = isCutaway ? 0.0 : ((posX * canvasSize.width) - w / 2).clamp(0.0, canvasSize.width - w);
+      final y = isCutaway ? 0.0 : ((posY * canvasSize.height) - h / 2).clamp(0.0, canvasSize.height - h);
+      out.add(ImageLayer(
+        image: EditorLayerImage.file(File(localPath)),
+        offset: Offset(x, y),
+        size: Size(w, h),
+        startTime: Duration(milliseconds: ov.timelineStartMs),
+        endTime: Duration(milliseconds: ov.timelineEndMs),
+        animations: [
+          LayerAnimation(
+            type: LayerAnimationType.fade,
+            phase: AnimationPhase.animateIn,
+            duration: const Duration(milliseconds: 250),
+          ),
+        ],
+      ));
+    }
+
+    // 2. Animated Text Template titles (kind == 'title')
+    for (final title in ir.captions) {
+      if (title.kind != 'title' || title.text.trim().isEmpty) continue;
+      final png = await _renderTitlePng(title, canvasSize);
+      if (png == null) continue;
+      final enterType = (title.style['enter'] as Map?)?['type']?.toString();
+      final exitType = (title.style['exit'] as Map?)?['type']?.toString();
+      final anims = <LayerAnimation>[
+        if (enterType != null && enterType != 'none') _mapTitleAnim(enterType, isOut: false),
+        if (exitType != null && exitType != 'none') _mapTitleAnim(exitType, isOut: true),
+      ];
+      out.add(ImageLayer(
+        image: EditorLayerImage.memory(png),
+        offset: Offset.zero,
+        size: canvasSize,
+        startTime: Duration(milliseconds: title.startMs),
+        endTime: Duration(milliseconds: title.endMs),
+        animations: anims,
+      ));
+    }
+    return out;
+  }
+
+  static LayerAnimation _mapTitleAnim(String type, {required bool isOut}) {
+    final phase = isOut ? AnimationPhase.animateOut : AnimationPhase.animateIn;
+    const dur = Duration(milliseconds: 350);
+    return switch (type) {
+      'slide_up' => LayerAnimation(type: LayerAnimationType.slide, slideDirection: SlideDirection.bottom, phase: phase, duration: dur),
+      'slide_down' => LayerAnimation(type: LayerAnimationType.slide, slideDirection: SlideDirection.top, phase: phase, duration: dur),
+      'slide_left' => LayerAnimation(type: LayerAnimationType.slide, slideDirection: SlideDirection.right, phase: phase, duration: dur),
+      'slide_right' => LayerAnimation(type: LayerAnimationType.slide, slideDirection: SlideDirection.left, phase: phase, duration: dur),
+      'pop' || 'zoom' || 'scale' || 'bounce' => LayerAnimation(type: LayerAnimationType.scale, phase: phase, duration: dur),
+      _ => LayerAnimation(type: LayerAnimationType.fade, phase: phase, duration: dur),
+    };
+  }
+
+  static Future<Uint8List?> _renderTitlePng(EditIrCaption title, Size canvasSize) async {
+    final s = title.style;
+    final rawText = s['uppercase'] == true ? title.text.toUpperCase() : title.text;
+    final fontSize = (((s['fontSizePx'] as num?)?.toDouble() ?? 68) * (canvasSize.width / 1080.0)).clamp(18.0, 220.0);
+    final fontFamily = s['fontFamily']?.toString() ?? 'Inter';
+    final fwVal = ((s['fontWeight'] as num?)?.round() ?? 800).clamp(100, 900);
+    final fontWeight = FontWeight.values[(fwVal / 100).round().clamp(1, 9) - 1];
+    final textColor = _parseHex(s['textColor']?.toString()) ?? Colors.white;
+    final bgColor = _parseHex((s['background'] as Map?)?['color']?.toString());
+    final bgRadius = ((s['background'] as Map?)?['radiusPx'] as num?)?.toDouble() ?? 14.0;
+    final bgPad = ((s['background'] as Map?)?['paddingPx'] as num?)?.toDouble() ?? 18.0;
+    final strokeW = ((s['strokeWidthPx'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 14.0);
+    final strokeColor = _parseHex(s['strokeColor']?.toString()) ?? Colors.black;
+
+    final tp = TextPainter(
+      text: TextSpan(
+        text: rawText,
+        style: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+          color: textColor,
+          shadows: s['shadow'] == false
+              ? null
+              : const [Shadow(color: Colors.black87, blurRadius: 8, offset: Offset(0, 2))],
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: canvasSize.width * 0.84);
+
+    final posX = ((s['positionX'] as num?)?.toDouble() ?? 0.5).clamp(0.08, 0.92);
+    final posY = ((s['positionY'] as num?)?.toDouble() ?? 0.25).clamp(0.08, 0.92);
+    final cx = canvasSize.width * posX;
+    final cy = canvasSize.height * posY;
+
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec, Offset.zero & canvasSize);
+    final textTopLeft = Offset(cx - tp.width / 2, cy - tp.height / 2);
+
+    if (bgColor != null) {
+      final box = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(cx, cy), width: tp.width + bgPad * 2, height: tp.height + bgPad * 1.3),
+        Radius.circular(bgRadius),
+      );
+      canvas.drawRRect(box, Paint()..color = bgColor);
+    }
+
+    if (strokeW > 0) {
+      final strokeTp = TextPainter(
+        text: TextSpan(
+          text: rawText,
+          style: TextStyle(
+            fontFamily: fontFamily,
+            fontSize: fontSize,
+            fontWeight: fontWeight,
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = strokeW
+              ..color = strokeColor,
+          ),
+        ),
+        textAlign: TextAlign.center,
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: canvasSize.width * 0.84);
+      strokeTp.paint(canvas, textTopLeft);
+    }
+    tp.paint(canvas, textTopLeft);
+
+    final img = await rec.endRecording().toImage(canvasSize.width.round(), canvasSize.height.round());
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    img.dispose();
+    return bd?.buffer.asUint8List();
+  }
+
+  /// Renders a preview overlay badge/pill string or animates title offsets cleanly.
+  static TextMotion titleMotionAt(EditIrCaption title, int tMs) =>
+      textMotionAt(title.style, title.startMs, title.endMs, tMs);
 
   // ── 6. Layer FX: AudioVisualizer, Censor (Blur/Pixelate), Frosted Glass ──────
   /// Builds `ImageLayer`s from `ir.proEngine['layerFx']` for preview and `VideoRenderData.imageLayers`.
@@ -479,24 +821,68 @@ class ProDirectorBridge {
     ChromaKey? chromaKey,
   }) {
     final compList = ((ir?.proEngine?['composition'] as List?) ?? const []).whereType<Map>().toList();
-    if (compList.isEmpty) return null;
+    final videoOverlays = [
+      for (final o in ir?.overlays ?? const <EditIrOverlay>[])
+        if (o.mediaType == 'video') o,
+    ];
+    if (compList.isEmpty && videoOverlays.isEmpty) return null;
 
     final baseLayer = VideoLayer(
-      clips: [
-        VideoSegment(
-          video: primaryVideo,
-          equalizer: equalizer,
-          playbackSpeed: playbackSpeed,
-          speedRamp: speedRamp,
-          reverseVideo: reverseVideo,
-          frameBlending: frameBlending,
-          transition: transition,
-          stabilization: stabilization,
-        ),
-      ],
+      clips: buildVideoSegments(
+        ir: ir,
+        primaryVideo: primaryVideo,
+        sourcePaths: sourcePaths,
+        overridePlaybackSpeed: playbackSpeed,
+        speedRamp: speedRamp,
+        reverseVideo: reverseVideo,
+        frameBlending: frameBlending,
+        transition: transition,
+        equalizer: equalizer,
+        stabilization: stabilization,
+      ),
     );
 
     final layers = <VideoLayer>[baseLayer];
+    for (final ov in videoOverlays) {
+      final localPath = ov.source['path']?.toString() ??
+          (ov.source['assetId'] != null ? sourcePaths[ov.source['assetId']] : null);
+      if (localPath == null || !File(localPath).existsSync()) continue;
+      final layout = ov.source['layout']?.toString() ?? (ov.isLayer ? 'pip' : 'fullscreen');
+      final isPip = layout == 'pip';
+      final isSplitTop = layout == 'splitTopBottom';
+      final isSplitLeft = layout == 'splitLeftRight';
+      final scale = (ov.layer?.scale ?? 0.36).clamp(0.18, 0.7);
+      final wFrac = isPip ? scale : (isSplitLeft ? 0.5 : 1.0);
+      final hFrac = isPip ? scale : (isSplitTop ? 0.5 : 1.0);
+      final xFrac = isPip ? ((ov.layer?.x ?? 0.65) - wFrac / 2).clamp(0.0, 1.0 - wFrac) : (isSplitLeft ? 0.5 : 0.0);
+      final yFrac = isPip ? ((ov.layer?.y ?? 0.14) - hFrac / 2).clamp(0.0, 1.0 - hFrac) : (isSplitTop ? 0.5 : 0.0);
+      final ck = ov.chromaKey != null
+          ? ChromaKey(
+              color: _parseHex(ov.chromaKey!.color) ?? const Color(0xFF00FF00),
+              similarity: ov.chromaKey!.similarity,
+              smoothness: ov.chromaKey!.smoothness,
+              spill: ov.chromaKey!.spill,
+            )
+          : null;
+      layers.add(VideoLayer(
+        clips: [
+          VideoSegment(
+            video: EditorVideo.file(localPath),
+            timelineStart: Duration(milliseconds: ov.timelineStartMs),
+          ),
+        ],
+        opacity: ov.opacity,
+        chromaKey: ck,
+        shapeMask: ov.mask != null
+            ? _parseShapeMask({'shape': ov.mask!.shape == 'circle' ? 'ellipse' : 'roundedRect'})
+            : null,
+        transform: SegmentTransform(
+          offset: Offset(canvasSize.width * xFrac, canvasSize.height * yFrac),
+          size: Size(canvasSize.width * wFrac, canvasSize.height * hFrac),
+          fit: ov.fit == 'contain' ? SegmentFit.contain : SegmentFit.cover,
+        ),
+      ));
+    }
     for (final raw in compList) {
       final preset = raw['layoutPreset']?.toString() ?? 'pip';
       final assetId = raw['assetId']?.toString();
@@ -593,9 +979,15 @@ class ProDirectorBridge {
 
   static Color? _parseHex(String? hex) {
     if (hex == null || !hex.startsWith('#')) return null;
-    final clean = hex.replaceFirst('#', '');
+    final clean = hex.replaceFirst('#', '').trim();
     if (clean.length == 6) {
       final v = int.tryParse('FF$clean', radix: 16);
+      return v == null ? null : Color(v);
+    }
+    if (clean.length == 8) {
+      final rgb = clean.substring(0, 6);
+      final alpha = clean.substring(6, 8);
+      final v = int.tryParse('$alpha$rgb', radix: 16);
       return v == null ? null : Color(v);
     }
     return null;

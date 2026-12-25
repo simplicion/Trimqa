@@ -2,15 +2,17 @@ import 'dart:math' as math;
 
 import 'edit_ir.dart';
 
-/// Clip colour grade as one affine colour matrix. Mirrors `ColorGrade` in the Android renderer (ColorGrade.kt) so the
-/// preview and the export match. Steps, in order: preset → exposure → contrast → saturation → temperature / tint →
-/// brightness. Values are 0..1 colour units.
+/// Clip colour grade as one affine colour matrix matching `ProAdjustGlEffect`
+/// (`color_grade.dart`), giving live Flutter `ColorFilter.matrix` preview parity.
 const _lr = 0.2126, _lg = 0.7152, _lb = 0.0722;
 
-/// Row-major 3x4 affine: r' = m[0]r + m[1]g + m[2]b + m[3], …
 typedef _Affine = List<double>;
 
-_Affine _diag(double r, double g, double b, [double off = 0]) => [r, 0, 0, off, 0, g, 0, off, 0, 0, b, off];
+_Affine _diag(double r, double g, double b, [double off = 0]) => [
+      r, 0, 0, off,
+      0, g, 0, off,
+      0, 0, b, off,
+    ];
 
 _Affine _saturation(double s) {
   const l = [_lr, _lg, _lb];
@@ -19,10 +21,10 @@ _Affine _saturation(double s) {
   ];
 }
 
-/// [step] applied after [first].
 _Affine _after(_Affine step, _Affine first) => [
       for (var r = 0; r < 3; r++) ...[
-        for (var c = 0; c < 3; c++) [for (var k = 0; k < 3; k++) step[r * 4 + k] * first[k * 4 + c]].reduce((a, b) => a + b),
+        for (var c = 0; c < 3; c++)
+          [for (var k = 0; k < 3; k++) step[r * 4 + k] * first[k * 4 + c]].reduce((a, b) => a + b),
         [for (var k = 0; k < 3; k++) step[r * 4 + k] * first[k * 4 + 3]].reduce((a, b) => a + b) + step[r * 4 + 3],
       ],
     ];
@@ -37,19 +39,31 @@ _Affine _preset(String p) => switch (p) {
       _ => _diag(1, 1, 1),
     };
 
-/// The grade as a row-major 3x4 affine in 0..1 units (exposed for tests).
+/// Computes a row-major 3x4 affine grade matrix for preview + tests.
 List<double> gradeAffine(EditIrFilter f) {
   var a = _preset(f.preset);
   if (f.exposure != 0) {
     final e = math.pow(2, f.exposure).toDouble();
     a = _after(_diag(e, e, e), a);
   }
-  if (f.contrast != 1) a = _after(_diag(f.contrast, f.contrast, f.contrast, 0.5 * (1 - f.contrast)), a);
-  if (f.saturation != 1) a = _after(_saturation(f.saturation), a);
-  if (f.temperature != 0 || f.tint != 0) {
-    a = _after(_diag(1 + 0.12 * f.temperature + 0.05 * f.tint, 1 - 0.1 * f.tint, 1 - 0.12 * f.temperature + 0.05 * f.tint), a);
+  final effectiveContrast = (f.contrast * (1.0 + f.clarity * 0.16)).clamp(0.2, 2.5);
+  if ((effectiveContrast - 1.0).abs() > 1e-4) {
+    a = _after(_diag(effectiveContrast, effectiveContrast, effectiveContrast, 0.5 * (1 - effectiveContrast)), a);
   }
-  if (f.brightness != 1) a = _after(_diag(1, 1, 1, 0.5 * (f.brightness - 1)), a);
+  final effSat = (f.saturation * (1.0 + f.vibrance * 0.25)).clamp(0.0, 2.5);
+  if ((effSat - 1.0).abs() > 1e-4) a = _after(_saturation(effSat), a);
+  if (f.temperature != 0 || f.tint != 0) {
+    a = _after(
+      _diag(
+        1 + 0.12 * f.temperature + 0.05 * f.tint,
+        1 - 0.1 * f.tint,
+        1 - 0.12 * f.temperature + 0.05 * f.tint,
+      ),
+      a,
+    );
+  }
+  final tonalOffset = 0.5 * (f.brightness - 1) + 0.08 * f.shadows + 0.08 * f.highlights + 0.07 * f.whites + 0.07 * f.blacks;
+  if (tonalOffset.abs() > 1e-4) a = _after(_diag(1, 1, 1, tonalOffset), a);
   if (f.fade != 0) {
     final lift = 0.18 * f.fade.clamp(0.0, 1.0);
     final s = 1 - lift;

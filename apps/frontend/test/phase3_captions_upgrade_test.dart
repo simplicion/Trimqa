@@ -174,7 +174,9 @@ void main() {
       if (source.existsSync()) source.deleteSync();
     });
 
-    test('transcribe() surfaces real failure instead of silently substituting script', () {
+    test('transcribe() surfaces real failure instead of silently substituting script', () async {
+      expect(c.transcriptState, TranscriptState.idle);
+      await c.transcribe();
       expect(c.transcriptState, TranscriptState.failed);
       expect(c.transcriptError, isNotNull);
       expect(c.words, isEmpty);

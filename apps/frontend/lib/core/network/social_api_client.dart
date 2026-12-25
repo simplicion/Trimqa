@@ -249,6 +249,14 @@ class SocialApi {
       'PUT', '$base/content-calendar/$calendarId/pieces/$pieceId',
       body: body, label: 'Update calendar piece');
 
+  Future<CalendarPiece> createPiece(String calendarId, Json body) async {
+    final r = await _api.post('$base/content-calendar/$calendarId/pieces', body: body);
+    return CalendarPiece.fromJson(jMap(r['piece']));
+  }
+
+  Future<void> deletePiece(String calendarId, String pieceId) =>
+      _api.delete('$base/content-calendar/$calendarId/pieces/$pieceId');
+
   /// Autopilot regeneration of a single piece with an AI instruction (WS2).
   Future<CalendarPiece> regeneratePiece(String projectId, String pieceId, {String? instruction}) async {
     final r = await _api.post(
@@ -794,6 +802,9 @@ class SocialApi {
       notes: (r['notes'] is List) ? (r['notes'] as List).map((e) => e.toString()).toList() : <String>[],
     );
   }
+
+  Future<Map<String, dynamic>> syncEngagement({String? projectId}) =>
+      _api.post('$base/engagement/sync', body: compact({'projectId': projectId}));
 
   // ── AI Reply All & Autonomous Agent ──────────────────────────────────────────
 

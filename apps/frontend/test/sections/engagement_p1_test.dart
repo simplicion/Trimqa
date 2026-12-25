@@ -14,7 +14,7 @@ void main() {
     expect(b.last('GET', '$sm/inbox/conversations/conv1'), isNotNull);
   });
 
-  appTest('Auto-DM sheet: master toggle & platform checkboxes + per-account mode send the right requests', (tester) async {
+  appTest('Auto-DM sheet from Engage tab: master toggle & platform checkboxes + per-account mode send the right requests', (tester) async {
     final igA = {'id': 'a1', 'platform': 'instagram', 'accountName': 'Acme IG', 'username': 'acme', 'aiInboxMode': 'off', 'dmSupported': true};
     final igB = {'id': 'a3', 'platform': 'instagram', 'accountName': 'Acme Shop', 'username': 'acmeshop', 'aiInboxMode': 'off', 'dmSupported': true};
     final li = {'id': 'a2', 'platform': 'linkedin', 'accountName': 'Acme LinkedIn', 'aiInboxMode': 'off', 'dmSupported': true};
@@ -22,8 +22,8 @@ void main() {
       ..json('GET', '$sm/inbox/ai-settings', {'success': true, 'accounts': [igA, igB, li]})
       ..json('PUT', '$sm/inbox/ai-settings/accounts/:id', {'success': true, 'account': {...igA, 'aiInboxMode': 'qualify'}})
       ..json('PUT', '$sm/inbox/ai-settings/bulk', {'success': true, 'updated': 2, 'mode': 'qualify'});
-    await pumpApp(tester, b, location: '/inbox');
-    await tapVisible(tester, find.widgetWithText(ActionChip, 'Auto-DM'));
+    await pumpApp(tester, b, location: '/engagement');
+    await tapVisible(tester, find.byKey(const Key('engagement.autoDmCard')));
     expect(find.text('Enable Auto-DM'), findsOneWidget);
 
     await tapVisible(tester, find.text('Enable Auto-DM'));
@@ -31,11 +31,50 @@ void main() {
     await tapVisible(tester, find.text('Save Auto-DM'));
     expect(b.last('PUT', '$sm/inbox/ai-settings/bulk'), isNotNull);
 
+    // Inline switch on Auto-DM card toggles bulk Auto-DM directly from Engagement screen
+    await tapVisible(tester, find.byKey(const Key('engagement.autoDmSwitch')));
+    expect(b.last('PUT', '$sm/inbox/ai-settings/bulk')!.json['mode'], 'qualify');
+
     // Reopen sheet to check per-account mode customization inside ExpansionTile
-    await tapVisible(tester, find.widgetWithText(ActionChip, 'Auto-DM'));
+    await tapVisible(tester, find.byKey(const Key('engagement.autoDmCard')));
     await tapVisible(tester, find.text('Per-account modes & instructions'));
     await tapVisible(tester, find.descendant(of: find.byType(SegmentedButton<String>).first, matching: find.text('Qualify leads')));
     expect(b.last('PUT', '$sm/inbox/ai-settings/accounts/a1')!.json, {'mode': 'qualify'});
+  });
+
+  appTest('Engagement New Automation form sends actionAutoLike, actionSendDm, and actionEnableAiAgent for comment-to-DM rules', (tester) async {
+    final b = seededBackend()
+      ..json('POST', '$sm/engagement/rules', {
+        'success': true,
+        'rule': {
+          'id': 'r-new-1',
+          'userId': 'u1',
+          'name': 'IG Reel DM Funnel',
+          'status': 'active',
+          'triggerType': 'comment_keyword',
+          'triggerKeywords': ['GUIDE'],
+          'actionAutoLike': true,
+          'actionSendDm': true,
+          'actionEnableAiAgent': true,
+        },
+      }, status: 201);
+    await pumpApp(tester, b, location: '/engagement');
+    await tapVisible(tester, find.text('New Automation'));
+    await tester.enterText(find.widgetWithText(TextField, 'Automation Name *'), 'IG Reel DM Funnel');
+    await tester.enterText(find.widgetWithText(TextField, 'Trigger Keyword (Optional)'), 'GUIDE');
+    final saveBtn = find.text('Save Automation');
+    await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(saveBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(saveBtn);
+    await settle(tester);
+
+    final sent = b.last('POST', '$sm/engagement/rules')!.json;
+    expect(sent['actionAutoLike'], isTrue);
+    expect(sent['actionSendDm'], isTrue);
+    expect(sent['actionEnableAiAgent'], isTrue);
+    expect(sent['triggerType'], 'comment_keyword');
   });
 
   appTest('Composer funnel: Enable Auto-DM & Comment attaches selected saved automation rule to post', (tester) async {

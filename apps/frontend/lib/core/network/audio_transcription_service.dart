@@ -82,6 +82,9 @@ class AudioTranscriptionService {
     String? prompt,
     bool enhanceAudio = false,
     String scriptMode = 'native',
+    bool punctuation = true,
+    bool titleCase = true,
+    bool showCurseWords = true,
     CancelToken? cancelToken,
   }) async {
     await _device.ensureToken();
@@ -97,6 +100,9 @@ class AudioTranscriptionService {
               'prompt': trimmedPrompt.length > 500 ? trimmedPrompt.substring(0, 500) : trimmedPrompt,
             if (enhanceAudio) 'enhanceAudio': 'true',
             if (scriptMode != 'native') 'scriptMode': scriptMode,
+            'punctuation': punctuation.toString(),
+            'titleCase': titleCase.toString(),
+            'showCurseWords': showCurseWords.toString(),
           },
           device: true,
           cancelToken: cancelToken,

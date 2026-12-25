@@ -868,7 +868,7 @@ export class PlatformVideosService {
         const token = await SocialTokenVault.getAccessToken(account);
 
         if (platform === 'instagram') {
-            return InstagramPublisher.likeComment(commentId, token);
+            return InstagramPublisher.likeComment(commentId, token, account.platformAccountId);
         }
         if (platform === 'facebook') {
             const res = await providerFetch('facebook', metaGraphUrl(`${encodeURIComponent(commentId)}/likes`, token, 'facebook'), {

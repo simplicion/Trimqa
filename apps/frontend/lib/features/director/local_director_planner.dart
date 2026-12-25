@@ -5,6 +5,7 @@ import '../../core/ai/ai_inference_router.dart';
 import '../../core/native_engine/edit_ir.dart';
 import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/network/audio_transcription_service.dart';
+import '../studio/pro_editor/edit_templates.dart';
 import 'ai_director_service.dart';
 
 /// Plans AI Director edits via 180 Cloud AI using a scoped subset of operations
@@ -34,10 +35,15 @@ class LocalDirectorPlanner {
                 'addText',
                 'addScene2D',
                 'applyProTemplate',
+                'applyEditTemplate',
                 'addSfx',
                 'changeSpeed',
                 'applyFilter',
                 'adjustVolume',
+                'setClipOpacity',
+                'fadeClipAudio',
+                'rotateClip',
+                'detachAudio',
                 'trimClip',
                 'proEffect',
                 'proTransition',
@@ -52,6 +58,7 @@ class LocalDirectorPlanner {
             },
             'scene': {'type': 'object'},
             'templateId': {'type': 'string'},
+            'hookText': {'type': 'string'},
             'title': {'type': 'string'},
             'hook': {'type': 'string'},
             'metricValue': {'type': 'string'},
@@ -64,6 +71,28 @@ class LocalDirectorPlanner {
             'preset': {'type': 'string'},
             'speed': {'type': 'number'},
             'volumeDb': {'type': 'number'},
+            'opacity': {'type': 'number'},
+            'brightness': {'type': 'number'},
+            'contrast': {'type': 'number'},
+            'saturation': {'type': 'number'},
+            'exposure': {'type': 'number'},
+            'highlights': {'type': 'number'},
+            'shadows': {'type': 'number'},
+            'whites': {'type': 'number'},
+            'blacks': {'type': 'number'},
+            'clarity': {'type': 'number'},
+            'vibrance': {'type': 'number'},
+            'temperature': {'type': 'number'},
+            'tint': {'type': 'number'},
+            'sharpen': {'type': 'number'},
+            'vignette': {'type': 'number'},
+            'fade': {'type': 'number'},
+            'noiseReduction': {'type': 'number'},
+            'flipH': {'type': 'boolean'},
+            'rotationDeg': {'type': 'number'},
+            'fadeInSec': {'type': 'number'},
+            'fadeOutSec': {'type': 'number'},
+            'clipId': {'type': 'string'},
             'startTrimSec': {'type': 'number'},
             'endTrimSec': {'type': 'number'},
             'effect': {'type': 'string'},
@@ -140,10 +169,15 @@ Operation rules:
 - addZoom: punch-in zoom; requires startSec (>=0), durationSec (>0.3), scale (1.08..1.6).
 - addText: title overlay; requires text, startSec (>=0), durationSec (>0.5).
 - changeSpeed: clip playback speed (0.5..2.0).
-- applyFilter: preset (NORMAL, CINEMATIC, WARM, COOL, BW, VIVID).
+- applyFilter: preset (NORMAL, CINEMATIC, WARM, COOL, BW, VIVID) plus optional brightness, contrast, saturation, exposure, highlights, shadows, whites, blacks, clarity, vibrance, temperature, tint, sharpen, vignette, fade, noiseReduction.
+- setClipOpacity: opacity (0..1), clipId ('all' or clip id).
+- rotateClip: rotationDeg (0/90/180/270), flipH (true/false to mirror), clipId.
+- fadeClipAudio: fadeInSec, fadeOutSec, clipId.
+- detachAudio: clipId (extracts clip audio onto standalone audio track and mutes video clip).
 - adjustVolume: volumeDb (-24..6).
 - trimClip: startTrimSec (>=0), endTrimSec (>=0).
 - applyProTemplate: applies any minimalist Pro 2D template (templateId e.g. obsidian_minimal, warm_cream_editorial, swiss_mono_print, notion_linen, apple_keynote_clean, stripe_slate_precision, saas_demo_split, kinetic_diagram_flow), with optional title, hook, metricValue.
+- applyEditTemplate: applies 1-tap Pro Edit Recipe (templateId in [clean_founder, fast_viral, podcast_gold, minimal_white_orange, cinematic_film]), optional hookText.
 - addScene2D: free-hand 2D motion scene JSON (`scene`: {id, startMs, endMs, backdrop:{mode,primaryColor,accentColor}, videoSlot:{layout:fullscreen|split_bottom|split_top,splitRatio}, nodes:[{id,type:card|rect|circle|ring|arc|svgPath|line|arrow|text|typewriter|counter|barChart|lineChart|checklist|waveform|pillBadge,x,y,width,height,fill,stroke,text,pathData,fromValue,toValue,items,points,rows,enter:easeOutCubic|easeOutBack|spring}]}). You have FULL creative freedom to compose arbitrary diagrams, charts, custom vector pathData, split panels, and counters!
 - addSfx: procedural sound cue at startSec; sfxType in [pop, click, whoosh, snap, chime].
 - proEffect: GPU shader effect (effect in [glitch, rgbSplit, vhs, tvStatic, oldFilm, pixelate, pixelPulse, strobe, negativeFlash, vignette, blockGlitch, filmGrain, signalInterference, crt, shake, zoomPulse, mirror, kaleidoscope, splitScreen, wave, glow], intensity 0..1, optional startSec/endSec, fireOnBeats).
@@ -234,14 +268,17 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
     if (p.contains('zoom') || p.contains('punch') || p.contains('dynamic')) {
       ops.add('addZoom');
     }
-    if (p.contains('color') || p.contains('filter') || p.contains('look') || p.contains('cinematic') || p.contains('chroma') || p.contains('green') || p.contains('blue')) {
-      ops.addAll(['applyFilter', 'proChromaKey']);
+    if (p.contains('color') || p.contains('filter') || p.contains('look') || p.contains('cinematic') || p.contains('chroma') || p.contains('green') || p.contains('blue') || p.contains('clarity') || p.contains('blacks') || p.contains('hsl') || p.contains('opacity') || p.contains('transparent')) {
+      ops.addAll(['applyFilter', 'setClipOpacity', 'proChromaKey', 'applyEditTemplate']);
+    }
+    if (p.contains('mirror') || p.contains('flip') || p.contains('rotate')) {
+      ops.add('rotateClip');
     }
     if (p.contains('speed') || p.contains('fast') || p.contains('slow') || p.contains('ramp') || p.contains('reverse') || p.contains('stabili')) {
       ops.addAll(['changeSpeed', 'proMotionAndSpeed']);
     }
-    if (p.contains('volume') || p.contains('loud') || p.contains('audio') || p.contains('quiet') || p.contains('eq') || p.contains('duck') || p.contains('lufs')) {
-      ops.addAll(['adjustVolume', 'proAudioMaster']);
+    if (p.contains('volume') || p.contains('loud') || p.contains('audio') || p.contains('quiet') || p.contains('eq') || p.contains('duck') || p.contains('lufs') || p.contains('fade') || p.contains('extract') || p.contains('detach')) {
+      ops.addAll(['adjustVolume', 'fadeClipAudio', 'detachAudio', 'proAudioMaster']);
     }
     if (p.contains('effect') || p.contains('glitch') || p.contains('vhs') || p.contains('glow') || p.contains('vignette') || p.contains('crt') || p.contains('shake') || p.contains('kaleidoscope') || p.contains('rgb') || p.contains('blur') || p.contains('pixelate') || p.contains('censor') || p.contains('glass') || p.contains('visualizer') || p.contains('mask')) {
       ops.addAll(['proEffect', 'proLayerFx']);
@@ -255,8 +292,8 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
     if (p.contains('loop') || p.contains('track') || p.contains('extract') || p.contains('4k') || p.contains('export') || p.contains('hdr') || p.contains('fps')) {
       ops.addAll(['proUtility', 'proExportConfig']);
     }
-    if (p.contains('2d') || p.contains('animat') || p.contains('chart') || p.contains('diagram') || p.contains('card') || p.contains('template') || p.contains('graphic') || p.contains('vector') || p.contains('svg') || p.contains('motion')) {
-      ops.addAll(['addScene2D', 'applyProTemplate', 'addSfx', 'proEffect', 'proLayerFx']);
+    if (p.contains('2d') || p.contains('animat') || p.contains('chart') || p.contains('diagram') || p.contains('card') || p.contains('template') || p.contains('graphic') || p.contains('vector') || p.contains('svg') || p.contains('motion') || p.contains('recipe')) {
+      ops.addAll(['addScene2D', 'applyProTemplate', 'applyEditTemplate', 'addSfx', 'proEffect', 'proLayerFx']);
     }
     if (ops.isEmpty) {
       return [
@@ -267,6 +304,7 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
         'addText',
         'addScene2D',
         'applyProTemplate',
+        'applyEditTemplate',
         'addSfx',
         'applyFilter',
         'changeSpeed',
@@ -330,8 +368,9 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
           }
           final preset = op['preset']?.toString() ?? 'SPOTLIGHT_WORD';
           final captions = _captionsFromWords(media.words, preset);
-          final keptLocked =
-              working.captions.where((c) => working.isLocked(c.id)).toList();
+          final keptLocked = working.captions
+              .where((c) => c.kind == 'title' || working.isLocked(c.id))
+              .toList();
           working = working.copyWith(captions: [...keptLocked, ...captions]);
           applied.add('Generated ${captions.length} caption segments ($preset)');
 
@@ -385,14 +424,98 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
           applied.add('Added title "$text"');
 
         case 'applyFilter':
-          final preset = (op['preset']?.toString() ?? 'CINEMATIC').toUpperCase();
-          final filter = _filterPreset(preset);
+          final preset = (op['preset']?.toString() ?? 'NORMAL').toUpperCase();
+          final baseF = _filterPreset(preset);
+          final filter = baseF.copyWith(
+            brightness: (op['brightness'] as num?)?.toDouble(),
+            contrast: (op['contrast'] as num?)?.toDouble(),
+            saturation: (op['saturation'] as num?)?.toDouble(),
+            exposure: (op['exposure'] as num?)?.toDouble(),
+            highlights: (op['highlights'] as num?)?.toDouble(),
+            shadows: (op['shadows'] as num?)?.toDouble(),
+            whites: (op['whites'] as num?)?.toDouble(),
+            blacks: (op['blacks'] as num?)?.toDouble(),
+            clarity: (op['clarity'] as num?)?.toDouble(),
+            vibrance: (op['vibrance'] as num?)?.toDouble(),
+            temperature: (op['temperature'] as num?)?.toDouble(),
+            tint: (op['tint'] as num?)?.toDouble(),
+            sharpen: (op['sharpen'] as num?)?.toDouble(),
+            vignette: (op['vignette'] as num?)?.toDouble(),
+            fade: (op['fade'] as num?)?.toDouble(),
+            noiseReduction: (op['noiseReduction'] as num?)?.toDouble(),
+          );
           final clips = [
             for (final c in working.clips)
               working.isLocked(c.id) ? c : _copyClip(c, filter: filter),
           ];
           working = working.copyWith(clips: clips);
-          applied.add('Applied $preset look');
+          applied.add('Applied $preset adjustments');
+
+        case 'setClipOpacity':
+          final opacity = ((op['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0);
+          final cid = op['clipId']?.toString() ?? 'all';
+          working = working.copyWith(clips: [
+            for (final c in working.clips)
+              if (!working.isLocked(c.id) && (cid == 'all' || c.id == cid))
+                _copyClip(c, opacity: opacity)
+              else
+                c,
+          ]);
+          applied.add('Set clip opacity to ${(opacity * 100).round()}%');
+
+        case 'rotateClip':
+          final cid = op['clipId']?.toString() ?? 'all';
+          final flip = op['flipH'] as bool?;
+          final rot = (op['rotationDeg'] as num?)?.round();
+          working = working.copyWith(clips: [
+            for (final c in working.clips)
+              if (!working.isLocked(c.id) && (cid == 'all' || c.id == cid))
+                _copyClip(
+                  c,
+                  flipH: flip ?? c.flipH,
+                  rotationDeg: rot != null ? (rot % 360) : c.rotationDeg,
+                )
+              else
+                c,
+          ]);
+          applied.add('Updated clip orientation / mirror');
+
+        case 'fadeClipAudio':
+          final cid = op['clipId']?.toString() ?? 'all';
+          final fIn = (((op['fadeInSec'] as num?)?.toDouble() ?? 0.5) * 1000).round().clamp(0, 5000);
+          final fOut = (((op['fadeOutSec'] as num?)?.toDouble() ?? 0.5) * 1000).round().clamp(0, 5000);
+          working = working.copyWith(clips: [
+            for (final c in working.clips)
+              if (!working.isLocked(c.id) && (cid == 'all' || c.id == cid))
+                _copyClip(c, audioFadeInMs: fIn, audioFadeOutMs: fOut)
+              else
+                c,
+          ]);
+          applied.add('Applied audio fades');
+
+        case 'detachAudio':
+          if (working.clips.isNotEmpty) {
+            final target = working.clips.first;
+            final vo = EditIrVoiceover(
+              id: 'extracted_${target.id}_${DateTime.now().millisecondsSinceEpoch}',
+              assetId: target.assetId,
+              timelineStartMs: target.timelineStartMs,
+              durationMs: target.timelineEndMs - target.timelineStartMs,
+              sourceStartMs: target.sourceStartMs,
+              volumeDb: target.volumeDb,
+            );
+            working = working.copyWith(
+              clips: [_copyClip(target, volumeDb: -60.0), ...working.clips.skip(1)],
+              audio: EditIrAudio(
+                originalVolumeDb: working.audio.originalVolumeDb,
+                music: working.audio.music,
+                sfx: working.audio.sfx,
+                voiceovers: [...working.audio.voiceovers, vo],
+                speechRangesMs: working.audio.speechRangesMs,
+              ),
+            );
+            applied.add('Extracted clip audio to voiceover track');
+          }
 
         case 'changeSpeed':
           final speed = ((op['speed'] as num?)?.toDouble() ?? 1.15).clamp(0.5, 2.5);
@@ -532,6 +655,16 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
             scenes2d: scenes,
           );
           applied.add('Applied Pro Template "${tpl.name}"');
+
+        case 'applyEditTemplate':
+          final rid = op['templateId']?.toString() ?? 'clean_founder';
+          final recipe = proEditRecipes.where((r) => r.id == rid).firstOrNull ?? proEditRecipes.first;
+          working = recipe.apply(
+            working,
+            languageCode: working.captions.where((c) => c.language != null).firstOrNull?.language,
+            hookText: op['hookText']?.toString(),
+          );
+          applied.add('Applied "${recipe.name}" Edit Template');
 
         case 'addSfx':
           final sfxType = (op['sfxType']?.toString() ?? 'pop').toLowerCase();
@@ -833,6 +966,11 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
     int? timelineEndMs,
     double? speed,
     double? volumeDb,
+    double? opacity,
+    bool? flipH,
+    int? rotationDeg,
+    int? audioFadeInMs,
+    int? audioFadeOutMs,
     EditIrFilter? filter,
   }) =>
       EditIrClip(
@@ -847,14 +985,16 @@ ${recentHistory.isNotEmpty ? 'Recent turns:\n$recentHistory' : ''}
         crop: c.crop,
         filter: filter ?? c.filter,
         transitionIn: c.transitionIn,
-        rotationDeg: c.rotationDeg,
-        flipH: c.flipH,
-        audioFadeInMs: c.audioFadeInMs,
-        audioFadeOutMs: c.audioFadeOutMs,
+        rotationDeg: rotationDeg ?? c.rotationDeg,
+        flipH: flipH ?? c.flipH,
+        audioFadeInMs: audioFadeInMs ?? c.audioFadeInMs,
+        audioFadeOutMs: audioFadeOutMs ?? c.audioFadeOutMs,
         voiceCleanup: c.voiceCleanup,
         process: c.process,
         cropKeyframes: c.cropKeyframes,
         audioLeadMs: c.audioLeadMs,
         audioLagMs: c.audioLagMs,
+        opacity: opacity ?? c.opacity,
+        audioFx: c.audioFx,
       );
 }

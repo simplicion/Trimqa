@@ -237,7 +237,7 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
                                   subtitle: Text(
                                     _masterEnabled
                                         ? 'AI replies to inbound DMs on selected platforms'
-                                        : 'Auto-DM is paused across inbox',
+                                        : 'Auto-DM is paused for direct messages',
                                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                   ),
                                   onChanged: (v) => setState(() => _masterEnabled = v),

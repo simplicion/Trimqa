@@ -715,8 +715,15 @@ class MediaEngineService {
   /// Stops and deletes the recording in progress, if any.
   static Future<void> cancelVoiceRecording() => _invoke<void>('cancelVoiceRecording', {});
 
+  static String? testVoiceoverDirOverride;
+
   /// Durable path for a voiceover recording (kept with the draft, like imported clips).
   static Future<String> getVoiceoverPath(String fileName) async {
+    if (testVoiceoverDirOverride != null) {
+      final outDir = Directory('$testVoiceoverDirOverride/voiceovers');
+      if (!outDir.existsSync()) outDir.createSync(recursive: true);
+      return '${outDir.path}/$fileName';
+    }
     final dir = await getApplicationDocumentsDirectory();
     final outDir = Directory('${dir.path}/voiceovers');
     if (!await outDir.exists()) await outDir.create(recursive: true);

@@ -12,6 +12,7 @@ import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
 import '../video_agent/widgets/render_jobs_section.dart';
 import 'studio_drafts_service.dart';
@@ -42,7 +43,18 @@ class StudioScreen extends ConsumerWidget {
               title: 'Video editing is Android-only for now',
               message: 'The on-device editor is coming to iPhone. You can still plan, write, review and publish from here.',
             )
-          : ListView(padding: EdgeInsets.fromLTRB(16, 12, 16, 96), children: [
+          : RefreshIndicator(
+              onRefresh: () async {
+                ref.invalidate(videoAgentAccountsProvider);
+                ref.invalidate(videoRenderJobsProvider);
+                if (projectId != null) {
+                  ref.invalidate(projectPostsProvider(PostQuery(projectId: projectId)));
+                }
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 96),
+                children: [
               Row(children: [
                 Expanded(
                   child: _Action(
@@ -145,6 +157,7 @@ class StudioScreen extends ConsumerWidget {
                   },
                 ),
             ]),
+          ),
     );
   }
 }

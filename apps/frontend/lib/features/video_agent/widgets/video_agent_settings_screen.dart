@@ -2,18 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
-import 'agent_connect_flow_sheet.dart';
 import 'editing_style_sheet.dart';
 import 'render_job_status_card.dart';
 import 'video_render_player_screen.dart';
 
-/// Settings screen to manage, switch, reconnect, or disconnect
-/// isolated Claude Code / Google Antigravity accounts, inspect AI credits & usage,
-/// and review/resume past render jobs and checkpoints.
-class VideoAgentSettingsScreen extends ConsumerWidget {
-  const VideoAgentSettingsScreen({super.key});
+/// AI 2D Studio detail screen:
+/// Displays real account & quota status, renderer usage metrics, Editing Style shortcut,
+/// and Render History & Checkpoints with individual and multi-select safe deletion.
+/// Provider Connect/Disconnect controls stay centralized on the main Studio screen.
+class VideoAgentSettingsScreen extends ConsumerStatefulWidget {
+  const VideoAgentSettingsScreen({super.key, this.focusProvider});
+
+  final VideoAgentProvider? focusProvider;
+
+  @override
+  ConsumerState<VideoAgentSettingsScreen> createState() => _VideoAgentSettingsScreenState();
+}
+
+class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScreen> {
+  bool _selectionMode = false;
+  final Set<String> _selectedJobIds = {};
+  bool _deleting = false;
 
   String _formatSeconds(int sec) {
     if (sec <= 0) return '0s';
@@ -23,10 +35,137 @@ class VideoAgentSettingsScreen extends ConsumerWidget {
     return rem == 0 ? '${mins}m' : '${mins}m ${rem}s';
   }
 
+  String _formatResetDateTime(DateTime? dt) {
+    if (dt == null) return 'Unavailable';
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '${local.month}/${local.day} $hh:$mm';
+  }
+
+  void _toggleSelection(String jobId) {
+    setState(() {
+      if (_selectedJobIds.contains(jobId)) {
+        _selectedJobIds.remove(jobId);
+      } else {
+        _selectedJobIds.add(jobId);
+      }
+    });
+  }
+
+  Future<void> _deleteSingleJob(VideoRenderJob job) async {
+    if (job.isActive) {
+      showError(context, 'Active rendering jobs cannot be deleted. Cancel it first.');
+      return;
+    }
+    final ok = await confirm(
+      context,
+      title: 'Delete render history entry?',
+      message: 'Removes this job record and any unreferenced cloud media assets. Shared files remain safe.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await ref.read(videoAgentApiProvider).deleteJob(job.id);
+      ref.invalidate(videoRenderJobsProvider);
+      ref.invalidate(videoAgentAccountsProvider);
+      if (mounted) showSuccess(context, 'Render entry deleted');
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  Future<void> _deleteSingleCheckpoint(VideoRenderJob job) async {
+    if (job.isActive || !job.hasSourceBundle) return;
+    final ok = await confirm(
+      context,
+      title: 'Delete checkpoint?',
+      message: 'Removes this saved workspace checkpoint from cloud storage unless shared by another active render.',
+      action: 'Delete Checkpoint',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await ref.read(videoAgentApiProvider).deleteCheckpoint(job.id);
+      ref.invalidate(videoRenderJobsProvider);
+      if (mounted) showSuccess(context, 'Checkpoint deleted');
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  Future<void> _batchDelete(String target, List<VideoRenderJob> allJobs) async {
+    final eligibleIds = allJobs
+        .where((j) =>
+            _selectedJobIds.contains(j.id) &&
+            !j.isActive &&
+            (target == 'history' || j.hasSourceBundle))
+        .map((j) => j.id)
+        .toList();
+    if (eligibleIds.isEmpty) {
+      showInfo(
+        context,
+        target == 'checkpoints'
+            ? 'Select completed/paused entries that have checkpoints.'
+            : 'Select finished or failed entries to delete (active renders are protected).',
+      );
+      return;
+    }
+
+    final isCheckpoints = target == 'checkpoints';
+    final ok = await confirm(
+      context,
+      title: isCheckpoints
+          ? 'Delete ${eligibleIds.length} checkpoint(s)?'
+          : 'Delete ${eligibleIds.length} history entry(s)?',
+      message: isCheckpoints
+          ? 'Removes saved checkpoints from cloud storage. Active renders and shared assets are kept safe.'
+          : 'Removes selected render records and unreferenced storage assets. Active renders and shared assets are kept safe.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final res = await ref.read(videoAgentApiProvider).batchDeleteJobs(
+            jobIds: eligibleIds,
+            target: target,
+          );
+      final deleted = (res['deletedIds'] as List?)?.length ?? 0;
+      ref.invalidate(videoRenderJobsProvider);
+      ref.invalidate(videoAgentAccountsProvider);
+      if (mounted) {
+        setState(() {
+          _selectionMode = false;
+          _selectedJobIds.clear();
+        });
+        showSuccess(
+          context,
+          isCheckpoints ? 'Deleted $deleted checkpoint(s)' : 'Deleted $deleted render entry(s)',
+        );
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final asyncSnap = ref.watch(videoAgentAccountsProvider);
-    final jobs = ref.watch(videoRenderJobsProvider).valueOrNull ?? const <VideoRenderJob>[];
+    final allJobs = ref.watch(videoRenderJobsProvider).valueOrNull ?? const <VideoRenderJob>[];
+    final jobs = widget.focusProvider != null
+        ? allJobs.where((j) => j.provider == widget.focusProvider).toList()
+        : allJobs;
+
     final isLight = AppTheme.isLightOf(context);
     final bg = isLight ? const Color(0xFFF8FAFC) : const Color(0xFF09090B);
     final surface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
@@ -40,67 +179,118 @@ class VideoAgentSettingsScreen extends ConsumerWidget {
       appBar: AppBar(
         backgroundColor: bg,
         foregroundColor: textPrimary,
-        title: const Text('2D Video Engine & Credits'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh usage & quota',
-            onPressed: () {
-              ref.invalidate(videoAgentAccountsProvider);
-              ref.invalidate(videoRenderJobsProvider);
-            },
-          ),
-        ],
+        title: const Text('AI 2D Studio'),
       ),
       body: asyncSnap.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Failed to load engines: $err', style: TextStyle(color: textSecondary)),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: () => ref.invalidate(videoAgentAccountsProvider),
-                  child: const Text('Retry'),
-                ),
-              ],
-            ),
-          ),
+        error: (err, _) => ErrorView(
+          error: err,
+          onRetry: () {
+            ref.invalidate(videoAgentAccountsProvider);
+            ref.invalidate(videoRenderJobsProvider);
+          },
         ),
         data: (snapshot) {
-          final summary = snapshot.usageSummary;
+          final focusedProvider = widget.focusProvider ??
+              snapshot.defaultProvider ??
+              VideoAgentProvider.antigravity;
+          final activeAcc = snapshot.accountFor(focusedProvider);
+          final isExhausted = activeAcc.connected && activeAcc.isQuotaActivelyExhausted;
+
+          final totalCreated = widget.focusProvider != null
+              ? activeAcc.usage.jobsCompleted
+              : snapshot.usageSummary.jobsCompleted;
+          final totalRuns = widget.focusProvider != null
+              ? activeAcc.usage.jobsTotal
+              : snapshot.usageSummary.jobsTotal;
+          final totalOutputSec = widget.focusProvider != null
+              ? activeAcc.usage.renderDurationSec
+              : snapshot.usageSummary.renderDurationSec;
+          final totalComputeSec = widget.focusProvider != null
+              ? activeAcc.usage.computeDurationSec
+              : snapshot.usageSummary.computeDurationSec;
+
+          final creditsValue = !activeAcc.connected
+              ? 'Not connected'
+              : isExhausted
+                  ? (activeAcc.quotaResetLabel != null
+                      ? 'Exhausted (resets in ${activeAcc.quotaResetLabel})'
+                      : 'Exhausted (reset time unavailable)')
+                  : 'Connected · Live balance unavailable';
+
+          final refreshLimitValue = isExhausted && activeAcc.quotaResetAt != null
+              ? 'Resets ${_formatResetDateTime(activeAcc.quotaResetAt)}'
+              : (activeAcc.lastQuotaMessage != null && activeAcc.lastQuotaMessage!.isNotEmpty)
+                  ? activeAcc.lastQuotaMessage!
+                  : 'Unavailable';
+
+          final selectableJobs = jobs.where((j) => !j.isActive).toList();
+
           return RefreshIndicator(
             onRefresh: () async {
               ref.invalidate(videoAgentAccountsProvider);
               ref.invalidate(videoRenderJobsProvider);
             },
             child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
               children: [
+                // Account Information Card (No encryption/isolation boilerplate; real values only)
                 Container(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: border),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: isExhausted ? AppTheme.warning.withValues(alpha: 0.6) : border),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.shield_outlined, color: AppTheme.success),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'Each linked account is AES-256-GCM encrypted and isolated strictly to your own video render jobs.',
-                          style: TextStyle(fontSize: 12.5, color: textSecondary, height: 1.35),
-                        ),
+                      Text(
+                        'Account Information',
+                        style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                      const SizedBox(height: 12),
+                      _InfoLine(
+                        label: 'Current Provider',
+                        value: activeAcc.provider.displayName,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                      ),
+                      _InfoLine(
+                        label: 'Account Status',
+                        value: activeAcc.connected
+                            ? (activeAcc.accountLabel ?? 'Connected (${activeAcc.authMode ?? 'session'})')
+                            : 'Disconnected',
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                      ),
+                      _InfoLine(
+                        label: 'AI Credits',
+                        value: creditsValue,
+                        valueColor: isExhausted ? AppTheme.warning : null,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                      ),
+                      _InfoLine(
+                        label: 'Refresh Limit',
+                        value: refreshLimitValue,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                      ),
+                      _InfoLine(
+                        label: 'Renderer Usage',
+                        value: '${activeAcc.usage.jobsCompleted}/${activeAcc.usage.jobsTotal} completed',
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        isLast: true,
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+
+                // Usage Statistics Card (Exact database metrics)
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -116,7 +306,7 @@ class VideoAgentSettingsScreen extends ConsumerWidget {
                           Icon(Icons.bar_chart_rounded, color: AppTheme.primary, size: 18),
                           const SizedBox(width: 8),
                           Text(
-                            'Your AI Credits & Render Usage',
+                            'Usage Statistics',
                             style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5),
                           ),
                         ],
@@ -124,31 +314,23 @@ class VideoAgentSettingsScreen extends ConsumerWidget {
                       const SizedBox(height: 12),
                       Row(
                         children: [
-                          _UsageMetricTile(label: 'Videos Ready', value: '${summary.jobsCompleted}', textPrimary: textPrimary, textSecondary: textSecondary),
-                          _UsageMetricTile(label: 'Total Runs', value: '${summary.jobsTotal}', textPrimary: textPrimary, textSecondary: textSecondary),
-                          _UsageMetricTile(
-                            label: 'Output Length',
-                            value: _formatSeconds(summary.renderDurationSec),
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                          ),
-                          _UsageMetricTile(
-                            label: 'Server Time',
-                            value: _formatSeconds(summary.computeDurationSec),
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                          ),
+                          _UsageMetricTile(label: 'Videos Created', value: '$totalCreated', textPrimary: textPrimary, textSecondary: textSecondary),
+                          _UsageMetricTile(label: 'Total Runs', value: '$totalRuns', textPrimary: textPrimary, textSecondary: textSecondary),
+                          _UsageMetricTile(label: 'Output Duration', value: _formatSeconds(totalOutputSec), textPrimary: textPrimary, textSecondary: textSecondary),
+                          _UsageMetricTile(label: 'Server Time', value: _formatSeconds(totalComputeSec), textPrimary: textPrimary, textSecondary: textSecondary),
                         ],
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                // Simplified Editing Style Row + Compact Secondary Menu
                 InkWell(
                   onTap: () => EditingStylesManagerSheet.show(context),
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     decoration: BoxDecoration(
                       color: surface,
                       borderRadius: BorderRadius.circular(14),
@@ -156,69 +338,208 @@ class VideoAgentSettingsScreen extends ConsumerWidget {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.palette_rounded, color: AppTheme.primary),
+                        Icon(Icons.palette_rounded, color: AppTheme.primary, size: 20),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'My Editing Styles & Reference Videos',
-                                style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14),
-                              ),
-                              Text(
-                                'Create unlimited custom styles with MP4 references & AI style memory',
-                                style: TextStyle(color: textSecondary, fontSize: 11.5),
-                              ),
-                            ],
+                          child: Text(
+                            'Editing Style',
+                            style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5),
                           ),
                         ),
-                        Icon(Icons.chevron_right_rounded, color: textSecondary),
+                        PopupMenuButton<String>(
+                          icon: Icon(Icons.more_horiz_rounded, color: textSecondary),
+                          tooltip: 'Editing style options',
+                          onSelected: (val) async {
+                            if (val == 'manage') {
+                              await EditingStylesManagerSheet.show(context);
+                            } else if (val == 'create') {
+                              final created = await EditingStyleEditorSheet.show(context);
+                              if (created != null) ref.invalidate(videoAgentStylesProvider);
+                            }
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'manage', child: Text('Manage styles & references')),
+                            PopupMenuItem(value: 'create', child: Text('Create new editing style')),
+                          ],
+                        ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                for (final provider in VideoAgentProvider.values) ...[
-                  _AccountTile(
-                    account: snapshot.accountFor(provider),
-                    formatSeconds: _formatSeconds,
-                    surface: surface,
-                    border: border,
-                    textPrimary: textPrimary,
-                    textSecondary: textSecondary,
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (jobs.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    'Render History & Checkpoints',
-                    style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 15),
-                  ),
-                  const SizedBox(height: 10),
-                  for (final job in jobs.take(10)) ...[
-                    RenderJobStatusCard(
-                      job: job,
-                      onCancel: job.isActive
-                          ? () async {
-                              await ref.read(videoAgentApiProvider).cancelJob(job.id);
-                              ref.invalidate(videoRenderJobsProvider);
+                const SizedBox(height: 18),
+
+                // Render History & Checkpoints with Safe Deletion & Multi-Select
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Render History & Checkpoints',
+                        style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                    ),
+                    if (selectableJobs.isNotEmpty)
+                      TextButton(
+                        onPressed: _deleting
+                            ? null
+                            : () => setState(() {
+                                  _selectionMode = !_selectionMode;
+                                  if (!_selectionMode) _selectedJobIds.clear();
+                                }),
+                        child: Text(_selectionMode ? 'Cancel' : 'Select'),
+                      ),
+                  ],
+                ),
+                if (_selectionMode && selectableJobs.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ActionChip(
+                        avatar: Icon(
+                          _selectedJobIds.length == selectableJobs.length
+                              ? Icons.deselect_rounded
+                              : Icons.select_all_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          _selectedJobIds.length == selectableJobs.length ? 'Clear All' : 'Select All',
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            if (_selectedJobIds.length == selectableJobs.length) {
+                              _selectedJobIds.clear();
+                            } else {
+                              _selectedJobIds
+                                ..clear()
+                                ..addAll(selectableJobs.map((j) => j.id));
                             }
-                          : null,
-                      onRevise: job.isCompleted
-                          ? () => Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => VideoRenderPlayerScreen(job: job)),
-                              )
-                          : null,
+                          });
+                        },
+                      ),
+                      if (_selectedJobIds.isNotEmpty) ...[
+                        OutlinedButton.icon(
+                          onPressed: _deleting ? null : () => _batchDelete('checkpoints', jobs),
+                          icon: const Icon(Icons.layers_clear_rounded, size: 16),
+                          label: Text('Delete Checkpoints (${_selectedJobIds.length})'),
+                        ),
+                        ElevatedButton.icon(
+                          onPressed: _deleting ? null : () => _batchDelete('history', jobs),
+                          icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                          label: Text('Delete Selected (${_selectedJobIds.length})'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.error,
+                            foregroundColor: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 10),
+                if (jobs.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: border),
+                    ),
+                    child: Text(
+                      'No render history yet.',
+                      style: TextStyle(color: textSecondary, fontSize: 13),
+                    ),
+                  )
+                else
+                  for (final job in jobs) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_selectionMode)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8, right: 4),
+                            child: Checkbox(
+                              value: _selectedJobIds.contains(job.id),
+                              onChanged: job.isActive ? null : (_) => _toggleSelection(job.id),
+                            ),
+                          ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              RenderJobStatusCard(
+                                job: job,
+                                onCancel: job.isActive
+                                    ? () async {
+                                        await ref.read(videoAgentApiProvider).cancelJob(job.id);
+                                        ref.invalidate(videoRenderJobsProvider);
+                                      }
+                                    : null,
+                                onRevise: job.isCompleted
+                                    ? () => Navigator.of(context).push(
+                                          MaterialPageRoute(builder: (_) => VideoRenderPlayerScreen(job: job)),
+                                        )
+                                    : null,
+                                onDeleteHistory: !job.isActive ? () => _deleteSingleJob(job) : null,
+                                onDeleteCheckpoint:
+                                    (!job.isActive && job.hasSourceBundle) ? () => _deleteSingleCheckpoint(job) : null,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                   ],
-                ],
               ],
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _InfoLine extends StatelessWidget {
+  const _InfoLine({
+    required this.label,
+    required this.value,
+    required this.textPrimary,
+    required this.textSecondary,
+    this.valueColor,
+    this.isLast = false,
+  });
+
+  final String label;
+  final String value;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color? valueColor;
+  final bool isLast;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: isLast ? 0 : 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(label, style: TextStyle(color: textSecondary, fontSize: 12.5)),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: valueColor ?? textPrimary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -245,177 +566,6 @@ class _UsageMetricTile extends StatelessWidget {
           Text(value, style: TextStyle(color: textPrimary, fontSize: 15, fontWeight: FontWeight.bold)),
           const SizedBox(height: 2),
           Text(label, style: TextStyle(color: textSecondary, fontSize: 11)),
-        ],
-      ),
-    );
-  }
-}
-
-class _AccountTile extends ConsumerWidget {
-  const _AccountTile({
-    required this.account,
-    required this.formatSeconds,
-    required this.surface,
-    required this.border,
-    required this.textPrimary,
-    required this.textSecondary,
-  });
-
-  final VideoAgentAccount account;
-  final String Function(int) formatSeconds;
-  final Color surface;
-  final Color border;
-  final Color textPrimary;
-  final Color textSecondary;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isClaude = account.provider == VideoAgentProvider.claudeCode;
-    final accent = isClaude ? const Color(0xFFD97757) : AppTheme.primary;
-    final isExhausted = account.connected && account.isQuotaActivelyExhausted;
-    final resetLabel = account.quotaResetLabel;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isExhausted ? AppTheme.warning : (account.isDefault ? accent : border),
-          width: (isExhausted || account.isDefault) ? 1.5 : 1,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(isClaude ? Icons.terminal_rounded : Icons.rocket_launch_rounded, color: accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      account.provider.displayName,
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textPrimary),
-                    ),
-                    Text(
-                      account.connected
-                          ? (account.accountLabel ?? 'Connected (${account.authMode ?? "session"})')
-                          : account.status,
-                      style: TextStyle(fontSize: 12, color: textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-              if (isExhausted)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warning.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    resetLabel != null ? 'Resets in $resetLabel' : 'Credits Out',
-                    style: TextStyle(color: AppTheme.warning, fontSize: 11, fontWeight: FontWeight.bold),
-                  ),
-                )
-              else if (account.isDefault)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text('Default', style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.bold)),
-                ),
-            ],
-          ),
-          if (isExhausted) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppTheme.warning.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
-              ),
-              child: Text(
-                resetLabel != null
-                    ? 'This ID hit its AI usage limit. You can resume cleanly once credits refresh in $resetLabel, or sign in with another ID right now.'
-                    : 'This ID hit its AI usage limit. Sign in with another ID right now or wait for credits to refresh.',
-                style: TextStyle(color: textPrimary, fontSize: 12, height: 1.35),
-              ),
-            ),
-          ],
-          if (account.usage.jobsTotal > 0) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                _UsageMetricTile(label: 'Ready', value: '${account.usage.jobsCompleted}/${account.usage.jobsTotal}', textPrimary: textPrimary, textSecondary: textSecondary),
-                _UsageMetricTile(label: 'Quota Hits', value: '${account.usage.jobsQuotaPaused}', textPrimary: textPrimary, textSecondary: textSecondary),
-                _UsageMetricTile(label: 'Video Out', value: formatSeconds(account.usage.renderDurationSec), textPrimary: textPrimary, textSecondary: textSecondary),
-                _UsageMetricTile(label: 'Compute', value: formatSeconds(account.usage.computeDurationSec), textPrimary: textPrimary, textSecondary: textSecondary),
-              ],
-            ),
-          ],
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (!account.connected)
-                ElevatedButton(
-                  onPressed: () async {
-                    final linked = await AgentConnectFlowSheet.show(context, provider: account.provider);
-                    if (linked == true) ref.invalidate(videoAgentAccountsProvider);
-                  },
-                  style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
-                  child: const Text('Connect'),
-                )
-              else ...[
-                if (!account.isDefault)
-                  OutlinedButton(
-                    onPressed: () async {
-                      await ref.read(videoAgentApiProvider).setDefault(account.provider);
-                      ref.invalidate(videoAgentAccountsProvider);
-                    },
-                    child: const Text('Set Default'),
-                  ),
-                if (isExhausted)
-                  ElevatedButton.icon(
-                    onPressed: () async {
-                      final linked = await AgentConnectFlowSheet.show(context, provider: account.provider);
-                      if (linked == true) ref.invalidate(videoAgentAccountsProvider);
-                    },
-                    icon: const Icon(Icons.swap_horiz_rounded, size: 17),
-                    label: const Text('Switch / New ID'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.warning,
-                      foregroundColor: Colors.black,
-                    ),
-                  )
-                else
-                  OutlinedButton(
-                    onPressed: () async {
-                      final linked = await AgentConnectFlowSheet.show(context, provider: account.provider);
-                      if (linked == true) ref.invalidate(videoAgentAccountsProvider);
-                    },
-                    child: const Text('Reconnect'),
-                  ),
-                TextButton(
-                  onPressed: () async {
-                    await ref.read(videoAgentApiProvider).disconnect(account.provider);
-                    ref.invalidate(videoAgentAccountsProvider);
-                  },
-                  style: TextButton.styleFrom(foregroundColor: AppTheme.error),
-                  child: const Text('Disconnect'),
-                ),
-              ],
-            ],
-          ),
         ],
       ),
     );

@@ -471,13 +471,20 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                             }
                             syncedCount++;
 
-                            // Autonomous AI Engagement Agent if enabled on account
-                            if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conversation.isHumanTakeover) {
-                                if (!latestIsFromMe && snippet) {
-                                    AiEngagementAgent.handleIncomingDm(conversation.id, snippet, userId).catch((err: any) => {
-                                        console.warn(`[SyncAiAgent] IG DM auto-reply failed for ${conversation.id}:`, err?.message);
-                                    });
-                                }
+                            const hasNewParticipantMsg = newMessages.some((m: any) => m.senderType === 'participant');
+                            // Autonomous Follow-Gate -> DM Rule -> AI Engagement Agent when new participant DM arrives
+                            if (hasNewParticipantMsg && !latestIsFromMe && snippet && !conversation.isHumanTakeover) {
+                                dispatchSyncedInboundDm({
+                                    userId,
+                                    account: acc,
+                                    conversation,
+                                    senderId: recipientIgsid,
+                                    senderHandle: participantHandle,
+                                    senderName: participantName,
+                                    text: snippet,
+                                }).catch((err: any) => {
+                                    console.warn(`[SyncAiAgent] IG DM automation failed for ${conversation.id}:`, err?.message);
+                                });
                             }
                         }
                     } else if (body?.error) {
@@ -599,13 +606,20 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
                             }
                             syncedCount++;
 
-                            if (acc.aiInboxMode && acc.aiInboxMode !== 'off' && !conversation.isHumanTakeover) {
-                                const latestIsUser = latest?.from?.id !== platformAccountId;
-                                if (latestIsUser && snippet) {
-                                    AiEngagementAgent.handleIncomingDm(conversation.id, snippet, userId).catch((err: any) => {
-                                        console.warn(`[SyncAiAgent] FB DM auto-reply failed for ${conversation.id}:`, err?.message);
-                                    });
-                                }
+                            const hasNewFbParticipantMsg = newMessages.some((m: any) => m.senderType === 'participant');
+                            const latestIsUser = latest?.from?.id !== platformAccountId;
+                            if (hasNewFbParticipantMsg && latestIsUser && snippet && !conversation.isHumanTakeover) {
+                                dispatchSyncedInboundDm({
+                                    userId,
+                                    account: acc,
+                                    conversation,
+                                    senderId: recipientPsid,
+                                    senderHandle: participantHandle,
+                                    senderName: participantName,
+                                    text: snippet,
+                                }).catch((err: any) => {
+                                    console.warn(`[SyncAiAgent] FB DM automation failed for ${conversation.id}:`, err?.message);
+                                });
                             }
                         }
                     } else if (body?.error) {
@@ -734,6 +748,52 @@ Return ONLY JSON: [{"tone": "short tone label", "text": "reply"}]`;
             messageContent: 'Hey! Loved your recent video on personal branding. Are you currently taking new 1-on-1 strategy clients?',
             platformMessageId: `msg_${Date.now()}`,
         });
+    }
+}
+
+async function dispatchSyncedInboundDm(params: {
+    userId: string;
+    account: any;
+    conversation: any;
+    senderId: string;
+    senderHandle: string;
+    senderName: string;
+    text: string;
+}): Promise<void> {
+    const db = getDb();
+    const { EngagementDispatcher } = require('./engagement/engagement-dispatcher');
+    const { EngagementMatcher } = require('./engagement/engagement-matcher');
+    const { AiEngagementAgent } = require('./engagement/ai-engagement-agent');
+    const { userId, account, conversation, senderId, senderHandle, senderName, text } = params;
+    const dmEvent = {
+        userId,
+        socialAccountId: account.id,
+        platform: account.platform,
+        eventType: 'dm' as const,
+        senderId,
+        senderHandle,
+        senderName,
+        text,
+        timestamp: Date.now(),
+    };
+
+    const pendingFollow = await db.socialInteractionLog.findFirst({
+        where: { userId, platform: account.platform, recipientId: senderId, status: 'pending_follow' },
+        orderBy: { createdAt: 'desc' },
+    });
+    if (pendingFollow) {
+        const resolved = await EngagementDispatcher.resolveFollowGate(pendingFollow, dmEvent, account);
+        if (resolved) return;
+    }
+
+    const dmRule = await EngagementMatcher.findMatchingRule(dmEvent);
+    if (dmRule) {
+        await EngagementDispatcher.executeEngagement(dmRule, dmEvent);
+        return;
+    }
+
+    if (account.aiInboxMode && account.aiInboxMode !== 'off') {
+        await AiEngagementAgent.handleIncomingDm(conversation.id, text, userId);
     }
 }
 

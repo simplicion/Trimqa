@@ -175,11 +175,6 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                 : const Icon(Icons.radar_rounded),
             onPressed: _scanning ? null : _scanNow,
           ),
-          IconButton(
-            tooltip: 'Refresh leads',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _load,
-          ),
         ],
       ),
       body: Column(

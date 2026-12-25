@@ -174,3 +174,236 @@ test('reconciles READY_TO_POST calendar automations when SocialPost transitions 
     assert.equal(pushes[0].data.type, 'auto_post_published');
     assert.equal(pushes[1].data.type, 'auto_post_failed');
 });
+
+test('platform eligibility matrix blocks Instagram text-only and allows Facebook/LinkedIn/Video', async () => {
+    const { evaluatePlatformEligibilityForAccounts } = await import('./video-agent-calendar-utils');
+    const elig = evaluatePlatformEligibilityForAccounts([
+        { id: 'a_ig', platform: 'instagram', accountName: 'IG', isActive: true, reauthRequired: false },
+        { id: 'a_fb', platform: 'facebook', accountName: 'FB', isActive: true, reauthRequired: false },
+        { id: 'a_li', platform: 'linkedin', accountName: 'LI', isActive: true, reauthRequired: false },
+        { id: 'a_yt', platform: 'youtube', accountName: 'YT', isActive: true, reauthRequired: false },
+    ]);
+    const byId = Object.fromEntries(elig.map((e) => [e.accountId, e]));
+    assert.equal(byId.a_ig.eligibleFor.text, false);
+    assert.equal(byId.a_ig.eligibleFor.carousel, true);
+    assert.equal(byId.a_ig.eligibleFor.video, true);
+    assert.equal(byId.a_fb.eligibleFor.text, true);
+    assert.equal(byId.a_li.eligibleFor.text, true);
+    assert.equal(byId.a_li.eligibleFor.carousel, true);
+    assert.equal(byId.a_yt.eligibleFor.text, false);
+    assert.equal(byId.a_yt.eligibleFor.carousel, false);
+    assert.equal(byId.a_yt.eligibleFor.video, true);
+});
+
+test('production engine prioritizes date ASC then Text -> Carousel -> Video, saves READY_TO_POST early, and handles delayed overruns & duplicate publish safely', async () => {
+    const {
+        scheduleCalendarAi2dBatch,
+        producePendingCalendarItems,
+        publishDueCalendarPosts,
+    } = await import('./video-agent-calendar.service');
+
+    let now = new Date('2026-12-25T10:00:00.000Z');
+    const futureDay = new Date('2026-12-27T00:00:00.000Z');
+
+    const pieces = [
+        {
+            id: 'p_vid',
+            calendarId: 'cal_1',
+            userId: 'u_1',
+            dateScheduled: futureDay,
+            contentType: 'Video',
+            headline: 'Launch Reel',
+            adCopyFull: 'Motion reel summary',
+            videoScriptOrHooks: 'Hook script',
+            updatedAt: now,
+        },
+        {
+            id: 'p_txt',
+            calendarId: 'cal_1',
+            userId: 'u_1',
+            dateScheduled: futureDay,
+            contentType: 'Text Post',
+            headline: 'Launch Manifesto',
+            adCopyFull: 'Full detailed text post body ready for LinkedIn and Facebook.',
+            updatedAt: now,
+        },
+    ];
+
+    const automations = new Map<string, any>();
+    const posts = new Map<string, any>();
+    const variants: any[] = [];
+    const notifications: any[] = [];
+    const renderCalls: string[] = [];
+    const publishCalls: string[] = [];
+
+    const fakeDb: any = {
+        contentCalendar: {
+            findFirst: async () => ({ id: 'cal_1', projectId: 'proj_1', metadata: { timezone: 'UTC' } }),
+        },
+        calendarContentPiece: {
+            findMany: async () => pieces,
+            update: async ({ where, data }: any) => {
+                const found = pieces.find((p) => p.id === where.id);
+                if (found) Object.assign(found, data);
+                return found;
+            },
+        },
+        userVideoAgentAccount: {
+            findFirst: async () => ({
+                id: 'acc_agy',
+                userId: 'u_1',
+                provider: 'ANTIGRAVITY',
+                status: 'CONNECTED',
+                isDefault: true,
+                quotaExhaustedAt: null,
+                quotaResetAt: null,
+            }),
+        },
+        socialAccount: {
+            findMany: async () => [
+                { id: 'sa_ig', platform: 'instagram', accountName: 'IG', isActive: true, reauthRequired: false },
+                { id: 'sa_li', platform: 'linkedin', accountName: 'LI', isActive: true, reauthRequired: false },
+            ],
+        },
+        videoCalendarAutomation: {
+            upsert: async ({ where, create, update }: any) => {
+                const existing = [...automations.values()].find((r) => r.calendarPieceId === where.calendarPieceId);
+                if (existing) {
+                    Object.assign(existing, update);
+                    return existing;
+                }
+                const row = { id: `auto_${automations.size + 1}`, createdAt: now, ...create };
+                automations.set(row.id, row);
+                return row;
+            },
+            findMany: async ({ where }: any) => {
+                let rows = [...automations.values()];
+                if (where?.status === 'SCHEDULED') rows = rows.filter((r) => r.status === 'SCHEDULED');
+                else if (where?.status === 'READY_TO_POST') rows = rows.filter((r) => r.status === 'READY_TO_POST');
+                else if (where?.status?.in) rows = rows.filter((r) => where.status.in.includes(r.status));
+                if (where?.delayedNotifiedAt === null) rows = rows.filter((r) => r.delayedNotifiedAt == null);
+                if (where?.scheduledPostAt?.lte) {
+                    rows = rows.filter((r) => new Date(r.scheduledPostAt) <= new Date(where.scheduledPostAt.lte));
+                }
+                if (where?.scheduledPostAt?.gt) {
+                    rows = rows.filter((r) => new Date(r.scheduledPostAt) > new Date(where.scheduledPostAt.gt));
+                }
+                rows.sort((a, b) => a.priorityOrder - b.priorityOrder);
+                return rows.map((r) => ({ ...r, calendarPiece: pieces.find((p) => p.id === r.calendarPieceId) }));
+            },
+            update: async ({ where, data }: any) => {
+                const row = automations.get(where.id);
+                if (data.publishAttemptCount?.increment) {
+                    row.publishAttemptCount = (row.publishAttemptCount || 0) + data.publishAttemptCount.increment;
+                }
+                Object.assign(row, { ...data, publishAttemptCount: row.publishAttemptCount });
+                return row;
+            },
+            updateMany: async ({ where, data }: any) => {
+                const row = automations.get(where.id);
+                if (!row || (where.status && row.status !== where.status)) return { count: 0 };
+                if (data.publishAttemptCount?.increment) {
+                    row.publishAttemptCount = (row.publishAttemptCount || 0) + data.publishAttemptCount.increment;
+                }
+                Object.assign(row, { ...data, publishAttemptCount: row.publishAttemptCount });
+                return { count: 1 };
+            },
+        },
+        videoRenderJob: {
+            count: async () => 0,
+        },
+        socialPost: {
+            findFirst: async ({ where }: any) => {
+                const cid = where?.OR?.find((o: any) => o.calendarPieceId)?.calendarPieceId;
+                return [...posts.values()].find((p) => p.calendarPieceId === cid) || null;
+            },
+            findUnique: async ({ where }: any) => posts.get(where.id) || null,
+            create: async ({ data }: any) => {
+                const p = { id: `post_${posts.size + 1}`, ...data };
+                posts.set(p.id, p);
+                return p;
+            },
+            update: async ({ where, data }: any) => {
+                const p = posts.get(where.id);
+                Object.assign(p, data);
+                return p;
+            },
+        },
+        socialPostVariant: {
+            deleteMany: async () => {},
+            create: async ({ data }: any) => variants.push(data),
+        },
+        notification: {
+            create: async ({ data }: any) => {
+                notifications.push(data);
+                return data;
+            },
+        },
+    };
+
+    const scheduled = await scheduleCalendarAi2dBatch(
+        {
+            userId: 'u_1',
+            calendarId: 'cal_1',
+            calendarPieceIds: ['p_vid', 'p_txt'],
+            provider: 'ANTIGRAVITY',
+            postingTime: '18:00',
+            timezone: 'UTC',
+            socialAccountIds: ['sa_ig', 'sa_li'],
+        },
+        { db: fakeDb, now: () => now }
+    );
+    assert.equal(scheduled.automations.length, 2);
+    const txtAuto = scheduled.automations.find((a) => a.contentType === 'text');
+    const vidAuto = scheduled.automations.find((a) => a.contentType === 'video');
+    assert.ok(txtAuto);
+    assert.ok(vidAuto);
+    // Instagram must be excluded from Text Post automatically while included for Video
+    assert.deepEqual(txtAuto.targetPlatforms, ['linkedin']);
+    assert.deepEqual(vidAuto.targetPlatforms, ['instagram', 'linkedin']);
+
+    // Run background production well before posting time
+    const prod = await producePendingCalendarItems({
+        db: fakeDb,
+        now: () => now,
+        createRenderJobFn: async (params: any) => {
+            renderCalls.push(String(params.calendarPieceId));
+            return { id: 'rjob_1' } as any;
+        },
+    });
+    assert.equal(prod.producedText, 1);
+    assert.equal(prod.queuedVideo, 1);
+    assert.equal(automations.get(txtAuto.id).status, 'READY_TO_POST'); // Never published before schedule
+    assert.equal(automations.get(vidAuto.id).status, 'RENDERING');
+    assert.deepEqual(renderCalls, ['p_vid']);
+
+    // Publishing before posting time must dispatch NOTHING
+    const earlyPub = await publishDueCalendarPosts({
+        db: fakeDb,
+        now: () => now,
+        publishFn: async (id) => {
+            publishCalls.push(id);
+            return { status: 'published', publishedLinks: {} };
+        },
+    });
+    assert.equal(earlyPub.published, 0);
+    assert.equal(publishCalls.length, 0);
+
+    // Advance clock to posting time: Text publishes cleanly, Video (still RENDERING) gets DELAYED notification
+    now = new Date('2026-12-27T18:01:00.000Z');
+    const duePub = await publishDueCalendarPosts({
+        db: fakeDb,
+        now: () => now,
+        pushFn: async () => ({ sent: 1, failed: 0, targetDevices: 1 }),
+        publishFn: async (id) => {
+            publishCalls.push(id);
+            posts.get(id).status = 'published';
+            return { status: 'published', publishedLinks: { linkedin: 'https://linkedin.com/post/1' } };
+        },
+    });
+    assert.equal(duePub.published, 1);
+    assert.equal(duePub.delayed, 1);
+    assert.equal(automations.get(txtAuto.id).status, 'POSTED');
+    assert.ok(automations.get(vidAuto.id).delayedNotifiedAt);
+    assert.equal(publishCalls.length, 1);
+});

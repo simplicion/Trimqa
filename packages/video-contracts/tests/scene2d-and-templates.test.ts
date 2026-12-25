@@ -170,3 +170,61 @@ test("EditIRCompiler applies addScene2D and applyProTemplate and round-trips thr
   });
   assert.ok((backToMobile.editIR.scenes2d?.length ?? 0) >= 4);
 });
+
+test("EditIRCompiler compiles applyEditTemplate, 15-slider+HSL applyFilter, setClipOpacity, fadeClipAudio & autoCaptions flags", () => {
+  const baseIr = baseMobileIr();
+  const canonical = editIRFromMobile(baseIr, "Pro Recovery Parity");
+  const res = EditIRCompiler.compile(canonical, {
+    version: "1.0.0",
+    intent: {
+      platform: "instagram",
+      aspectRatio: "9:16",
+      resolution: { width: 1080, height: 1920 },
+      originalPrompt: "Apply clean founder template, boost clarity and blacks, set opacity, fade audio",
+    },
+    constraints: {
+      doNotRemoveIntro: false,
+      keepEnding: false,
+      protectedTimeRanges: [],
+      doNotAddMusic: false,
+      useUploadedBrollOnly: true,
+      lockedTrackIds: [],
+      preserveVoiceAudio: true,
+    },
+    selectedSegments: [],
+    removedSegments: [],
+    reorderedSegments: [],
+    brollPlan: [],
+    captionPlan: [],
+    operations: [
+      { type: "applyEditTemplate", templateId: "clean_founder", hookText: "Scale faster" },
+      {
+        type: "applyFilter",
+        preset: "NORMAL",
+        blacks: -0.15,
+        clarity: 0.4,
+        vignette: 0.22,
+        hsl: { orange: { h: 0.08, s: 0.15, l: 0.1 } },
+      },
+      { type: "setClipOpacity", clipId: "c1", opacity: 0.72 },
+      { type: "fadeClipAudio", clipId: "c1", fadeInSec: 0.6, fadeOutSec: 0.8 },
+    ],
+    confidence: 0.95,
+    explanation: "Full parity check",
+    requiresConfirmation: false,
+  });
+
+  assert.equal(res.rejectedOperations.length, 0, res.rejectedOperations.join("; "));
+  const roundTrip = toMobileEditIR({
+    editIR: res.updatedEditIR,
+    sources: [{ assetId: "primary", durationMs: 16000, width: 1080, height: 1920 }],
+    primaryAssetId: "primary",
+  });
+  const clip = roundTrip.editIR.clips[0];
+  assert.ok(clip);
+  assert.ok(Math.abs((clip.opacity ?? 1) - 0.72) < 0.02);
+  assert.equal(clip.audioFadeInMs, 600);
+  assert.equal(clip.audioFadeOutMs, 800);
+  assert.ok(Math.abs((clip.filter?.blacks ?? 0) - -0.15) < 0.01);
+  assert.ok(Math.abs((clip.filter?.clarity ?? 0) - 0.4) < 0.01);
+});

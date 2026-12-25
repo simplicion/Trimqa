@@ -90,6 +90,8 @@ export const MobileFilterSchema = z.object({
   highlights: z.number().min(-1).max(1).optional(),
   shadows: z.number().min(-1).max(1).optional(),
   whites: z.number().min(-1).max(1).optional(),
+  blacks: z.number().min(-1).max(1).optional(),
+  clarity: z.number().min(-1).max(1).optional(),
   vibrance: z.number().min(-1).max(1).optional(),
   sharpen: z.number().min(0).max(1).optional(),
   noiseReduction: z.number().min(0).max(1).optional(),
@@ -808,7 +810,7 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
       (t.filterPreset && t.filterPreset !== "NORMAL") ||
       (t.brightness ?? 1) !== 1 || (t.contrast ?? 1) !== 1 || (t.saturation ?? 1) !== 1 ||
       !!t.exposure || !!t.temperature || !!t.tint || !!t.vignette || !!t.fade ||
-      !!t.highlights || !!t.shadows || !!t.whites || !!t.vibrance ||
+      !!t.highlights || !!t.shadows || !!t.whites || !!t.blacks || !!t.clarity || !!t.vibrance ||
       !!t.sharpen || !!t.noiseReduction || !!t.hsl || !!t.colorWheels || !!t.rgbCurves;
     // EditIR keeps temperature / tint / vignette in -100..100 (0..100); the phone uses -1..1 (0..1).
     const unit = (v: number | undefined, lo: number, hi: number) => Math.min(hi, Math.max(lo, (v ?? 0) / 100));
@@ -852,6 +854,8 @@ export function toMobileEditIR(input: MobileProjectionInput): { editIR: MobileEd
             ...(t.highlights ? { highlights: unit(t.highlights, -1, 1) } : {}),
             ...(t.shadows ? { shadows: unit(t.shadows, -1, 1) } : {}),
             ...(t.whites ? { whites: unit(t.whites, -1, 1) } : {}),
+            ...(t.blacks ? { blacks: unit(t.blacks, -1, 1) } : {}),
+            ...(t.clarity ? { clarity: unit(t.clarity, -1, 1) } : {}),
             ...(t.vibrance ? { vibrance: unit(t.vibrance, -1, 1) } : {}),
             ...(t.sharpen ? { sharpen: unit(t.sharpen, 0, 1) } : {}),
             ...(t.noiseReduction ? { noiseReduction: unit(t.noiseReduction, 0, 1) } : {}),
@@ -1208,6 +1212,8 @@ export function editIRFromMobile(m: MobileEditIR, title = "Mobile project"): Edi
                     ...(c.filter.highlights ? { highlights: c.filter.highlights * 100 } : {}),
                     ...(c.filter.shadows ? { shadows: c.filter.shadows * 100 } : {}),
                     ...(c.filter.whites ? { whites: c.filter.whites * 100 } : {}),
+                    ...(c.filter.blacks ? { blacks: c.filter.blacks * 100 } : {}),
+                    ...(c.filter.clarity ? { clarity: c.filter.clarity * 100 } : {}),
                     ...(c.filter.vibrance ? { vibrance: c.filter.vibrance * 100 } : {}),
                     ...(c.filter.sharpen ? { sharpen: c.filter.sharpen * 100 } : {}),
                     ...(c.filter.noiseReduction ? { noiseReduction: c.filter.noiseReduction * 100 } : {}),

@@ -143,20 +143,10 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
     if (ok != true || !mounted) return;
     if (url.isEmpty && text.isEmpty) return;
 
-    try {
-      await ref.read(shareIntakeProvider).ingest(
-            projectId: widget.projectId,
-            payload: IncomingSharePayload(url: url.isEmpty ? null : url, text: text.isEmpty ? null : text),
-          );
-      if (mounted) {
-        showSuccess(context, 'Shared content queued for analysis.');
-        ref.invalidate(sharedContentListProvider(widget.projectId));
-      }
-    } catch (e) {
-      if (mounted) {
-        showError(context, 'Could not import link: $e');
-      }
-    }
+    ref.read(shareIntakeProvider).startInAppShare(
+          projectId: widget.projectId,
+          payload: IncomingSharePayload(url: url.isEmpty ? null : url, text: text.isEmpty ? null : text),
+        );
   }
 
   @override

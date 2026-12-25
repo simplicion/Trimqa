@@ -1,6 +1,105 @@
 import Flutter
 import UIKit
 import AVFoundation
+import CoreImage
+import pro_video_editor
+
+private final class ProAdjustAppleRenderer: CustomVideoEffectRenderer {
+    private let brightness: Double
+    private let contrast: Double
+    private let saturation: Double
+    private let exposure: Double
+    private let temperature: Double
+    private let tint: Double
+    private let highlights: Double
+    private let shadows: Double
+    private let vibrance: Double
+    private let sharpen: Double
+    private let vignette: Double
+    private let fade: Double
+    private let opacity: Double
+
+    init(params: [String: Any]) {
+        func num(_ k: String, _ fallback: Double) -> Double {
+            (params[k] as? NSNumber)?.doubleValue ?? fallback
+        }
+        brightness = max(0, min(3, num("brightness", 1)))
+        contrast = max(0, min(3, num("contrast", 1)))
+        saturation = max(0, min(3, num("saturation", 1)))
+        exposure = max(-2, min(2, num("exposure", 0)))
+        temperature = max(-1, min(1, num("temperature", 0)))
+        tint = max(-1, min(1, num("tint", 0)))
+        highlights = max(-1, min(1, num("highlights", 0)))
+        shadows = max(-1, min(1, num("shadows", 0)))
+        vibrance = max(-1, min(1, num("vibrance", 0)))
+        sharpen = max(0, min(1, num("sharpen", 0)))
+        vignette = max(0, min(1, num("vignette", 0)))
+        fade = max(0, min(1, num("fade", 0)))
+        opacity = max(0, min(1, num("opacity", 1)))
+    }
+
+    func render(_ frame: CustomVideoEffectFrame) -> CIImage {
+        var img = frame.image
+        let extent = img.extent
+
+        if abs(exposure) > 0.001, let f = CIFilter(name: "CIExposureAdjust") {
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(exposure, forKey: kCIInputEVKey)
+            img = f.outputImage ?? img
+        }
+        if (abs(brightness - 1) > 0.001 || abs(contrast - 1) > 0.001 || abs(saturation - 1) > 0.001),
+           let f = CIFilter(name: "CIColorControls") {
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue((brightness - 1) * 0.5, forKey: kCIInputBrightnessKey)
+            f.setValue(contrast, forKey: kCIInputContrastKey)
+            f.setValue(saturation, forKey: kCIInputSaturationKey)
+            img = f.outputImage ?? img
+        }
+        if (abs(temperature) > 0.001 || abs(tint) > 0.001),
+           let f = CIFilter(name: "CITemperatureAndTint") {
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(CIVector(x: 6500, y: 0), forKey: "inputNeutral")
+            f.setValue(CIVector(x: 6500 - temperature * 1800, y: tint * 65), forKey: "inputTargetNeutral")
+            img = f.outputImage ?? img
+        }
+        if (abs(highlights) > 0.001 || abs(shadows) > 0.001),
+           let f = CIFilter(name: "CIHighlightShadowAdjust") {
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(1.0 + highlights * 0.45, forKey: "inputHighlightAmount")
+            f.setValue(shadows * 0.5, forKey: "inputShadowAmount")
+            img = f.outputImage ?? img
+        }
+        if abs(vibrance) > 0.001, let f = CIFilter(name: "CIVibrance") {
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(vibrance, forKey: "inputAmount")
+            img = f.outputImage ?? img
+        }
+        if sharpen > 0.001, let f = CIFilter(name: "CISharpenLuminance") {
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(sharpen * 1.1, forKey: kCIInputSharpnessKey)
+            img = f.outputImage ?? img
+        }
+        if vignette > 0.001, let f = CIFilter(name: "CIVignette") {
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(vignette * 1.6, forKey: kCIInputIntensityKey)
+            f.setValue(1.6, forKey: kCIInputRadiusKey)
+            img = f.outputImage ?? img
+        }
+        if fade > 0.001 || opacity < 0.999, let f = CIFilter(name: "CIColorMatrix") {
+            let lift = fade * 0.18
+            let s = (1.0 - lift) * opacity
+            let bias = lift * opacity
+            f.setValue(img, forKey: kCIInputImageKey)
+            f.setValue(CIVector(x: s, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            f.setValue(CIVector(x: 0, y: s, z: 0, w: 0), forKey: "inputGVector")
+            f.setValue(CIVector(x: 0, y: 0, z: s, w: 0), forKey: "inputBVector")
+            f.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+            f.setValue(CIVector(x: bias, y: bias, z: bias, w: 0), forKey: "inputBiasVector")
+            img = f.outputImage ?? img
+        }
+        return img.cropped(to: extent)
+    }
+}
 
 public class MediaEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var eventSink: FlutterEventSink?
@@ -8,6 +107,11 @@ public class MediaEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var audioRecorder: AVAudioRecorder?
 
     public static func register(with registrar: FlutterPluginRegistrar) {
+        if !CustomVideoEffects.isRegistered("trimqa.pro_adjust") {
+            CustomVideoEffects.register("trimqa.pro_adjust") { params in
+                ProAdjustAppleRenderer(params: params)
+            }
+        }
         let channel = FlutterMethodChannel(
             name: "com.workspace180.socialmanager/media_engine",
             binaryMessenger: registrar.messenger()

@@ -5,10 +5,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
+import '../inbox/ai_inbox_settings_sheet.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/engagement_rule.dart';
+import '../../data/models/inbox.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
 import '../../data/models/social_account.dart';
@@ -41,6 +44,24 @@ class EngagementTab extends ConsumerWidget {
   const EngagementTab({super.key, required this.project});
   final Project project;
 
+  Future<void> _toggleAutoDmQuick(BuildContext context, WidgetRef ref, List<AiInboxAccount> accounts, bool turnOn) async {
+    final dmEligible = accounts.where((a) => a.dmSupported).toList();
+    if (dmEligible.isEmpty) {
+      await showAiInboxSettings(context, projectId: project.id);
+      return;
+    }
+    final ok = await guarded(context, () async {
+      await ref.read(socialApiProvider).setAiInboxModeBulk(
+        turnOn ? 'qualify' : 'off',
+        projectId: project.id,
+      );
+      return true;
+    });
+    if (ok == true) {
+      ref.invalidate(aiInboxSettingsProvider(project.id));
+    }
+  }
+
   void _openRuleFormSheet(BuildContext context, {EngagementRule? editing}) {
     showModalBottomSheet<void>(
       context: context,
@@ -71,6 +92,7 @@ class EngagementTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final rulesAsync = ref.watch(engagementRulesProvider(project.id));
     final statsAsync = ref.watch(engagementStatsProvider(project.id));
+    final aiDmAsync = ref.watch(aiInboxSettingsProvider(project.id));
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openRuleFormSheet(context),
@@ -81,8 +103,12 @@ class EngagementTab extends ConsumerWidget {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
+          try {
+            await ref.read(socialApiProvider).syncEngagement(projectId: project.id);
+          } catch (_) {}
           ref.invalidate(engagementRulesProvider(project.id));
           ref.invalidate(engagementStatsProvider(project.id));
+          ref.invalidate(aiInboxSettingsProvider(project.id));
         },
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
@@ -96,6 +122,8 @@ class EngagementTab extends ConsumerWidget {
                 onRetry: () => ref.invalidate(engagementStatsProvider(project.id)),
               ),
             ),
+            const SizedBox(height: 12),
+            _buildAutoDmAndLeadsBar(context, ref, aiDmAsync),
             const SizedBox(height: 20),
             const SectionHeader('Automations'),
             const SizedBox(height: 8),
@@ -133,6 +161,124 @@ class EngagementTab extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildAutoDmAndLeadsBar(BuildContext context, WidgetRef ref, AsyncValue<List<AiInboxAccount>> aiDmAsync) {
+    final accounts = aiDmAsync.valueOrNull ?? const [];
+    final activePlatforms = accounts
+        .where((a) => a.mode != 'off' && a.dmSupported)
+        .map((a) => a.platform.label)
+        .toSet()
+        .toList();
+    final isOn = activePlatforms.isNotEmpty;
+
+    return Row(
+      children: [
+        Expanded(
+          child: Material(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              key: const Key('engagement.autoDmCard'),
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => showAiInboxSettings(context, projectId: project.id),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isOn ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.borderSubtle,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const AiBrandIcon(size: 26, borderRadius: 8),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Flexible(
+                                child: Text(
+                                  'Auto-DM',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                decoration: BoxDecoration(
+                                  color: (isOn ? AppTheme.success : AppTheme.textMuted).withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  isOn ? 'ON' : 'OFF',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                    color: isOn ? AppTheme.success : AppTheme.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isOn ? '${activePlatforms.join(', ')} · Tap to configure' : 'Tap to choose platforms & profiles',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Transform.scale(
+                      scale: 0.82,
+                      child: Switch.adaptive(
+                        key: const Key('engagement.autoDmSwitch'),
+                        value: isOn,
+                        activeTrackColor: AppTheme.primary,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onChanged: (v) => _toggleAutoDmQuick(context, ref, accounts, v),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Material(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            key: const Key('engagement.viewLeads'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => context.push('/projects/${project.id}/leads'),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.person_pin_rounded, size: 20, color: AppTheme.success),
+                  const SizedBox(height: 3),
+                  const Text('Leads', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -733,6 +879,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
         )
       : null;
   late bool _autoLike = widget.editing?.actionAutoLike ?? true;
+  late bool _sendDm = widget.editing?.actionSendDm ?? true;
   bool _saving = false;
 
   bool get _isEditing => widget.editing != null;
@@ -798,6 +945,9 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
     }
 
     final isLinkedIn = effectiveAccount?.platform == SocialPlatform.linkedin;
+    final isYouTube = effectiveAccount?.platform == SocialPlatform.youtube;
+    final supportsLike = !_inboundDmMode && !isYouTube;
+    final supportsDm = !isLinkedIn && !isYouTube;
     final rawKeywords = _keywordsCtl.text
         .split(RegExp(r'[,\n]'))
         .map((k) => k.trim())
@@ -810,6 +960,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
 
     final publicReply = _publicReplyCtl.text.trim();
     final dmTemplate = _dmTemplateCtl.text.trim();
+    final shouldSendDm = supportsDm && (_inboundDmMode || _sendDm || _requireFollow);
 
     setState(() => _saving = true);
     final data = {
@@ -825,12 +976,12 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
       'triggerType': triggerType,
       'triggerKeywords': rawKeywords,
       'matchMode': 'contains',
-      'actionAutoLike': _inboundDmMode ? false : _autoLike,
+      'actionAutoLike': supportsLike && _autoLike,
       'actionPublicReplies': _inboundDmMode || publicReply.isEmpty ? [] : [publicReply],
-      'actionSendDm': isLinkedIn ? false : _inboundDmMode,
-      'actionDmTemplate': _inboundDmMode ? dmTemplate : '',
+      'actionSendDm': shouldSendDm,
+      'actionDmTemplate': shouldSendDm ? dmTemplate : '',
       'actionDmDeliverableUrl': _deliverableUrlCtl.text.trim().isEmpty ? null : _deliverableUrlCtl.text.trim(),
-      'requireFollow': !_inboundDmMode && !isLinkedIn ? _requireFollow : false,
+      'requireFollow': !_inboundDmMode && supportsDm ? _requireFollow : false,
       'actionDmBeforeFollowTemplate': !_inboundDmMode && _requireFollow && _beforeFollowCtl.text.trim().isNotEmpty
           ? _beforeFollowCtl.text.trim()
           : null,
@@ -905,13 +1056,17 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
             (a.projectId == widget.projectId || a.projectId == null) &&
             (a.platform == SocialPlatform.instagram ||
                 a.platform == SocialPlatform.facebook ||
-                a.platform == SocialPlatform.linkedin))
+                a.platform == SocialPlatform.linkedin ||
+                a.platform == SocialPlatform.youtube))
         .toList();
     final effectiveAccountId = eligibleAccounts.any((a) => a.id == _selectedAccountId)
         ? _selectedAccountId
         : eligibleAccounts.firstOrNull?.id;
     final effectiveAccount = eligibleAccounts.where((a) => a.id == effectiveAccountId).firstOrNull;
     final isLinkedIn = effectiveAccount?.platform == SocialPlatform.linkedin;
+    final isYouTube = effectiveAccount?.platform == SocialPlatform.youtube;
+    final supportsLike = !_inboundDmMode && !isYouTube;
+    final supportsDm = !isLinkedIn && !isYouTube;
 
     return Container(
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
@@ -1091,25 +1246,52 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                         ),
                       ),
                       if (!_inboundDmMode) ...[
-                        const SizedBox(height: 12),
-                        Material(
-                          color: AppTheme.surface,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: BorderSide(color: AppTheme.border),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: SwitchListTile.adaptive(
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                            value: _autoLike,
-                            activeTrackColor: AppTheme.primary,
-                            title: Text(
-                              'Auto-Like Comment',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                        if (supportsLike) ...[
+                          const SizedBox(height: 12),
+                          Material(
+                            color: AppTheme.surface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(color: AppTheme.border),
                             ),
-                            onChanged: (v) => setState(() => _autoLike = v),
+                            clipBehavior: Clip.antiAlias,
+                            child: SwitchListTile.adaptive(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                              value: _autoLike,
+                              activeTrackColor: AppTheme.primary,
+                              title: Text(
+                                'Auto-Like Comment',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                              ),
+                              onChanged: (v) => setState(() => _autoLike = v),
+                            ),
                           ),
-                        ),
+                        ],
+                        if (supportsDm) ...[
+                          const SizedBox(height: 12),
+                          Material(
+                            color: AppTheme.surface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(color: AppTheme.border),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: SwitchListTile.adaptive(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                              value: _sendDm,
+                              activeTrackColor: AppTheme.primary,
+                              title: Text(
+                                'Auto-Send DM (Comment-to-DM)',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                              ),
+                              subtitle: Text(
+                                'Automatically DM commenters privately',
+                                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                              ),
+                              onChanged: (v) => setState(() => _sendDm = v),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         TextField(
                           controller: _publicReplyCtl,
@@ -1121,16 +1303,18 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                           ),
                         ),
                       ],
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _deliverableUrlCtl,
-                        decoration: fieldDecoration(
-                          'Deliverable / Link URL (Optional)',
-                          hint: 'https://yoursite.com/resource',
-                          prefix: Icon(Icons.link_rounded, size: 18, color: AppTheme.textSecondary),
+                      if (supportsDm) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _deliverableUrlCtl,
+                          decoration: fieldDecoration(
+                            'Deliverable / Link URL (Optional)',
+                            hint: 'https://yoursite.com/resource',
+                            prefix: Icon(Icons.link_rounded, size: 18, color: AppTheme.textSecondary),
+                          ),
                         ),
-                      ),
-                      if (!isLinkedIn && !_inboundDmMode) ...[
+                      ],
+                      if (supportsDm && !_inboundDmMode) ...[
                         const SizedBox(height: 8),
                         Material(
                           color: AppTheme.surface,
@@ -1162,8 +1346,8 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                           ),
                         ],
                       ],
-                      // Show DM template field for Inbound DMs OR comment rules with Follow-Gate enabled.
-                      if (!isLinkedIn && (_inboundDmMode || _requireFollow)) ...[
+                      // Show DM template field for Inbound DMs OR Comment-to-DM / Follow-Gate rules.
+                      if (supportsDm && (_inboundDmMode || _sendDm || _requireFollow)) ...[
                         const SizedBox(height: 12),
                         TextField(
                           controller: _dmTemplateCtl,

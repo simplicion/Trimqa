@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { EngagementRuleService, EngagementMatcher, InboundEngagementEvent, SocialDomainError } from '@workspace/social-media';
+import { EngagementRuleService, EngagementMatcher, InboundEngagementEvent, MetaEngagementPoller, LinkedInCommentPoller, SocialInboxService, SocialDomainError } from '@workspace/social-media';
 import { sendRouteError } from '../route-errors';
 import { requestContext } from '@workspace/db';
 
@@ -177,6 +177,26 @@ router.post('/leads/convert', async (req: Request, res: Response) => {
         const { LeadScannerService } = require('@workspace/social-media');
         const result = await LeadScannerService.setLeadsStatus(userId, ids, status);
         res.json({ success: true, status, ...result });
+    } catch (error: any) {
+        sendRouteError(res, error, 'engagement');
+    }
+});
+
+/**
+ * POST /api/v1/social-media/engagement/sync
+ * Actively polls comments & DMs across connected IG, FB, YT, and LinkedIn accounts
+ * and runs any matching engagement rules / Auto-DM immediately (triggered on pull-to-refresh).
+ */
+router.post('/sync', async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId : undefined;
+        const [commentsResult, dmsResult, linkedInResult] = await Promise.all([
+            MetaEngagementPoller.pollActiveComments({ userId, force: true }).catch((e: any) => ({ error: String(e?.message || e) })),
+            SocialInboxService.syncConversations({ userId, projectId }).catch((e: any) => ({ error: String(e?.message || e) })),
+            LinkedInCommentPoller.pollActivePosts().catch((e: any) => ({ error: String(e?.message || e) })),
+        ]);
+        res.json({ success: true, comments: commentsResult, dms: dmsResult, linkedin: linkedInResult });
     } catch (error: any) {
         sendRouteError(res, error, 'engagement');
     }

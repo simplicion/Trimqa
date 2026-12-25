@@ -371,21 +371,104 @@ String formatAutoKeeperError(dynamic err) {
   return str;
 }
 
-/// Shows the dedicated, studio-grade Auto Clipper modal sheet.
+/// Coming Soon modal wrapper when opened directly via [showAutoClipperStudioSheet].
 void showAutoClipperStudioSheet(BuildContext context, {String? projectId, String? initialUrl}) {
   showModalBottomSheet(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
-    backgroundColor: AppTheme.surfaceElevated,
+    backgroundColor: AppTheme.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     builder: (ctx) => Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-      child: AutoClipperStudioSheet(projectId: projectId, initialUrl: initialUrl),
+      child: const AutoClipperComingSoonView(asSheet: true),
     ),
   );
+}
+
+class AutoClipperComingSoonView extends StatelessWidget {
+  const AutoClipperComingSoonView({super.key, this.asSheet = false});
+  final bool asSheet;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceElevated,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: AppTheme.warning.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
+                  ),
+                  child: Icon(Icons.movie_filter_rounded, size: 32, color: AppTheme.warning),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warning.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.45)),
+                  ),
+                  child: Text(
+                    'COMING SOON',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                      color: AppTheme.warning,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Auto Clipper',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Turn long videos into viral vertical clips with AI hook detection, smart reframing, and auto-captions — launching soon.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13.5, height: 1.45, color: AppTheme.textSecondary),
+                ),
+                if (asSheet || Navigator.of(context).canPop()) ...[
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Got it'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (asSheet) {
+      return SafeArea(child: SingleChildScrollView(child: content));
+    }
+    return content;
+  }
 }
 
 class AutoClipperStudioSheet extends ConsumerStatefulWidget {

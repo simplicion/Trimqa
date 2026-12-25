@@ -5,7 +5,9 @@ import 'package:social_studio_mobile/core/share/share_intake_service.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_slide_renderer.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_models.dart';
+import 'package:social_studio_mobile/features/shared_content/shared_content_popup.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_screen.dart';
+import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
 
 void main() {
@@ -211,5 +213,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Network timeout fetching metadata'), findsOneWidget);
     expect(find.byKey(const Key('shared.retry')), findsOneWidget);
+  });
+
+  testWidgets('SharedContentQuickPopup renders loading immediately then transitions to ready card without navigation delay',
+      (tester) async {
+    final session = ShareIntakeSession(
+      projectId: 'p1',
+      payload: const IncomingSharePayload(
+        url: 'https://www.instagram.com/reel/xyz999/',
+        platformHint: 'instagram',
+      ),
+      isPreparing: true,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(body: SharedContentQuickPopup(session: session)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Receiving Instagram'), findsOneWidget);
+    expect(find.text('Preparing shared video...'), findsOneWidget);
+
+    session.updatePayload(const IncomingSharePayload(
+      url: 'https://www.instagram.com/reel/xyz999/',
+      platformHint: 'instagram',
+    ));
+    session.setUploadProgress(0.45);
+    await tester.pump();
+    expect(find.text('Uploading video (45%)...'), findsOneWidget);
+    expect(find.text('https://www.instagram.com/reel/xyz999/'), findsOneWidget);
+
+    session.setItem(SharedContentItem.fromJson({
+      'id': 's_live_1',
+      'projectId': 'p1',
+      'sourcePlatform': 'instagram',
+      'sourceFormat': 'reel',
+      'status': 'ready',
+      'stage': 'done',
+      'progress': 100,
+      'title': 'Instant Share Ready Reel',
+      'authorHandle': 'creator',
+      'transcript': 'Here is how it works in 3 steps.',
+      'outputs': [],
+    }));
+    await tester.pump();
+    expect(find.text('Shared Video Ready'), findsOneWidget);
+    expect(find.text('Instant Share Ready Reel'), findsOneWidget);
+    expect(find.byKey(const Key('sharedPopup.openDetail')), findsOneWidget);
+  });
+
+  testWidgets('AutoClipperComingSoonView renders COMING SOON state', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: AutoClipperComingSoonView()),
+      ),
+    );
+    expect(find.text('COMING SOON'), findsOneWidget);
+    expect(find.text('Auto Clipper'), findsOneWidget);
   });
 }

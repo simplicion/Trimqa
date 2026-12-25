@@ -100,6 +100,15 @@ export class FakeModel {
         this.rows.push(row);
         return clone(row);
     }
+    async createMany({ data }: any) {
+        const items = Array.isArray(data) ? data : [];
+        let count = 0;
+        for (const item of items) {
+            await this.create({ data: item });
+            count++;
+        }
+        return { count };
+    }
     async update({ where, data }: any) {
         const row = this.one(where);
         if (!row) throw new Error(`${this.name}.update: record not found`);

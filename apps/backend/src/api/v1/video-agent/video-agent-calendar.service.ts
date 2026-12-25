@@ -1,5 +1,17 @@
+import crypto from 'crypto';
 import { prisma } from '@workspace/db';
+import {
+    PublishDispatcher,
+    compileCarousel,
+    designCarousel,
+    extractSlidesFromPiece,
+    toCreativeBrand,
+    CONTENT_AUTOMATION_CAPABILITIES,
+    type CreativeLlm,
+    type Slide,
+} from '@workspace/social-media';
 import { sendPushToUser } from '../../../services/push/fcm.service';
+import { isR2Configured, uploadBufferToR2 } from '../../../services/storage/r2-storage';
 import {
     VideoAgentError,
     VideoAgentProvider,
@@ -7,14 +19,27 @@ import {
     normalizeProvider,
 } from './video-agent.service';
 import { ALLOWED_VOICE_IDS } from './video-agent-guard';
+import { getAccountQuotaStatus } from './video-agent-quota';
 import { resolveSkillsForJob } from './video-agent-skills.service';
 import { resolveEditingStyleForJob } from './video-agent-styles.service';
 import {
+    CalendarContentKind,
     buildCalendarPieceRenderPrompt,
     buildFallbackPostCopy,
     computeCalendarTriggerSchedule,
+    contentPriorityOrder,
+    evaluateAccountCompatibility,
+    evaluatePlatformEligibilityForAccounts,
+    normalizeCalendarContentType,
+    normalizeCapabilityPlatformKey,
     normalizePostingTime,
 } from './video-agent-calendar-utils';
+
+const LOOKAHEAD_DAYS = 30;
+const MAX_CONCURRENT_VIDEO_PER_USER = 2;
+const MAX_GENERATION_RETRIES = 3;
+const MAX_PUBLISH_RETRIES = 3;
+const RETRY_BACKOFF_MINUTES = [1, 5, 15];
 
 export interface ScheduleCalendarAi2dInput {
     userId: string;
@@ -30,7 +55,31 @@ export interface ScheduleCalendarAi2dInput {
     postingTime: string;
     timezone?: string;
     leadMinutes?: number;
-    socialAccountIds: string[]; // Selected connected SocialAccount IDs
+    socialAccountIds: string[];
+    productionConfig?: Record<string, unknown>;
+    delayedPolicy?: 'notify_hold' | 'auto_publish_when_ready';
+}
+
+export interface CalendarEngineDeps {
+    db?: any;
+    now?: () => Date;
+    pushFn?: typeof sendPushToUser;
+    publishFn?: (postId: string, opts: { userId: string; trigger: 'scheduler'; onlyRetryable: boolean }) => Promise<any>;
+    uploadFn?: (key: string, body: Buffer, contentType: string) => Promise<string>;
+    getLlmFn?: (userId: string) => Promise<CreativeLlm | null>;
+    loadBrandFn?: (projectId: string, userId: string) => Promise<any>;
+    createRenderJobFn?: typeof createRenderJob;
+}
+
+function asObj(val: unknown): Record<string, any> {
+    if (typeof val === 'string') {
+        try {
+            return JSON.parse(val) || {};
+        } catch {
+            return {};
+        }
+    }
+    return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, any>) : {};
 }
 
 function toPublicAutomation(row: any) {
@@ -40,6 +89,8 @@ function toPublicAutomation(row: any) {
         calendarPieceId: row.calendarPieceId,
         projectId: row.projectId || null,
         enabled: Boolean(row.enabled),
+        contentType: String(row.contentType || 'video'),
+        priorityOrder: Number(row.priorityOrder || 3),
         provider: row.provider || null,
         styleId: row.styleId || null,
         skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
@@ -49,17 +100,90 @@ function toPublicAutomation(row: any) {
         durationSec: Number(row.durationSec || 60),
         postingTime: row.postingTime,
         timezone: row.timezone || 'UTC',
-        leadMinutes: Number(row.leadMinutes || 30),
+        leadMinutes: Number(row.leadMinutes || 0),
         targetPlatforms: Array.isArray(row.targetPlatforms) ? row.targetPlatforms : [],
         socialAccountIds: row.socialAccountIds || {},
+        productionConfig: row.productionConfig || {},
+        assetsPayload: row.assetsPayload || {},
+        delayedPolicy: String(row.delayedPolicy || 'notify_hold'),
+        delayedNotifiedAt: row.delayedNotifiedAt ? new Date(row.delayedNotifiedAt).toISOString() : null,
+        generationRetryCount: Number(row.generationRetryCount || 0),
+        publishAttemptCount: Number(row.publishAttemptCount || 0),
         scheduledPostAt: row.scheduledPostAt ? new Date(row.scheduledPostAt).toISOString() : null,
+        intendedPostAt: row.intendedPostAt ? new Date(row.intendedPostAt).toISOString() : null,
+        actualPublishedAt: row.actualPublishedAt ? new Date(row.actualPublishedAt).toISOString() : null,
         triggerAt: row.triggerAt ? new Date(row.triggerAt).toISOString() : null,
         status: String(row.status || 'SCHEDULED'),
+        generationStatus: String(row.generationStatus || 'Pending'),
+        publishingStatus: String(row.publishingStatus || 'Not Scheduled'),
         renderJobId: row.renderJobId || null,
         socialPostId: row.socialPostId || null,
         lastError: row.lastError || null,
         updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
     };
+}
+
+async function defaultGetLlm(userId: string): Promise<CreativeLlm | null> {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { AICompanyConfigService, aiProviderService } = require('@workspace/ai');
+        const { settings } = await AICompanyConfigService.getCompanyAISettings(userId);
+        const probe = await aiProviderService.getClient(settings);
+        if (!probe) return null;
+        return {
+            generate: async (prompt: string, options?: any) => {
+                const out = await aiProviderService.generateWithFailover(settings, prompt, options || {}, { purpose: 'general' });
+                return out.text;
+            },
+        };
+    } catch {
+        return null;
+    }
+}
+
+async function defaultLoadBrand(projectId: string | null | undefined, userId: string, db: any) {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { getProjectBrandConsciousness } = require('@workspace/social-media');
+        if (projectId) {
+            const profile = await getProjectBrandConsciousness(projectId, userId);
+            const account = await db.socialAccount
+                .findFirst({ where: { projectId, userId, isActive: true }, orderBy: [{ createdAt: 'asc' }], select: { username: true } })
+                .catch(() => null);
+            return toCreativeBrand(profile, { handle: account?.username || undefined });
+        }
+    } catch {
+        // Fall through
+    }
+    return toCreativeBrand({} as any, {});
+}
+
+async function writeNotification(
+    db: any,
+    pushFn: typeof sendPushToUser,
+    opts: { userId: string; type: string; title: string; message: string; link?: string; pushData?: Record<string, string> }
+) {
+    await db.notification
+        ?.create({
+            data: {
+                userId: opts.userId,
+                type: opts.type,
+                title: opts.title.slice(0, 180),
+                message: opts.message.slice(0, 1000),
+                link: opts.link ?? null,
+            },
+        })
+        .catch(() => null);
+
+    await pushFn({
+        userId: opts.userId,
+        title: opts.title,
+        body: opts.message,
+        data: {
+            type: opts.type,
+            ...(opts.pushData || {}),
+        },
+    }).catch(() => null);
 }
 
 export async function listCalendarAi2dAutomations(params: {
@@ -78,7 +202,7 @@ export async function listCalendarAi2dAutomations(params: {
     const [automations, accounts] = await Promise.all([
         db.videoCalendarAutomation.findMany({
             where: { calendarId: calendar.id, userId: params.userId },
-            orderBy: { triggerAt: 'asc' },
+            orderBy: [{ scheduledPostAt: 'asc' }, { priorityOrder: 'asc' }],
         }),
         db.socialAccount.findMany({
             where: {
@@ -89,191 +213,282 @@ export async function listCalendarAi2dAutomations(params: {
             select: {
                 id: true,
                 platform: true,
+                platformAccountId: true,
                 accountName: true,
                 username: true,
                 reauthRequired: true,
+                isActive: true,
+                metadata: true,
             },
             orderBy: { platform: 'asc' },
         }),
     ]);
 
+    const eligibility = evaluatePlatformEligibilityForAccounts(accounts);
+    const eligibilityByAccountId = new Map(eligibility.map((e) => [e.accountId, e]));
+
+    const calMeta = asObj(calendar.metadata);
+    const defaultTimezone = typeof calMeta.timezone === 'string' && calMeta.timezone ? calMeta.timezone : 'UTC';
+
     return {
         calendarId: calendar.id,
         projectId: calendar.projectId || null,
-        defaultTimezone: (calendar as any).metadata?.timezone || 'UTC',
+        defaultTimezone,
         automations: automations.map(toPublicAutomation),
-        connectedAccounts: accounts,
+        connectedAccounts: accounts.map((acc: any) => {
+            const elig = eligibilityByAccountId.get(String(acc.id));
+            return {
+                id: acc.id,
+                platform: normalizeCapabilityPlatformKey(acc.platform),
+                accountName: acc.accountName,
+                username: acc.username || null,
+                reauthRequired: Boolean(acc.reauthRequired),
+                eligibleFor: elig?.eligibleFor || { text: true, carousel: true, video: true },
+                reasons: elig?.reasons || { text: null, carousel: null, video: null },
+            };
+        }),
+        platformCapabilities: CONTENT_AUTOMATION_CAPABILITIES,
     };
 }
 
-export async function scheduleCalendarAi2dBatch(params: ScheduleCalendarAi2dInput) {
-    const db = prisma as any;
-    const pieceIds = Array.from(new Set(params.calendarPieceIds.map(String).filter(Boolean))).slice(0, 60);
-    if (pieceIds.length === 0) {
-        throw new VideoAgentError(400, 'PIECES_REQUIRED', 'Select at least one calendar date/piece.');
-    }
-
+export async function scheduleCalendarAi2dBatch(
+    input: ScheduleCalendarAi2dInput,
+    deps: CalendarEngineDeps = {}
+) {
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
     const calendar = await db.contentCalendar.findFirst({
-        where: { id: params.calendarId, userId: params.userId },
-        select: { id: true, projectId: true },
+        where: { id: input.calendarId, userId: input.userId },
+        select: { id: true, projectId: true, metadata: true },
     });
     if (!calendar) {
         throw new VideoAgentError(404, 'CALENDAR_NOT_FOUND', 'Content calendar not found.');
     }
 
-    // Verify user has at least one connected AI engine (Claude Code or Antigravity)
-    const connectedEngine = params.provider
-        ? await db.userVideoAgentAccount.findFirst({
-              where: {
-                  userId: params.userId,
-                  provider: params.provider,
-                  status: 'CONNECTED',
-              },
-          })
-        : await db.userVideoAgentAccount.findFirst({
-              where: { userId: params.userId, status: 'CONNECTED' },
-              orderBy: { isDefault: 'desc' },
-          });
-    if (!connectedEngine) {
-        throw new VideoAgentError(
-            409,
-            'AGENT_NOT_CONNECTED',
-            'Connect Claude Code or Google Antigravity first before enabling AI 2D Calendar Automation.'
-        );
-    }
-
-    if (params.styleId) {
-        await resolveEditingStyleForJob({
-            userId: params.userId,
-            styleId: params.styleId,
-        });
-    }
-
-    const selectedAccountIds = Array.from(new Set((params.socialAccountIds || []).map(String).filter(Boolean)));
-    if (selectedAccountIds.length === 0) {
-        throw new VideoAgentError(
-            400,
-            'TARGET_PLATFORMS_REQUIRED',
-            'Select at least one connected social platform to auto-publish to.'
-        );
-    }
-
-    const accounts: any[] = await db.socialAccount.findMany({
-        where: { id: { in: selectedAccountIds }, userId: params.userId, isActive: true },
-        select: { id: true, platform: true },
-    });
-    if (accounts.length === 0) {
-        throw new VideoAgentError(
-            404,
-            'NO_VALID_SOCIAL_ACCOUNTS',
-            'None of the selected social accounts are active on this workspace.'
-        );
-    }
-
-    const accountMap: Record<string, string> = {};
-    const targetPlatforms: string[] = [];
-    for (const acc of accounts) {
-        const plat = String(acc.platform || '').toLowerCase();
-        if (!plat) continue;
-        accountMap[plat] = acc.id;
-        if (!targetPlatforms.includes(plat)) targetPlatforms.push(plat);
+    const pieceIds = Array.from(new Set((input.calendarPieceIds || []).map(String).filter(Boolean))).slice(0, 62);
+    if (pieceIds.length === 0) {
+        throw new VideoAgentError(400, 'PIECES_REQUIRED', 'Select at least one content calendar item or date.');
     }
 
     const pieces: any[] = await db.calendarContentPiece.findMany({
-        where: {
-            id: { in: pieceIds },
-            calendarId: calendar.id,
-            calendar: { userId: params.userId },
-        },
-        select: { id: true, dateScheduled: true, postingTimeTz: true },
+        where: { id: { in: pieceIds }, calendarId: calendar.id, userId: input.userId },
     });
     if (pieces.length === 0) {
-        throw new VideoAgentError(404, 'PIECES_NOT_FOUND', 'No matching calendar pieces found.');
+        throw new VideoAgentError(404, 'PIECES_NOT_FOUND', 'Selected calendar items were not found.');
     }
 
-    const postingTime = normalizePostingTime(params.postingTime);
-    const timezone = String(params.timezone || 'UTC').trim() || 'UTC';
-    const rawLead = params.leadMinutes === undefined ? 30 : Number(params.leadMinutes);
-    const leadMinutes = Number.isFinite(rawLead) ? Math.min(240, Math.max(5, Math.round(rawLead))) : 30;
-    const durationSec = Math.min(300, Math.max(5, Math.round(Number(params.durationSec || 60))));
-    const aspectRatio = ['9:16', '16:9', '1:1'].includes(String(params.aspectRatio || '9:16'))
-        ? String(params.aspectRatio)
-        : '9:16';
-    const voiceMode = ['ai_voice', 'original_audio', 'custom_audio', 'silent'].includes(String(params.voiceMode || 'ai_voice'))
-        ? String(params.voiceMode)
+    const hasVideoPieces = pieces.some((p) => normalizeCalendarContentType(p.contentType) === 'video');
+
+    // Only video generation requires a connected Video CLI engine; Text & Carousel run via Brand/AI synthesis directly.
+    let provider: VideoAgentProvider | null = input.provider ?? null;
+    if (hasVideoPieces) {
+        let account: any = null;
+        if (provider) {
+            account = await db.userVideoAgentAccount.findFirst({
+                where: { userId: input.userId, provider, status: 'CONNECTED' },
+            });
+        } else {
+            account =
+                (await db.userVideoAgentAccount.findFirst({
+                    where: { userId: input.userId, status: 'CONNECTED', isDefault: true },
+                })) ||
+                (await db.userVideoAgentAccount.findFirst({
+                    where: { userId: input.userId, status: 'CONNECTED' },
+                }));
+            provider = account?.provider ?? null;
+        }
+        if (!account || !provider) {
+            throw new VideoAgentError(
+                409,
+                'AGENT_NOT_CONNECTED',
+                'Connect Google Antigravity or Claude Code first to enable AI Auto Post for video items.'
+            );
+        }
+    } else if (provider) {
+        // Optional engine stored cleanly
+        const acc = await db.userVideoAgentAccount.findFirst({
+            where: { userId: input.userId, provider, status: 'CONNECTED' },
+            select: { provider: true },
+        });
+        if (!acc) provider = null;
+    }
+
+    // Validate selected connected social accounts belong strictly to calling user
+    const selectedAccountIds = Array.from(new Set((input.socialAccountIds || []).map(String).filter(Boolean)));
+    const accounts: any[] = selectedAccountIds.length
+        ? await db.socialAccount.findMany({
+              where: {
+                  id: { in: selectedAccountIds },
+                  userId: input.userId,
+                  isActive: true,
+              },
+              select: {
+                  id: true,
+                  platform: true,
+                  platformAccountId: true,
+                  accountName: true,
+                  username: true,
+                  reauthRequired: true,
+                  isActive: true,
+                  metadata: true,
+              },
+          })
+        : [];
+    if (accounts.length === 0) {
+        throw new VideoAgentError(400, 'PLATFORMS_REQUIRED', 'Select at least one connected social account for auto-publishing.');
+    }
+
+    const calMeta = asObj(calendar.metadata);
+    const timezone = String(input.timezone || calMeta.timezone || 'UTC').trim() || 'UTC';
+    const postingTime = normalizePostingTime(input.postingTime);
+    const voiceMode = ['ai_voice', 'original_audio', 'silent'].includes(String(input.voiceMode || ''))
+        ? String(input.voiceMode)
         : 'ai_voice';
-    const rawVoice = String(params.voiceId || 'ryan').toLowerCase().trim();
-    const voiceId = ALLOWED_VOICE_IDS.has(rawVoice) ? rawVoice : 'ryan';
+    const voiceId = ALLOWED_VOICE_IDS.has(String(input.voiceId || '')) ? String(input.voiceId) : 'ryan';
+    const aspectRatio = ['9:16', '16:9', '1:1'].includes(String(input.aspectRatio || ''))
+        ? String(input.aspectRatio)
+        : '9:16';
+    const durationSec = Math.min(300, Math.max(15, Math.round(Number(input.durationSec || 60))));
+    const skillIds = Array.isArray(input.skillIds) ? input.skillIds.map(String).slice(0, 20) : [];
+    const delayedPolicy = input.delayedPolicy === 'auto_publish_when_ready' ? 'auto_publish_when_ready' : 'notify_hold';
+    const productionConfig = asObj(input.productionConfig);
 
     const saved: any[] = [];
+    const skippedPastIds: string[] = [];
+    const incompatibilityErrors: string[] = [];
+
     for (const piece of pieces) {
+        const contentType = normalizeCalendarContentType(piece.contentType);
+        const priorityOrder = contentPriorityOrder(contentType);
         const { scheduledPostAt, triggerAt } = computeCalendarTriggerSchedule({
             dateScheduled: piece.dateScheduled,
             postingTime,
             timezone,
-            leadMinutes,
+            leadMinutes: 0,
+            now,
         });
+
+        // Edge case: Past date/time protection (allow <=60s clock slack)
+        if (scheduledPostAt.getTime() < now.getTime() - 60_000) {
+            skippedPastIds.push(piece.id);
+            continue;
+        }
+
+        // Strict platform compatibility filtering per item content type!
+        const compatibleAccounts = accounts.filter((acc) => evaluateAccountCompatibility(acc, contentType).eligible);
+        if (compatibleAccounts.length === 0) {
+            const firstReason = evaluateAccountCompatibility(accounts[0], contentType).reason;
+            incompatibilityErrors.push(
+                `"${piece.headline || contentType}" (${contentType}): ${firstReason || 'None of the selected platforms support this content type.'}`
+            );
+            continue;
+        }
+
+        const targetPlatforms: string[] = [];
+        const socialAccountMap: Record<string, string> = {};
+        for (const acc of compatibleAccounts) {
+            const plat = normalizeCapabilityPlatformKey(acc.platform);
+            if (!plat || socialAccountMap[plat]) continue;
+            socialAccountMap[plat] = acc.id;
+            targetPlatforms.push(plat);
+        }
+
+        const idempotencyKey = `calauto:${piece.id}:${scheduledPostAt.toISOString()}`;
 
         const row = await db.videoCalendarAutomation.upsert({
             where: { calendarPieceId: piece.id },
             update: {
-                userId: params.userId,
-                calendarId: calendar.id,
-                projectId: calendar.projectId || null,
                 enabled: true,
-                provider: params.provider || connectedEngine.provider,
-                styleId: params.styleId || null,
-                skillIds: Array.isArray(params.skillIds) ? params.skillIds.map(String).slice(0, 20) : [],
+                contentType,
+                priorityOrder,
+                provider,
+                styleId: input.styleId || null,
+                skillIds,
                 voiceMode,
                 voiceId,
                 aspectRatio,
                 durationSec,
                 postingTime,
                 timezone,
-                leadMinutes,
+                leadMinutes: 0,
                 targetPlatforms,
-                socialAccountIds: accountMap,
+                socialAccountIds: socialAccountMap,
+                productionConfig,
+                assetsPayload: {},
                 scheduledPostAt,
+                intendedPostAt: scheduledPostAt,
+                actualPublishedAt: null,
                 triggerAt,
+                delayedPolicy,
+                delayedNotifiedAt: null,
+                generationRetryCount: 0,
+                publishAttemptCount: 0,
+                idempotencyKey,
+                pieceUpdatedAt: piece.updatedAt || now,
                 status: 'SCHEDULED',
+                generationStatus: 'Queued',
+                publishingStatus: 'Not Scheduled',
+                renderJobId: null,
+                socialPostId: null,
                 lastError: null,
             },
             create: {
-                userId: params.userId,
+                userId: input.userId,
                 calendarId: calendar.id,
                 calendarPieceId: piece.id,
                 projectId: calendar.projectId || null,
                 enabled: true,
-                provider: params.provider || connectedEngine.provider,
-                styleId: params.styleId || null,
-                skillIds: Array.isArray(params.skillIds) ? params.skillIds.map(String).slice(0, 20) : [],
+                contentType,
+                priorityOrder,
+                provider,
+                styleId: input.styleId || null,
+                skillIds,
                 voiceMode,
                 voiceId,
                 aspectRatio,
                 durationSec,
                 postingTime,
                 timezone,
-                leadMinutes,
+                leadMinutes: 0,
                 targetPlatforms,
-                socialAccountIds: accountMap,
+                socialAccountIds: socialAccountMap,
+                productionConfig,
+                assetsPayload: {},
                 scheduledPostAt,
+                intendedPostAt: scheduledPostAt,
+                actualPublishedAt: null,
                 triggerAt,
+                delayedPolicy,
+                delayedNotifiedAt: null,
+                generationRetryCount: 0,
+                publishAttemptCount: 0,
+                idempotencyKey,
+                pieceUpdatedAt: piece.updatedAt || now,
                 status: 'SCHEDULED',
+                generationStatus: 'Queued',
+                publishingStatus: 'Not Scheduled',
             },
         });
         saved.push(toPublicAutomation(row));
+    }
 
-        await db.calendarContentPiece
-            .update({
-                where: { id: piece.id },
-                data: { postingTimeTz: `${postingTime} ${timezone}` },
-            })
-            .catch(() => {});
+    if (saved.length === 0) {
+        if (incompatibilityErrors.length > 0) {
+            throw new VideoAgentError(400, 'UNSUPPORTED_PLATFORM_COMBINATION', incompatibilityErrors[0]);
+        }
+        if (skippedPastIds.length > 0) {
+            throw new VideoAgentError(
+                400,
+                'PAST_SCHEDULE_TIME',
+                'Selected posting date/time has already passed. Pick a future date or later posting time.'
+            );
+        }
     }
 
     return {
-        scheduledCount: saved.length,
         automations: saved,
+        skippedPastIds,
+        incompatibilityWarnings: incompatibilityErrors,
     };
 }
 
@@ -283,502 +498,982 @@ export async function disableCalendarAi2dBatch(params: {
     calendarPieceIds: string[];
 }) {
     const db = prisma as any;
-    const res = await db.videoCalendarAutomation.deleteMany({
+    const pieceIds = Array.from(new Set((params.calendarPieceIds || []).map(String).filter(Boolean)));
+    if (pieceIds.length === 0) {
+        return { removedCount: 0 };
+    }
+    const res = await db.videoCalendarAutomation.updateMany({
         where: {
             userId: params.userId,
             calendarId: params.calendarId,
-            calendarPieceId: { in: params.calendarPieceIds.map(String) },
+            calendarPieceId: { in: pieceIds },
+        },
+        data: {
+            enabled: false,
+            status: 'DISABLED',
+            generationStatus: 'Cancelled',
+            publishingStatus: 'Not Scheduled',
         },
     });
     return { removedCount: Number(res.count || 0) };
 }
 
-export async function executeAutomationItem(automationId: string) {
-    const db = prisma as any;
-    const claimed = await db.videoCalendarAutomation.updateMany({
-        where: { id: automationId, enabled: true, status: 'SCHEDULED' },
-        data: { status: 'RENDERING', lastError: null },
-    });
-    if (claimed.count === 0) return null;
+/** Upserts a scheduled SocialPost + compatible platform variants ready to publish at `scheduledPostAt`. */
+async function upsertScheduledSocialPost(params: {
+    db: any;
+    automation: any;
+    piece: any;
+    title: string;
+    caption: string;
+    mediaUrls: string[];
+    thumbnailUrl: string | null;
+    mediaType: 'text' | 'carousel' | 'video';
+    extraMetadata?: Record<string, unknown>;
+}): Promise<string> {
+    const { db, automation, piece, title, caption, mediaUrls, thumbnailUrl, mediaType } = params;
+    const targetPlatforms: string[] = Array.isArray(automation.targetPlatforms) ? automation.targetPlatforms : [];
+    const socialAccountMap: Record<string, string> = asObj(automation.socialAccountIds);
+    const idempotencyKey =
+        automation.idempotencyKey || `calauto:${automation.calendarPieceId}:${new Date(automation.scheduledPostAt).toISOString()}`;
 
-    const auto = await db.videoCalendarAutomation.findUnique({
-        where: { id: automationId },
+    const metadata = {
+        source: 'ai_auto_post',
+        automationId: automation.id,
+        idempotencyKey,
+        contentType: mediaType,
+        ...(params.extraMetadata || {}),
+    };
+
+    const existingPost = await db.socialPost
+        .findFirst({
+            where: {
+                userId: automation.userId,
+                OR: [
+                    ...(automation.socialPostId ? [{ id: automation.socialPostId }] : []),
+                    { calendarPieceId: piece.id },
+                ],
+            },
+        })
+        .catch(() => null);
+
+    let post: any;
+    if (existingPost && existingPost.status !== 'published') {
+        post = await db.socialPost.update({
+            where: { id: existingPost.id },
+            data: {
+                title: title.slice(0, 200),
+                content: caption,
+                finalVideoUrl: mediaType === 'video' ? mediaUrls[0] || null : existingPost.finalVideoUrl,
+                thumbnailUrl,
+                mediaUrls,
+                mediaType,
+                status: 'scheduled',
+                scheduledFor: automation.scheduledPostAt,
+                approvedVersion: existingPost.versionNumber || 1,
+                metadata,
+            },
+        });
+        if (db.socialPostVariant?.deleteMany) {
+            await db.socialPostVariant.deleteMany({ where: { postId: post.id } }).catch(() => null);
+        }
+    } else if (existingPost && existingPost.status === 'published') {
+        return existingPost.id;
+    } else {
+        post = await db.socialPost.create({
+            data: {
+                userId: automation.userId,
+                projectId: automation.projectId || null,
+                calendarId: automation.calendarId,
+                calendarPieceId: piece.id,
+                createdById: automation.userId,
+                title: title.slice(0, 200),
+                content: caption,
+                finalVideoUrl: mediaType === 'video' ? mediaUrls[0] || null : null,
+                thumbnailUrl,
+                mediaUrls,
+                mediaType,
+                status: 'scheduled',
+                scheduledFor: automation.scheduledPostAt,
+                approvedVersion: 1,
+                metadata,
+            },
+        });
+    }
+
+    for (const platform of targetPlatforms) {
+        await db.socialPostVariant.create({
+            data: {
+                postId: post.id,
+                platform,
+                socialAccountId: socialAccountMap[platform] || null,
+                customContent: caption,
+                customMediaUrls: mediaUrls,
+                publishStatus: 'pending',
+                platformMeta: {
+                    format: mediaType,
+                    idempotencyKey: `${idempotencyKey}:${platform}`,
+                },
+            },
+        });
+    }
+
+    return post.id;
+}
+
+/** Synthesizes immediate Text Post or Carousel assets & saves ready SocialPost prior to posting time. */
+async function produceNonVideoAutomation(
+    row: any,
+    piece: any,
+    deps: CalendarEngineDeps
+): Promise<void> {
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
+    const kind: CalendarContentKind = normalizeCalendarContentType(row.contentType || piece.contentType);
+    const prodCfg = asObj(row.productionConfig);
+    const fallbackCopy = buildFallbackPostCopy(piece);
+
+    let title = fallbackCopy.title;
+    let caption = fallbackCopy.caption;
+    let mediaUrls: string[] = [];
+    let thumbnailUrl: string | null = null;
+
+    if (kind === 'carousel') {
+        const slideCount = Math.min(10, Math.max(2, Number(prodCfg.slideCount || 6)));
+        let slides: Slide[] | null = extractSlidesFromPiece(piece, slideCount);
+        const loadBrand = deps.loadBrandFn ?? ((pid, uid) => defaultLoadBrand(pid, uid, db));
+        const brand = await loadBrand(row.projectId, row.userId);
+
+        if (!slides) {
+            const getLlm = deps.getLlmFn ?? defaultGetLlm;
+            const llm = await getLlm(row.userId);
+            if (llm) {
+                const styleHint = prodCfg.designPrompt ? `\nVisual/Tone note: ${prodCfg.designPrompt}` : '';
+                slides = await designCarousel(llm, {
+                    brandContext: `${brand.promptContext}${styleHint}`,
+                    headline: title || undefined,
+                    brief: String(piece.visualAssetsBrief || piece.adCopyFull || piece.headline || 'Practical insights'),
+                    caption: String(piece.adCopyFull || ''),
+                    slideCount,
+                    useImages: false,
+                    forbiddenWords: brand.forbiddenWords,
+                    ctas: brand.standardCtas,
+                });
+                if (!title || title === 'New Post') title = slides[0]?.title || 'Carousel Post';
+            } else {
+                // Deterministic slide synthesis when LLM key is absent so carousels never stall silently
+                const lines = String(piece.adCopyFull || piece.headline || 'Key Insight')
+                    .split(/\n+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                slides = [
+                    { layout: 'cover', title: title || 'Key Takeaways', body: '', imagePrompt: '', emphasis: '' },
+                    ...Array.from({ length: Math.max(1, Math.min(slideCount - 2, lines.length || 3)) }, (_, i) => ({
+                        layout: 'point' as const,
+                        title: `Point ${i + 1}`,
+                        body: lines[i] || title,
+                        imagePrompt: '',
+                        emphasis: '',
+                    })),
+                    { layout: 'cta', title: String(piece.callToAction || 'Save & Share'), body: '', imagePrompt: '', emphasis: '' },
+                ];
+            }
+        }
+
+        const uploadFn =
+            deps.uploadFn ??
+            (async (key: string, body: Buffer, contentType: string) => {
+                if (!isR2Configured()) throw new Error('R2 storage is not configured for carousel uploads.');
+                const res = await uploadBufferToR2(body, key, contentType);
+                return res.url;
+            });
+
+        const compiled = await compileCarousel({
+            slides,
+            brand,
+            format: 'portrait',
+            mode: 'carousel',
+        });
+        const folderKey = `social-media/ai-auto-post/${row.userId}/${row.calendarId}/${piece.id}_${crypto.randomUUID().slice(0, 6)}`;
+        for (const s of compiled.slides) {
+            const url = await uploadFn(`${folderKey}/slide-${String(s.index + 1).padStart(2, '0')}.jpg`, s.jpeg, 'image/jpeg');
+            mediaUrls.push(url);
+        }
+        thumbnailUrl = mediaUrls[0] || null;
+    } else {
+        // Text Post: refine only if piece body is sparse and LLM is available, and honor optional maxTextLength
+        const maxTextLenRaw = Number(prodCfg.maxTextLength || 0);
+        const maxTextLen = Number.isFinite(maxTextLenRaw) && maxTextLenRaw >= 40 ? Math.min(2900, Math.round(maxTextLenRaw)) : 0;
+        const toneNote = prodCfg.textTone ? `Style: ${prodCfg.textTone}. ` : '';
+        if (String(piece.adCopyFull || '').trim().length < 24) {
+            const getLlm = deps.getLlmFn ?? defaultGetLlm;
+            const llm = await getLlm(row.userId);
+            if (llm) {
+                const limitInstruction = maxTextLen > 0 ? `Keep the entire post under ${maxTextLen} characters.` : '';
+                const textRes = await llm
+                    .generate(
+                        `Write one high-retention social media text post for LinkedIn/Facebook based on:\nTitle: ${piece.headline || piece.pillar}\nCTA: ${piece.callToAction || ''}\n${toneNote}${limitInstruction}\nPlain text only, clean short paragraphs, no markdown headers.`,
+                        { maxTokens: 600 }
+                    )
+                    .catch(() => '');
+                if (textRes && textRes.trim().length > 20) {
+                    caption = textRes.trim().slice(0, maxTextLen > 0 ? maxTextLen : 2900);
+                    title = caption.split('\n')[0].slice(0, 95);
+                }
+            }
+        }
+        if (maxTextLen > 0 && caption.length > maxTextLen) {
+            caption = caption.slice(0, maxTextLen).trimEnd();
+        }
+    }
+
+    // Content Validation step (Validating -> Ready)
+    await db.videoCalendarAutomation
+        .update({
+            where: { id: row.id },
+            data: { generationStatus: 'Validating' },
+        })
+        .catch(() => null);
+
+    if (!caption.trim()) {
+        throw new Error('VALIDATION_FAILED: Generated post caption is empty.');
+    }
+    if (kind === 'carousel' && mediaUrls.length < 2) {
+        throw new Error('VALIDATION_FAILED: Carousel post must contain at least 2 rendered slides.');
+    }
+    const targets: string[] = Array.isArray(row.targetPlatforms) ? row.targetPlatforms : [];
+    if (targets.includes('instagram') && caption.length > 2200) {
+        caption = caption.slice(0, 2200);
+    }
+    if (targets.includes('linkedin') && caption.length > 3000) {
+        caption = caption.slice(0, 3000);
+    }
+
+    const socialPostId = await upsertScheduledSocialPost({
+        db,
+        automation: row,
+        piece,
+        title,
+        caption,
+        mediaUrls,
+        thumbnailUrl,
+        mediaType: kind === 'carousel' ? 'carousel' : 'text',
+    });
+
+    const isDelayed = new Date(row.scheduledPostAt).getTime() <= now.getTime();
+    const nextStatus =
+        isDelayed && row.delayedPolicy === 'notify_hold' ? 'READY_DELAYED_APPROVAL' : 'READY_TO_POST';
+
+    await db.videoCalendarAutomation.update({
+        where: { id: row.id },
+        data: {
+            status: nextStatus,
+            generationStatus: 'Ready',
+            publishingStatus: nextStatus === 'READY_DELAYED_APPROVAL' ? 'Needs Attention' : 'Scheduled',
+            socialPostId,
+            assetsPayload: {
+                title,
+                caption,
+                mediaUrls,
+                thumbnailUrl,
+                producedAt: now.toISOString(),
+            },
+            lastError: null,
+        },
+    });
+}
+
+async function queueVideoAutomationRender(
+    row: any,
+    piece: any,
+    deps: CalendarEngineDeps
+): Promise<{ queued: boolean; quotaPaused: boolean; deferredConcurrency: boolean }> {
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
+    const pushFn = deps.pushFn ?? sendPushToUser;
+    const createJob = deps.createRenderJobFn ?? createRenderJob;
+
+    // 1. Check active concurrency for this user (max 2 concurrent AI video renders per user)
+    const activeUserJobs = await db.videoRenderJob.count({
+        where: {
+            userId: row.userId,
+            status: { in: ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
+        },
+    });
+    if (activeUserJobs >= MAX_CONCURRENT_VIDEO_PER_USER) {
+        return { queued: false, quotaPaused: false, deferredConcurrency: true };
+    }
+
+    // 2. Resolve exact provider account WITHOUT silently falling back to the other provider
+    const provider: VideoAgentProvider = row.provider
+        ? normalizeProvider(String(row.provider))
+        : (
+              await db.userVideoAgentAccount.findFirst({
+                  where: { userId: row.userId, status: 'CONNECTED', isDefault: true },
+                  select: { provider: true },
+              })
+          )?.provider || 'ANTIGRAVITY';
+
+    const account = await db.userVideoAgentAccount.findFirst({
+        where: { userId: row.userId, provider, status: 'CONNECTED' },
+    });
+
+    if (!account) {
+        await db.videoCalendarAutomation.update({
+            where: { id: row.id },
+            data: {
+                status: 'PAUSED_QUOTA',
+                generationStatus: 'Pending',
+                publishingStatus: 'Needs Attention',
+                lastError: `${provider} account disconnected. Connect it in Studio to resume.`,
+            },
+        });
+        return { queued: false, quotaPaused: true, deferredConcurrency: false };
+    }
+
+    const quota = getAccountQuotaStatus(account, now);
+    if (quota.quotaExhausted) {
+        await db.videoCalendarAutomation.update({
+            where: { id: row.id },
+            data: {
+                status: 'PAUSED_QUOTA',
+                generationStatus: 'Pending',
+                publishingStatus: 'Needs Attention',
+                lastError: quota.lastQuotaMessage || 'AI engine credits exhausted. Switch ID or wait for reset.',
+            },
+        });
+        await writeNotification(db, pushFn, {
+            userId: row.userId,
+            type: 'auto_post_quota_paused',
+            title: 'AI Auto Post paused — credits exhausted',
+            message: `Paused "${piece.headline || 'Scheduled video'}" cleanly (no silent provider switch). Link a new ${provider} ID or wait for quota reset.`,
+            link: '/studio',
+        });
+        return { queued: false, quotaPaused: true, deferredConcurrency: false };
+    }
+
+    const prompt = buildCalendarPieceRenderPrompt(piece, Number(row.durationSec || 60));
+    const resolvedSkills = await resolveSkillsForJob({
+        userId: row.userId,
+        skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
+        prompt,
+    });
+    let editingStyle = null;
+    if (row.styleId) {
+        editingStyle = await resolveEditingStyleForJob({ userId: row.userId, styleId: row.styleId }).catch(() => null);
+    }
+
+    const job = await createJob({
+        userId: row.userId,
+        provider,
+        prompt,
+        projectId: row.projectId || null,
+        calendarPieceId: piece.id,
+        styleId: editingStyle ? editingStyle.id : null,
+        instructions: {
+            aspectRatio: row.aspectRatio || '9:16',
+            durationSec: Number(row.durationSec || 60),
+            voiceMode: row.voiceMode || 'ai_voice',
+            voiceId: row.voiceId || 'ryan',
+            selectedSkills: resolvedSkills,
+            ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
+            autoCalendarPost: true,
+        },
+        sourceAssetUrls: Array.isArray(piece.rawMediaUrls) ? piece.rawMediaUrls : [],
+    });
+
+    await db.videoCalendarAutomation.update({
+        where: { id: row.id },
+        data: {
+            status: 'RENDERING',
+            generationStatus: 'Rendering',
+            renderJobId: job.id,
+            lastError: null,
+        },
+    });
+    return { queued: true, quotaPaused: false, deferredConcurrency: false };
+}
+
+/**
+ * Decoupled Background Content Production Engine (Part E):
+ * - Auto-recovers PAUSED_QUOTA rows when provider reset window passes or fresh ID is linked
+ * - Reconciles edits made to scheduled CalendarContentPiece items
+ * - Produces up to 30 days ahead sorted by earliest scheduledPostAt ASC, then priorityOrder ASC (Text -> Carousel -> Video)
+ * - Immediately saves finished Text, Carousel, and Video assets before scheduled posting time
+ */
+export async function producePendingCalendarItems(deps: CalendarEngineDeps = {}) {
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
+    const pushFn = deps.pushFn ?? sendPushToUser;
+
+    const stats = {
+        recoveredQuota: 0,
+        reconciledEdits: 0,
+        producedText: 0,
+        producedCarousel: 0,
+        queuedVideo: 0,
+        quotaPaused: 0,
+        deferredConcurrency: 0,
+        errors: 0,
+    };
+
+    // 1. Recover PAUSED_QUOTA automations whose provider is now ready
+    const pausedQuotaRows: any[] = await db.videoCalendarAutomation
+        .findMany({
+            where: { enabled: true, status: 'PAUSED_QUOTA' },
+            take: 30,
+        })
+        .catch(() => []);
+
+    for (const row of pausedQuotaRows) {
+        const provider = row.provider || 'ANTIGRAVITY';
+        const acc = await db.userVideoAgentAccount
+            .findFirst({ where: { userId: row.userId, provider, status: 'CONNECTED' } })
+            .catch(() => null);
+        if (acc && !getAccountQuotaStatus(acc, now).quotaExhausted) {
+            await db.videoCalendarAutomation.update({
+                where: { id: row.id },
+                data: { status: 'SCHEDULED', generationStatus: 'Queued', lastError: null },
+            });
+            stats.recoveredQuota++;
+        }
+    }
+
+    // 2. Reconcile edited future items whose READY_TO_POST / READY_DELAYED_APPROVAL copy is now stale
+    const futureReadyRows: any[] = await db.videoCalendarAutomation
+        .findMany({
+            where: {
+                enabled: true,
+                status: { in: ['READY_TO_POST', 'READY_DELAYED_APPROVAL'] },
+                scheduledPostAt: { gt: now },
+            },
+            include: { calendarPiece: true },
+            take: 30,
+        })
+        .catch(() => []);
+
+    for (const row of futureReadyRows) {
+        if (!row.calendarPiece || !row.pieceUpdatedAt) continue;
+        const pieceMod = new Date(row.calendarPiece.updatedAt).getTime();
+        const snapMod = new Date(row.pieceUpdatedAt).getTime();
+        if (pieceMod > snapMod + 1000) {
+            await db.videoCalendarAutomation.update({
+                where: { id: row.id },
+                data: {
+                    status: 'SCHEDULED',
+                    generationStatus: 'Queued',
+                    publishingStatus: 'Not Scheduled',
+                    pieceUpdatedAt: row.calendarPiece.updatedAt,
+                    assetsPayload: {},
+                    lastError: null,
+                },
+            });
+            stats.reconciledEdits++;
+        }
+    }
+
+    // 3. Produce pending items up to 30 days ahead sorted by earliest date then Text -> Carousel -> Video
+    const horizon = new Date(now.getTime() + LOOKAHEAD_DAYS * 86_400_000);
+    const pendingRows: any[] = await db.videoCalendarAutomation.findMany({
+        where: {
+            enabled: true,
+            status: 'SCHEDULED',
+            triggerAt: { lte: horizon },
+            scheduledPostAt: {
+                lte: horizon,
+                gte: new Date(now.getTime() - 24 * 3600_000),
+            },
+        },
+        include: { calendarPiece: true },
+        orderBy: [{ scheduledPostAt: 'asc' }, { priorityOrder: 'asc' }, { createdAt: 'asc' }],
+        take: 20,
+    });
+
+    for (const row of pendingRows) {
+        // Respect backoff triggerAt for retried generation jobs that failed transiently
+        const retryWait = Number(row.generationRetryCount || 0) > 0 && row.triggerAt && new Date(row.triggerAt).getTime() > now.getTime();
+        if (retryWait) continue;
+
+        const piece = row.calendarPiece;
+        if (!piece) continue;
+
+        // Verify connected target accounts before burning AI compute
+        const accountIdsMap = asObj(row.socialAccountIds);
+        const accIds = Object.values(accountIdsMap).map(String).filter(Boolean);
+        const activeAccounts: any[] = accIds.length
+            ? await db.socialAccount
+                  .findMany({
+                      where: { id: { in: accIds }, userId: row.userId, isActive: true, reauthRequired: false },
+                      select: { id: true },
+                  })
+                  .catch(() => [])
+            : [];
+        if (activeAccounts.length === 0) {
+            await db.videoCalendarAutomation.update({
+                where: { id: row.id },
+                data: {
+                    status: 'PAUSED_ACCOUNT',
+                    generationStatus: 'Pending',
+                    publishingStatus: 'Needs Attention',
+                    lastError: 'Target social account disconnected or requires re-authentication.',
+                },
+            });
+            await writeNotification(db, pushFn, {
+                userId: row.userId,
+                type: 'auto_post_failed',
+                title: 'AI Auto Post paused — account disconnected',
+                message: `Reconnect your social account so "${piece.headline || 'Scheduled item'}" can publish cleanly.`,
+            });
+            continue;
+        }
+
+        // Atomic claim so overlapping ticks never double-produce
+        const claim = await db.videoCalendarAutomation.updateMany({
+            where: { id: row.id, status: 'SCHEDULED' },
+            data: { status: 'PRODUCING', generationStatus: 'Generating', pieceUpdatedAt: piece.updatedAt || now },
+        });
+        if (!claim || Number(claim.count || 0) === 0) continue;
+
+        const kind = normalizeCalendarContentType(row.contentType || piece.contentType);
+        try {
+            if (kind === 'video') {
+                const outcome = await queueVideoAutomationRender(row, piece, deps);
+                if (outcome.queued) stats.queuedVideo++;
+                else if (outcome.quotaPaused) stats.quotaPaused++;
+                else if (outcome.deferredConcurrency) {
+                    await db.videoCalendarAutomation.update({
+                        where: { id: row.id },
+                        data: { status: 'SCHEDULED', generationStatus: 'Queued' },
+                    });
+                    stats.deferredConcurrency++;
+                }
+            } else {
+                await produceNonVideoAutomation(row, piece, deps);
+                if (kind === 'carousel') stats.producedCarousel++;
+                else stats.producedText++;
+            }
+        } catch (err: any) {
+            stats.errors++;
+            const msg = String(err?.message || err);
+            const nextRetries = Number(row.generationRetryCount || 0) + 1;
+            const retryable = !msg.startsWith('VALIDATION_FAILED:') && nextRetries < MAX_GENERATION_RETRIES;
+            if (retryable) {
+                const backoffMin = RETRY_BACKOFF_MINUTES[Math.min(nextRetries - 1, RETRY_BACKOFF_MINUTES.length - 1)];
+                await db.videoCalendarAutomation.update({
+                    where: { id: row.id },
+                    data: {
+                        status: 'SCHEDULED',
+                        generationStatus: 'Queued',
+                        generationRetryCount: nextRetries,
+                        triggerAt: new Date(now.getTime() + backoffMin * 60_000),
+                        lastError: `Retrying (${nextRetries}/${MAX_GENERATION_RETRIES}): ${msg.slice(0, 600)}`,
+                    },
+                });
+            } else {
+                await db.videoCalendarAutomation.update({
+                    where: { id: row.id },
+                    data: {
+                        status: 'FAILED',
+                        generationStatus: 'Failed',
+                        publishingStatus: 'Needs Attention',
+                        generationRetryCount: nextRetries,
+                        lastError: msg.slice(0, 800),
+                    },
+                });
+            }
+        }
+    }
+
+    return stats;
+}
+
+/** Called immediately when worker completes or pauses a calendar video render job. */
+export async function handleCalendarVideoOutcome(
+    job: {
+        id: string;
+        userId: string;
+        status: string;
+        errorCode?: string | null;
+        errorMessage?: string | null;
+        outputVideoUrl?: string | null;
+        outputThumbnailUrl?: string | null;
+        calendarPieceId?: string | null;
+    },
+    deps: CalendarEngineDeps = {}
+): Promise<{ automationId: string; postId: string } | null> {
+    if (!job.calendarPieceId) return null;
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
+    const pushFn = deps.pushFn ?? sendPushToUser;
+
+    const automation = await db.videoCalendarAutomation.findFirst({
+        where: { calendarPieceId: job.calendarPieceId, userId: job.userId, enabled: true },
         include: { calendarPiece: true },
     });
-    if (!auto || !auto.calendarPiece) return null;
-
-    try {
-        const piece = auto.calendarPiece;
-        const editingStyle = auto.styleId
-            ? await resolveEditingStyleForJob({
-                  userId: auto.userId,
-                  styleId: auto.styleId,
-              }).catch(() => null)
-            : null;
-        const effectiveSkillIds =
-            Array.isArray(auto.skillIds) && auto.skillIds.length > 0
-                ? auto.skillIds.map(String)
-                : (editingStyle?.defaultSkillIds || []);
-        const prompt = buildCalendarPieceRenderPrompt(piece, auto.durationSec);
-        const resolvedSkills = await resolveSkillsForJob({
-            userId: auto.userId,
-            skillIds: effectiveSkillIds,
-            prompt,
-        });
-        const job = await createRenderJob({
-            userId: auto.userId,
-            provider: auto.provider ? normalizeProvider(auto.provider) : undefined,
-            styleId: editingStyle ? editingStyle.id : null,
-            projectId: auto.projectId || null,
-            calendarPieceId: auto.calendarPieceId,
-            prompt,
-            instructions: {
-                aspectRatio: auto.aspectRatio || '9:16',
-                durationSec: auto.durationSec || 60,
-                voiceMode: auto.voiceMode || 'ai_voice',
-                voiceId: auto.voiceId || 'ryan',
-                selectedSkills: resolvedSkills,
-                ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
-                calendarAutomationId: auto.id,
-            },
-        });
-
-        await db.videoCalendarAutomation.update({
-            where: { id: auto.id },
-            data: { renderJobId: job.id, status: 'RENDERING', lastError: null },
-        });
-        return job;
-    } catch (err: any) {
-        const msg = String(err?.message || 'Could not queue automated AI 2D render.');
-        const isQuota = err?.code === 'AGENT_QUOTA_REACHED';
-        await db.videoCalendarAutomation.update({
-            where: { id: auto.id },
-            data: {
-                status: isQuota ? 'PAUSED_QUOTA' : 'FAILED',
-                lastError: msg.slice(0, 800),
-            },
-        });
-        await sendPushToUser({
-            userId: auto.userId,
-            title: isQuota ? 'AI Calendar Auto-Post Paused (Credits Out)' : 'AI Calendar Video Failed to Queue',
-            body: msg.slice(0, 220),
-            data: {
-                type: 'video_render_failed',
-                errorCode: isQuota ? 'AGENT_QUOTA_REACHED' : 'AUTOMATION_ERROR',
-                calendarId: auto.calendarId,
-                calendarPieceId: auto.calendarPieceId,
-            },
-        }).catch(() => {});
-        return null;
-    }
-}
-
-export async function triggerCalendarAutomationNow(params: {
-    userId: string;
-    automationId: string;
-}) {
-    const db = prisma as any;
-    const auto = await db.videoCalendarAutomation.findFirst({
-        where: { id: params.automationId, userId: params.userId },
-    });
-    if (!auto) {
-        throw new VideoAgentError(404, 'AUTOMATION_NOT_FOUND', 'Calendar automation not found.');
-    }
-    if (auto.status === 'RENDERING') {
-        throw new VideoAgentError(409, 'ALREADY_RENDERING', 'This calendar video is already rendering.');
-    }
-    if (auto.status !== 'SCHEDULED') {
-        await db.videoCalendarAutomation.update({
-            where: { id: auto.id },
-            data: { status: 'SCHEDULED', lastError: null },
-        });
-    }
-    const job = await executeAutomationItem(auto.id);
-    const updated = await db.videoCalendarAutomation.findUnique({ where: { id: auto.id } });
-    return { automation: toPublicAutomation(updated), job };
-}
-
-/**
- * Generates clean, high-converting title + caption + hashtags for the completed calendar video
- * using the user's configured AI provider, falling back cleanly if AI keys aren't set.
- */
-async function generateAutomatedCaptionAndTitle(params: {
-    userId: string;
-    piece: any;
-    calendar: any;
-    platforms: string[];
-}): Promise<{ title: string; caption: string }> {
-    const fallback = buildFallbackPostCopy(params.piece);
-    try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { AICompanyConfigService, aiProviderService } = require('@workspace/ai');
-        const { settings } = await AICompanyConfigService.getCompanyAISettings(params.userId);
-        const probe = await aiProviderService.getClient(settings);
-        if (!probe) return { title: fallback.title, caption: fallback.caption };
-
-        const llmPrompt = [
-            `Write ONE social media video title and ONE engaging caption with relevant hashtags for ${params.platforms.join(', ')}.`,
-            `Topic/Headline: ${params.piece.headline || ''}`,
-            `Video Script/Hook: ${String(params.piece.videoScriptOrHooks || '').slice(0, 1200)}`,
-            `CTA: ${params.piece.callToAction || ''}`,
-            `Calendar Brand/Tone: ${params.calendar?.brandName || ''} ${params.calendar?.tone || ''}`,
-            `Return strict JSON ONLY: {"title":"<=80 chars punchy title","caption":"hook line + 2 short punchy paragraphs + CTA + 4-8 hashtags"}`,
-        ].join('\n');
-
-        const out = await aiProviderService.generateWithFailover(settings, llmPrompt, { maxTokens: 550 }, { purpose: 'general' });
-        const raw = String(out?.text || '');
-        const jsonMatch = raw.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-            const parsed = JSON.parse(jsonMatch[0]);
-            const title = String(parsed.title || fallback.title).trim().slice(0, 95);
-            const caption = String(parsed.caption || fallback.caption).trim().slice(0, 2200);
-            if (title && caption) return { title, caption };
-        }
-    } catch {
-        // Clean deterministic fallback below
-    }
-    return { title: fallback.title, caption: fallback.caption };
-}
-
-/**
- * Called automatically when ANY VideoRenderJob finishes or fails.
- * Updates linked VideoCalendarAutomation, syncs MP4 to CalendarContentPiece, writes AI caption & title,
- * creates SocialPost + multi-platform variants, and publishes or schedules automatically.
- */
-export async function handleCalendarVideoOutcome(job: {
-    id: string;
-    userId: string;
-    status: string;
-    errorCode?: string | null;
-    errorMessage?: string | null;
-    outputVideoUrl?: string | null;
-    outputThumbnailUrl?: string | null;
-    calendarPieceId?: string | null;
-}) {
-    const db = prisma as any;
-    const auto = await db.videoCalendarAutomation.findFirst({
-        where: {
-            OR: [
-                { renderJobId: job.id },
-                ...(job.calendarPieceId ? [{ calendarPieceId: job.calendarPieceId }] : []),
-            ],
-            userId: job.userId,
-        },
-        include: { calendarPiece: { include: { calendar: true } } },
-    });
-    if (!auto) return null;
+    if (!automation || !automation.calendarPiece) return null;
 
     if (job.status === 'FAILED') {
+        const isQuota = job.errorCode === 'AGENT_QUOTA_REACHED';
         await db.videoCalendarAutomation.update({
-            where: { id: auto.id },
+            where: { id: automation.id },
             data: {
-                status: job.errorCode === 'AGENT_QUOTA_REACHED' ? 'PAUSED_QUOTA' : 'FAILED',
-                lastError: (job.errorMessage || 'Render failed').slice(0, 800),
+                status: isQuota ? 'PAUSED_QUOTA' : 'FAILED',
+                generationStatus: isQuota ? 'Pending' : 'Failed',
+                publishingStatus: 'Needs Attention',
+                lastError: job.errorMessage || (isQuota ? 'AI credits exhausted.' : 'Video render failed.'),
             },
         });
         return null;
     }
 
-    if (job.status !== 'COMPLETED' || !job.outputVideoUrl) {
-        return null;
-    }
+    if (job.status !== 'COMPLETED' || !job.outputVideoUrl) return null;
 
-    const piece = auto.calendarPiece;
-    const calendar = piece?.calendar;
+    const copy = buildFallbackPostCopy(automation.calendarPiece);
+    const postId = await upsertScheduledSocialPost({
+        db,
+        automation,
+        piece: automation.calendarPiece,
+        title: copy.title,
+        caption: copy.caption,
+        mediaUrls: [job.outputVideoUrl],
+        thumbnailUrl: job.outputThumbnailUrl || null,
+        mediaType: 'video',
+        extraMetadata: { renderJobId: job.id },
+    });
 
-    // 1. Save finished MP4 + thumbnail right onto the CalendarContentPiece
     await db.calendarContentPiece
         .update({
-            where: { id: auto.calendarPieceId },
+            where: { id: automation.calendarPieceId },
             data: {
                 finalVideoUrl: job.outputVideoUrl,
-                thumbnailUrl: job.outputThumbnailUrl || null,
+                thumbnailUrl: job.outputThumbnailUrl || undefined,
                 status: 'ready',
             },
         })
         .catch(() => {});
 
-    // 2. Auto-write optimized Title & Caption + Hashtags
-    const accountMap = (auto.socialAccountIds && typeof auto.socialAccountIds === 'object'
-        ? auto.socialAccountIds
-        : {}) as Record<string, string>;
-    const platforms = Object.keys(accountMap);
-    const { title, caption } = await generateAutomatedCaptionAndTitle({
-        userId: auto.userId,
-        piece: piece || {},
-        calendar,
-        platforms,
-    });
-
-    // 3. Create SocialPost + platform variants for every connected selected platform
-    const accountIds = Object.values(accountMap).filter(Boolean);
-    const activeAccounts: any[] = accountIds.length > 0
-        ? await db.socialAccount.findMany({
-              where: { id: { in: accountIds }, userId: auto.userId, isActive: true },
-              select: { id: true, platform: true },
-          })
-        : [];
-
-    if (activeAccounts.length === 0) {
-        await db.videoCalendarAutomation.update({
-            where: { id: auto.id },
-            data: { status: 'FAILED', lastError: 'No active target social accounts remain connected.' },
-        });
-        return null;
-    }
-
-    const now = new Date();
-    const shouldPublishImmediately = new Date(auto.scheduledPostAt).getTime() <= now.getTime();
-    const primaryAccount = activeAccounts[0];
-
-    const postData = {
-        userId: auto.userId,
-        projectId: auto.projectId || calendar?.projectId || null,
-        calendarId: auto.calendarId,
-        calendarPieceId: auto.calendarPieceId,
-        socialAccountId: primaryAccount.id,
-        title,
-        content: caption,
-        mediaType: 'video',
-        mediaUrls: [job.outputVideoUrl],
-        finalVideoUrl: job.outputVideoUrl,
-        thumbnailUrl: job.outputThumbnailUrl || null,
-        status: 'approved',
-        approvedVersion: 1,
-        scheduledFor: auto.scheduledPostAt,
-        createdById: auto.userId,
-        metadata: {
-            source: 'content_automation',
-            automationMode: 'auto_publish',
-            automationKind: 'ai_2d_video',
-            videoAgentAutomationId: auto.id,
-            renderJobId: job.id,
-        },
-    };
-
-    const existingPost = await db.socialPost.findUnique({
-        where: { calendarPieceId: auto.calendarPieceId },
-        select: { id: true },
-    });
-    if (existingPost) {
-        await db.socialPostVariant.deleteMany({ where: { postId: existingPost.id } });
-    }
-
-    const post = await db.socialPost.upsert({
-        where: { calendarPieceId: auto.calendarPieceId },
-        update: {
-            ...postData,
-            variants: {
-                create: activeAccounts.map((acc) => ({
-                    platform: String(acc.platform).toLowerCase(),
-                    socialAccountId: acc.id,
-                    customContent: caption,
-                    customMediaUrls: [job.outputVideoUrl!],
-                    platformMeta: { title },
-                    publishStatus: 'pending',
-                })),
-            },
-        },
-        create: {
-            ...postData,
-            variants: {
-                create: activeAccounts.map((acc) => ({
-                    platform: String(acc.platform).toLowerCase(),
-                    socialAccountId: acc.id,
-                    customContent: caption,
-                    customMediaUrls: [job.outputVideoUrl!],
-                    platformMeta: { title },
-                    publishStatus: 'pending',
-                })),
-            },
-        },
-        include: { variants: true },
-    });
+    const postDue = new Date(automation.scheduledPostAt).getTime() <= now.getTime();
+    const holdDelayed = postDue && automation.delayedPolicy === 'notify_hold';
 
     await db.videoCalendarAutomation.update({
-        where: { id: auto.id },
+        where: { id: automation.id },
         data: {
-            socialPostId: post.id,
-            status: shouldPublishImmediately ? 'POSTED' : 'READY_TO_POST',
+            renderJobId: job.id,
+            socialPostId: postId,
+            status: holdDelayed ? 'READY_DELAYED_APPROVAL' : 'READY_TO_POST',
+            generationStatus: 'Ready',
+            publishingStatus: holdDelayed ? 'Needs Attention' : 'Scheduled',
+            assetsPayload: {
+                title: copy.title,
+                caption: copy.caption,
+                mediaUrls: [job.outputVideoUrl],
+                thumbnailUrl: job.outputThumbnailUrl || null,
+                producedAt: now.toISOString(),
+            },
             lastError: null,
         },
     });
 
-    if (shouldPublishImmediately) {
-        try {
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
-            const { PublishDispatcher } = require('@workspace/social-media');
-            await PublishDispatcher.publishPost(post.id, {
-                userId: auto.userId,
-                trigger: 'scheduler',
-            });
-        } catch (pubErr: any) {
-            console.warn('[CalendarAi2d] Auto-publish attempt error:', pubErr?.message || pubErr);
-        }
-    }
+    await writeNotification(db, pushFn, {
+        userId: job.userId,
+        type: holdDelayed ? 'auto_post_delayed_ready' : 'auto_post_ready',
+        title: holdDelayed ? 'Delayed AI video is ready to publish' : 'AI video ready & saved for schedule',
+        message: holdDelayed
+            ? `"${copy.title}" finished after its scheduled slot. Review and tap Publish when ready.`
+            : `"${copy.title}" finished early and is queued to auto-post at ${automation.postingTime} (${automation.timezone}).`,
+        link: `/posts/${postId}`,
+        pushData: { jobId: job.id, postId },
+    });
 
-    // 4. Write Notification + FCM push alert
-    await db.notification
-        ?.create({
-            data: {
-                userId: auto.userId,
-                type: shouldPublishImmediately ? 'auto_post_published' : 'auto_post_scheduled',
-                title: shouldPublishImmediately
-                    ? `AI 2D Video Uploaded (${platforms.join(', ')})`
-                    : `AI 2D Video Created & Scheduled (${auto.postingTime})`,
-                message: `"${title}" is generated with captions and queued for ${platforms.join(', ')}.`,
-                link: `/posts/${post.id}`,
-            },
-        })
-        .catch(() => {});
-
-    await sendPushToUser({
-        userId: auto.userId,
-        title: shouldPublishImmediately ? 'AI 2D Video Uploaded!' : 'AI 2D Video Scheduled!',
-        body: `"${title}" ready with captions for ${platforms.join(', ')}.`,
-        data: { type: 'video_render_completed', jobId: job.id, postId: post.id },
-    }).catch(() => {});
-
-    if (shouldPublishImmediately) {
-        await db.calendarContentPiece
-            ?.update({
-                where: { id: auto.calendarPieceId },
-                data: { status: 'published' },
-            })
-            .catch(() => {});
-    }
-
-    return { automationId: auto.id, postId: post.id };
+    return { automationId: automation.id, postId };
 }
 
 /**
- * Reconciles `READY_TO_POST` calendar automations once SocialPublishScheduler
- * finishes publishing (or fails) the linked SocialPost at the scheduled postingTime.
+ * Scheduled Publishing Engine (Part F):
+ * - Publishes due READY_TO_POST items cleanly at exact scheduled time with idempotency & duplicate-post guards
+ * - Handles missed-deadline overruns honestly via DELAYED status & one-time push notification
  */
-export async function reconcileReadyToPostAutomations(deps?: {
-    db?: any;
-    pushFn?: typeof sendPushToUser;
-}): Promise<{ reconciledPosted: number; reconciledFailed: number }> {
-    const db = deps?.db || (prisma as any);
-    const push = deps?.pushFn || sendPushToUser;
+export async function publishDueCalendarPosts(deps: CalendarEngineDeps = {}) {
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
+    const pushFn = deps.pushFn ?? sendPushToUser;
+    const publishFn = deps.publishFn ?? ((postId, opts) => PublishDispatcher.publishPost(postId, opts));
 
-    const pending: any[] = await db.videoCalendarAutomation
+    const summary = {
+        published: 0,
+        retried: 0,
+        delayed: 0,
+        failed: 0,
+    };
+
+    // 1. Flag delayed overruns where scheduled time arrived before production completed
+    const overrunRows: any[] = await db.videoCalendarAutomation
         .findMany({
             where: {
                 enabled: true,
-                status: { in: ['READY_TO_POST', 'POST_SCHEDULED'] },
-                socialPostId: { not: null },
+                status: { in: ['SCHEDULED', 'PRODUCING', 'RENDERING', 'PAUSED_QUOTA'] },
+                scheduledPostAt: { lte: now },
+                delayedNotifiedAt: null,
             },
-            orderBy: { scheduledPostAt: 'asc' },
+            include: { calendarPiece: { select: { headline: true } } },
             take: 25,
         })
         .catch(() => []);
 
-    if (pending.length === 0) {
+    for (const row of overrunRows) {
+        const nextStatus = row.status === 'SCHEDULED' ? 'DELAYED' : row.status;
+        await db.videoCalendarAutomation.update({
+            where: { id: row.id },
+            data: {
+                status: nextStatus,
+                publishingStatus: 'Needs Attention',
+                delayedNotifiedAt: now,
+                lastError: 'Content production was still in progress at the scheduled publish time.',
+            },
+        });
+        await writeNotification(db, pushFn, {
+            userId: row.userId,
+            type: 'auto_post_delayed',
+            title: 'Scheduled post delayed',
+            message: `"${row.calendarPiece?.headline || 'Scheduled item'}" was still finishing at ${row.postingTime}. You will be notified as soon as it is ready.`,
+        });
+        summary.delayed++;
+    }
+
+    // 2. Dispatch due READY_TO_POST items respecting retry backoff
+    const dueReady: any[] = await db.videoCalendarAutomation
+        .findMany({
+            where: {
+                enabled: true,
+                status: 'READY_TO_POST',
+                scheduledPostAt: { lte: now },
+                triggerAt: { lte: now },
+                socialPostId: { not: null },
+            },
+            include: { calendarPiece: { select: { headline: true } } },
+            orderBy: [{ scheduledPostAt: 'asc' }, { priorityOrder: 'asc' }],
+            take: 15,
+        })
+        .catch(() => []);
+
+    for (const row of dueReady) {
+        // Atomic lease guard to prevent concurrent dispatchers from publishing the same item twice
+        const claim = await db.videoCalendarAutomation.updateMany({
+            where: { id: row.id, status: 'READY_TO_POST' },
+            data: { status: 'PUBLISHING', publishingStatus: 'Publishing', publishAttemptCount: { increment: 1 } },
+        });
+        if (!claim || Number(claim.count || 0) === 0) continue;
+
+        try {
+            // Duplicate-publish guard against underlying SocialPost
+            const post = await db.socialPost
+                .findUnique({ where: { id: row.socialPostId }, select: { status: true, title: true } })
+                .catch(() => null);
+            if (post && post.status === 'published') {
+                await db.videoCalendarAutomation.update({
+                    where: { id: row.id },
+                    data: { status: 'POSTED', publishingStatus: 'Published', actualPublishedAt: now, lastError: null },
+                });
+                summary.published++;
+                continue;
+            }
+
+            const result = await publishFn(row.socialPostId, {
+                userId: row.userId,
+                trigger: 'scheduler',
+                onlyRetryable: false,
+            });
+
+            if (result.status === 'published') {
+                await db.videoCalendarAutomation.update({
+                    where: { id: row.id },
+                    data: { status: 'POSTED', publishingStatus: 'Published', actualPublishedAt: now, lastError: null },
+                });
+                if (row.calendarPieceId) {
+                    await db.calendarContentPiece
+                        .update({ where: { id: row.calendarPieceId }, data: { status: 'published' } })
+                        .catch(() => {});
+                }
+                const links = Object.keys(result.publishedLinks || {});
+                await writeNotification(db, pushFn, {
+                    userId: row.userId,
+                    type: 'auto_post_published',
+                    title: 'Auto-posted live!',
+                    message: `"${post?.title || row.calendarPiece?.headline || 'Your content'}" is live${links.length ? ` on ${links.join(', ')}` : ''}.`,
+                    link: `/posts/${row.socialPostId}`,
+                    pushData: { postId: row.socialPostId },
+                });
+                summary.published++;
+            } else if (result.status === 'partially_published') {
+                const errStr = result.errors ? JSON.stringify(result.errors) : result.message;
+                await db.videoCalendarAutomation.update({
+                    where: { id: row.id },
+                    data: { status: 'PARTIAL_POSTED', publishingStatus: 'Needs Attention', lastError: String(errStr || '').slice(0, 800) },
+                });
+                summary.failed++;
+            } else {
+                const hasRetryable = Array.isArray(result.variants) && result.variants.some((v: any) => v.retryable);
+                const attempts = Number(row.publishAttemptCount || 0) + 1;
+                if (hasRetryable && attempts < MAX_PUBLISH_RETRIES) {
+                    const backoffMin = RETRY_BACKOFF_MINUTES[Math.min(attempts - 1, RETRY_BACKOFF_MINUTES.length - 1)];
+                    await db.videoCalendarAutomation.update({
+                        where: { id: row.id },
+                        data: {
+                            status: 'READY_TO_POST',
+                            publishingStatus: 'Scheduled',
+                            triggerAt: new Date(now.getTime() + backoffMin * 60_000),
+                            lastError: String(result.message || 'Retrying publish...').slice(0, 800),
+                        },
+                    });
+                    summary.retried++;
+                } else {
+                    await db.videoCalendarAutomation.update({
+                        where: { id: row.id },
+                        data: { status: 'FAILED', publishingStatus: 'Failed', lastError: String(result.message || 'Publishing failed.').slice(0, 800) },
+                    });
+                    await writeNotification(db, pushFn, {
+                        userId: row.userId,
+                        type: 'auto_post_failed',
+                        title: 'Scheduled auto-post failed',
+                        message: String(result.message || 'Could not publish scheduled post.'),
+                        link: `/posts/${row.socialPostId}`,
+                    });
+                    summary.failed++;
+                }
+            }
+        } catch (err: any) {
+            await db.videoCalendarAutomation.update({
+                where: { id: row.id },
+                data: { status: 'FAILED', publishingStatus: 'Failed', lastError: String(err?.message || err).slice(0, 800) },
+            });
+            summary.failed++;
+        }
+    }
+
+    return summary;
+}
+
+export async function approveDelayedAutomation(params: { userId: string; automationId: string }, deps: CalendarEngineDeps = {}) {
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
+    const row = await db.videoCalendarAutomation.findFirst({
+        where: { id: params.automationId, userId: params.userId },
+    });
+    if (!row) {
+        throw new VideoAgentError(404, 'AUTOMATION_NOT_FOUND', 'Calendar automation not found.');
+    }
+    if (row.status !== 'READY_DELAYED_APPROVAL' && row.status !== 'READY_TO_POST') {
+        throw new VideoAgentError(409, 'NOT_READY', 'Delayed item is not ready to publish yet.');
+    }
+    await db.videoCalendarAutomation.update({
+        where: { id: row.id },
+        data: { status: 'READY_TO_POST', triggerAt: now, scheduledPostAt: now },
+    });
+    return publishDueCalendarPosts(deps);
+}
+
+/** Immediate manual trigger for one piece (Text / Carousel / Video). */
+export async function triggerCalendarAutomationNow(
+    params: { userId: string; automationId: string },
+    deps: CalendarEngineDeps = {}
+) {
+    const db = deps.db ?? (prisma as any);
+    const row = await db.videoCalendarAutomation.findFirst({
+        where: { id: params.automationId, userId: params.userId },
+        include: { calendarPiece: true },
+    });
+    if (!row || !row.calendarPiece) {
+        throw new VideoAgentError(404, 'AUTOMATION_NOT_FOUND', 'Calendar automation not found.');
+    }
+    const kind = normalizeCalendarContentType(row.contentType || row.calendarPiece.contentType);
+    if (kind === 'video') {
+        const res = await queueVideoAutomationRender(row, row.calendarPiece, deps);
+        return { kind, ...res };
+    }
+    await produceNonVideoAutomation(row, row.calendarPiece, deps);
+    return { kind, produced: true };
+}
+
+/**
+ * Reconciles READY_TO_POST rows whose linked SocialPost was published or failed externally
+ * (via SocialPublishScheduler or manual Retry) back onto VideoCalendarAutomation.
+ */
+export async function reconcileReadyToPostAutomations(deps: CalendarEngineDeps = {}) {
+    const db = deps.db ?? (prisma as any);
+    const pushFn = deps.pushFn ?? sendPushToUser;
+
+    const readyRows: any[] = await db.videoCalendarAutomation.findMany({
+        where: {
+            enabled: true,
+            status: 'READY_TO_POST',
+            socialPostId: { not: null },
+        },
+        take: 40,
+    });
+
+    if (readyRows.length === 0) {
         return { reconciledPosted: 0, reconciledFailed: 0 };
     }
 
-    const postIds = Array.from(new Set(pending.map((a) => String(a.socialPostId || '')).filter(Boolean)));
-    const posts: any[] = await db.socialPost
-        .findMany({
-            where: { id: { in: postIds } },
-            select: { id: true, status: true, title: true },
-        })
-        .catch(() => []);
+    const postIds = Array.from(new Set(readyRows.map((r) => String(r.socialPostId)).filter(Boolean)));
+    const posts: any[] = await db.socialPost.findMany({
+        where: { id: { in: postIds } },
+        select: { id: true, status: true, title: true },
+    });
     const postById = new Map(posts.map((p) => [String(p.id), p]));
 
     let reconciledPosted = 0;
     let reconciledFailed = 0;
 
-    for (const auto of pending) {
-        const post = postById.get(String(auto.socialPostId || ''));
+    for (const row of readyRows) {
+        const post = postById.get(String(row.socialPostId));
         if (!post) continue;
 
-        const postStatus = String(post.status || '').toLowerCase();
-        const postTitle = String(post.title || 'Scheduled AI 2D Video').slice(0, 120);
-        const platforms = Array.isArray(auto.targetPlatforms) ? auto.targetPlatforms : [];
-
-        if (postStatus === 'published' || postStatus === 'partially_published') {
+        if (post.status === 'published') {
             await db.videoCalendarAutomation.update({
-                where: { id: auto.id },
-                data: {
-                    status: 'POSTED',
-                    lastError:
-                        postStatus === 'partially_published'
-                            ? 'Partially published across selected channels'
-                            : null,
-                },
+                where: { id: row.id },
+                data: { status: 'POSTED', publishingStatus: 'Published', actualPublishedAt: new Date(), lastError: null },
             });
-            await db.calendarContentPiece
-                ?.update({
-                    where: { id: auto.calendarPieceId },
-                    data: { status: 'published' },
-                })
-                .catch(() => {});
-
-            await db.notification
-                ?.create({
-                    data: {
-                        userId: auto.userId,
-                        type: 'auto_post_published',
-                        title: `AI 2D Video Auto-Posted (${platforms.join(', ') || 'Socials'})`,
-                        message: `"${postTitle}" has finished publishing at your scheduled calendar time.`,
-                        link: `/posts/${post.id}`,
-                    },
-                })
-                .catch(() => {});
-
-            await push({
-                userId: auto.userId,
-                title: 'AI 2D Video Auto-Posted!',
-                body: `"${postTitle}" is now live on ${platforms.join(', ') || 'your channels'}.`,
-                data: {
-                    type: 'auto_post_published',
-                    postId: String(post.id),
-                    ...(auto.renderJobId ? { jobId: String(auto.renderJobId) } : {}),
-                },
-            }).catch(() => {});
-
-            reconciledPosted += 1;
-        } else if (postStatus === 'failed') {
-            const latestAttempt = await db.socialPublishAttempt
-                ?.findFirst({
-                    where: { postId: post.id, status: 'failed' },
-                    orderBy: { createdAt: 'desc' },
-                    select: { errorMessage: true },
-                })
-                .catch(() => null);
-            const errMsg = String(latestAttempt?.errorMessage || 'Social auto-publish failed');
-
+            if (row.calendarPieceId) {
+                await db.calendarContentPiece
+                    .update({ where: { id: row.calendarPieceId }, data: { status: 'published' } })
+                    .catch(() => {});
+            }
+            const platList = Array.isArray(row.targetPlatforms) && row.targetPlatforms.length
+                ? row.targetPlatforms.map((p: string) => p.toUpperCase()).join(', ')
+                : 'connected socials';
+            await writeNotification(db, pushFn, {
+                userId: row.userId,
+                type: 'auto_post_published',
+                title: 'Auto-posted live!',
+                message: `"${post.title || 'Your scheduled content'}" has been posted to ${platList}.`,
+                link: `/posts/${post.id}`,
+                pushData: { jobId: String(row.renderJobId || ''), postId: post.id },
+            });
+            reconciledPosted++;
+        } else if (post.status === 'failed') {
+            const latestAttempt = db.socialPublishAttempt?.findFirst
+                ? await db.socialPublishAttempt
+                      .findFirst({
+                          where: { postId: post.id },
+                          orderBy: { createdAt: 'desc' },
+                          select: { errorMessage: true },
+                      })
+                      .catch(() => null)
+                : null;
+            const errMsg = latestAttempt?.errorMessage || 'Publishing failed. Tap post to retry.';
             await db.videoCalendarAutomation.update({
-                where: { id: auto.id },
-                data: { status: 'FAILED', lastError: errMsg },
+                where: { id: row.id },
+                data: { status: 'FAILED', publishingStatus: 'Failed', lastError: errMsg },
             });
-
-            await db.notification
-                ?.create({
-                    data: {
-                        userId: auto.userId,
-                        type: 'auto_post_failed',
-                        title: 'AI 2D Scheduled Post Failed',
-                        message: `"${postTitle}": ${errMsg}`,
-                        link: `/posts/${post.id}`,
-                    },
-                })
-                .catch(() => {});
-
-            await push({
-                userId: auto.userId,
-                title: 'AI 2D Scheduled Post Failed',
-                body: `"${postTitle}": ${errMsg}`,
-                data: {
-                    type: 'auto_post_failed',
-                    postId: String(post.id),
-                    ...(auto.renderJobId ? { jobId: String(auto.renderJobId) } : {}),
-                },
-            }).catch(() => {});
-
-            reconciledFailed += 1;
+            await writeNotification(db, pushFn, {
+                userId: row.userId,
+                type: 'auto_post_failed',
+                title: 'Auto-post failed',
+                message: errMsg,
+                link: `/posts/${post.id}`,
+                pushData: { jobId: String(row.renderJobId || ''), postId: post.id },
+            });
+            reconciledFailed++;
         }
     }
 
@@ -789,46 +1484,33 @@ export class VideoAgentCalendarScheduler {
     private static timer: NodeJS.Timeout | null = null;
     private static running = false;
 
-    static async tick(): Promise<{ triggered: number; reconciledPosted: number; reconciledFailed: number }> {
-        const db = prisma as any;
-        const now = new Date();
-        const due: any[] = await db.videoCalendarAutomation
-            .findMany({
-                where: { enabled: true, status: 'SCHEDULED', triggerAt: { lte: now } },
-                orderBy: { triggerAt: 'asc' },
-                take: 10,
-                select: { id: true },
-            })
-            .catch(() => []);
-
-        let triggered = 0;
-        for (const item of due) {
-            const job = await executeAutomationItem(item.id).catch(() => null);
-            if (job) triggered += 1;
-        }
-
-        const reconciled = await reconcileReadyToPostAutomations({ db }).catch(() => ({
-            reconciledPosted: 0,
-            reconciledFailed: 0,
-        }));
-
+    static async tick(): Promise<{
+        triggered: number;
+        reconciledPosted: number;
+        reconciledFailed: number;
+        published: number;
+    }> {
+        const prod = await producePendingCalendarItems();
+        const pub = await publishDueCalendarPosts();
+        const rec = await reconcileReadyToPostAutomations();
         return {
-            triggered,
-            reconciledPosted: reconciled.reconciledPosted,
-            reconciledFailed: reconciled.reconciledFailed,
+            triggered: prod.producedText + prod.producedCarousel + prod.queuedVideo,
+            reconciledPosted: rec.reconciledPosted,
+            reconciledFailed: rec.reconciledFailed,
+            published: pub.published,
         };
     }
 
-    static start(intervalMs = 30_000) {
+    static start(intervalMs = 30_000): void {
         if (this.timer) return;
         const run = async () => {
             if (this.running) return;
             this.running = true;
             try {
                 const res = await this.tick();
-                if (res.triggered > 0 || res.reconciledPosted > 0 || res.reconciledFailed > 0) {
+                if (res.triggered > 0 || res.reconciledPosted > 0 || res.reconciledFailed > 0 || res.published > 0) {
                     console.log(
-                        `[VideoAgentCalendarScheduler] triggered=${res.triggered} reconciledPosted=${res.reconciledPosted} reconciledFailed=${res.reconciledFailed}`
+                        `[VideoAgentCalendarScheduler] produced=${res.triggered} published=${res.published} reconciledPosted=${res.reconciledPosted} reconciledFailed=${res.reconciledFailed}`
                     );
                 }
             } catch (err: any) {
@@ -837,14 +1519,15 @@ export class VideoAgentCalendarScheduler {
                 this.running = false;
             }
         };
-        this.timer = setInterval(run, intervalMs);
-        this.timer.unref?.();
-        void run();
+        setTimeout(() => void run(), 8_000);
+        this.timer = setInterval(() => void run(), Math.max(10_000, intervalMs));
         console.log(`[VideoAgentCalendarScheduler] polling every ${Math.round(intervalMs / 1000)}s`);
     }
 
-    static stop() {
-        if (this.timer) clearInterval(this.timer);
-        this.timer = null;
+    static stop(): void {
+        if (this.timer) {
+            clearInterval(this.timer);
+            this.timer = null;
+        }
     }
 }

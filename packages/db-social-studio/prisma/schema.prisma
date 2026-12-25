@@ -997,37 +997,52 @@ model VideoAgentStyle {
   @@map("video_agent_styles")
 }
 
-/// Autonomous Content Calendar AI 2D Video schedule + auto-publishing pipeline.
+/// Autonomous Content Calendar AI Auto Post schedule + decoupled production & publishing pipeline.
 model VideoCalendarAutomation {
-  id               String              @id @default(uuid())
-  userId           String
-  calendarId       String
-  calendarPieceId  String              @unique
-  projectId        String?
-  enabled          Boolean             @default(true)
-  provider         VideoAgentProvider?
-  styleId          String?
-  skillIds         String[]            @default([])
-  voiceMode        String              @default("ai_voice")
-  voiceId          String              @default("ryan")
-  aspectRatio      String              @default("9:16")
-  durationSec      Int                 @default(60)
-  postingTime      String
-  timezone         String              @default("UTC")
-  leadMinutes      Int                 @default(30)
-  targetPlatforms  String[]            @default([])
-  socialAccountIds Json                @default("{}")
-  scheduledPostAt  DateTime
-  triggerAt        DateTime
-  status           String              @default("SCHEDULED")
-  renderJobId      String?
-  socialPostId     String?
-  lastError        String?             @db.Text
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
+  id                  String              @id @default(uuid())
+  userId              String
+  calendarId          String
+  calendarPieceId     String              @unique
+  projectId           String?
+  enabled             Boolean             @default(true)
+  contentType         String              @default("video")
+  priorityOrder       Int                 @default(3)
+  provider            VideoAgentProvider?
+  styleId             String?
+  skillIds            String[]            @default([])
+  voiceMode           String              @default("ai_voice")
+  voiceId             String              @default("ryan")
+  aspectRatio         String              @default("9:16")
+  durationSec         Int                 @default(60)
+  postingTime         String
+  timezone            String              @default("UTC")
+  leadMinutes         Int                 @default(0)
+  targetPlatforms     String[]            @default([])
+  socialAccountIds    Json                @default("{}")
+  productionConfig    Json                @default("{}")
+  assetsPayload       Json                @default("{}")
+  scheduledPostAt      DateTime
+  intendedPostAt       DateTime?
+  actualPublishedAt    DateTime?
+  triggerAt            DateTime
+  status               String              @default("SCHEDULED")
+  generationStatus     String              @default("Pending")
+  publishingStatus     String              @default("Not Scheduled")
+  generationRetryCount Int                 @default(0)
+  delayedPolicy        String              @default("notify_hold")
+  delayedNotifiedAt    DateTime?
+  publishAttemptCount  Int                 @default(0)
+  idempotencyKey       String?             @unique
+  pieceUpdatedAt       DateTime?
+  renderJobId          String?
+  socialPostId         String?
+  lastError            String?             @db.Text
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
 
   calendarPiece CalendarContentPiece @relation(fields: [calendarPieceId], references: [id], onDelete: Cascade)
 
+  @@index([status, scheduledPostAt])
   @@index([status, triggerAt])
   @@index([userId, calendarId])
   @@index([userId])

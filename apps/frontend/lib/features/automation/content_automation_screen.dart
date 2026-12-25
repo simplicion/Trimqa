@@ -237,22 +237,18 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Auto-Post Carousels & Text'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _load,
-          ),
-        ],
+        title: const Text('AI Auto Post'),
       ),
       body: _loading
           ? const LoadingView()
           : _error != null
               ? ErrorView(error: _error!, onRetry: _load)
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
-                  children: [
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
+                    children: [
                     if (_pausedReason != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
@@ -566,6 +562,7 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
                     ],
                   ],
                 ),
+              ),
     );
   }
 }

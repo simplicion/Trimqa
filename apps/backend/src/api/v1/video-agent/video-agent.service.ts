@@ -761,6 +761,71 @@ export async function cancelUserRenderJob(params: { userId: string; jobId: strin
     return toPublicJob(updated);
 }
 
+const ACTIVE_JOB_STATUSES = [
+    'QUEUED',
+    'PREPARING_SANDBOX',
+    'PLANNING',
+    'GENERATING_SCENES',
+    'RENDERING',
+    'UPLOADING',
+];
+
+async function isR2AssetReferencedElsewhere(params: {
+    db: any;
+    r2Key: string;
+    publicUrl?: string | null;
+    excludeJobId: string;
+}): Promise<boolean> {
+    const { db, r2Key, publicUrl, excludeJobId } = params;
+    const jobRef = await db.videoRenderJob
+        .findFirst({
+            where: {
+                id: { not: excludeJobId },
+                OR: [
+                    { outputVideoKey: r2Key },
+                    { outputThumbnailKey: r2Key },
+                    { sourceBundleKey: r2Key },
+                ],
+            },
+            select: { id: true },
+        })
+        .catch(() => null);
+    if (jobRef) return true;
+
+    const urlsToCheck = [publicUrl].filter((u): u is string => Boolean(u && u.trim()));
+    if (urlsToCheck.length > 0 && db.socialPost?.findFirst) {
+        const postRef = await db.socialPost
+            .findFirst({
+                where: {
+                    OR: [
+                        { finalVideoUrl: { in: urlsToCheck } },
+                        { thumbnailUrl: { in: urlsToCheck } },
+                    ],
+                },
+                select: { id: true },
+            })
+            .catch(() => null);
+        if (postRef) return true;
+    }
+
+    if (urlsToCheck.length > 0 && db.calendarContentPiece?.findFirst) {
+        const pieceRef = await db.calendarContentPiece
+            .findFirst({
+                where: {
+                    OR: [
+                        { finalVideoUrl: { in: urlsToCheck } },
+                        { thumbnailUrl: { in: urlsToCheck } },
+                    ],
+                },
+                select: { id: true },
+            })
+            .catch(() => null);
+        if (pieceRef) return true;
+    }
+
+    return false;
+}
+
 export async function deleteUserRenderJob(params: { userId: string; jobId: string }) {
     const db = prisma as any;
     const row = await db.videoRenderJob.findFirst({
@@ -769,12 +834,133 @@ export async function deleteUserRenderJob(params: { userId: string; jobId: strin
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
     }
-    if (isR2Configured()) {
-        const keys = [row.outputVideoKey, row.outputThumbnailKey, row.sourceBundleKey].filter(Boolean);
-        await Promise.allSettled(keys.map((k: string) => deleteObjectFromR2(k)));
+    if (ACTIVE_JOB_STATUSES.includes(String(row.status))) {
+        throw new VideoAgentError(
+            409,
+            'JOB_ACTIVE',
+            'Cannot delete an active rendering job. Cancel it first.'
+        );
     }
+
+    const skippedSharedKeys: string[] = [];
+    if (isR2Configured()) {
+        const candidates: Array<{ key: string; url: string | null }> = [
+            row.outputVideoKey
+                ? { key: String(row.outputVideoKey), url: row.outputVideoUrl ? String(row.outputVideoUrl) : null }
+                : null,
+            row.outputThumbnailKey
+                ? { key: String(row.outputThumbnailKey), url: row.outputThumbnailUrl ? String(row.outputThumbnailUrl) : null }
+                : null,
+            row.sourceBundleKey
+                ? { key: String(row.sourceBundleKey), url: null }
+                : null,
+        ].filter((x): x is { key: string; url: string | null } => Boolean(x));
+
+        for (const item of candidates) {
+            const referenced = await isR2AssetReferencedElsewhere({
+                db,
+                r2Key: item.key,
+                publicUrl: item.url,
+                excludeJobId: row.id,
+            });
+            if (referenced) {
+                skippedSharedKeys.push(item.key);
+            } else {
+                await deleteObjectFromR2(item.key).catch(() => {});
+            }
+        }
+    }
+
     await db.videoRenderJob.delete({ where: { id: row.id } });
-    return { deleted: true, id: row.id };
+    return { deleted: true, id: row.id, skippedSharedKeys };
+}
+
+export async function deleteUserJobCheckpoint(params: { userId: string; jobId: string }) {
+    const db = prisma as any;
+    const row = await db.videoRenderJob.findFirst({
+        where: { id: params.jobId, userId: params.userId },
+    });
+    if (!row) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
+    }
+    if (ACTIVE_JOB_STATUSES.includes(String(row.status))) {
+        throw new VideoAgentError(
+            409,
+            'JOB_ACTIVE',
+            'Cannot delete checkpoint while this job is actively rendering.'
+        );
+    }
+    if (!row.sourceBundleKey) {
+        return { deleted: false, id: row.id, skippedShared: false };
+    }
+
+    const bundleKey = String(row.sourceBundleKey);
+    let skippedShared = false;
+    const activeChild = await db.videoRenderJob
+        .findFirst({
+            where: {
+                parentJobId: row.id,
+                status: { in: ACTIVE_JOB_STATUSES },
+            },
+            select: { id: true },
+        })
+        .catch(() => null);
+    const referencedElsewhere =
+        Boolean(activeChild) ||
+        (await isR2AssetReferencedElsewhere({
+            db,
+            r2Key: bundleKey,
+            excludeJobId: row.id,
+        }));
+
+    if (referencedElsewhere) {
+        skippedShared = true;
+    } else if (isR2Configured()) {
+        await deleteObjectFromR2(bundleKey).catch(() => {});
+    }
+
+    await db.videoRenderJob.update({
+        where: { id: row.id },
+        data: { sourceBundleKey: null },
+    });
+    return { deleted: true, id: row.id, skippedShared };
+}
+
+export async function batchDeleteUserRenderItems(params: {
+    userId: string;
+    jobIds: string[];
+    target: 'history' | 'checkpoints';
+}) {
+    const uniqueIds = Array.from(new Set((params.jobIds || []).map((s) => String(s).trim()).filter(Boolean))).slice(0, 100);
+    const deletedIds: string[] = [];
+    const skippedActiveIds: string[] = [];
+    const skippedSharedKeys: string[] = [];
+
+    for (const jobId of uniqueIds) {
+        try {
+            if (params.target === 'checkpoints') {
+                const res = await deleteUserJobCheckpoint({ userId: params.userId, jobId });
+                if (res.deleted) deletedIds.push(jobId);
+                if (res.skippedShared) skippedSharedKeys.push(jobId);
+            } else {
+                const res = await deleteUserRenderJob({ userId: params.userId, jobId });
+                deletedIds.push(jobId);
+                if (res.skippedSharedKeys.length > 0) skippedSharedKeys.push(...res.skippedSharedKeys);
+            }
+        } catch (err: any) {
+            if (err?.code === 'JOB_ACTIVE') {
+                skippedActiveIds.push(jobId);
+            } else if (err?.code !== 'JOB_NOT_FOUND') {
+                throw err;
+            }
+        }
+    }
+
+    return {
+        deletedIds,
+        skippedActiveIds,
+        skippedSharedCount: skippedSharedKeys.length,
+    };
 }
 
 export async function resumeRenderJob(params: {

@@ -40,7 +40,7 @@ export const SAFE_ACCOUNT_SELECT = { id: true, platform: true, accountName: true
  * Server-side account reference for the token vault (id/userId/platform/reauth) and provider calls
  * (platformAccountId). Still no token columns: tokens come only from `SocialTokenVault.getAccessToken`.
  */
-export const VAULT_ACCOUNT_SELECT = { ...SAFE_ACCOUNT_SELECT, userId: true, platformAccountId: true } as const;
+export const VAULT_ACCOUNT_SELECT = { ...SAFE_ACCOUNT_SELECT, userId: true, platformAccountId: true, projectId: true, metadata: true } as const;
 
 /**
  * Calendar pieces carry a nullable `userId` (older rows may inherit from parent calendar).

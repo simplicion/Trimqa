@@ -13,11 +13,15 @@ class RenderJobStatusCard extends ConsumerWidget {
     required this.job,
     this.onRevise,
     this.onCancel,
+    this.onDeleteHistory,
+    this.onDeleteCheckpoint,
   });
 
   final VideoRenderJob job;
   final VoidCallback? onRevise;
   final VoidCallback? onCancel;
+  final VoidCallback? onDeleteHistory;
+  final VoidCallback? onDeleteCheckpoint;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -81,6 +85,28 @@ class RenderJobStatusCard extends ConsumerWidget {
                 job.provider.displayName,
                 style: TextStyle(color: textSecondary, fontSize: 11),
               ),
+              if (onDeleteCheckpoint != null || onDeleteHistory != null)
+                PopupMenuButton<String>(
+                  icon: Icon(Icons.more_vert_rounded, size: 18, color: textSecondary),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onSelected: (v) {
+                    if (v == 'delete_checkpoint') onDeleteCheckpoint?.call();
+                    if (v == 'delete_history') onDeleteHistory?.call();
+                  },
+                  itemBuilder: (_) => [
+                    if (onDeleteCheckpoint != null)
+                      const PopupMenuItem(
+                        value: 'delete_checkpoint',
+                        child: Text('Delete checkpoint'),
+                      ),
+                    if (onDeleteHistory != null)
+                      PopupMenuItem(
+                        value: 'delete_history',
+                        child: Text('Delete history entry', style: TextStyle(color: AppTheme.error)),
+                      ),
+                  ],
+                ),
             ],
           ),
           const SizedBox(height: 8),

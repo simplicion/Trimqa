@@ -10,6 +10,8 @@ router.put('/:id', contentCalendarController.updateCalendar);
 router.delete('/:id', contentCalendarController.deleteCalendar);
 
 router.get('/:id/pieces', contentCalendarController.getCalendarPieces);
+router.post('/:id/pieces', contentCalendarController.createCalendarPiece);
 router.put('/:id/pieces/:pieceId', contentCalendarController.updateCalendarPiece);
+router.delete('/:id/pieces/:pieceId', contentCalendarController.deleteCalendarPiece);
 
 export default router;

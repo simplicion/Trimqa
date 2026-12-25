@@ -1,9 +1,162 @@
+import { PUBLISH_CAPABILITIES } from '@workspace/social-media';
+
+export type CalendarContentKind = 'text' | 'carousel' | 'video';
+
 export interface CalendarTriggerSchedule {
     scheduledPostAt: Date;
     triggerAt: Date;
     postingTime: string;
     leadMinutes: number;
     timezone: string;
+}
+
+export interface PlatformEligibilityItem {
+    platform: string;
+    accountId: string;
+    accountName: string;
+    username: string | null;
+    reauthRequired: boolean;
+    eligibleFor: Record<CalendarContentKind, boolean>;
+    reasons: Record<CalendarContentKind, string | null>;
+}
+
+/** Canonicalizes CalendarContentPiece.contentType into text | carousel | video. */
+export function normalizeCalendarContentType(rawType?: string | null): CalendarContentKind {
+    const t = String(rawType || '').toLowerCase().trim();
+    if (t.includes('carousel') || t === 'slides') return 'carousel';
+    if (t.includes('reel') || t.includes('video') || t.includes('short') || t.includes('tiktok')) return 'video';
+    return 'text';
+}
+
+/** Priority within same scheduled date: Text (1) -> Carousel (2) -> Video (3). */
+export function contentPriorityOrder(kind: CalendarContentKind): number {
+    switch (kind) {
+        case 'text':
+            return 1;
+        case 'carousel':
+            return 2;
+        case 'video':
+        default:
+            return 3;
+    }
+}
+
+export function normalizeCapabilityPlatformKey(raw: string): string {
+    const p = String(raw || '').toLowerCase().trim();
+    if (p === 'youtube_shorts' || p === 'youtube-shorts') return 'youtube';
+    if (p.startsWith('insta')) return 'instagram';
+    if (p === 'fb') return 'facebook';
+    return p;
+}
+
+/** Checks whether a connected platform account genuinely supports [kind] using PUBLISH_CAPABILITIES. */
+export function evaluateAccountCompatibility(
+    account: {
+        id: string;
+        platform: string;
+        accountName?: string | null;
+        username?: string | null;
+        platformAccountId?: string | null;
+        reauthRequired?: boolean | null;
+        isActive?: boolean | null;
+        metadata?: any;
+    },
+    kind: CalendarContentKind
+): { eligible: boolean; reason: string | null } {
+    const plat = normalizeCapabilityPlatformKey(account.platform);
+    const label = plat ? plat[0].toUpperCase() + plat.slice(1) : 'Platform';
+    if (account.isActive === false) {
+        return { eligible: false, reason: `${label} account is inactive.` };
+    }
+    if (account.reauthRequired) {
+        return { eligible: false, reason: `${label} requires reconnect (re-auth).` };
+    }
+
+    // Check granted OAuth scopes / integration metadata when recorded on account
+    const meta = account.metadata && typeof account.metadata === 'object' ? account.metadata : {};
+    const scopesRaw: string[] = Array.isArray(meta.scopes)
+        ? meta.scopes.map((s: any) => String(s).toLowerCase())
+        : typeof meta.scope === 'string'
+            ? meta.scope.split(/[\s,]+/).map((s: string) => s.toLowerCase()).filter(Boolean)
+            : [];
+
+    if (plat === 'linkedin') {
+        const urn = String(account.platformAccountId || '');
+        if (urn && !/^urn:li:(person|organization):/.test(urn)) {
+            return { eligible: false, reason: 'LinkedIn author URN is invalid; reconnect LinkedIn.' };
+        }
+        if (scopesRaw.length > 0 && !scopesRaw.some((s) => s.includes('w_member_social') || s.includes('w_organization_social'))) {
+            return { eligible: false, reason: 'LinkedIn account is missing publishing scope (w_member_social).' };
+        }
+    } else if (plat === 'instagram' && scopesRaw.length > 0) {
+        if (!scopesRaw.some((s) => s.includes('instagram_content_publish') || s.includes('instagram_basic'))) {
+            return { eligible: false, reason: 'Instagram account lacks content publishing permission.' };
+        }
+    }
+
+    const cap = (PUBLISH_CAPABILITIES as Record<string, any>)[plat];
+    if (!cap) {
+        return { eligible: false, reason: `${label} is not supported for automated publishing.` };
+    }
+
+    if (kind === 'text') {
+        if (!cap.canPublishText) {
+            return {
+                eligible: false,
+                reason:
+                    plat === 'instagram'
+                        ? 'Instagram API does not support text-only posts (media required).'
+                        : plat === 'youtube'
+                            ? 'YouTube Community text posts API is unavailable.'
+                            : `${label} does not support text-only posts.`,
+            };
+        }
+        return { eligible: true, reason: null };
+    }
+
+    if (kind === 'carousel') {
+        if (!cap.canPublishCarousel) {
+            return {
+                eligible: false,
+                reason:
+                    plat === 'youtube'
+                        ? 'YouTube does not support multi-image carousel posts via Data API v3.'
+                        : `${label} does not support carousel posts.`,
+            };
+        }
+        return { eligible: true, reason: null };
+    }
+
+    // video
+    if (!cap.canPublishVideo) {
+        return { eligible: false, reason: `${label} does not support video publishing.` };
+    }
+    return { eligible: true, reason: null };
+}
+
+export function evaluatePlatformEligibilityForAccounts(accounts: any[]): PlatformEligibilityItem[] {
+    return (accounts || []).map((acc) => {
+        const textCheck = evaluateAccountCompatibility(acc, 'text');
+        const carouselCheck = evaluateAccountCompatibility(acc, 'carousel');
+        const videoCheck = evaluateAccountCompatibility(acc, 'video');
+        return {
+            platform: normalizeCapabilityPlatformKey(acc.platform),
+            accountId: String(acc.id),
+            accountName: String(acc.accountName || acc.platform || ''),
+            username: acc.username ? String(acc.username) : null,
+            reauthRequired: Boolean(acc.reauthRequired),
+            eligibleFor: {
+                text: textCheck.eligible,
+                carousel: carouselCheck.eligible,
+                video: videoCheck.eligible,
+            },
+            reasons: {
+                text: textCheck.reason,
+                carousel: carouselCheck.reason,
+                video: videoCheck.reason,
+            },
+        };
+    });
 }
 
 /** Validates H:m / HH:mm format and defaults safely to 18:00. */
@@ -37,7 +190,7 @@ function getTzParts(date: Date, timeZone: string) {
     };
 }
 
-/** Converts wall-clock date YYYY-MM-DD + HH:mm in an IANA timezone into exact UTC Date. */
+/** Converts wall-clock date YYYY-MM-DD + HH:mm in an IANA timezone into exact UTC Date (DST-safe). */
 export function zonedWallClockToUtc(dateStr: string, hhmm: string, timeZone: string): Date {
     const [yy, mm, dd] = dateStr.split('-').map(Number);
     const [hh, min] = normalizePostingTime(hhmm).split(':').map(Number);
@@ -63,7 +216,8 @@ export function zonedWallClockToUtc(dateStr: string, hhmm: string, timeZone: str
 }
 
 /**
- * Computes exact UTC posting timestamp and creation trigger timestamp (`leadMinutes` earlier, default 30).
+ * Computes exact UTC posting timestamp and decoupled production trigger timestamp.
+ * When `leadMinutes` is omitted, defaults to 0 (no artificial lead-window restriction; production runs up to 30 days ahead).
  */
 export function computeCalendarTriggerSchedule(params: {
     dateScheduled?: Date | string | null;
@@ -74,14 +228,22 @@ export function computeCalendarTriggerSchedule(params: {
 }): CalendarTriggerSchedule {
     const tz = String(params.timezone || 'UTC').trim() || 'UTC';
     const postingTime = normalizePostingTime(params.postingTime);
-    const rawLead = params.leadMinutes === undefined || params.leadMinutes === null ? 30 : Number(params.leadMinutes);
-    const leadMinutes = Number.isFinite(rawLead) ? Math.min(240, Math.max(5, Math.round(rawLead))) : 30;
+    const rawLead =
+        params.leadMinutes === undefined || params.leadMinutes === null
+            ? 0
+            : Number(params.leadMinutes);
+    const leadMinutes =
+        Number.isFinite(rawLead) && rawLead > 0
+            ? Math.min(240, Math.max(5, Math.round(rawLead)))
+            : 0;
 
     const baseDate = params.dateScheduled ? new Date(params.dateScheduled) : (params.now ?? new Date());
     const dateStr = `${baseDate.getUTCFullYear()}-${String(baseDate.getUTCMonth() + 1).padStart(2, '0')}-${String(baseDate.getUTCDate()).padStart(2, '0')}`;
 
     const scheduledPostAt = zonedWallClockToUtc(dateStr, postingTime, tz);
-    const triggerAt = new Date(scheduledPostAt.getTime() - leadMinutes * 60_000);
+    const triggerAt = leadMinutes > 0
+        ? new Date(scheduledPostAt.getTime() - leadMinutes * 60_000)
+        : scheduledPostAt;
     return { scheduledPostAt, triggerAt, postingTime, leadMinutes, timezone: tz };
 }
 
@@ -143,7 +305,7 @@ export function buildFallbackPostCopy(piece: {
     hashtagsResearched?: string | null;
     pillar?: string | null;
 }): { title: string; caption: string; hashtags: string[] } {
-    const headline = String(piece.headline || '').trim() || String(piece.pillar || 'New Video').trim();
+    const headline = String(piece.headline || '').trim() || String(piece.pillar || 'New Post').trim();
     const title = headline.slice(0, 95);
     const body = String(piece.adCopyFull || '').trim();
     const cta = String(piece.callToAction || '').trim();

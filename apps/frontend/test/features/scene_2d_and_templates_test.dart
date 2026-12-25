@@ -54,6 +54,9 @@ class _FakeTranscriber extends Fake implements AudioTranscriptionService {
     String? prompt,
     bool enhanceAudio = false,
     String scriptMode = 'native',
+    bool punctuation = true,
+    bool titleCase = true,
+    bool showCurseWords = true,
     dynamic cancelToken,
     dynamic onProgress,
   }) async {

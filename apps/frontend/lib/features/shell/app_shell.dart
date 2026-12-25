@@ -3,9 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../projects/project_provider.dart';
 
-/// Bottom navigation: Home (active project), Planner (AI calendars), Inbox, Library, Studio.
+/// Bottom navigation: Home (active project), Planner (AI calendars), Engage (Auto-DM & Automations), Library, Studio.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
@@ -18,7 +17,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   static const _destinations = [
     (Icons.dashboard_rounded, 'Home'),
     (Icons.calendar_month_rounded, 'Planner'),
-    (Icons.forum_rounded, 'Inbox'),
+    (Icons.bolt_rounded, 'Engage'),
     (Icons.perm_media_rounded, 'Library'),
     (Icons.videocam_rounded, 'Studio'),
   ];
@@ -26,15 +25,12 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   Widget build(BuildContext context) {
     final shell = widget.shell;
-    final unreadInbox = ref.watch(unreadInboxCountProvider);
 
     int getBadgeCount(String label) {
-      if (label == 'Inbox') return unreadInbox;
       return 0;
     }
 
     Color getBadgeColor(String label) {
-      if (label == 'Inbox') return AppTheme.error;
       return AppTheme.primary;
     }
 

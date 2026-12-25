@@ -35,7 +35,21 @@ void main() {
     expect((calls[1].arguments as Map)['enabled'], isFalse);
   });
 
-  testWidgets('TeleprompterSetupSheet removes Folder Color picker and YouTube Reel example clutter', (tester) async {
+  test('generateTeleprompterScriptFilename formats local YYYY-MM-DD_HH-mm and avoids same-minute overwrites', () {
+    final now = DateTime(2026, 12, 25, 18, 5);
+    expect(generateTeleprompterScriptFilename(now, const []), '2026-12-25_18-05');
+    expect(
+      generateTeleprompterScriptFilename(now, const ['2026-12-25_18-05']),
+      '2026-12-25_18-05-2',
+    );
+    expect(
+      generateTeleprompterScriptFilename(now, const ['2026-12-25_18-05', '2026-12-25_18-05-2']),
+      '2026-12-25_18-05-3',
+    );
+    expect(estimateSpeakingSeconds(countTeleprompterWords('one two three four five six'), 120), 3);
+  });
+
+  testWidgets('TeleprompterSetupSheet opens directly into script editor and offers Skip & Shoot or Save options', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -59,12 +73,33 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Teleprompter Camera'), findsOneWidget);
-    expect(find.text('New Folder'), findsOneWidget);
-    expect(find.text('Existing Folder'), findsOneWidget);
-    expect(find.textContaining('Folder Color'), findsNothing);
-    expect(find.textContaining('YouTube Reel'), findsNothing);
-    expect(find.textContaining('Shoot takes, scroll script'), findsNothing);
+    // Initial screen is a clean single script editor with word count, duration & WPM selector (no initial folder clutter)
+    expect(find.text('Shoot Video'), findsOneWidget);
+    expect(find.text('New Folder'), findsNothing);
+    expect(find.text('Existing Folder'), findsNothing);
+    expect(find.byKey(const Key('teleprompter.statsText')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('teleprompter.scriptInput')),
+      'Hello world this is a test script with ten words total',
+    );
+    await tester.pump();
+    expect(find.textContaining('11 words'), findsOneWidget);
+
+    final openBtn = find.byKey(const Key('teleprompter.openCamera'));
+    await tester.scrollUntilVisible(
+      openBtn,
+      200,
+      scrollable: find.descendant(
+        of: find.byType(TeleprompterSetupSheet),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(openBtn);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('teleprompter.skipAndShoot')), findsOneWidget);
+    expect(find.byKey(const Key('teleprompter.saveOption')), findsOneWidget);
   });
 
   testWidgets('MoreInfoScreen supports live search, category filter chips, and topic highlight', (tester) async {

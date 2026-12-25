@@ -48,6 +48,12 @@ void main() {
       await tester.tap(startBtn);
       await settle(tester);
 
+      // Choose Save -> Save & Open Camera
+      await tester.tap(find.byKey(const Key('teleprompter.saveOption')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('teleprompter.confirmSave')));
+      await settle(tester);
+
       final notes = h.container
           .read(vaultItemsProvider)
           .valueOrNull!

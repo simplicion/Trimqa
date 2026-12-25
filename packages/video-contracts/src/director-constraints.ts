@@ -194,7 +194,7 @@ export const TRACK_OPS: Record<DirectorLockableTrack, readonly string[]> = {
   captions: ["autoCaptions", "addCaption", "styleCaption", "applyCaptionTemplate", "translateCaptions", "emphasizeWord", "clearCaptions"],
   broll: ["insertBroll", "addImage", "addSticker", "updateOverlay", "setKeyframe", "removeKeyframe"],
   sfx: ["addSoundEffect", "autoSoundDesign", "setSfxVolume"],
-  effects: ["addEffect", "applyFilter", "addTransition", "updateEffect"],
+  effects: ["addEffect", "applyFilter", "applyEditTemplate", "addTransition", "updateEffect"],
   text: ["addText"],
 };
 
@@ -303,6 +303,7 @@ function touchedRanges(op: any, tl: ConstraintTimeline): { ranges: Array<[number
       // Moving an item into a locked range changes that range.
       return typeof op.startSec === "number" ? { ranges: [r(op.startSec, op.durationSec ?? 0.1)], points: [] } : { ranges: [], points: [] };
     case "setClipVolume":
+    case "setClipOpacity":
     case "setCrop":
     case "panClip": {
       if (op.clipId === "all") return { ranges: [[0, tl.durationSec]], points: [] };
@@ -488,10 +489,10 @@ export const isSafeOp = (type: string): type is SafeOp => (SAFE_OPS as readonly 
 export const ADDITIVE_OPS = [
   "addCaption", "styleCaption", "applyCaptionTemplate", "emphasizeWord", "translateCaptions", "addText", "addZoom", "addEffect", "addSticker",
   "insertBroll", "addSoundEffect", "autoSoundDesign", "addNarration", "adjustVolume", "duckAudio", "applyFilter",
-  "fadeClipAudio", "cleanVoice", "addTransition", "autoCaptions", "addBackgroundMusic",
+  "fadeClipAudio", "cleanVoice", "addTransition", "autoCaptions", "addBackgroundMusic", "applyEditTemplate",
   // Phase 2 update tools: they change one named item the way the creator asked (look, level, timing, framing).
   "editText", "updateTextStyle", "retimeItem", "updateOverlay", "setKeyframe", "removeKeyframe", "updateZoom",
-  "updateEffect", "updateMusic", "setSfxVolume", "setClipVolume", "setCrop", "panClip", "muteTrack", "updateVoiceover",
+  "updateEffect", "updateMusic", "setSfxVolume", "setClipVolume", "setClipOpacity", "setCrop", "panClip", "muteTrack", "updateVoiceover",
 ] as const;
 
 /** The operation as the auto-apply rules see it: a few ops turn destructive with a flag. */

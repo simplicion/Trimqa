@@ -79,3 +79,21 @@ export const updateCalendarPiece = async (req: Request, res: Response) => {
         res.json({ piece });
     } catch (err) { sendRouteError(res, err, 'content-calendar.update-piece'); }
 };
+
+export const createCalendarPiece = async (req: Request, res: Response) => {
+    const userId = requireUser(req, res);
+    if (!userId) return;
+    try {
+        const piece = await ContentCalendarService.createCalendarPiece(String(req.params.id), req.body, userId);
+        res.status(201).json({ piece });
+    } catch (err) { sendRouteError(res, err, 'content-calendar.create-piece'); }
+};
+
+export const deleteCalendarPiece = async (req: Request, res: Response) => {
+    const userId = requireUser(req, res);
+    if (!userId) return;
+    try {
+        const result = await ContentCalendarService.deleteCalendarPiece(String(req.params.id), String(req.params.pieceId), userId);
+        res.json(result);
+    } catch (err) { sendRouteError(res, err, 'content-calendar.delete-piece'); }
+};

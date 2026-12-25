@@ -38,25 +38,59 @@ import kotlin.math.roundToInt
 class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var initialSharePayload: Map<String, Any?>? = null
+    private var initialPreparingPayload: Map<String, Any?>? = null
+
+    private fun dispatchShareIntentAsync(intent: Intent) {
+        val meta = ShareIntakeHelper.extractFastMeta(intent) ?: return
+        // Clear action + extras immediately so rotation/process restore cannot re-ingest the same share twice.
+        intent.action = Intent.ACTION_MAIN
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.removeExtra(Intent.EXTRA_SUBJECT)
+        intent.removeExtra(Intent.EXTRA_STREAM)
+
+        val prep = meta.toPreparingMap()
+        val existingCh = shareChannel
+        if (existingCh != null) {
+            runOnUiThread { existingCh.invokeMethod("onSharePreparing", prep) }
+        } else {
+            initialPreparingPayload = prep
+        }
+
+        // Fast path when there are no file streams to copy (URL/text-only share).
+        if (meta.uris.isEmpty()) {
+            val payload = ShareIntakeHelper.buildPayloadFromMeta(applicationContext, meta) ?: return
+            initialPreparingPayload = null
+            if (existingCh != null) {
+                runOnUiThread { existingCh.invokeMethod("onShareReceived", payload) }
+            } else {
+                initialSharePayload = payload
+            }
+            return
+        }
+
+        // Heavy file copy runs off the main thread so the instant loading popup opens in <16ms.
+        val appCtx = applicationContext
+        Thread {
+            val payload = ShareIntakeHelper.buildPayloadFromMeta(appCtx, meta)
+            runOnUiThread {
+                initialPreparingPayload = null
+                if (payload != null) {
+                    val ch = shareChannel
+                    if (ch != null) {
+                        ch.invokeMethod("onShareReceived", payload)
+                    } else {
+                        initialSharePayload = payload
+                    }
+                }
+            }
+        }.start()
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (ShareIntakeHelper.isShareIntent(intent)) {
-            val payload = ShareIntakeHelper.extractPayload(this, intent)
-            // Clear action + extras immediately so rotation/process restore cannot re-ingest the same share twice.
-            intent.action = Intent.ACTION_MAIN
-            intent.removeExtra(Intent.EXTRA_TEXT)
-            intent.removeExtra(Intent.EXTRA_SUBJECT)
-            intent.removeExtra(Intent.EXTRA_STREAM)
-            if (payload != null) {
-                val ch = shareChannel
-                if (ch != null) {
-                    runOnUiThread { ch.invokeMethod("onShareReceived", payload) }
-                } else {
-                    initialSharePayload = payload
-                }
-            }
+            dispatchShareIntentAsync(intent)
         }
     }
 
@@ -65,15 +99,15 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(MediaEnginePlugin())
         // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> Trimqa).
         if (ShareIntakeHelper.isShareIntent(intent)) {
-            initialSharePayload = ShareIntakeHelper.extractPayload(this, intent)
-            intent.action = Intent.ACTION_MAIN
+            dispatchShareIntentAsync(intent)
         }
         shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/share_intake").also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getInitialShare" -> {
-                        val out = initialSharePayload
+                        val out = initialSharePayload ?: initialPreparingPayload
                         initialSharePayload = null
+                        initialPreparingPayload = null
                         result.success(out)
                     }
                     else -> result.notImplemented()

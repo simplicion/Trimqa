@@ -6,8 +6,9 @@ import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
 import '../automation/content_automation_screen.dart';
+import '../dashboard/studio_dashboard_screen.dart';
 import '../inbox/conversation_screen.dart';
-import '../inbox/inbox_screen.dart';
+import '../workspace/engagement_tab.dart';
 import '../info/more_info_screen.dart';
 import '../library/library_screen.dart';
 import '../planner/calendar_detail_screen.dart';
@@ -39,26 +40,53 @@ String? _q(GoRouterState s, String k) {
 
 Json _extra(GoRouterState s) => s.extra is Map ? (s.extra as Map).cast<String, dynamic>() : {};
 
-/// Bottom-nav branches after Home, in [AppShell] order: Planner, Inbox, Library, Studio.
+/// Bottom-nav branches after Home, in [AppShell] order: Planner, Engage, Library, Studio.
 List<StatefulShellBranch> shellBranches() => [
       StatefulShellBranch(routes: [GoRoute(path: '/planner', builder: (_, _) => PlannerScreen())]),
       StatefulShellBranch(routes: [
         GoRoute(
-          path: '/inbox',
-          // Deep link from the 180 Manager / notifications: /inbox?conversationId=… opens that thread.
-          redirect: (_, s) {
-            final id = s.uri.queryParameters['conversationId'];
-            return id == null || id.isEmpty ? null : '/inbox/${Uri.encodeComponent(id)}';
-          },
-          builder: (_, _) => InboxScreen(),
+          path: '/engagement',
+          builder: (_, _) => const EngagementNavScreen(),
         ),
       ]),
       StatefulShellBranch(routes: [GoRoute(path: '/library', builder: (_, _) => LibraryScreen())]),
       StatefulShellBranch(routes: [GoRoute(path: '/studio', builder: (_, _) => StudioScreen())]),
     ];
 
+/// Top-level Engagement tab screen wrapping [EngagementTab] for the active project.
+class EngagementNavScreen extends ConsumerWidget {
+  const EngagementNavScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final activeProject = ref.watch(activeProjectProvider);
+    final project = activeProject.valueOrNull;
+    return Scaffold(
+      appBar: workspaceAppBar(context, ref),
+      body: project != null
+          ? EngagementTab(project: project)
+          : activeProject.isLoading
+              ? const Center(child: LoadingView())
+              : EmptyView(
+                  icon: Icons.bolt_rounded,
+                  title: 'No active project',
+                  message: 'Create or select a project to configure Auto-DM, comment automations, and leads.',
+                  actionLabel: 'Projects',
+                  onAction: () => context.push('/projects'),
+                ),
+    );
+  }
+}
+
 /// Full-screen routes outside the bottom navigation.
 List<RouteBase> extraRoutes() => [
+      GoRoute(
+        path: '/inbox',
+        redirect: (_, s) {
+          final id = s.uri.queryParameters['conversationId'];
+          return id == null || id.isEmpty ? '/engagement' : '/inbox/${Uri.encodeComponent(id)}';
+        },
+      ),
       GoRoute(path: '/more-info', builder: (_, s) => MoreInfoScreen(initialTopicId: _q(s, 'topic'))),
       // Trend Lab: the project comes from ?projectId= (deep links) or the active project.
       GoRoute(

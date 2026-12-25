@@ -42,7 +42,6 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
   bool _monthInitialized = false;
   bool _aiMultiSelectMode = false;
   final Set<String> _selectedPieceIds = {};
-  bool _disablingAi = false;
 
   void _toggleAiSelectMode() {
     setState(() {
@@ -55,13 +54,370 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
     final ids = piecesOnDay.map((p) => p.id).where((id) => id.isNotEmpty).toList();
     if (ids.isEmpty) return;
     setState(() {
-      final allSelected = ids.every(_selectedPieceIds.contains);
-      if (allSelected) {
+      final anySelected = ids.any(_selectedPieceIds.contains);
+      if (anySelected) {
         _selectedPieceIds.removeAll(ids);
       } else {
+        // Items are checked by default when selecting a date
         _selectedPieceIds.addAll(ids);
       }
     });
+  }
+
+  Future<void> _showDateItemsSheet(
+    DateTime initialDate,
+    List<CalendarPiece> allPieces,
+    CalendarAutomationOverview? overview,
+  ) async {
+    final byDate = <DateTime, List<CalendarPiece>>{};
+    for (final p in allPieces) {
+      if (p.dateScheduled == null) continue;
+      final d = DateTime(p.dateScheduled!.year, p.dateScheduled!.month, p.dateScheduled!.day);
+      byDate.putIfAbsent(d, () => []).add(p);
+    }
+    final sortedDates = byDate.keys.toList()..sort();
+    if (sortedDates.isEmpty) return;
+
+    var activeDate = DateTime(initialDate.year, initialDate.month, initialDate.day);
+    if (!byDate.containsKey(activeDate)) activeDate = sortedDates.first;
+
+    // Seed selection across dates: preserve current selection; if a date had zero selected items yet, leave or default-check initialDate.
+    final localSelection = <String>{..._selectedPieceIds};
+    final initialDayPieces = byDate[activeDate] ?? const <CalendarPiece>[];
+    if (!initialDayPieces.any((p) => localSelection.contains(p.id))) {
+      localSelection.addAll(initialDayPieces.map((p) => p.id));
+    }
+
+    final updated = await showModalBottomSheet<Set<String>>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final piecesOnDay = byDate[activeDate] ?? const <CalendarPiece>[];
+          final textCount = piecesOnDay.where((p) => classifyCalendarPieceType(p) == 'text').length;
+          final carouselCount = piecesOnDay.where((p) => classifyCalendarPieceType(p) == 'carousel').length;
+          final videoCount = piecesOnDay.where((p) => classifyCalendarPieceType(p) == 'video').length;
+          final summaryParts = <String>[
+            if (textCount > 0) '$textCount Text',
+            if (carouselCount > 0) '$carouselCount Carousel',
+            if (videoCount > 0) '$videoCount Video',
+          ];
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              14,
+              18,
+              MediaQuery.of(ctx).padding.bottom + 18,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const AppSheetGrabHandle(),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(Icons.event_note_rounded, color: AppTheme.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            DateFormat('EEEE, MMM d, yyyy').format(activeDate),
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            summaryParts.isEmpty ? '${piecesOnDay.length} item(s)' : summaryParts.join(' · '),
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setModalState(() {
+                          final allChecked = piecesOnDay.isNotEmpty && piecesOnDay.every((p) => localSelection.contains(p.id));
+                          if (allChecked) {
+                            localSelection.removeAll(piecesOnDay.map((p) => p.id));
+                          } else {
+                            localSelection.addAll(piecesOnDay.map((p) => p.id));
+                          }
+                        });
+                      },
+                      child: Text(
+                        piecesOnDay.isNotEmpty && piecesOnDay.every((p) => localSelection.contains(p.id))
+                            ? 'Uncheck All'
+                            : 'Check All',
+                      ),
+                    ),
+                  ],
+                ),
+                if (sortedDates.length > 1) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: sortedDates.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (_, idx) {
+                        final d = sortedDates[idx];
+                        final dayItems = byDate[d] ?? const <CalendarPiece>[];
+                        final checkedCount = dayItems.where((p) => localSelection.contains(p.id)).length;
+                        final isCurrent = d == activeDate;
+                        return ChoiceChip(
+                          label: Text(
+                            '${DateFormat('MMM d').format(d)} ($checkedCount/${dayItems.length})',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          selected: isCurrent,
+                          onSelected: (_) => setModalState(() {
+                            activeDate = d;
+                          }),
+                          selectedColor: AppTheme.primary,
+                          labelStyle: TextStyle(
+                            color: isCurrent ? Colors.white : AppTheme.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: piecesOnDay.length,
+                    itemBuilder: (_, idx) {
+                      final p = piecesOnDay[idx];
+                      final kind = classifyCalendarPieceType(p);
+                      final kindLabel = kind == 'video'
+                          ? 'Video Post'
+                          : kind == 'carousel'
+                              ? 'Carousel Post'
+                              : 'Text Post';
+                      final checked = localSelection.contains(p.id);
+                      final auto = overview?.byPieceId[p.id];
+                      final titleOrDesc = p.headline.trim().isNotEmpty
+                          ? p.headline.trim()
+                          : (p.adCopyFull.trim().isNotEmpty ? p.adCopyFull.trim() : '(Untitled $kindLabel)');
+                      return CheckboxListTile(
+                        value: checked,
+                        onChanged: (v) {
+                          setModalState(() {
+                            if (v == true) {
+                              localSelection.add(p.id);
+                            } else {
+                              localSelection.remove(p.id);
+                            }
+                          });
+                        },
+                        dense: true,
+                        activeColor: AppTheme.primary,
+                        title: Text(
+                          titleOrDesc,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          [
+                            kindLabel,
+                            if (p.platform.isNotEmpty) p.platform,
+                            if (kind == 'text') 'IG excluded',
+                            if (auto != null && auto.enabled) auto.shortStatusLabel,
+                          ].join(' · '),
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).pop(localSelection),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text('Apply (${piecesOnDay.where((p) => localSelection.contains(p.id)).length}/${piecesOnDay.length} on day · ${localSelection.length} total)'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+    if (updated != null && mounted) {
+      setState(() {
+        _selectedPieceIds
+          ..clear()
+          ..addAll(updated);
+      });
+    }
+  }
+
+  Future<void> _openAddContentSheet(ContentCalendar c, {DateTime? initialDate}) async {
+    final created = await showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      builder: (_) => _AddContentPieceSheet(calendar: c, initialDate: initialDate ?? DateTime.now()),
+    );
+    if (created == true && mounted) {
+      ref.invalidate(calendarDetailProvider(c.id));
+    }
+  }
+
+  Future<void> _showAutomationOverviewSheet(ContentCalendar c, CalendarAutomationOverview overview) async {
+    final active = overview.automations.where((a) => a.enabled && a.status != 'DISABLED').toList();
+    final pieceById = {for (final p in c.pieces) p.id: p};
+    final dateSet = active
+        .map((a) => a.scheduledPostAt)
+        .whereType<DateTime>()
+        .map((d) => DateTime(d.year, d.month, d.day))
+        .toSet()
+        .toList()
+      ..sort();
+    final platforms = active.expand((a) => a.targetPlatforms).toSet().toList()..sort();
+
+    final completedCount = active.where((a) => a.generationStatus == 'Ready' || a.isScheduledPost || a.isPosted).length;
+    final processingCount = active.where((a) => a.isRendering || a.generationStatus == 'Validating').length;
+    final pendingCount = active.where((a) => a.status == 'SCHEDULED' || a.generationStatus == 'Pending' || a.generationStatus == 'Queued').length;
+    final scheduledPostsCount = active.where((a) => a.publishingStatus == 'Scheduled' || a.isScheduledPost).length;
+    final publishedCount = active.where((a) => a.isPosted || a.publishingStatus == 'Published').length;
+    final attentionItems = active.where((a) => a.isFailed || a.isDelayed || a.publishingStatus == 'Needs Attention').toList();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.72,
+        maxChildSize: 0.92,
+        builder: (_, scroll) => ListView(
+          controller: scroll,
+          padding: EdgeInsets.fromLTRB(18, 14, 18, MediaQuery.of(ctx).padding.bottom + 24),
+          children: [
+            const AppSheetGrabHandle(),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded, color: AppTheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${c.displayName} · AI Auto Post', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold)),
+                      Text(
+                        dateSet.isEmpty
+                            ? '${active.length} items queued'
+                            : '${DateFormat('MMM d').format(dateSet.first)} to ${DateFormat('MMM d').format(dateSet.last)} · ${dateSet.length} date(s)',
+                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
+              ],
+            ),
+            if (platforms.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final plat in platforms)
+                    StatusChip(label: plat.toUpperCase(), color: AppTheme.accentBlue),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                StatusChip(label: 'Total: ${active.length}', color: AppTheme.textSecondary),
+                StatusChip(label: 'Ready: $completedCount', color: AppTheme.success),
+                StatusChip(label: 'Pending: $pendingCount', color: AppTheme.accentBlue),
+                StatusChip(label: 'Processing: $processingCount', color: AppTheme.primary),
+                StatusChip(label: 'Scheduled Posts: $scheduledPostsCount', color: AppTheme.accent),
+                StatusChip(label: 'Published: $publishedCount', color: AppTheme.success),
+                if (attentionItems.isNotEmpty)
+                  StatusChip(label: 'Needs Attention: ${attentionItems.length}', color: AppTheme.warning),
+              ],
+            ),
+            if (attentionItems.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('Needs Attention (${attentionItems.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              const SizedBox(height: 8),
+              for (final item in attentionItems)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              pieceById[item.calendarPieceId]?.headline ?? item.contentLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                            ),
+                            Text(
+                              item.lastError?.isNotEmpty == true ? item.lastError! : item.shortStatusLabel,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.warning),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () async {
+                          final api = ref.read(videoAgentApiProvider);
+                          if (item.isReadyDelayedApproval) {
+                            await api.publishDelayedAutomation(item.id);
+                          } else {
+                            await api.triggerCalendarAutomationNow(item.id);
+                          }
+                          ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: Text(item.isReadyDelayedApproval ? 'Publish Now' : 'Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   void _toggleSinglePiece(String pieceId) {
@@ -104,35 +460,8 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
       });
       ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('AI 2D Video Auto-Pilot enabled for ${selectedPieces.length} piece(s).')),
+        SnackBar(content: Text('AI Auto Post enabled for ${selectedPieces.length} item(s).')),
       );
-    }
-  }
-
-  Future<void> _turnOffAiForSelected(ContentCalendar c) async {
-    if (_selectedPieceIds.isEmpty || _disablingAi) return;
-    setState(() => _disablingAi = true);
-    try {
-      final removed = await ref.read(videoAgentApiProvider).disableCalendarAi2dBatch(
-            calendarId: c.id,
-            calendarPieceIds: _selectedPieceIds.toList(),
-          );
-      ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
-      if (mounted) {
-        setState(() {
-          _aiMultiSelectMode = false;
-          _selectedPieceIds.clear();
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Turned off AI 2D mode on $removed calendar item(s).')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to disable AI mode: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _disablingAi = false);
     }
   }
 
@@ -182,13 +511,19 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
       appBar: AppBar(
         title: Text(calendar?.displayName ?? 'Calendar'),
         actions: [
+          if (calendar != null)
+            IconButton(
+              icon: const Icon(Icons.add_rounded),
+              tooltip: 'Add post / carousel / video',
+              onPressed: () => _openAddContentSheet(calendar, initialDate: _selectedDate),
+            ),
           if (calendar != null && calendar.pieces.isNotEmpty)
             IconButton(
               icon: Icon(
                 _aiMultiSelectMode ? Icons.check_box_rounded : Icons.auto_awesome_rounded,
                 color: _aiMultiSelectMode ? AppTheme.accent : null,
               ),
-              tooltip: _aiMultiSelectMode ? 'Exit AI 2D multi-select' : 'Select dates for AI 2D Auto-Pilot',
+              tooltip: _aiMultiSelectMode ? 'Done selecting dates' : 'AI Auto Post',
               onPressed: _toggleAiSelectMode,
             ),
           IconButton(
@@ -269,25 +604,27 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
               Padding(
                 padding: EdgeInsets.only(top: 24),
                 child: EmptyView(
-                  icon: Icons.hourglass_empty_rounded,
-                  title: 'No pieces yet',
-                  message: 'If the calendar is still processing, pull to refresh.',
+                  icon: Icons.event_available_rounded,
+                  title: 'No items yet',
+                  message: 'Add a Text Post, Carousel, or Video to any date.',
+                  actionLabel: 'Add Content',
+                  onAction: () => _openAddContentSheet(c, initialDate: _selectedDate),
                 ),
               ),
 
-            // AI 2D Multi-Date Automation Bar
+            // AI Auto Post Multi-Date Toolbar
             if (c.pieces.isNotEmpty) ...[
               SizedBox(height: 12),
               _AiCalendarToolbar(
                 multiSelectMode: _aiMultiSelectMode,
-                selectedCount: _selectedPieceIds.length,
-                totalPiecesCount: c.pieces.length,
+                selectedPieces: c.pieces.where((p) => _selectedPieceIds.contains(p.id)).toList(),
+                allPieces: c.pieces,
                 automations: autoOverview?.automations ?? const [],
-                disabling: _disablingAi,
                 onToggleSelectMode: _toggleAiSelectMode,
                 onToggleSelectAll: () => _selectAllPieces(c),
                 onConfigureAutomation: () => _openAiAutomationSheet(c, autoOverview),
-                onTurnOffAi: () => _turnOffAiForSelected(c),
+                onInspectDateMore: (date, _) => _showDateItemsSheet(date, c.pieces, autoOverview),
+                onOpenOverview: autoOverview != null ? () => _showAutomationOverviewSheet(c, autoOverview) : null,
               ),
             ],
 
@@ -305,6 +642,8 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                 selectedPieceIds: _selectedPieceIds,
                 automationByPieceId: automationByPieceId,
                 onToggleDayPieces: _toggleDayPieces,
+                onAddOnDate: (d) => _openAddContentSheet(c, initialDate: d),
+                onOpenMoreForDate: (d, _) => _showDateItemsSheet(d, c.pieces, autoOverview),
               ),
             ],
 
@@ -344,6 +683,8 @@ class _CalendarDateGrid extends StatelessWidget {
     this.selectedPieceIds = const {},
     this.automationByPieceId = const {},
     this.onToggleDayPieces,
+    this.onAddOnDate,
+    this.onOpenMoreForDate,
   });
 
   final ContentCalendar calendar;
@@ -356,6 +697,8 @@ class _CalendarDateGrid extends StatelessWidget {
   final Set<String> selectedPieceIds;
   final Map<String, VideoCalendarAutomation> automationByPieceId;
   final ValueChanged<List<CalendarPiece>>? onToggleDayPieces;
+  final ValueChanged<DateTime>? onAddOnDate;
+  final void Function(DateTime date, List<CalendarPiece> pieces)? onOpenMoreForDate;
 
   static const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -446,35 +789,35 @@ class _CalendarDateGrid extends StatelessWidget {
                 selectedDate!.day == date.day;
             final isAiMultiSelected = aiSelectMode &&
                 hasPieces &&
-                piecesOnDay.every((p) => selectedPieceIds.contains(p.id));
+                piecesOnDay.any((p) => selectedPieceIds.contains(p.id));
             final dayAutomations = piecesOnDay
                 .map((p) => automationByPieceId[p.id])
                 .whereType<VideoCalendarAutomation>()
                 .where((a) => a.enabled && a.status != 'DISABLED')
                 .toList();
             final hasAiAutomation = dayAutomations.isNotEmpty;
-            final aiHighlightColor = dayAutomations.any((a) => a.isQuotaPaused)
+            final aiHighlightColor = dayAutomations.any((a) => a.isQuotaPaused || a.isDelayed)
                 ? AppTheme.warning
                 : dayAutomations.any((a) => a.isPosted || a.isScheduledPost)
                     ? AppTheme.success
                     : AppTheme.accent;
 
             final reelsCount = piecesOnDay
-                .where((p) =>
-                    p.contentType.toLowerCase().contains('reel') || p.contentType.toLowerCase().contains('video'))
+                .where((p) => classifyCalendarPieceType(p) == 'video')
                 .length;
             final carouselsCount =
-                piecesOnDay.where((p) => p.contentType.toLowerCase().contains('carousel')).length;
-            final postsCount = piecesOnDay.length - reelsCount - carouselsCount;
+                piecesOnDay.where((p) => classifyCalendarPieceType(p) == 'carousel').length;
+            final textCount = piecesOnDay.length - reelsCount - carouselsCount;
 
             return InkWell(
               borderRadius: BorderRadius.circular(8),
+              onLongPress: hasPieces ? () => onOpenMoreForDate?.call(date, piecesOnDay) : null,
               onTap: () {
                 if (aiSelectMode) {
                   if (hasPieces) {
                     onToggleDayPieces?.call(piecesOnDay);
                   } else {
-                    showInfo(context, 'No pieces scheduled on ${fmtDate(date)}');
+                    showInfo(context, 'No items scheduled on ${fmtDate(date)}');
                   }
                   return;
                 }
@@ -482,13 +825,13 @@ class _CalendarDateGrid extends StatelessWidget {
                 if (hasPieces) {
                   showModalBottomSheet<void>(
                     context: context,
-    useRootNavigator: true,
+                    useRootNavigator: true,
                     isScrollControlled: true,
                     backgroundColor: AppTheme.surface,
                     builder: (_) => DayScheduleSheet(calendar: calendar, date: date, pieces: piecesOnDay),
                   );
                 } else {
-                  showInfo(context, 'No pieces scheduled on ${fmtDate(date)}');
+                  onAddOnDate?.call(date);
                 }
               },
               child: Container(
@@ -565,7 +908,7 @@ class _CalendarDateGrid extends StatelessWidget {
                               margin: EdgeInsets.symmetric(horizontal: 1),
                               decoration: BoxDecoration(color: AppTheme.success, shape: BoxShape.circle),
                             ),
-                          if (postsCount > 0)
+                          if (textCount > 0)
                             Container(
                               width: 6,
                               height: 6,
@@ -589,18 +932,18 @@ class _CalendarDateGrid extends StatelessWidget {
           spacing: 12,
           runSpacing: 4,
           children: [
-            _legendDot(AppTheme.accent, 'Reel / Video'),
+            _legendDot(AppTheme.accentBlue, 'Text Post'),
             _legendDot(AppTheme.success, 'Carousel'),
-            _legendDot(AppTheme.accentBlue, 'Post'),
+            _legendDot(AppTheme.accent, 'Video'),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(Icons.auto_awesome_rounded, size: 11, color: AppTheme.success),
                 SizedBox(width: 3),
-                Text('AI Auto-Pilot', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                Text('AI Auto Post', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
               ],
             ),
-            Text('• Tap scheduled date to view & produce',
+            Text('• Tap date to view or add items',
                 style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontStyle: FontStyle.italic)),
           ],
         ),
@@ -665,11 +1008,28 @@ class DayScheduleSheet extends ConsumerWidget {
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                     ),
                     Text(
-                      '${pieces.length} piece${pieces.length == 1 ? '' : 's'} scheduled',
+                      '${pieces.length} item${pieces.length == 1 ? '' : 's'} scheduled',
                       style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
                     ),
                   ],
                 ),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.pop(context);
+                  showModalBottomSheet<bool>(
+                    context: context,
+                    useRootNavigator: true,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    backgroundColor: AppTheme.surface,
+                    builder: (_) => _AddContentPieceSheet(calendar: calendar, initialDate: date),
+                  ).then((created) {
+                    if (created == true) ref.invalidate(calendarDetailProvider(calendar.id));
+                  });
+                },
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add'),
               ),
               IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
             ],
@@ -796,7 +1156,7 @@ class _DayPieceCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'AI 2D Auto-Pilot: ${automation!.shortStatusLabel}',
+                        'AI Auto Post: ${automation!.shortStatusLabel}',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -954,30 +1314,52 @@ class _DayPieceCard extends StatelessWidget {
 class _AiCalendarToolbar extends StatelessWidget {
   const _AiCalendarToolbar({
     required this.multiSelectMode,
-    required this.selectedCount,
-    required this.totalPiecesCount,
+    required this.selectedPieces,
+    required this.allPieces,
     required this.automations,
-    required this.disabling,
     required this.onToggleSelectMode,
     required this.onToggleSelectAll,
     required this.onConfigureAutomation,
-    required this.onTurnOffAi,
+    required this.onInspectDateMore,
+    this.onOpenOverview,
   });
 
   final bool multiSelectMode;
-  final int selectedCount;
-  final int totalPiecesCount;
+  final List<CalendarPiece> selectedPieces;
+  final List<CalendarPiece> allPieces;
   final List<VideoCalendarAutomation> automations;
-  final bool disabling;
   final VoidCallback onToggleSelectMode;
   final VoidCallback onToggleSelectAll;
   final VoidCallback onConfigureAutomation;
-  final VoidCallback onTurnOffAi;
+  final void Function(DateTime date, List<CalendarPiece> pieces) onInspectDateMore;
+  final VoidCallback? onOpenOverview;
 
   @override
   Widget build(BuildContext context) {
     final active = automations.where((a) => a.enabled && a.status != 'DISABLED').toList();
     final postedCount = active.where((a) => a.isPosted).length;
+
+    final byDate = <DateTime, List<CalendarPiece>>{};
+    for (final p in allPieces) {
+      if (p.dateScheduled == null) continue;
+      final d = DateTime(p.dateScheduled!.year, p.dateScheduled!.month, p.dateScheduled!.day);
+      byDate.putIfAbsent(d, () => []).add(p);
+    }
+    final selectedDates = selectedPieces
+        .map((p) => p.dateScheduled)
+        .whereType<DateTime>()
+        .map((d) => DateTime(d.year, d.month, d.day))
+        .toSet()
+        .toList()
+      ..sort();
+
+    final isNonConsecutive = selectedDates.length > 1 &&
+        selectedDates.last.difference(selectedDates.first).inDays + 1 != selectedDates.length;
+    final dateSummaryLine = selectedDates.isEmpty
+        ? 'Tap dates on the calendar below to select items'
+        : isNonConsecutive
+            ? 'Start: ${DateFormat('MMM d').format(selectedDates.first)} · End: ${DateFormat('MMM d').format(selectedDates.last)} (${selectedDates.length} non-consecutive dates, ${selectedPieces.length} items)'
+            : 'Start: ${DateFormat('MMM d').format(selectedDates.first)} · End: ${DateFormat('MMM d').format(selectedDates.last)} (${selectedDates.length} dates, ${selectedPieces.length} items)';
 
     return SectionCard(
       padding: const EdgeInsets.all(12),
@@ -1000,20 +1382,26 @@ class _AiCalendarToolbar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'AI 2D Video Auto-Pilot',
+                      'AI Auto Post',
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                     ),
                     Text(
                       multiSelectMode
-                          ? 'Tap multiple calendar dates or pieces ($selectedCount/$totalPiecesCount selected)'
+                          ? dateSummaryLine
                           : active.isEmpty
-                              ? 'Select multiple dates -> AI builds videos, captions & auto-posts before schedule'
+                              ? 'Select dates to automate Text, Carousel & Video creation and posting'
                               : '${active.length} automated · $postedCount posted',
                       style: TextStyle(color: AppTheme.textSecondary, fontSize: 11.5),
                     ),
                   ],
                 ),
               ),
+              if (!multiSelectMode && active.isNotEmpty && onOpenOverview != null)
+                TextButton(
+                  onPressed: onOpenOverview,
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  child: const Text('Overview'),
+                ),
               TextButton(
                 onPressed: onToggleSelectMode,
                 child: Text(multiSelectMode ? 'Done' : 'Select Dates'),
@@ -1021,6 +1409,28 @@ class _AiCalendarToolbar extends StatelessWidget {
             ],
           ),
           if (multiSelectMode) ...[
+            if (selectedDates.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final d in selectedDates)
+                    () {
+                      final dayPieces = byDate[d] ?? const <CalendarPiece>[];
+                      final checkedOnDay = dayPieces.where((p) => selectedPieces.any((s) => s.id == p.id)).length;
+                      return ActionChip(
+                        avatar: const Icon(Icons.tune_rounded, size: 14),
+                        label: Text(
+                          '${DateFormat('MMM d').format(d)} ($checkedOnDay/${dayPieces.length}) · More',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        onPressed: () => onInspectDateMore(d, dayPieces),
+                      );
+                    }(),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -1029,28 +1439,23 @@ class _AiCalendarToolbar extends StatelessWidget {
               children: [
                 ActionChip(
                   avatar: Icon(
-                    selectedCount == totalPiecesCount ? Icons.deselect_rounded : Icons.select_all_rounded,
+                    selectedPieces.length == allPieces.length ? Icons.deselect_rounded : Icons.select_all_rounded,
                     size: 16,
                   ),
-                  label: Text(selectedCount == totalPiecesCount ? 'Clear All' : 'Select All ($totalPiecesCount)'),
+                  label: Text(selectedPieces.length == allPieces.length ? 'Clear All' : 'Select All (${allPieces.length})'),
                   onPressed: onToggleSelectAll,
                 ),
-                if (selectedCount > 0) ...[
+                if (selectedPieces.isNotEmpty)
                   ElevatedButton.icon(
                     onPressed: onConfigureAutomation,
                     icon: const Icon(Icons.schedule_send_rounded, size: 16),
-                    label: Text('Set 2D Video Automation ($selectedCount)'),
+                    label: Text('Set Automation (${selectedPieces.length})'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.accent,
-                      foregroundColor: Colors.black,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                     ),
                   ),
-                  OutlinedButton(
-                    onPressed: disabling ? null : onTurnOffAi,
-                    child: Text(disabling ? 'Turning off...' : 'Turn Off AI'),
-                  ),
-                ],
               ],
             ),
           ],
@@ -1347,9 +1752,10 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                 hook: _hookLine,
                 mediaType: _currentPiece.contentType.toLowerCase().contains('carousel')
                     ? 'carousel'
-                    : _currentPiece.contentType.toLowerCase().contains('reel') || _currentPiece.contentType.toLowerCase().contains('video')
+                    : _currentPiece.contentType.toLowerCase().contains('reel') ||
+                            _currentPiece.contentType.toLowerCase().contains('video')
                         ? 'video'
-                        : 'image',
+                        : 'text',
                 accountName: widget.calendar.displayName,
               ),
             ],
@@ -1395,7 +1801,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
           ? 'carousel'
           : p.contentType.toLowerCase().contains('reel') || p.contentType.toLowerCase().contains('video')
               ? 'video'
-              : 'image',
+              : 'text',
     };
 
     final psychJob = p.psychologicalJob ?? b?.psychologicalJob;
@@ -1534,7 +1940,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               label: Text('To Post', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
             ),
           ),
-          if (!_isCarousel) ...[
+          if (_isVideoPiece) ...[
             SizedBox(width: 8),
             Expanded(
               child: OutlinedButton.icon(
@@ -1905,6 +2311,184 @@ class TrendEvidenceCard extends StatelessWidget {
             ),
         ],
       ]),
+    );
+  }
+}
+
+class _AddContentPieceSheet extends ConsumerStatefulWidget {
+  const _AddContentPieceSheet({required this.calendar, required this.initialDate});
+  final ContentCalendar calendar;
+  final DateTime initialDate;
+
+  @override
+  ConsumerState<_AddContentPieceSheet> createState() => _AddContentPieceSheetState();
+}
+
+class _AddContentPieceSheetState extends ConsumerState<_AddContentPieceSheet> {
+  String _contentType = 'Text Post';
+  String _platform = 'LinkedIn';
+  late DateTime _date = DateTime(widget.initialDate.year, widget.initialDate.month, widget.initialDate.day);
+  final _headlineCtl = TextEditingController();
+  final _copyCtl = TextEditingController();
+  final _scriptCtl = TextEditingController();
+  bool _saving = false;
+
+  static const _types = ['Text Post', 'Carousel', 'Video'];
+
+  List<String> get _allowedPlatforms {
+    if (_contentType == 'Text Post') return const ['LinkedIn', 'Facebook', 'Multi'];
+    return const ['Instagram', 'LinkedIn', 'Facebook', 'Multi'];
+  }
+
+  @override
+  void dispose() {
+    _headlineCtl.dispose();
+    _copyCtl.dispose();
+    _scriptCtl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_headlineCtl.text.trim().isEmpty && _copyCtl.text.trim().isEmpty) {
+      showError(context, 'Enter a headline or copy for this item.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await ref.read(socialApiProvider).createPiece(widget.calendar.id, {
+        'contentType': _contentType,
+        'platform': _platform,
+        'dateScheduled': _date.toIso8601String(),
+        'headline': _headlineCtl.text.trim().isNotEmpty ? _headlineCtl.text.trim() : _copyCtl.text.trim().split('\n').first,
+        'adCopyFull': _copyCtl.text.trim(),
+        'videoScriptOrHooks': _scriptCtl.text.trim(),
+      });
+      if (mounted) {
+        showSuccess(context, '$_contentType added to ${DateFormat('MMM d').format(_date)}');
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        showError(context, e);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final platforms = _allowedPlatforms;
+    if (!platforms.contains(_platform)) _platform = platforms.first;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        14,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const AppSheetGrabHandle(),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(Icons.add_circle_outline_rounded, color: AppTheme.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Add Calendar Content', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                ),
+                IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context, false)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SegmentedButton<String>(
+              segments: [
+                for (final t in _types) ButtonSegment(value: t, label: Text(t)),
+              ],
+              selected: {_contentType},
+              onSelectionChanged: (s) => setState(() => _contentType = s.first),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _date,
+                        firstDate: DateTime.now().subtract(const Duration(days: 7)),
+                        lastDate: DateTime.now().add(const Duration(days: 365)),
+                      );
+                      if (picked != null && mounted) setState(() => _date = picked);
+                    },
+                    icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                    label: Text(DateFormat('MMM d, yyyy').format(_date)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _platform,
+                    isExpanded: true,
+                    decoration: fieldDecoration('Platform'),
+                    items: platforms.map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _platform = v);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            if (_contentType == 'Text Post') ...[
+              const SizedBox(height: 6),
+              Text(
+                'Instagram disabled for Text Posts (visual media required by Instagram API).',
+                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _headlineCtl,
+              decoration: fieldDecoration(_contentType == 'Text Post' ? 'Post Title / Hook' : 'Headline'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _copyCtl,
+              minLines: 3,
+              maxLines: 6,
+              decoration: fieldDecoration(_contentType == 'Text Post' ? 'Post Copy' : 'Caption / Brief'),
+            ),
+            if (_contentType == 'Video' || _contentType == 'Carousel') ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _scriptCtl,
+                minLines: 2,
+                maxLines: 5,
+                decoration: fieldDecoration(_contentType == 'Video' ? 'Video Script / Notes' : 'Slide Talking Points'),
+              ),
+            ],
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: _saving ? null : _save,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: _saving
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                  : const Icon(Icons.check_rounded),
+              label: Text(_saving ? 'Adding...' : 'Add $_contentType'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

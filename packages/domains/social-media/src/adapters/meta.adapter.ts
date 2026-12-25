@@ -263,10 +263,13 @@ export class InstagramPublisher implements PlatformPublisher {
         return graphPost('instagram', `${mediaId}/comments`, token, { message }, 'Instagram comment on media');
     }
 
-    /** Likes an Instagram comment */
-    static async likeComment(commentId: string, token: string): Promise<{ success: boolean }> {
+    /** Likes an Instagram comment (`POST /{ig-user-id}/likes` with `comment_id`). */
+    static async likeComment(commentId: string, token: string, igUserId?: string): Promise<{ success: boolean }> {
         requireToken(token, "instagram");
-        return graphPost('instagram', `${commentId}/likes`, token, {}, 'Instagram like comment');
+        if (igUserId && igUserId.trim()) {
+            return graphPost('instagram', `${encodeURIComponent(igUserId.trim())}/likes`, token, { comment_id: commentId }, 'Instagram like comment');
+        }
+        return graphPost('instagram', `${encodeURIComponent(commentId)}/likes`, token, {}, 'Instagram like comment');
     }
 
     /**
@@ -324,6 +327,20 @@ export class InstagramPublisher implements PlatformPublisher {
                 'Instagram private reply to comment'
             );
         } catch (err: any) {
+            if (isInstagramUserToken(token) && pageOrAccountId !== 'me') {
+                try {
+                    return await graphPost(
+                        'instagram',
+                        'me/messages',
+                        token,
+                        {
+                            recipient: { comment_id: commentId },
+                            message: { text: messageText },
+                        },
+                        'Instagram private reply to comment'
+                    );
+                } catch {}
+            }
             if (quickReplies && quickReplies.length > 0) {
                 return graphPost(
                     'instagram',
@@ -371,6 +388,20 @@ export class InstagramPublisher implements PlatformPublisher {
                 'Instagram direct message'
             );
         } catch (err: any) {
+            if (isInstagramUserToken(token) && pageOrAccountId !== 'me') {
+                try {
+                    return await graphPost(
+                        'instagram',
+                        'me/messages',
+                        token,
+                        {
+                            recipient: { id: recipientId },
+                            message: { text: messageText },
+                        },
+                        'Instagram direct message'
+                    );
+                } catch {}
+            }
             // Never fall back to MESSAGE_TAG=HUMAN_AGENT for automated bot DMs (Meta Platform Policy).
             // Only retry without quick_replies if Meta rejected quick reply buttons.
             if (quickReplies && quickReplies.length > 0) {

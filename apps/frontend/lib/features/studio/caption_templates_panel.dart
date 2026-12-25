@@ -28,6 +28,7 @@ class CaptionTemplatesPanel extends StatefulWidget {
     this.brandColors = const [],
     this.animate = true,
     this.api,
+    this.onRegenerate,
   });
 
   final StudioController controller;
@@ -36,6 +37,7 @@ class CaptionTemplatesPanel extends StatefulWidget {
   final List<String> brandColors;
   final bool animate;
   final ApiClient? api;
+  final VoidCallback? onRegenerate;
 
   @override
   State<CaptionTemplatesPanel> createState() => _CaptionTemplatesPanelState();
@@ -535,14 +537,7 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
                   ),
                   const Spacer(),
                   if (_syncingCommunity)
-                    const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                  else
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Refresh community presets',
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      onPressed: _loadCommunity,
-                    ),
+                    const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                 ],
               ),
               const SizedBox(height: 8),
@@ -603,6 +598,13 @@ class _CaptionTemplatesPanelState extends State<CaptionTemplatesPanel> {
               icon: const Icon(Icons.restart_alt_rounded),
               label: const Text('Reset'),
             ),
+            if (widget.onRegenerate != null)
+              OutlinedButton.icon(
+                key: const ValueKey('templates-regenerate'),
+                onPressed: widget.onRegenerate,
+                icon: const Icon(Icons.translate_rounded, size: 18),
+                label: const Text('Regenerate'),
+              ),
           ],
         ),
       ],

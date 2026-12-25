@@ -5,13 +5,27 @@
 import { InstagramPublisher } from '../adapters/meta.adapter';
 import { LinkedInAdapter } from '../adapters/linkedin.adapter';
 import { YouTubeAdapter } from '../adapters/youtube.adapter';
-import { META_GRAPH_VERSION, metaGraphUrl } from '../publishing/config';
+import { META_GRAPH_VERSION, isInstagramUserToken, metaGraphUrl } from '../publishing/config';
 import { PublishError } from '../publishing/errors';
 import { expectOk, providerFetch } from '../publishing/http';
 import { canonicalEngagementPlatform } from './capabilities';
 
 export interface ActionAccount {
     platformAccountId: string;
+    metadata?: Record<string, any> | null;
+}
+
+function resolveInstagramLikeAccountId(account: ActionAccount): string {
+    const meta = account.metadata && typeof account.metadata === 'object' ? account.metadata : {};
+    return String(meta.igUserId || meta.igMessagingId || account.platformAccountId || '');
+}
+
+function resolveInstagramMessagingTarget(account: ActionAccount, token: string): string {
+    const meta = account.metadata && typeof account.metadata === 'object' ? account.metadata : {};
+    if (isInstagramUserToken(token)) {
+        return String(meta.igMessagingId || meta.igUserId || account.platformAccountId || 'me');
+    }
+    return String(meta.pageId || account.platformAccountId || '');
 }
 
 const graph = (path: string, token?: string, platform?: string) => metaGraphUrl(path, token, platform);
@@ -32,7 +46,7 @@ const unsupported = (platform: string, what: string) =>
 export async function likeComment(platform: string, account: ActionAccount, commentId: string, token: string): Promise<void> {
     switch (canonicalEngagementPlatform(platform)) {
         case 'instagram':
-            await InstagramPublisher.likeComment(commentId, token);
+            await InstagramPublisher.likeComment(commentId, token, resolveInstagramLikeAccountId(account));
             return;
         case 'facebook':
             await post('facebook', graph(`${commentId}/likes`), token, {}, 'Facebook like comment');
@@ -82,7 +96,7 @@ export async function sendPrivateReply(
 ): Promise<void> {
     switch (canonicalEngagementPlatform(platform)) {
         case 'instagram':
-            await InstagramPublisher.sendPrivateReply(account.platformAccountId, commentId, text, token, quickReplies);
+            await InstagramPublisher.sendPrivateReply(resolveInstagramMessagingTarget(account, token), commentId, text, token, quickReplies);
             return;
         case 'facebook':
             await post('facebook', graph(`${account.platformAccountId}/messages`), token, { recipient: { comment_id: commentId }, message: { text } }, 'Facebook private reply');
@@ -102,7 +116,7 @@ export async function sendDirectMessage(
 ): Promise<void> {
     switch (canonicalEngagementPlatform(platform)) {
         case 'instagram':
-            await InstagramPublisher.sendDirectMessage(account.platformAccountId, recipientId, text, token, quickReplies);
+            await InstagramPublisher.sendDirectMessage(resolveInstagramMessagingTarget(account, token), recipientId, text, token, quickReplies);
             return;
         case 'facebook':
             // Never fall back to MESSAGE_TAG=HUMAN_AGENT for automated bot DMs (Meta Platform Policy).
