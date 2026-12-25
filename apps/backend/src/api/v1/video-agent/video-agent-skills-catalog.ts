@@ -87,36 +87,123 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Run `ffprobe` to verify valid streams and expected duration; self-heal and retry up to 2 times on failure.',
         ].join('\n'),
     },
+    {
+        slug: 'base-autonomous-skill-router',
+        name: 'Autonomous Skill & Tool Explorer',
+        category: 'base',
+        source: 'core_base',
+        isBase: true,
+        description: 'Always explore /opt/video-skills/INDEX.md and /opt/video-tools/CAPABILITIES.json and auto-load every matching tool & realism skill.',
+        tags: ['base', 'router', 'auto-skills', 'tools', 'discovery'],
+        instructionsMd: [
+            '# Autonomous Skill & Tool Discovery (BASE)',
+            '- Before planning scenes, inspect `/opt/video-tools/CAPABILITIES.json` and `/opt/video-skills/INDEX.md` so you know every binary and library installed on this server.',
+            '- Never rely ONLY on the user having checked UI skill boxes: match the user prompt against `/opt/video-skills/*.md` and `cat` EVERY matching skill before writing code:',
+            '  - Photoreal 3D world / cabin / desert / vehicle / water / fire / trees -> read `3d-pbr-cinematic-engine.md`, `3d-world-realism-shaders.md`, `r3f-postprocessing-pipeline.md`.',
+            '  - Rigid-body drops, collisions, gravity, dominoes, vehicles -> read `rapier-physics-simulation.md`.',
+            '  - Mathematical proofs, equations, vectors, 3Blue1Brown diagrams -> read `manim-math-and-geometry.md`.',
+            '  - Crisp vector micro-animations / UI badges -> read `lottie-and-framer-motion.md`.',
+            '  - Procedural SFX, risers, booms, fire crackle, desert drone, wind/water ambience -> read `tonejs-and-procedural-sfx.md`.',
+            '  - Python multi-clip FX / masks / B-roll assembly -> read `moviepy-python-compositor.md`.',
+            '  - Custom procedural `.glb` meshes or Cycles hero stills -> read `blender-headless-cgi.md`.',
+            '- Honor any explicit user simplicity override ("keep it simple", "no bloom", "flat 2D", "minimal") without forcing clutter.',
+        ].join('\n'),
+    },
 
-    // ── 3D OBJECTS, PBR & SHADERS (Three.js headless WebGL) ──────────────────
+    // ── 3D OBJECTS, PBR, PHYSICS & REALISM SHADERS ──────────────────────────
     {
         slug: '3d-pbr-cinematic-engine',
         name: '3D Objects, PBR, Shaders & Bloom',
         category: '3d_cgi',
         source: 'video_editing',
         isBase: false,
-        description: 'Detailed Three.js 3D pipeline: procedural geometry, PBR materials, instancing, shadows, water shader, emissive lights, particles & restrained bloom.',
-        tags: ['3d', 'threejs', 'pbr', 'shaders', 'bloom', 'particles', 'shadows', 'instancing'],
+        description: 'Detailed Three.js 3D pipeline: procedural geometry, PBR materials, instancing, shadows, water shader, emissive lights, particles, N8AO & ACESFilmic bloom.',
+        tags: ['3d', 'threejs', 'pbr', 'shaders', 'bloom', 'particles', 'shadows', 'instancing', 'aces'],
         instructionsMd: [
             '# 3D Studio Engine (Three.js + PBR + Shaders)',
-            'Whenever creating any 3D object or 3D scene in `/workspace/project/src`, use `three` + `/workspace/project/src/lib/threeStage.ts` driven deterministically by Remotion `useCurrentFrame() / fps` (with `Config.setChromiumOpenGlRenderer("swangle")` in `remotion.config.ts`).',
+            'Whenever creating any 3D object or 3D scene in `/workspace/project/src`, use `three` + `/workspace/project/src/lib/threeStage.ts` (or `@react-three/fiber` + `@react-three/drei` + `@react-three/postprocessing`) driven deterministically by Remotion `useCurrentFrame() / fps` (with `Config.setChromiumOpenGlRenderer("swangle")` in `remotion.config.ts`).',
             '**CRITICAL REACT LIFECYCLE RULE FOR WEBGL:** Initialize `createStudioStage(canvas, width, height, ...)` INSIDE `React.useLayoutEffect` (NOT `useEffect`) BEFORE your frame-update `useLayoutEffect`, OR draw the initial frame immediately inside the init `useLayoutEffect`. If init sits in `useEffect` and draw sits in `useLayoutEffect`, `remotion still` captures an empty black canvas on single-frame renders!',
             '',
-            '## Default 8-Layer 3D Craft Stack (Apply Automatically Unless User Overrides)',
-            '1. **Procedural Modeling:** Compose multi-part `LatheGeometry`, beveled `ExtrudeGeometry`, `TubeGeometry`, and custom `BufferGeometry` assemblies — never bare single-primitive spheres or boxes.',
-            '2. **PBR Materials:** Use `MeshStandardMaterial` / `MeshPhysicalMaterial` (`metalness`, `roughness`, `clearcoat`, procedural micro-detail textures) lit with `PMREMGenerator` + `RoomEnvironment` IBL so surfaces feel physical.',
-            '3. **Instancing:** Use `THREE.InstancedMesh` with deterministic seeded transforms for repeating ribs, architectural pillars, slats, or geometric arrays.',
-            '4. **Shadow Mapping:** Enable `PCFSoftShadowMap` (`castShadow = true`, `receiveShadow = true`) with tightly fitted directional shadow camera frustums so objects sit grounded with soft contact shadows.',
-            '5. **Water / Liquid / Surface Shader:** Use custom GLSL `ShaderMaterial` (`createWaterPlane` or Fresnel ripple shader) when scenes feature reflective bases, water planes, glass horizons, or fluid waves.',
-            '6. **Emissive Lighting:** Place focused, subtle `emissive` accents + bounded `PointLight` bounce to carve rim light across nearby PBR bevels without over-brightening.',
-            '7. **Particle System:** Drive deterministic GPU `THREE.Points` motes smoothly by `timeSec` (`frame / fps`) at low opacity (`0.25-0.45`) for atmospheric depth.',
-            '8. **Restrained Bloom Post-Processing:** Use `EffectComposer` + `RenderPass` + `UnrealBloomPass` (`threshold: 0.88`, `strength: 0.28`, `radius: 0.35`) + `OutputPass` (`ACESFilmicToneMapping`) so ONLY genuine emissive highlights glow cleanly.',
+            '## Default Cinematic 3D Craft Stack (Apply Automatically Unless User Overrides)',
+            '1. **Procedural Modeling & Fractal Geometry:** Compose multi-part `LatheGeometry`, beveled `ExtrudeGeometry`, `TubeGeometry`, and recursive fractal tree branches (`createFractalTreeGroup`) — never bare single-primitive spheres or boxes.',
+            '2. **PBR Materials, Procedural Textures, Normal & Roughness Maps:** Never use flat uniform materials. Use `createProceduralTexturePack()` (`map`, `normalMap`, `roughnessMap`, `displacementMap`, `alphaMap`) with `PMREMGenerator` + `RoomEnvironment` IBL so exposed chrome stays sharp (`0.14` roughness) while rust, wood grain, moss, bark, boulders, and desert sand read matte (`0.78-0.92`).',
+            '3. **Displacement Mapping & Instancing:** Carve real cliffs, rocky outcrops, and sand dunes via `createDisplacementTerrainMesh()` (`displacementMap` + recomputed normals) and repeat slats, boulders, or vegetation cleanly via `THREE.InstancedMesh` (`createSeededInstancedMesh`).',
+            '4. **Shadow Mapping & Ambient Occlusion (Anti-Float Grounding):** Enable `PCFSoftShadowMap` with tight directional shadow frustums (`castShadow = true`, `receiveShadow = true`) AND contact `N8AO` (`halfRes`, `aoSamples=8`) / crevice darkening so every vehicle wheel, boulder, and railing casts grounded shadows.',
+            '5. **Planar Reflection, Flow Maps & Water Caustics:** For pools, rivers, wet salt flats, or mirrors, use `createReflectiveWaterWithCaustics()` (`THREE.Reflector` planar mirror + flow-map UV advection + `createCausticFloorMaterial` animated underwater Voronoi caustics).',
+            '6. **Subsurface Scattering & Fresnel Rim Light:** Use `createSubsurfaceMaterial()` for backlit flags, canopy leaves, ferns, and fabric, and `createFresnelRimMaterial()` so silhouettes, spikes, and roll cages catch crisp edge rim light.',
+            '7. **Emissive Lighting, Procedural Fire, Volumetric Fog & Particles:** Render fire with `createProceduralFireMesh()` (domain-warped FBM blackbody HDR core -> Bloom, never flat orange cones), layer morning mist/valley haze via `THREE.FogExp2` + `createVolumetricShaftCone()` god-rays + `createParticleSystem()` sparks/dust/spray.',
+            '8. **Restrained Bloom & ACES Filmic Tone Mapping:** Configure `ACESFilmicToneMapping` + selective HDR `Bloom` / `UnrealBloomPass` (`threshold >= 0.88`) so ONLY emissive cores (lanterns, fire, sparks, neon) glow cleanly without washing out the frame.',
             '',
             '## Color Discipline & Clarity (Never AI-Cluttered)',
-            '- Restrict 3D materials to a calm studio palette of **2-3 tones maximum** (e.g., matte basalt `#141820`, brushed titanium/ceramic `#DCE3EE`, plus ONE single key accent). Avoid gaudy rainbow lighting or visual clutter.',
+            '- Restrict 3D materials to a disciplined palette of **2-3 cohesive tones** (e.g., matte basalt `#141820`, brushed titanium `#DCE3EE`, plus ONE key accent; or desert ochre + burnt rust + slate steel). Never spray random rainbow lights.',
             '',
             '## Explicit User Simplicity Override',
-            '- If the user prompt or editing style explicitly requests **simple / flat / minimal 3D** or excludes specific passes (e.g. "keep 3D simple", "no water shader", "skip particles", "no bloom", "clay matte look"), obey that instruction and toggle off those passes (e.g. `enableBloom: false`, skip water/particles) while keeping clean geometry, shadows, and lighting.',
+            '- If the user prompt or editing style explicitly requests **simple / flat / minimal 3D** or excludes specific passes (e.g. "keep 3D simple", "no water shader", "skip particles", "no bloom", "clay matte look"), obey that instruction and toggle off those passes (`enableBloom: false`, skip water/particles/fog) while keeping clean geometry, shadows, and lighting.',
+        ].join('\n'),
+    },
+    {
+        slug: '3d-world-realism-shaders',
+        name: 'Photoreal 3D Environments & Shaders (Jungle / Desert / Water / Fire)',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'All 19 anti-plastic realism pillars: displacement cliffs, fractal trees, alpha-masked foliage, FBM sand/rust/wood/moss maps, N8AO, Reflector water, flow maps, caustics, SSS, Fresnel, god-rays & blackbody fire.',
+        tags: ['3d', 'realism', 'displacement', 'caustics', 'subsurface', 'volumetric', 'fire', 'fractal-trees', 'alpha-mask', 'flow-map', 'planar-reflection', 'fresnel', 'roughness-map', 'normal-map', 'aces'],
+        instructionsMd: [
+            '# Photoreal 3D World & Shader Checklist (Anti-Plastic Realism)',
+            'Never prompt yourself with vague words like "make it realistic" — directly compose these concrete mechanisms from `/workspace/project/src/lib/threeStage.ts`:',
+            '1. **Displacement Mapping:** Call `createDisplacementTerrainMesh({ kind: "rock" | "sand" | "moss", heightScale, segments: 72 })` to carve real cliffs, ridges, and dunes.',
+            '2. **Fractal Trees & Alpha Masking Foliage:** Call `createFractalTreeGroup()` for recursive branching trunks + `alphaTest: 0.45` serrated leaf/fern cutout cards that cast crisp canopy shadows.',
+            '3. **Procedural Texture Triplets (`map` + `normalMap` + `roughnessMap`):** Use `createProceduralTexturePack({ kind: "wood" | "moss" | "sand" | "rust_metal" | "rock" | "bark" })` so cracks read via Sobel tangent normals and chrome splits cleanly from oxidized rust.',
+            '4. **Planar Reflection + Flow Map Water + Underwater Caustics:** Use `createReflectiveWaterWithCaustics()` paired with `createCausticFloorMaterial()` on submerged rocks/riverbeds.',
+            '5. **Subsurface Scattering (SSS) & Fresnel Rim Light:** Use `createSubsurfaceMaterial()` on sunlit flags, awnings, and leaves, and `createFresnelRimMaterial()` on armor spikes, vehicles, and hero silhouettes.',
+            '6. **Volumetric Fog, God-Rays, Mist Particles & Blackbody Fire + Bloom:** Combine `THREE.FogExp2`, `createVolumetricShaftCone()`, `createParticleSystem()` (dust/mist/embers), `createProceduralFireMesh()` (HDR > 2.0 core), HDR Bloom, and `ACESFilmicToneMapping`.',
+            '7. **Grounded Soft Shadows & AO:** Fit directional `PCFSoftShadowMap` frustum tightly (`+-12`), calibrate `normalBias: 0.03`, and enable `N8AO` (`halfRes`, `aoSamples=8`) so vehicles/cabins never float.',
+        ].join('\n'),
+    },
+    {
+        slug: 'rapier-physics-simulation',
+        name: 'Rapier 3D Deterministic Physics',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'Deterministic fixed-timestep WASM rigid-body collisions, gravity, domino cascades, boulders, and vehicle bounces via @dimforge/rapier3d-compat & @react-three/rapier.',
+        tags: ['rapier', 'physics', '3d', 'collision', 'gravity', 'rigid-body', 'simulation'],
+        instructionsMd: [
+            '# Deterministic Rapier 3D Physics (`/workspace/project/src/lib/rapierRig.ts`)',
+            '- Always use `bakeRapierTrajectory({ bodies, totalFrames, fps: 30, floorY })` from `./lib/rapierRig` (backed by `@dimforge/rapier3d-compat`) OR step fixed `1/60s` substeps deterministically keyed by Remotion `frame`.',
+            '- NEVER advance Rapier inside unseeded `useFrame(delta)` wall-clock loops — Remotion renders frames in parallel and scrubs timelines, so wall-clock delta breaks determinism.',
+            '- Pair rigid-body poses directly onto Three.js meshes (`position.set(...)`, `quaternion.set(...)`) inside `useLayoutEffect`.',
+        ].join('\n'),
+    },
+    {
+        slug: 'r3f-postprocessing-pipeline',
+        name: 'React Three Fiber, Drei & Postprocessing (N8AO / Bloom)',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'Declarative @react-three/fiber v8, @react-three/drei v9, @remotion/three <ThreeCanvas>, N8AO ambient occlusion, Bloom & ToneMapping tuned for headless swangle CPU rendering.',
+        tags: ['r3f', 'drei', 'postprocessing', 'n8ao', 'ambient-occlusion', 'bloom', 'three-canvas'],
+        instructionsMd: [
+            '# React Three Fiber + Drei + Headless N8AO / Postprocessing',
+            '- You may either use `<ThreeCanvas>` from `@remotion/three` + `@react-three/fiber` + `@react-three/drei` + `@react-three/postprocessing`, OR direct `createStudioStage` in `threeStage.ts`.',
+            '- **Headless Chromium `swangle` Rule:** Keep `<N8AO quality="performance" aoSamples={8} denoiseSamples={2} halfRes aoRadius={0.6} intensity={1.6} />` and `<Bloom mipmapBlur luminanceThreshold={1.0} intensity={0.65} />` so SwiftShader CPU rasterization never stalls or drops depth.',
+            '- Ensure opaque world meshes keep `depthWrite={true}` so `N8AO` reads accurate corners and wheel wells.',
+        ].join('\n'),
+    },
+    {
+        slug: 'blender-headless-cgi',
+        name: 'Blender 4.2 LTS Headless CGI & GLB Asset Baker',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'Use headless /usr/local/bin/blender --background --python to bake custom complex .glb meshes for Three.js or render Cycles hero stills under CPU limits.',
+        tags: ['blender', 'cycles', 'eevee', 'glb', 'gltf', '3d-asset', 'cgi'],
+        instructionsMd: [
+            '# Blender 4.2 LTS Headless CGI (`/usr/local/bin/blender`)',
+            '- Run headless Python modeling scripts via `blender --background --python /tmp/build_asset.py`.',
+            '- **CPU NODE GUARDRAIL (NO GPU):** This container runs on CPU (no CUDA/OptiX). NEVER Cycles-render 1,800 frames for a 60s video (that takes hours!).',
+            '- **Recommended Fast Hybrid Pattern:** Use Blender Python (`bpy`) for complex Boolean architecture, beveled mechanical chassis, sculptures, or terrain `.glb` export (`bpy.ops.export_scene.gltf(...)`) -> load the resulting `.glb` straight into Three.js / `@react-three/drei` `useGLTF` for 30fps animated lighting, camera flythroughs, water, fire, and Bloom in ~2 minutes; OR render 1–3 high-resolution Cycles hero stills (`samples=32`, OpenImageDenoise ON) and animate parallax/2D callouts in Remotion.',
         ].join('\n'),
     },
 
@@ -134,6 +221,35 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Pick ONE clean visual route per video: explainer/motion graphics (Remotion/HTML), silent story (Canvas+FFmpeg), or talking character (lip-sync).',
             '- Apply anticipation, ease-out starts, ease-in stops, arcs, and overlapping action.',
             '- Maintain studio restraint: 2-3 coherent colors max, crisp typography hierarchy, generous open breathing room, zero AI slop gradients or visual clutter.',
+        ].join('\n'),
+    },
+    {
+        slug: 'manim-math-and-geometry',
+        name: 'ManimCE Equations, Vectors & Geometric Proofs',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'Render 3Blue1Brown-grade vector animations, coordinate axes, smooth morphing graphs, and mathematical scenes via headless /usr/local/bin/manim.',
+        tags: ['manim', 'math', 'geometry', 'vectors', 'graphs', '3blue1brown', 'python'],
+        instructionsMd: [
+            '# Manim Community Edition (`/usr/local/bin/manim`)',
+            '- Use `manim` (with Cairo + Pango via `/usr/local/bin/manim`) for coordinate axes, calculus curves, network transformations, matrices, vector fields, and step-by-step proofs.',
+            '- Render segments headlessly (`manim -qh --fps 30 scene.py MainScene -o /workspace/project/public/manim_beat1.mp4`), using `Text()` / `MarkupText()` + Unicode math (`∫, ∑, ∂, θ, λ, →`) or plotting curves (`Axes.plot(...)`).',
+            '- Composite rendered Manim MP4 beats into Remotion `<OffthreadVideo>` synchronized with voiceover timestamps (`captions.json`) and kinetic captions.',
+        ].join('\n'),
+    },
+    {
+        slug: 'lottie-and-framer-motion',
+        name: 'Lottie Vector Micro-Motion & Framer Curves',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'Generate parametric Lottie JSON animations rendered via @remotion/lottie + lottie-web synced frame-by-frame alongside deterministic Framer Motion / spring choreography.',
+        tags: ['lottie', 'framer-motion', 'micro-interaction', 'vector', 'icons', 'motion'],
+        instructionsMd: [
+            '# Lottie (`@remotion/lottie`) & Deterministic Motion',
+            '- Use `<Lottie animationData={...} />` from `@remotion/lottie` for crisp parametric vector checkmarks, pulse rings, loaders, and kinetic UI icons — `@remotion/lottie` locks playback to `useCurrentFrame()`.',
+            '- When using `framer-motion` or `spring()`, derive all motion values strictly from `frame = useCurrentFrame()` / `interpolate()` so zero CSS `@keyframes` or live timers ever break multi-worker Chromium frames.',
         ].join('\n'),
     },
     {
@@ -295,6 +411,21 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Follow Slide 1 Problem -> Slide 2 Context -> Slide 3 Solution -> Slide 4 Proof -> Slide 5 CTA.',
         ].join('\n'),
     },
+    {
+        slug: 'moviepy-python-compositor',
+        name: 'MoviePy v2 Python NLE & Mask Compositor',
+        category: 'reel_engine',
+        source: 'core_base',
+        isBase: false,
+        description: 'Programmatic Python v2 clip slicing, NumPy pixel/luma masks, Ken Burns pans, and audio layering via /usr/local/bin/motion-python.',
+        tags: ['moviepy', 'python', 'numpy', 'mask', 'compositing', 'b-roll'],
+        instructionsMd: [
+            '# MoviePy v2 (`/usr/local/bin/motion-python`)',
+            '- Runs inside `/opt/motion-venv` (`moviepy>=2.0`, `numpy`, `Pillow`).',
+            '- **MoviePy v2 API Note:** Always use v2 methods: `.subclipped(t0, t1)`, `.with_audio(...)`, `.with_volume_scaled(...)`, `.with_position(...)`, `CompositeVideoClip([...])`, `CompositeAudioClip([...])` (legacy `v1` `.subclip` / `.set_audio` methods were removed in MoviePy 2).',
+            '- Ideal for fast pre-cutting multi-clip B-roll, NumPy alpha matte passes, or combining Manim/Blender layers before final Remotion/FFmpeg assembly.',
+        ].join('\n'),
+    },
 
     // ── SCRIPTING, HOOKS & STORYTELLING (from video editing) ─────────────────
     {
@@ -410,6 +541,23 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Keep SFX crisp and subtle (-10dB to -16dB under voice peak).',
         ].join('\n'),
     },
+    {
+        slug: 'tonejs-and-procedural-sfx',
+        name: 'Tone.js & Procedural Foley / Risers / Ambient Beds',
+        category: 'audio_voice',
+        source: 'core_base',
+        isBase: false,
+        description: 'Synthesize broadcast-clean SFX, risers, sub-bass booms, arps, fire crackle, desert drones, and flowing water WAV beds deterministically with /usr/local/bin/sfx-synth & tone.',
+        tags: ['tonejs', 'sfx-synth', 'audio', 'riser', 'boom', 'foley', 'ambience', 'synth'],
+        instructionsMd: [
+            '# Procedural Audio Synthesis (`/usr/local/bin/sfx-synth` + `tone`)',
+            '- Never fail audio design due to missing stock SFX files! Generate deterministic 48kHz stereo WAVs instantaneously using `/usr/local/bin/sfx-synth --preset <name> --out /workspace/project/public/<name>.wav --duration <sec>`:',
+            '  - Transition/UI presets: `whoosh`, `riser`, `boom`, `chime`, `click`, `arp`',
+            '  - Atmospheric beds: `wind_bed`, `desert_drone`, `fire_crackle`, `water_stream`',
+            '- Trigger them accurately in Remotion using `<Audio src={staticFile("...")} volume={0.35} />` inside `<Sequence from={beatFrame}>`, ducking background beds `-18dB` to `-22dB` below narration.',
+            '- If synthesizing custom Web Audio sequences via `tone` (`Tone.Offline`), prefer `sfx-synth` for zero-latency deterministic WAV output.',
+        ].join('\n'),
+    },
 
     // ── VISUALS, PROMPTING & SEO (from video editing) ────────────────────────
     {
@@ -454,7 +602,98 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
     },
 ];
 
-const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object)\b/i;
+const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object|jungle|cabin|desert|mad max|boulder|cliff|fractal tree|displacement|caustics|subsurface|fresnel|volumetric|ambient occlusion|n8ao|roughness map|normal map|planar reflection|flow map|r3f|react three fiber|drei|realistic world)\b/i;
+const AUTO_RAPIER_HINT_RE = /\b(physics|rapier|gravity|collision|rigid ?body|domino|bounce|ragdoll|suspension|simulate|falling objects?)\b/i;
+const AUTO_MANIM_HINT_RE = /\b(manim|equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|math animation|geometry proof)\b/i;
+const AUTO_LOTTIE_HINT_RE = /\b(lottie|framer motion|micro[- ]?animation|animated icon|lottie json)\b/i;
+const AUTO_AUDIO_HINT_RE = /\b(tone\.?js|sfx|sound effects?|riser|sub[- ]?bass|foley|ambience|fire crackle|wind sound|water sound|synth)\b/i;
+const AUTO_MOVIEPY_HINT_RE = /\b(moviepy|python compositor|numpy mask)\b/i;
+const AUTO_BLENDER_HINT_RE = /\b(blender|cycles|eevee|\.glb|gltf)\b/i;
+const SIMPLICITY_OVERRIDE_RE = /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i;
+
+export interface ToolCapabilityEntry {
+    id: string;
+    name: string;
+    commandOrPackage: string;
+    whenToUse: string;
+    guardrail: string;
+    recommendedSkills: string[];
+}
+
+export const SANDBOX_TOOL_CAPABILITIES: ToolCapabilityEntry[] = [
+    {
+        id: 'remotion',
+        name: 'Remotion 4.0 Master Compositor',
+        commandOrPackage: 'remotion + @remotion/cli + @remotion/three + @remotion/lottie',
+        whenToUse: 'Master 30fps deterministic H.264/AAC timeline assembly, captions, SVG diagrams, and multi-layer scenes.',
+        guardrail: 'All animations MUST derive from useCurrentFrame()/fps. Always use <OffthreadVideo> for video clips.',
+        recommendedSkills: ['remotion-video-creation', 'base-deterministic-frames', 'reel-caption-sync-engine'],
+    },
+    {
+        id: 'threejs_r3f_postprocessing',
+        name: 'Three.js + R3F v8 + Drei v9 + N8AO/Postprocessing',
+        commandOrPackage: 'three + @react-three/fiber + @react-three/drei + @react-three/postprocessing + n8ao + /workspace/project/src/lib/threeStage.ts',
+        whenToUse: 'Photoreal 3D worlds, displacement cliffs/dunes, fractal trees, alpha-masked foliage, PBR roughness/normal maps, planar mirror water + caustics, SSS flags, Fresnel rims, volumetric fog/fire, and studio bloom.',
+        guardrail: 'Init WebGL inside React useLayoutEffect; keep N8AO halfRes + aoSamples=8 for headless Chromium swangle CPU speed.',
+        recommendedSkills: ['3d-pbr-cinematic-engine', '3d-world-realism-shaders', 'r3f-postprocessing-pipeline'],
+    },
+    {
+        id: 'rapier3d',
+        name: 'Rapier 3D Physics Engine (WASM)',
+        commandOrPackage: '@dimforge/rapier3d-compat + @react-three/rapier + /workspace/project/src/lib/rapierRig.ts',
+        whenToUse: 'Rigid-body physics, gravity, collisions, domino cascades, falling debris, and bouncing props.',
+        guardrail: 'Pre-bake fixed 1/60s substeps with bakeRapierTrajectory() per Remotion frame; never step with live wall-clock dt.',
+        recommendedSkills: ['rapier-physics-simulation'],
+    },
+    {
+        id: 'manim',
+        name: 'Manim Community Edition',
+        commandOrPackage: '/usr/local/bin/manim (Python /opt/motion-venv)',
+        whenToUse: 'Mathematical proofs, calculus graphs, coordinate transformations, geometry, and 3Blue1Brown diagrams.',
+        guardrail: 'Render individual scenes at 30fps (-qh --fps 30) and composite into Remotion via <OffthreadVideo>.',
+        recommendedSkills: ['manim-math-and-geometry'],
+    },
+    {
+        id: 'lottie_motion',
+        name: 'Lottie + Framer Motion',
+        commandOrPackage: '@remotion/lottie + lottie-web + framer-motion',
+        whenToUse: 'Crisp scalable vector micro-animations, kinetic icons, badge reveals, and spring choreography.',
+        guardrail: 'Drive <Lottie> via @remotion/lottie frame binding; derive Framer curves from Remotion spring()/interpolate().',
+        recommendedSkills: ['lottie-and-framer-motion'],
+    },
+    {
+        id: 'sfx_tonejs',
+        name: 'Tone.js + Deterministic Procedural WAV Synth',
+        commandOrPackage: '/usr/local/bin/sfx-synth + tone',
+        whenToUse: 'Custom risers, whooshes, sub-bass impacts, chimes, fire crackle, desert drones, wind and water ambience.',
+        guardrail: 'Prefer /usr/local/bin/sfx-synth for instant offline 48kHz stereo WAV generation into public/. Duck SFX cleanly below speech.',
+        recommendedSkills: ['tonejs-and-procedural-sfx', 'sound-sfx-choreography'],
+    },
+    {
+        id: 'moviepy',
+        name: 'MoviePy v2 + NumPy Python Compositor',
+        commandOrPackage: '/usr/local/bin/motion-python (moviepy>=2.0)',
+        whenToUse: 'Python B-roll slicing, NumPy pixel/matte masks, or multi-layer clip preprocessing.',
+        guardrail: 'Use MoviePy v2 API (.subclipped, .with_audio, CompositeVideoClip).',
+        recommendedSkills: ['moviepy-python-compositor'],
+    },
+    {
+        id: 'blender',
+        name: 'Blender 4.2 LTS Headless',
+        commandOrPackage: '/usr/local/bin/blender --background --python',
+        whenToUse: 'Custom Boolean/procedural .glb 3D mesh modeling exported to Three.js, or 1-frame high-res Cycles hero stills.',
+        guardrail: 'NO GPU on worker node: never Cycles-render multi-minute 1080p frame sequences; export .glb into Three.js/R3F instead.',
+        recommendedSkills: ['blender-headless-cgi'],
+    },
+    {
+        id: 'tts_whisper',
+        name: 'Piper Local TTS, Gemini Studio Voices & Whisper Alignment',
+        commandOrPackage: '/usr/local/bin/tts-generate + /usr/local/bin/whisper-transcribe',
+        whenToUse: 'Voiceover synthesis (local free Piper or Gemini studio voices with delivery style) and millisecond word captions.',
+        guardrail: 'Respect voiceMode=original_audio / custom_audio (never overwrite user speech).',
+        recommendedSkills: ['reel-caption-sync-engine', 'ai-voice-audio-mastery'],
+    },
+];
 
 export interface ResolvedSkillPayload {
     slug: string;
@@ -465,9 +704,10 @@ export interface ResolvedSkillPayload {
 }
 
 /**
- * Pure built-in skill resolver: always includes all 5 Base Building-Block skills,
- * automatically attaches `3d-pbr-cinematic-engine` when the prompt/style mentions 3D,
- * and returns unresolved custom skill IDs for DB lookup.
+ * Pure built-in skill resolver: always includes all 6 Base Building-Block skills
+ * (including autonomous-skill-and-tool-router), automatically attaches matching tool &
+ * 3D realism skills from prompt/style intent even if not manually checked, and
+ * returns unresolved custom skill IDs for DB lookup.
  */
 export function resolveBuiltInSkillsForJob(params: {
     skillIds?: string[];
@@ -484,12 +724,37 @@ export function resolveBuiltInSkillsForJob(params: {
 
     const seen = new Set(resolved.map((s) => s.slug));
     const ids = Array.isArray(params.skillIds) ? params.skillIds.map(String).filter(Boolean) : [];
-    if (
-        (params.stylePreset === '3d_studio' || AUTO_3D_HINT_RE.test(String(params.prompt || ''))) &&
-        !ids.includes('builtin:3d-pbr-cinematic-engine') &&
-        !ids.includes('3d-pbr-cinematic-engine')
-    ) {
-        ids.push('builtin:3d-pbr-cinematic-engine');
+    const promptText = String(params.prompt || '');
+    const simplicityOnly = SIMPLICITY_OVERRIDE_RE.test(promptText);
+
+    const ensureSkill = (slug: string) => {
+        if (!ids.includes(`builtin:${slug}`) && !ids.includes(slug)) {
+            ids.push(`builtin:${slug}`);
+        }
+    };
+
+    if (!simplicityOnly && (params.stylePreset === '3d_studio' || AUTO_3D_HINT_RE.test(promptText))) {
+        ensureSkill('3d-pbr-cinematic-engine');
+        ensureSkill('3d-world-realism-shaders');
+        ensureSkill('r3f-postprocessing-pipeline');
+    }
+    if (AUTO_RAPIER_HINT_RE.test(promptText)) {
+        ensureSkill('rapier-physics-simulation');
+    }
+    if (AUTO_MANIM_HINT_RE.test(promptText)) {
+        ensureSkill('manim-math-and-geometry');
+    }
+    if (AUTO_LOTTIE_HINT_RE.test(promptText)) {
+        ensureSkill('lottie-and-framer-motion');
+    }
+    if (AUTO_AUDIO_HINT_RE.test(promptText) || AUTO_3D_HINT_RE.test(promptText)) {
+        ensureSkill('tonejs-and-procedural-sfx');
+    }
+    if (AUTO_MOVIEPY_HINT_RE.test(promptText)) {
+        ensureSkill('moviepy-python-compositor');
+    }
+    if (AUTO_BLENDER_HINT_RE.test(promptText)) {
+        ensureSkill('blender-headless-cgi');
     }
 
     const builtInMap = new Map(BUILT_IN_VIDEO_SKILLS.map((s) => [`builtin:${s.slug}`, s]));

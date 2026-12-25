@@ -22,6 +22,16 @@ export interface WorkerHealthSnapshot {
         whisper: boolean;
         threeJs: boolean;
         geminiTts: boolean;
+        manim: boolean;
+        moviepy: boolean;
+        blender: boolean;
+        rapier3d: boolean;
+        postprocessing: boolean;
+        toneJs: boolean;
+        lottie: boolean;
+        r3fDrei: boolean;
+        sfxSynth: boolean;
+        skillsLibrary: boolean;
     };
     resources: {
         cpuCount: number;
@@ -62,6 +72,16 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         whisper: false,
         threeJs: false,
         geminiTts: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+        manim: false,
+        moviepy: false,
+        blender: false,
+        rapier3d: false,
+        postprocessing: false,
+        toneJs: false,
+        lottie: false,
+        r3fDrei: false,
+        sfxSynth: false,
+        skillsLibrary: false,
     };
 
     if (dockerReady) {
@@ -78,8 +98,18 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 'command -v agy >/dev/null && echo agy',
                 'command -v tts-generate >/dev/null && echo piperTts',
                 'command -v whisper-transcribe >/dev/null && echo whisper',
+                'command -v manim >/dev/null && echo manim',
+                'command -v blender >/dev/null && echo blender',
+                'command -v sfx-synth >/dev/null && echo sfxSynth',
+                '/opt/motion-venv/bin/python -c "import moviepy" >/dev/null 2>&1 && echo moviepy',
                 '[ -d /opt/template-remotion/node_modules ] && echo remotion',
                 '[ -d /opt/template-remotion/node_modules/three ] && echo threeJs',
+                '[ -d /opt/template-remotion/node_modules/@dimforge/rapier3d-compat ] && echo rapier3d',
+                '[ -d /opt/template-remotion/node_modules/postprocessing ] && echo postprocessing',
+                '[ -d /opt/template-remotion/node_modules/tone ] && echo toneJs',
+                '[ -d /opt/template-remotion/node_modules/@remotion/lottie ] && echo lottie',
+                '[ -d /opt/template-remotion/node_modules/@react-three/drei ] && echo r3fDrei',
+                '[ -f /opt/video-skills/INDEX.md ] && [ -f /opt/video-tools/CAPABILITIES.json ] && echo skillsLibrary',
             ].join('; ');
             const binProbe = await runQuick(
                 'docker',
@@ -96,6 +126,16 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.whisper = lines.has('whisper');
             binaries.remotionTemplate = lines.has('remotion');
             binaries.threeJs = lines.has('threeJs');
+            binaries.manim = lines.has('manim');
+            binaries.moviepy = lines.has('moviepy');
+            binaries.blender = lines.has('blender');
+            binaries.rapier3d = lines.has('rapier3d');
+            binaries.postprocessing = lines.has('postprocessing');
+            binaries.toneJs = lines.has('toneJs');
+            binaries.lottie = lines.has('lottie');
+            binaries.r3fDrei = lines.has('r3fDrei');
+            binaries.sfxSynth = lines.has('sfxSynth');
+            binaries.skillsLibrary = lines.has('skillsLibrary');
 
             if (!binaries.ffmpeg || !binaries.ffprobe) issues.push('ffmpeg/ffprobe missing inside sandbox');
             if (!binaries.chromium) issues.push('chromium missing inside sandbox');

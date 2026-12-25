@@ -594,8 +594,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 icon: const Icon(Icons.auto_stories_rounded, size: 18, color: Color(0xFF38BDF8)),
                 label: Text(
                   _selectedSkillIds.isEmpty
-                      ? 'Select Editing Skills (5 base active)'
-                      : 'Skills: ${_selectedSkillIds.length} selected + 5 base',
+                      ? 'Select Editing Skills (6 base active)'
+                      : 'Skills: ${_selectedSkillIds.length} selected + 6 base',
                   style: const TextStyle(color: Colors.white),
                 ),
                 style: OutlinedButton.styleFrom(

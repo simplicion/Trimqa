@@ -1,0 +1,110 @@
+{
+  "generatedAt": "2026-12-25T06:29:01.543Z",
+  "totalSkills": 38,
+  "baseSkills": [
+    "base-deterministic-frames",
+    "base-beat-sheet",
+    "base-safe-zones-type",
+    "base-audio-mastering",
+    "base-render-qa-loop",
+    "base-autonomous-skill-router"
+  ],
+  "tools": [
+    {
+      "id": "remotion",
+      "name": "Remotion 4.0 Master Compositor",
+      "commandOrPackage": "remotion + @remotion/cli + @remotion/three + @remotion/lottie",
+      "whenToUse": "Master 30fps deterministic H.264/AAC timeline assembly, captions, SVG diagrams, and multi-layer scenes.",
+      "guardrail": "All animations MUST derive from useCurrentFrame()/fps. Always use <OffthreadVideo> for video clips.",
+      "recommendedSkills": [
+        "remotion-video-creation",
+        "base-deterministic-frames",
+        "reel-caption-sync-engine"
+      ]
+    },
+    {
+      "id": "threejs_r3f_postprocessing",
+      "name": "Three.js + R3F v8 + Drei v9 + N8AO/Postprocessing",
+      "commandOrPackage": "three + @react-three/fiber + @react-three/drei + @react-three/postprocessing + n8ao + /workspace/project/src/lib/threeStage.ts",
+      "whenToUse": "Photoreal 3D worlds, displacement cliffs/dunes, fractal trees, alpha-masked foliage, PBR roughness/normal maps, planar mirror water + caustics, SSS flags, Fresnel rims, volumetric fog/fire, and studio bloom.",
+      "guardrail": "Init WebGL inside React useLayoutEffect; keep N8AO halfRes + aoSamples=8 for headless Chromium swangle CPU speed.",
+      "recommendedSkills": [
+        "3d-pbr-cinematic-engine",
+        "3d-world-realism-shaders",
+        "r3f-postprocessing-pipeline"
+      ]
+    },
+    {
+      "id": "rapier3d",
+      "name": "Rapier 3D Physics Engine (WASM)",
+      "commandOrPackage": "@dimforge/rapier3d-compat + @react-three/rapier + /workspace/project/src/lib/rapierRig.ts",
+      "whenToUse": "Rigid-body physics, gravity, collisions, domino cascades, falling debris, and bouncing props.",
+      "guardrail": "Pre-bake fixed 1/60s substeps with bakeRapierTrajectory() per Remotion frame; never step with live wall-clock dt.",
+      "recommendedSkills": [
+        "rapier-physics-simulation"
+      ]
+    },
+    {
+      "id": "manim",
+      "name": "Manim Community Edition",
+      "commandOrPackage": "/usr/local/bin/manim (Python /opt/motion-venv)",
+      "whenToUse": "Mathematical proofs, calculus graphs, coordinate transformations, geometry, and 3Blue1Brown diagrams.",
+      "guardrail": "Render individual scenes at 30fps (-qh --fps 30) and composite into Remotion via <OffthreadVideo>.",
+      "recommendedSkills": [
+        "manim-math-and-geometry"
+      ]
+    },
+    {
+      "id": "lottie_motion",
+      "name": "Lottie + Framer Motion",
+      "commandOrPackage": "@remotion/lottie + lottie-web + framer-motion",
+      "whenToUse": "Crisp scalable vector micro-animations, kinetic icons, badge reveals, and spring choreography.",
+      "guardrail": "Drive <Lottie> via @remotion/lottie frame binding; derive Framer curves from Remotion spring()/interpolate().",
+      "recommendedSkills": [
+        "lottie-and-framer-motion"
+      ]
+    },
+    {
+      "id": "sfx_tonejs",
+      "name": "Tone.js + Deterministic Procedural WAV Synth",
+      "commandOrPackage": "/usr/local/bin/sfx-synth + tone",
+      "whenToUse": "Custom risers, whooshes, sub-bass impacts, chimes, fire crackle, desert drones, wind and water ambience.",
+      "guardrail": "Prefer /usr/local/bin/sfx-synth for instant offline 48kHz stereo WAV generation into public/. Duck SFX cleanly below speech.",
+      "recommendedSkills": [
+        "tonejs-and-procedural-sfx",
+        "sound-sfx-choreography"
+      ]
+    },
+    {
+      "id": "moviepy",
+      "name": "MoviePy v2 + NumPy Python Compositor",
+      "commandOrPackage": "/usr/local/bin/motion-python (moviepy>=2.0)",
+      "whenToUse": "Python B-roll slicing, NumPy pixel/matte masks, or multi-layer clip preprocessing.",
+      "guardrail": "Use MoviePy v2 API (.subclipped, .with_audio, CompositeVideoClip).",
+      "recommendedSkills": [
+        "moviepy-python-compositor"
+      ]
+    },
+    {
+      "id": "blender",
+      "name": "Blender 4.2 LTS Headless",
+      "commandOrPackage": "/usr/local/bin/blender --background --python",
+      "whenToUse": "Custom Boolean/procedural .glb 3D mesh modeling exported to Three.js, or 1-frame high-res Cycles hero stills.",
+      "guardrail": "NO GPU on worker node: never Cycles-render multi-minute 1080p frame sequences; export .glb into Three.js/R3F instead.",
+      "recommendedSkills": [
+        "blender-headless-cgi"
+      ]
+    },
+    {
+      "id": "tts_whisper",
+      "name": "Piper Local TTS, Gemini Studio Voices & Whisper Alignment",
+      "commandOrPackage": "/usr/local/bin/tts-generate + /usr/local/bin/whisper-transcribe",
+      "whenToUse": "Voiceover synthesis (local free Piper or Gemini studio voices with delivery style) and millisecond word captions.",
+      "guardrail": "Respect voiceMode=original_audio / custom_audio (never overwrite user speech).",
+      "recommendedSkills": [
+        "reel-caption-sync-engine",
+        "ai-voice-audio-mastery"
+      ]
+    }
+  ]
+}

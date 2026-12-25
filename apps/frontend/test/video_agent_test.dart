@@ -182,7 +182,7 @@ void main() {
       // Select checkbox and apply
       await tester.tap(find.text('Kinetic ASS Captions'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Apply Skills (1 extra + 5 base)'));
+      await tester.tap(find.text('Apply Skills (1 extra + 6 base)'));
       await tester.pumpAndSettle();
 
       expect(result, equals({'builtin:reel-kinetic-captions'}));

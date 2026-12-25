@@ -333,7 +333,7 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
               child: Text(
-                'Apply Skills (${_selectedIds.length} extra + 5 base)',
+                'Apply Skills (${_selectedIds.length} extra + 6 base)',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),

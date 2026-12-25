@@ -459,8 +459,8 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                 icon: const Icon(Icons.auto_stories_rounded, size: 17, color: Color(0xFF38BDF8)),
                 label: Text(
                   _skillIds.isEmpty
-                      ? 'Skills: 5 base building blocks active'
-                      : 'Skills: ${_skillIds.length} extra + 5 base',
+                      ? 'Skills: 6 base building blocks active'
+                      : 'Skills: ${_skillIds.length} extra + 6 base',
                   style: const TextStyle(color: Colors.white, fontSize: 12.5),
                 ),
                 style: OutlinedButton.styleFrom(

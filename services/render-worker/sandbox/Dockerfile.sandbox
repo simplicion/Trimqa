@@ -50,6 +50,41 @@ RUN npm install -g @anthropic-ai/claude-code \
     && claude --version \
     && agy --version
 
+# Install headless Motion Python stack (ManimCE + MoviePy v2 + NumPy/Pillow) & headless OpenGL/Cairo libs
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    python3-dev \
+    libcairo2-dev \
+    libpango1.0-dev \
+    pkg-config \
+    sox \
+    libgl1 \
+    libegl1 \
+    libxrender1 \
+    libxi6 \
+    libxxf86vm1 \
+    libxfixes3 \
+    libxkbcommon0 \
+    libsm6 \
+    xvfb \
+    xz-utils \
+    && python3 -m venv /opt/motion-venv \
+    && /opt/motion-venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/motion-venv/bin/pip install --no-cache-dir manim "moviepy>=2.0" numpy Pillow \
+    && apt-get purge -y --auto-remove build-essential python3-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod -R a+rX /opt/motion-venv
+
+# Install Blender 4.2.12 LTS headless Linux x64 from verified mirrors for .glb asset baking & Cycles stills
+RUN mkdir -p /opt/blender \
+    && (curl -fsSL "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.2/blender-4.2.12-linux-x64.tar.xz" -o /tmp/blender.tar.xz \
+        || curl -fsSL "https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.2/blender-4.2.12-linux-x64.tar.xz" -o /tmp/blender.tar.xz) \
+    && tar -xJf /tmp/blender.tar.xz -C /opt/blender --strip-components=1 \
+    && rm -rf /tmp/blender.tar.xz /opt/blender/4.2/datafiles/locale \
+    && ln -sf /opt/blender/blender /usr/local/bin/blender \
+    && blender --version \
+    && chmod -R a+rX /opt/blender
+
 # Create non-root unprivileged execution user matching host UID 1000 so bind-mounted workspaces are writable
 RUN userdel -r node 2>/dev/null || true \
     && groupadd -g 1000 -r renderuser \
@@ -66,9 +101,16 @@ RUN cd /opt/template-remotion \
 
 COPY tts-generate.sh /usr/local/bin/tts-generate
 COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
+COPY sfx-synth.mjs /usr/local/bin/sfx-synth
 COPY run-job.sh /usr/local/bin/run-job.sh
-RUN sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/run-job.sh \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/run-job.sh
+COPY video-skills /opt/video-skills
+RUN mkdir -p /opt/video-tools \
+    && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
+    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/run-job.sh \
+    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
+    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/sfx-synth /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
+    && chmod -R a+rX /opt/video-skills /opt/video-tools
 
 USER renderuser
 WORKDIR /workspace/project

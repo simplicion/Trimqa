@@ -1,19 +1,29 @@
 {
   "name": "trimqa-remotion-template",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",
     "render": "remotion render src/index.ts Main /workspace/out/final.mp4 --codec=h264 --pixel-format=yuv420p"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "@react-three/drei": "^9.117.3",
     "@react-three/fiber": "^8.17.10",
+    "@react-three/postprocessing": "^2.16.2",
+    "@react-three/rapier": "^1.5.0",
     "@remotion/cli": "^4.0.0",
+    "@remotion/lottie": "^4.0.0",
     "@remotion/three": "^4.0.0",
+    "framer-motion": "^11.18.2",
+    "lottie-web": "^5.13.0",
+    "n8ao": "^2.1.2",
+    "postprocessing": "^6.36.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "remotion": "^4.0.0",
-    "three": "^0.170.0"
+    "three": "^0.170.0",
+    "tone": "^15.1.22"
   },
   "devDependencies": {
     "@types/react": "^18.3.0",

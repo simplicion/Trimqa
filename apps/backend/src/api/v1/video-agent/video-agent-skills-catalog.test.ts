@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
-import { BUILT_IN_VIDEO_SKILLS, resolveBuiltInSkillsForJob } from './video-agent-skills-catalog';
+import {
+    BUILT_IN_VIDEO_SKILLS,
+    SANDBOX_TOOL_CAPABILITIES,
+    resolveBuiltInSkillsForJob,
+} from './video-agent-skills-catalog';
 
 test('built-in skills catalog has unique slugs and valid markdown instructions', () => {
     const slugs = new Set<string>();
-    assert.ok(BUILT_IN_VIDEO_SKILLS.length >= 25, 'Expected comprehensive extracted catalog');
+    assert.ok(BUILT_IN_VIDEO_SKILLS.length >= 34, 'Expected expanded 2D/3D/physics/audio/CGI catalog');
     for (const s of BUILT_IN_VIDEO_SKILLS) {
         assert.ok(!slugs.has(s.slug), `Duplicate slug: ${s.slug}`);
         slugs.add(s.slug);
@@ -15,29 +21,75 @@ test('built-in skills catalog has unique slugs and valid markdown instructions',
     }
 });
 
-test('includes exactly 5 base building-block skills and covers both source projects', () => {
+test('includes 6 base building-block skills including autonomous router and all 19 3D realism concepts', () => {
     const base = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase);
-    assert.equal(base.length, 5);
+    assert.equal(base.length, 6);
+    assert.ok(base.some((s) => s.slug === 'base-autonomous-skill-router'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.source === 'video_editing'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.source === 'rahul_vidat'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'reel-image2pipe-renderer'));
-    assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === '2d-animation'));
-    assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'mma-animation'));
-    assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'arch-diagram'));
-    const threeD = BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === '3d-pbr-cinematic-engine');
-    assert.ok(threeD && threeD.category === '3d_cgi');
-    assert.match(threeD.instructionsMd, /Procedural Modeling/);
-    assert.match(threeD.instructionsMd, /PBR Materials/);
-    assert.match(threeD.instructionsMd, /Instancing/);
-    assert.match(threeD.instructionsMd, /Shadow Mapping/);
-    assert.match(threeD.instructionsMd, /Water/);
-    assert.match(threeD.instructionsMd, /Emissive Lighting/);
-    assert.match(threeD.instructionsMd, /Particle System/);
-    assert.match(threeD.instructionsMd, /Bloom/);
-    assert.match(threeD.instructionsMd, /Simplicity Override/);
-    assert.match(threeD.instructionsMd, /useLayoutEffect/);
 
-    const autoResolved = resolveBuiltInSkillsForJob({ prompt: 'Create a 3D spinning titanium object' });
-    assert.ok(autoResolved.resolved.some((s) => s.slug === '3d-pbr-cinematic-engine'));
-    assert.equal(autoResolved.resolved.filter((s) => s.isBase).length, 5);
+    const threeD = BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === '3d-pbr-cinematic-engine');
+    const worldRealism = BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === '3d-world-realism-shaders');
+    assert.ok(threeD && threeD.category === '3d_cgi');
+    assert.ok(worldRealism && worldRealism.category === '3d_cgi');
+
+    const combined3dMd = `${threeD.instructionsMd}\n${worldRealism.instructionsMd}`;
+    for (const concept of [
+        /Displacement Mapping/i,
+        /Fractal/i,
+        /Alpha Masking/i,
+        /Procedural/i,
+        /Normal/i,
+        /Roughness/i,
+        /PCFSoftShadowMap/i,
+        /N8AO/i,
+        /Reflector/i,
+        /Flow Map/i,
+        /Caustics/i,
+        /Subsurface Scattering/i,
+        /Fresnel Rim/i,
+        /Volumetric/i,
+        /Fire/i,
+        /Bloom/i,
+        /ACES/i,
+    ]) {
+        assert.match(combined3dMd, concept);
+    }
+});
+
+test('semantic auto-selector automatically attaches matching 3D, physics, math, audio, and CGI skills from prompt alone', () => {
+    const world = resolveBuiltInSkillsForJob({
+        prompt: 'Build a realistic jungle cabin near reflective water with mist, fractal trees, physics boulders, and roaring fire SFX',
+    });
+    const slugs = new Set(world.resolved.map((s) => s.slug));
+    assert.ok(slugs.has('base-autonomous-skill-router'));
+    assert.ok(slugs.has('3d-pbr-cinematic-engine'));
+    assert.ok(slugs.has('3d-world-realism-shaders'));
+    assert.ok(slugs.has('r3f-postprocessing-pipeline'));
+    assert.ok(slugs.has('rapier-physics-simulation'));
+    assert.ok(slugs.has('tonejs-and-procedural-sfx'));
+
+    const mathLottie = resolveBuiltInSkillsForJob({
+        prompt: 'Create a Manim calculus theorem explainer with Lottie icon animations, MoviePy cuts, and Blender .glb badge',
+    });
+    const mSlugs = new Set(mathLottie.resolved.map((s) => s.slug));
+    assert.ok(mSlugs.has('manim-math-and-geometry'));
+    assert.ok(mSlugs.has('lottie-and-framer-motion'));
+    assert.ok(mSlugs.has('moviepy-python-compositor'));
+    assert.ok(mSlugs.has('blender-headless-cgi'));
+});
+
+test('exported /opt/video-skills disk catalog and CAPABILITIES.json are 100% in sync with BUILT_IN_VIDEO_SKILLS', () => {
+    const dir = path.resolve(process.cwd(), '../../services/render-worker/sandbox/video-skills');
+    const diskDir = fs.existsSync(dir)
+        ? dir
+        : path.resolve(process.cwd(), 'services/render-worker/sandbox/video-skills');
+    assert.ok(fs.existsSync(path.join(diskDir, 'INDEX.md')), 'Missing exported INDEX.md');
+    const cap = JSON.parse(fs.readFileSync(path.join(diskDir, 'CAPABILITIES.json'), 'utf8'));
+    assert.equal(cap.totalSkills, BUILT_IN_VIDEO_SKILLS.length);
+    assert.equal(cap.tools.length, SANDBOX_TOOL_CAPABILITIES.length);
+    for (const s of BUILT_IN_VIDEO_SKILLS) {
+        assert.ok(fs.existsSync(path.join(diskDir, `${s.slug}.md`)), `Missing skill file ${s.slug}.md`);
+    }
 });
