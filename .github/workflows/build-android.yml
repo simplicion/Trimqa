@@ -1,0 +1,122 @@
+name: Build Android APK & AAB
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - production
+    paths:
+      - 'apps/frontend/**'
+      - '.github/workflows/build-android.yml'
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build Android APK and AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Configure Keystore & key.properties
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS || 'upload' }}
+        run: |
+          mkdir -p apps/frontend/android/app
+          rm -f apps/frontend/android/app/upload-keystore.jks
+
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::KEYSTORE_BASE64 or KEYSTORE_PASSWORD secret is missing. Refusing to sign with a missing or hardcoded key."
+            exit 1
+          fi
+
+          # Strip whitespace/newlines/BOM cleanly and decode using Python (strictly rejects corrupted base64).
+          python3 -c 'import base64, os, pathlib; raw = os.environ["KEYSTORE_BASE64"].lstrip("\ufeff").strip(); raw = "".join(raw.split()); data = base64.b64decode(raw, validate=True); pathlib.Path("apps/frontend/android/app/upload-keystore.jks").write_bytes(data); print(f"Decoded keystore bytes: {len(data)}")'
+
+          if [ ! -s apps/frontend/android/app/upload-keystore.jks ]; then
+            echo "::error::Decoded upload-keystore.jks is empty."
+            exit 1
+          fi
+
+          # Verify the restored upload key matches the expected Google Play Console upload certificate SHA1.
+          EXPECTED_SHA1="6E:84:70:A8:3D:7C:D9:B8:83:C9:93:7F:34:46:80:7B:A0:10:88:7E"
+          ACTUAL_SHA1=$(keytool -list -v -keystore apps/frontend/android/app/upload-keystore.jks -alias "$KEYSTORE_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -m1 "SHA1:" | awk '{print $2}')
+          echo "Restored upload keystore SHA1: $ACTUAL_SHA1"
+          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::Keystore SHA1 mismatch! Expected $EXPECTED_SHA1 but got $ACTUAL_SHA1"
+            exit 1
+          fi
+
+          printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n" "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" "$KEYSTORE_ALIAS" > apps/frontend/android/key.properties
+          echo "Verified Play Console upload keystore configured successfully."
+
+      - name: Configure Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > apps/frontend/android/app/google-services.json
+          fi
+
+      - name: Install Flutter Dependencies
+        working-directory: apps/frontend
+        run: flutter pub get
+
+      - name: Generate Gradle Wrapper & Android Config
+        working-directory: apps/frontend
+        run: flutter build apk --config-only --release
+
+      - name: Run Android Kotlin JVM Unit Tests (All 15 Suites)
+        working-directory: apps/frontend/android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Build Android Release APK
+        working-directory: apps/frontend
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL || 'https://api.180workspace.com' }}
+        run: |
+          flutter build apk --release --split-per-abi --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=180_CLIENT_ID="180_client_e87f2d5fcf3a20b6613ca1f0b10bb3de"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../../trimqa-release.apk
+
+      - name: Build Android Release App Bundle (AAB)
+        working-directory: apps/frontend
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL || 'https://api.180workspace.com' }}
+        run: |
+          flutter build appbundle --release --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=180_CLIENT_ID="180_client_e87f2d5fcf3a20b6613ca1f0b10bb3de"
+          cp build/app/outputs/bundle/release/app-release.aab ../../trimqa-release.aab
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: trimqa-apk
+          path: trimqa-release.apk
+          retention-days: 30
+
+      - name: Upload Release AAB (Play Store)
+        uses: actions/upload-artifact@v4
+        with:
+          name: trimqa-aab
+          path: trimqa-release.aab
+          retention-days: 30
