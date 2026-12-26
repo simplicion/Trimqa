@@ -109,9 +109,9 @@ void main() {
 
     // Initially 7 days custom access
     expect(find.text('7 Days Access'), findsOneWidget);
-    expect(find.text('Slide to Pay — \$5.00'), findsOneWidget);
+    expect(find.text('Slide to Pay — ₹375'), findsOneWidget);
 
-    // Slide to full 30 days -> automatically turns into $20/mo Monthly Plan
+    // Slide to full 30 days -> automatically turns into ₹1,499/mo Monthly Plan
     final slider = tester.widget<Slider>(find.byKey(const Key('lock.daysSlider')));
     expect(slider.min, 1);
     expect(slider.max, 30);
@@ -119,8 +119,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('MONTHLY PLAN'), findsOneWidget);
-    expect(find.text('\$20.00 / mo'), findsOneWidget);
-    expect(find.text('Slide for Monthly — \$20/mo'), findsOneWidget);
+    expect(find.text('₹1,499 / mo'), findsOneWidget);
+    expect(find.text('Slide for Monthly — ₹1,499/mo'), findsOneWidget);
     expect(h.container.read(sessionProvider).value!.entitlement.hasSocial, isFalse);
   });
 

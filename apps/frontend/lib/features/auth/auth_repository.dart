@@ -251,6 +251,10 @@ class AuthRepository {
     return SessionUser.fromJson(userMap);
   }
 
+  Future<Json> createOnboardingProject(Json body) async {
+    return _api.post('/api/auth/onboarding/project', body: body);
+  }
+
   Future<void> forgotPassword(String email) =>
       _api.post('/api/auth/forgot-password', auth: false, body: {'email': email.trim()});
 

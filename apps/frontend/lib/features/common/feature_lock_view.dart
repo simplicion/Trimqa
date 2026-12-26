@@ -21,7 +21,7 @@ class FeatureLockView extends ConsumerStatefulWidget {
   static (String, String) copyFor(LockReason? reason) => switch (reason) {
         LockReason.subscriptionExpired => (
             '3-Day Free Trial Expired',
-            'Slide to choose custom days or drag to 28-30 days for the \$20/month plan.'
+            'Slide to choose custom days or drag to 28-30 days for the ₹1,499/month plan.'
           ),
         LockReason.accountSuspended => (
             'Account Suspended',
@@ -33,7 +33,7 @@ class FeatureLockView extends ConsumerStatefulWidget {
           ),
         _ => (
             'Unlock Trimqa',
-            'Choose custom days or slide all the way to 30 days for \$20/month.'
+            'Choose custom days or slide all the way to 30 days for ₹1,499/month.'
           ),
       };
 
@@ -41,14 +41,16 @@ class FeatureLockView extends ConsumerStatefulWidget {
   ConsumerState<FeatureLockView> createState() => _FeatureLockViewState();
 }
 
-class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
+class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsBindingObserver {
   int _selectedDays = 7;
   bool _isLoadingCheckout = false;
   bool _isCancelling = false;
+  String? _pendingCheckoutSessionId;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final reason = ref.read(sessionProvider).valueOrNull?.entitlement.lockReason;
@@ -59,6 +61,29 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
       }
       ref.read(sessionProvider.notifier).refreshEntitlement();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    final sid = _pendingCheckoutSessionId;
+    if (sid != null && sid.isNotEmpty) {
+      ref.read(socialApiProvider).verifyBillingSession(sid).then((res) async {
+        if (res['settled'] == true) {
+          _pendingCheckoutSessionId = null;
+          await ref.read(sessionProvider.notifier).refreshEntitlement();
+          if (mounted) showSuccess(context, 'Payment confirmed. Creator access unlocked.');
+        }
+      }).catchError((_) {});
+    } else {
+      ref.read(sessionProvider.notifier).refreshEntitlement();
+    }
   }
 
   bool get _isMonthlyTier => _selectedDays >= 28;
@@ -197,9 +222,9 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
     }
   }
 
-  double _calculateRechargeAmount(int days) {
-    if (days >= 28) return 20.0;
-    return ((days * 20.0 / 28.0) * 100).round() / 100.0;
+  int _calculateRechargeAmount(int days) {
+    if (days >= 28) return 1499;
+    return ((days * 1499) / 28).round().clamp(54, 1499);
   }
 
   Future<void> _handleCheckout() async {
@@ -219,6 +244,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
         days: days,
         returnUrl: AppConfig.oauthRedirectUri,
       );
+      _pendingCheckoutSessionId = checkout.sessionId;
 
       final uri = Uri.parse(checkout.checkoutUrl);
 
@@ -236,7 +262,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
       final sid = checkout.sessionId;
       var verifiedPaid = paid;
       if (sid != null && sid.isNotEmpty) {
-        const pollDelaysMs = [0, 1000, 1500, 2000, 2500];
+        const pollDelaysMs = [0, 1000, 1500, 2000, 3000, 4000, 5000];
         for (var attempt = 0; attempt < pollDelaysMs.length; attempt++) {
           if (pollDelaysMs[attempt] > 0) {
             await Future<void>.delayed(Duration(milliseconds: pollDelaysMs[attempt]));
@@ -245,11 +271,13 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
             final res = await api.verifyBillingSession(sid);
             if (res['settled'] == true) {
               verifiedPaid = true;
+              _pendingCheckoutSessionId = null;
               break;
             }
             final st = (res['status']?.toString() ?? '').toLowerCase();
             if (st == 'failed' || st == 'expired' || st == 'cancelled' || st == 'canceled') {
               verifiedPaid = false;
+              _pendingCheckoutSessionId = null;
               break;
             }
           } catch (_) {}
@@ -481,7 +509,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
     final isMonthly = billing.hasActiveSubscription == true;
     final isCancelled = billing.cancelAtPeriodEnd == true;
     final accentColor = isCancelled ? AppTheme.warning : AppTheme.success;
-    final planLabel = isMonthly ? 'Monthly Plan (\$20/mo)' : 'Daily Pass';
+    final planLabel = isMonthly ? 'Monthly Plan (₹1,499/mo)' : 'Daily Pass';
     final DateTime? expiresAt = billing.subscriptionEndDate as DateTime?;
     final int daysLeft = billing.passDaysRemaining as int;
 
@@ -512,7 +540,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
               ),
               const Spacer(),
               Text(
-                isMonthly ? '\$20 / mo' : '$daysLeft day${daysLeft == 1 ? '' : 's'} left',
+                isMonthly ? '₹1,499 / mo' : '$daysLeft day${daysLeft == 1 ? '' : 's'} left',
                 style: TextStyle(color: accentColor, fontWeight: FontWeight.w800, fontSize: 14),
               ),
             ],
@@ -575,13 +603,13 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
     );
   }
 
-  Widget _buildUnifiedPlanCard(double rechargeCost) {
+  Widget _buildUnifiedPlanCard(int rechargeCost) {
     final isMonthly = _isMonthlyTier;
     final activeColor = isMonthly ? AppTheme.primary : AppTheme.accent;
-    final priceLabel = isMonthly ? '\$20.00 / mo' : '\$${rechargeCost.toStringAsFixed(2)}';
+    final priceLabel = isMonthly ? '₹1,499 / mo' : '₹$rechargeCost';
     final slideLabel = isMonthly
-        ? 'Slide for Monthly — \$20/mo'
-        : 'Slide to Pay — \$${rechargeCost.toStringAsFixed(2)}';
+        ? 'Slide for Monthly — ₹1,499/mo'
+        : 'Slide to Pay — ₹$rechargeCost';
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 240),
@@ -630,7 +658,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  isMonthly ? '30 Days Full Access' : '~ \$0.71 / day',
+                  isMonthly ? '30 Days Full Access' : '~ ₹54 / day',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -654,8 +682,8 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
           const SizedBox(height: 4),
           Text(
             isMonthly
-                ? 'Full unlimited studio access unlocked at \$20.00 per month.'
-                : 'Choose custom days below, or slide up to 28-30 days for the \$20/month plan.',
+                ? 'Full unlimited studio access unlocked at ₹1,499 per month.'
+                : 'Choose custom days below, or slide up to 28-30 days for the ₹1,499/month plan.',
             style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.35),
           ),
           const SizedBox(height: 14),
@@ -690,7 +718,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
               children: [
                 Flexible(
                   child: Text(
-                    '1 Day (\$0.71)',
+                    '1 Day (₹54)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
@@ -699,7 +727,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    '30 Days (\$20/mo)',
+                    '30 Days (₹1,499/mo)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.right,
@@ -762,7 +790,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> {
           _SlideToPayButton(
             label: slideLabel,
             hint: isMonthly
-                ? 'Slide handle right or tap to subscribe at \$20/month'
+                ? 'Slide handle right or tap to subscribe at ₹1,499/month'
                 : 'Slide handle right or tap to activate $_selectedDays-day pass',
             accentColor: activeColor,
             isLoading: _isLoadingCheckout,

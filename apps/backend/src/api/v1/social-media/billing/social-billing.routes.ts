@@ -43,7 +43,7 @@ router.get('/plans', async (req: Request, res: Response) => {
 
 /**
  * POST /api/v1/social-media/billing/checkout
- * Initiate checkout for either monthly subscription ($20/mo) or custom pass ($0.71/day, >=28d => monthly)
+ * Initiate checkout for either monthly subscription (₹1,499/mo) or custom pass (~₹54/day, >=28d => monthly)
  */
 router.post('/checkout', protect, async (req: Request, res: Response) => {
     try {
@@ -165,12 +165,12 @@ router.get('/pay-modal', (req: Request, res: Response) => {
     const isMonthly = type === 'monthly';
     const safeDays = Math.min(Math.max(Number.parseInt(String(days || '1'), 10) || 1, 1), 3650);
     const parsedAmount = Number.parseFloat(String(amount || ''));
-    const safeAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 10000
-        ? parsedAmount.toFixed(2)
-        : (isMonthly ? '20.00' : '5.00');
+    const safeAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 100000
+        ? String(Math.round(parsedAmount))
+        : (isMonthly ? '1499' : '375');
     const safeSessionId = String(session_id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
     const planTitle = isMonthly ? 'Trimqa Creator Monthly' : `Creator Recharge Pass (${safeDays} Days)`;
-    const priceDisplay = `$${safeAmount}`;
+    const priceDisplay = `₹${safeAmount}`;
     const retUrl = safeCheckoutReturnUrl(returnUrl);
 
     const html = `<!DOCTYPE html>

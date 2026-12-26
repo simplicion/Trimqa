@@ -238,6 +238,15 @@ class _CentralProviderCard extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: statusColor),
             ),
+            if (showAccountId) ...[
+              const SizedBox(height: 2),
+              Text(
+                accountId,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: textSecondary),
+              ),
+            ],
             if (!isConnected) ...[
               const SizedBox(height: 8),
               SizedBox(

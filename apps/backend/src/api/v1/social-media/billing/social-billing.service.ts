@@ -41,6 +41,28 @@ function parseBillingMetadata(raw: any): Record<string, any> {
     return meta && typeof meta === 'object' ? meta : {};
 }
 
+export const MONTHLY_PRICE_INR = 1499;
+export const DAILY_BASE_DAYS = 28;
+export const DAILY_RATE_INR = Math.round(MONTHLY_PRICE_INR / DAILY_BASE_DAYS); // ₹54/day
+
+export function calculatePlanAmountInr(type: 'monthly' | 'recharge', days: number): number {
+    if (type === 'monthly' || days >= DAILY_BASE_DAYS) return MONTHLY_PRICE_INR;
+    return Math.max(DAILY_RATE_INR, Math.round((Math.max(1, days) * MONTHLY_PRICE_INR) / DAILY_BASE_DAYS));
+}
+
+const userBillingLocks = new Map<string, Promise<unknown>>();
+async function withUserBillingLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = userBillingLocks.get(key) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tracked = run.finally(() => {
+        if (userBillingLocks.get(key) === tracked) {
+            userBillingLocks.delete(key);
+        }
+    });
+    userBillingLocks.set(key, tracked);
+    return run;
+}
+
 export class SocialBillingService {
     private static async resolveUser(userId?: string, userEmail?: string): Promise<any> {
         const db = prisma as any;
@@ -62,11 +84,23 @@ export class SocialBillingService {
         };
     }
 
+    private static unwrapRemoteSessionPayload(raw: any): any {
+        if (!raw || typeof raw !== 'object') return {};
+        return raw.session && typeof raw.session === 'object'
+            ? { ...raw, ...raw.session }
+            : raw.data && typeof raw.data === 'object'
+              ? { ...raw, ...raw.data }
+              : raw;
+    }
+
     private static isRemoteSessionPaid(data: any): boolean {
         if (!data || typeof data !== 'object') return false;
-        if (data.isPaid === true) return true;
-        const state = String(data.status || data.paymentStatus || '').toLowerCase();
-        return ['paid', 'completed', 'succeeded', 'active', 'captured'].includes(state);
+        const flat = this.unwrapRemoteSessionPayload(data);
+        if (data.isPaid === true || flat.isPaid === true || flat.paid === true) return true;
+        const state = String(
+            flat.status || flat.paymentStatus || flat.payment_status || data.status || data.paymentStatus || ''
+        ).toLowerCase();
+        return ['paid', 'completed', 'succeeded', 'active', 'captured', 'settled', 'verified'].includes(state);
     }
 
     static async checkAccess(userId: string, userEmail?: string): Promise<SocialBillingStatus> {
@@ -126,9 +160,9 @@ export class SocialBillingService {
                     passDaysRemaining,
                     hoursRemaining,
                     subscriptionEndDate: new Date(expiresAtMs).toISOString(),
-                    planName: isMonthly ? 'Monthly Creator Subscription ($20/mo)' : `Recharge Pass (${passDaysRemaining}d remaining)`,
-                    dailyRate: 0.71,
-                    monthlyRate: 20.0,
+                    planName: isMonthly ? 'Monthly Creator Subscription (₹1,499/mo)' : `Recharge Pass (${passDaysRemaining}d remaining)`,
+                    dailyRate: DAILY_RATE_INR,
+                    monthlyRate: MONTHLY_PRICE_INR,
                     cancelAtPeriodEnd: isCancelled,
                     cancelledAt: pass.cancelledAt || null,
                     refundPolicy: 'no_refund',
@@ -178,8 +212,8 @@ export class SocialBillingService {
             hoursRemaining: 0,
             subscriptionEndDate: expiredDateStr,
             planName: null,
-            dailyRate: 0.71,
-            monthlyRate: 20.0,
+            dailyRate: DAILY_RATE_INR,
+            monthlyRate: MONTHLY_PRICE_INR,
             lockReason: 'subscriptionExpired',
             message: 'Your creator pass or subscription has ended. Slide to recharge or subscribe to unlock access.',
             passDetails: null,
@@ -188,83 +222,100 @@ export class SocialBillingService {
 
     static async activatePass(
         userId: string,
-        options: { type: 'monthly' | 'recharge'; days?: number; amount?: number; sessionId?: string; userEmail?: string }
+        options: {
+            type: 'monthly' | 'recharge';
+            days?: number;
+            amount?: number;
+            sessionId?: string;
+            transactionId?: string;
+            userEmail?: string;
+        }
     ) {
-        const db = prisma as any;
-        const user = await this.resolveUser(userId, options.userEmail);
-        const now = Date.now();
+        const lockKey = String(userId || options.userEmail || 'creator_user').trim().toLowerCase();
+        return withUserBillingLock(lockKey, async () => {
+            const db = prisma as any;
+            const user = await this.resolveUser(userId, options.userEmail);
+            const now = Date.now();
 
-        const currentMeta = parseBillingMetadata(user?.billingMetadata);
-        const existingPass = currentMeta.creatorPass;
-        const activatedSessionIds: string[] = Array.isArray(existingPass?.activatedSessionIds)
-            ? existingPass.activatedSessionIds
-            : [];
+            const currentMeta = parseBillingMetadata(user?.billingMetadata);
+            const existingPass = currentMeta.creatorPass;
+            const activatedSessionIds: string[] = Array.isArray(existingPass?.activatedSessionIds)
+                ? existingPass.activatedSessionIds
+                : [];
 
-        if (options.sessionId && activatedSessionIds.includes(options.sessionId)) {
-            return existingPass;
-        }
+            if (options.sessionId && activatedSessionIds.includes(options.sessionId)) {
+                return existingPass;
+            }
 
-        const requestedDays = Math.max(1, options.days || 1);
-        const isMonthly = options.type === 'monthly' || requestedDays >= 28;
-        const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
-        const days = isMonthly ? 30 : requestedDays;
-        const durationMs = days * 24 * 60 * 60 * 1000;
+            const requestedDays = Math.max(1, options.days || 1);
+            const isMonthly = options.type === 'monthly' || requestedDays >= DAILY_BASE_DAYS;
+            const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
+            const days = isMonthly ? 30 : requestedDays;
+            const durationMs = days * 24 * 60 * 60 * 1000;
 
-        let startsAt = new Date(now);
-        let expiresAt: Date;
+            let startsAt = new Date(now);
+            let expiresAt: Date;
 
-        if (existingPass?.expiresAt && new Date(existingPass.expiresAt).getTime() > now) {
-            const existingExpiryMs = new Date(existingPass.expiresAt).getTime();
-            expiresAt = new Date(existingExpiryMs + durationMs);
-            startsAt = new Date(existingPass.startsAt || now);
-        } else {
-            expiresAt = new Date(now + durationMs);
-        }
+            if (existingPass?.expiresAt && new Date(existingPass.expiresAt).getTime() > now) {
+                const existingExpiryMs = new Date(existingPass.expiresAt).getTime();
+                expiresAt = new Date(existingExpiryMs + durationMs);
+                startsAt = new Date(existingPass.startsAt || now);
+            } else {
+                expiresAt = new Date(now + durationMs);
+            }
 
-        const calculatedAmount = isMonthly
-            ? 20.0
-            : Math.round(days * (20.0 / 28.0) * 100) / 100.0;
+            const calculatedAmount = calculatePlanAmountInr(type, days);
 
-        const nextSessionIds = options.sessionId
-            ? [...activatedSessionIds, options.sessionId].slice(-50)
-            : activatedSessionIds;
+            const nextSessionIds = options.sessionId
+                ? [...activatedSessionIds, options.sessionId].slice(-50)
+                : activatedSessionIds;
 
-        const newPassData = {
-            type,
-            days,
-            startsAt: startsAt.toISOString(),
-            expiresAt: expiresAt.toISOString(),
-            amount: options.amount || calculatedAmount,
-            currency: 'USD',
-            status: 'ACTIVE',
-            activatedAt: new Date().toISOString(),
-            activatedBy: user.id,
-            activatedSessionIds: nextSessionIds,
-        };
+            const newPassData = {
+                type,
+                days,
+                startsAt: startsAt.toISOString(),
+                expiresAt: expiresAt.toISOString(),
+                amount: options.amount || calculatedAmount,
+                currency: 'INR',
+                status: 'ACTIVE',
+                activatedAt: new Date().toISOString(),
+                activatedBy: user.id,
+                transactionId: options.transactionId || existingPass?.transactionId || null,
+                activatedSessionIds: nextSessionIds,
+            };
 
-        const remainingPending = Array.isArray(currentMeta.pendingCheckoutSessions)
-            ? currentMeta.pendingCheckoutSessions.filter((s: any) => !options.sessionId || s?.sessionId !== options.sessionId)
-            : [];
+            const remainingPending = Array.isArray(currentMeta.pendingCheckoutSessions)
+                ? currentMeta.pendingCheckoutSessions.filter((s: any) => !options.sessionId || s?.sessionId !== options.sessionId)
+                : [];
 
-        const updatedMetadata = {
-            ...currentMeta,
-            creatorPass: newPassData,
-            pendingCheckoutSessions: remainingPending,
-        };
-
-        try {
-            await db.user.update({
-                where: { id: user.id },
-                data: {
-                    billingMetadata: updatedMetadata,
-                    subscriptionStatus: 'active',
+            const updatedMetadata = {
+                ...currentMeta,
+                creatorPass: newPassData,
+                pendingCheckoutSessions: remainingPending,
+                lastPayment: {
+                    sessionId: options.sessionId || null,
+                    transactionId: options.transactionId || null,
+                    amount: newPassData.amount,
+                    currency: 'INR',
+                    status: 'CAPTURED',
+                    capturedAt: newPassData.activatedAt,
                 },
-            });
-        } catch (dbErr) {
-            console.error('[SocialBillingService] Failed to update user billingMetadata:', dbErr);
-        }
+            };
 
-        return newPassData;
+            try {
+                await db.user.update({
+                    where: { id: user.id },
+                    data: {
+                        billingMetadata: updatedMetadata,
+                        subscriptionStatus: 'active',
+                    },
+                });
+            } catch (dbErr) {
+                console.error('[SocialBillingService] Failed to update user billingMetadata:', dbErr);
+            }
+
+            return newPassData;
+        });
     }
 
     static async createCheckout(
@@ -277,12 +328,10 @@ export class SocialBillingService {
         const canonicalUserId = user?.id || userId;
 
         const rawDays = options.days ? Math.max(1, options.days) : 30;
-        const isMonthly = options.type === 'monthly' || rawDays >= 28;
+        const isMonthly = options.type === 'monthly' || rawDays >= DAILY_BASE_DAYS;
         const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
         const days = isMonthly ? 30 : rawDays;
-        const amount = isMonthly
-            ? 20.0
-            : Math.round(days * (20.0 / 28.0) * 100) / 100.0;
+        const amount = calculatePlanAmountInr(type, days);
 
         const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
         const payPortalUrl = (process.env.ONE_EIGHTY_PAY_URL || 'https://pay.vaishora.com').replace(/\/+$/, '');
@@ -303,7 +352,7 @@ export class SocialBillingService {
                         planId: isMonthly ? 'plan_pro_monthly' : 'daily_pass',
                         billingInterval: isMonthly ? 'MONTHLY' : 'ONE_TIME',
                         amount,
-                        currency: 'USD',
+                        currency: 'INR',
                         title,
                         customerEmail: userEmail || user?.email,
                         returnUrl,
@@ -313,7 +362,11 @@ export class SocialBillingService {
 
                 if (remoteRes.ok) {
                     const remoteData: any = await remoteRes.json();
-                    const remoteSessionId = remoteData.sessionId || remoteData.id;
+                    const remoteSessionId =
+                        remoteData.sessionId ||
+                        remoteData.id ||
+                        remoteData.session?.id ||
+                        remoteData.data?.sessionId;
                     if (remoteSessionId) {
                         try {
                             const curMeta = parseBillingMetadata(user?.billingMetadata);
@@ -328,6 +381,7 @@ export class SocialBillingService {
                                     type,
                                     days,
                                     amount,
+                                    currency: 'INR',
                                     createdAt: new Date().toISOString(),
                                 },
                             ].slice(-10);
@@ -341,7 +395,7 @@ export class SocialBillingService {
 
                         const params = new URLSearchParams({
                             amount: String(amount),
-                            currency: 'USD',
+                            currency: 'INR',
                             title,
                             client_id: clientId,
                             returnUrl,
@@ -351,6 +405,8 @@ export class SocialBillingService {
                         const checkoutUrl =
                             remoteData.checkoutUrl ||
                             remoteData.url ||
+                            remoteData.session?.checkoutUrl ||
+                            remoteData.data?.checkoutUrl ||
                             `${payPortalUrl}/checkout/${encodeURIComponent(remoteSessionId)}?${params.toString()}`;
 
                         return {
@@ -359,7 +415,7 @@ export class SocialBillingService {
                             status: remoteData.status || 'pending',
                             provider: '180_pay',
                             amount,
-                            currency: 'USD',
+                            currency: 'INR',
                             type,
                             days,
                         };
@@ -404,7 +460,7 @@ export class SocialBillingService {
             status: 'completed',
             provider: 'local_fallback',
             amount,
-            currency: 'USD',
+            currency: 'INR',
             type,
             days,
             pass: activatedPass,
@@ -426,12 +482,13 @@ export class SocialBillingService {
         if (!statusRes.ok) {
             throw new Error(`180 Pay session status check failed (HTTP ${statusRes.status})`);
         }
-        const data: any = await statusRes.json();
-        const state = String(data.status || data.paymentStatus || '').toLowerCase();
-        const isSettled = this.isRemoteSessionPaid(data);
+        const rawData: any = await statusRes.json();
+        const data: any = this.unwrapRemoteSessionPayload(rawData);
+        const state = String(data.status || data.paymentStatus || data.payment_status || '').toLowerCase();
+        const isSettled = this.isRemoteSessionPaid(rawData);
         const callerUser = await this.resolveUser(userId, userEmail);
         const callerMeta = parseBillingMetadata(callerUser?.billingMetadata);
-        const meta = data.metadata || {};
+        const meta = data.metadata || rawData.metadata || {};
 
         if (meta.userId && callerUser?.id) {
             const knownCallerIds = new Set(
@@ -483,6 +540,7 @@ export class SocialBillingService {
                     days: resolvedDays,
                     amount: data.amount ? Number(data.amount) : storedPending?.amount,
                     sessionId,
+                    transactionId: data.transactionId || data.paymentId || data.payment_id || rawData.transactionId,
                     userEmail: meta.userEmail || userEmail,
                 }
             );
@@ -569,14 +627,38 @@ export class SocialBillingService {
 
         const isIgnorableEvent =
             eventType &&
-            !['payment.succeeded', 'checkout.session.completed', 'subscription.activated', 'invoice.paid', 'monthly', 'recharge'].includes(eventType);
+            ![
+                'payment.succeeded',
+                'payment.captured',
+                'payment.paid',
+                'checkout.session.completed',
+                'checkout.completed',
+                'checkout_session.completed',
+                'subscription.activated',
+                'subscription.charged',
+                'invoice.paid',
+                'order.paid',
+                'monthly',
+                'recharge',
+            ].includes(eventType);
 
         if (isIgnorableEvent) {
             return { received: true, status: 'ignored', eventType };
         }
 
         const idempotentSessionId =
-            String(obj?.sessionId || obj?.checkoutSessionId || obj?.id || payload?.sessionId || payload?.id || '').trim() ||
+            String(
+                obj?.sessionId ||
+                obj?.checkoutSessionId ||
+                obj?.checkout_session_id ||
+                obj?.id ||
+                payload?.sessionId ||
+                payload?.id ||
+                ''
+            ).trim() ||
+            undefined;
+        const transactionId =
+            String(obj?.transactionId || obj?.paymentId || obj?.payment_id || payload?.transactionId || '').trim() ||
             undefined;
 
         if (targetUserId || targetEmail) {
@@ -585,6 +667,7 @@ export class SocialBillingService {
                 days: meta.days || payload?.days ? parseInt(String(meta.days || payload?.days), 10) : undefined,
                 amount: obj?.amount || payload?.amount ? Number(obj?.amount || payload?.amount) : undefined,
                 sessionId: idempotentSessionId,
+                transactionId,
                 userEmail: targetEmail,
             });
         }
@@ -667,7 +750,8 @@ export class SocialBillingService {
             {
                 id: 'pro_monthly',
                 name: 'Trimqa Creator Monthly',
-                price: 20.0,
+                price: MONTHLY_PRICE_INR,
+                currency: 'INR',
                 interval: 'monthly',
                 description: 'Full unlimited access to AI Director, Studio Video Engine, Autopilot Swarm & Multi-Platform Publishing.',
                 features: [
@@ -680,9 +764,10 @@ export class SocialBillingService {
             {
                 id: 'daily_pass',
                 name: 'Recharge & Use Pass',
-                price: 0.71,
+                price: DAILY_RATE_INR,
+                currency: 'INR',
                 interval: 'daily',
-                description: 'Pay as you go per day based on $20 / 28 days. Exact 24-hour access per day purchased.',
+                description: 'Pay as you go per day based on ₹1,499 / 28 days. Exact 24-hour access per day purchased.',
                 features: [
                     'Full Studio Creator Access for Exact 24 Hours per Day',
                     'Stackable: Additional days add 24 hours to existing remaining time',

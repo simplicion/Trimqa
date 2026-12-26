@@ -713,6 +713,49 @@ router.put('/profile', protect, async (req: AuthenticatedRequest, res: Response)
     }
 });
 
+// POST /api/auth/onboarding/project (Authenticated: allows creating the very first brand project during onboarding)
+router.post('/onboarding/project', protect, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = req.user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required.' });
+
+        const existingCount = await getUserProjectCount(userId);
+        if (existingCount > 0) {
+            return res.status(403).json({
+                success: false,
+                code: 'ONBOARDING_PROJECT_ALREADY_CREATED',
+                error: 'Initial onboarding project already exists. Activate a plan to create additional projects.',
+            });
+        }
+
+        const SocialMediaModule = require('@workspace/social-media');
+        const projectService =
+            SocialMediaModule.SocialProjectService || SocialMediaModule.default?.SocialProjectService;
+        if (!projectService?.createProject) {
+            return res.status(500).json({ success: false, error: 'Project service unavailable.' });
+        }
+
+        const project = await projectService.createProject(req.body || {}, userId, userId);
+        const db = prisma as any;
+        await db.user?.update?.({
+            where: { id: userId },
+            data: { onboardingCompleted: true },
+        }).catch(() => {});
+
+        return res.status(201).json({ success: true, project });
+    } catch (err: any) {
+        if (err?.name === 'BrandConsciousnessError') {
+            return res.status(err.status || 400).json({
+                success: false,
+                error: err.code || 'BRAND_CONSCIOUSNESS_FAILED',
+                message: err.message,
+                ...(err.details ? { details: err.details } : {}),
+            });
+        }
+        return res.status(400).json({ success: false, error: err?.message || 'Could not create onboarding project.' });
+    }
+});
+
 // POST /api/auth/forgot-password (Sends 6-digit password reset OTP via email)
 router.post('/forgot-password', async (req: Request, res: Response) => {
     try {

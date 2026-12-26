@@ -54,9 +54,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (!session.hasValue) return loc == '/splash' ? null : '/splash';
       final s = session.value;
       if (s == null) return unauthAllowed.contains(loc) ? null : '/login';
-      if (!s.entitlement.hasSocial) return loc == '/locked' ? null : '/locked';
       if (s.needsPasswordSetup) return loc == '/setup-password' ? null : '/setup-password';
       if (s.needsOnboarding) return loc == '/onboarding' ? null : '/onboarding';
+      if (!s.entitlement.hasSocial) return loc == '/locked' ? null : '/locked';
       if (unauthAllowed.contains(loc) ||
           loc == '/setup-password' ||
           loc == '/onboarding' ||

@@ -930,6 +930,77 @@ void main() {
       expect(find.byIcon(Icons.share_rounded), findsOneWidget);
       expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
     });
+
+    testWidgets('VideoAgentSettingsScreen and RenderJobsSection show exact Logged in ID for Antigravity, Claude & Devin',
+        (tester) async {
+      final snap = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            accountLabel: 'creator.agy@gmail.com',
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.claudeCode,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: false,
+            accountLabel: 'creator.claude@gmail.com',
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.devin,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: false,
+            accountLabel: 'creator.devin@company.io',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+            videoAgentStylesProvider.overrideWith((ref) async => const []),
+          ],
+          child: const MaterialApp(
+            home: VideoAgentSettingsScreen(focusProvider: VideoAgentProvider.antigravity),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Google Antigravity'), findsOneWidget);
+      expect(find.text('Connected'), findsOneWidget);
+      expect(find.text('Logged in ID'), findsOneWidget);
+      expect(find.text('creator.agy@gmail.com'), findsOneWidget);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('renderJobsScope'),
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+            videoAgentStylesProvider.overrideWith((ref) async => const []),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('creator.agy@gmail.com'), findsOneWidget);
+      expect(find.text('creator.claude@gmail.com'), findsOneWidget);
+      expect(find.text('creator.devin@company.io'), findsOneWidget);
+    });
   });
 }
 

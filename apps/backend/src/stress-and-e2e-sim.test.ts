@@ -1,0 +1,482 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import http from 'http';
+import crypto from 'crypto';
+import { prisma } from '@workspace/db';
+import * as SocialMediaModule from '@workspace/social-media';
+import authRoutes from './routes/auth.routes';
+import billingRouter, { socialBillingWebhookHandler } from './api/v1/social-media/billing/social-billing.routes';
+import {
+    calculatePlanAmountInr,
+    MONTHLY_PRICE_INR,
+    DAILY_RATE_INR,
+    SocialBillingService,
+} from './api/v1/social-media/billing/social-billing.service';
+import { protect, clearAuthTokenCache } from './middleware/auth';
+import { requireActiveSubscriptionOrPass } from './middleware/creator-access-guard';
+import { setAuthEmailSender, AuthEmailMessage } from './services/auth/auth-email.service';
+import { clearMemoryOtpStore } from './services/auth/otp.service';
+
+async function withServer(app: express.Express, fn: (base: string) => Promise<void>) {
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    try {
+        await fn(`http://127.0.0.1:${addr.port}`);
+    } finally {
+        server.closeAllConnections?.();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+}
+
+function createInMemoryDbStub() {
+    const users = new Map<string, any>();
+    const otps: any[] = [];
+    const projects: any[] = [];
+
+    const userDelegate = {
+        findFirst: async ({ where }: any) => {
+            if (!where) return null;
+            for (const u of users.values()) {
+                if (where.OR && Array.isArray(where.OR)) {
+                    const hit = where.OR.some((c: any) => (c.id && u.id === c.id) || (c.ssoId && u.ssoId === c.ssoId));
+                    if (hit) return u;
+                }
+                if (where.username && u.username === where.username) {
+                    if (where.id?.not && u.id === where.id.not) continue;
+                    return u;
+                }
+                if (where.email && u.email === String(where.email).toLowerCase()) return u;
+                if (where.id && typeof where.id === 'string' && u.id === where.id) return u;
+            }
+            return null;
+        },
+        findUnique: async ({ where }: any) => {
+            if (where?.id) return Array.from(users.values()).find((u) => u.id === where.id) || null;
+            if (where?.email) return users.get(String(where.email).toLowerCase()) || null;
+            return null;
+        },
+        create: async ({ data }: any) => {
+            const row = {
+                billingMetadata: {},
+                onboardingCompleted: false,
+                authProvider: 'email',
+                ...data,
+                email: String(data.email).toLowerCase(),
+            };
+            users.set(row.email, row);
+            return row;
+        },
+        update: async ({ where, data }: any) => {
+            let row = where?.id ? Array.from(users.values()).find((u) => u.id === where.id) : null;
+            if (!row && where?.email) row = users.get(String(where.email).toLowerCase());
+            if (!row) throw new Error('User not found');
+            Object.assign(row, data);
+            users.set(row.email, row);
+            return row;
+        },
+    };
+
+    const authOtpCodeDelegate = {
+        findFirst: async ({ where }: any) => {
+            const matches = otps
+                .filter(
+                    (o) =>
+                        o.email === where.email &&
+                        o.purpose === where.purpose &&
+                        (where.consumedAt === undefined || o.consumedAt === where.consumedAt),
+                )
+                .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+            return matches[0] || null;
+        },
+        updateMany: async ({ where, data }: any) => {
+            for (const o of otps) {
+                if (
+                    o.email === where.email &&
+                    o.purpose === where.purpose &&
+                    (where.consumedAt === undefined || o.consumedAt === where.consumedAt)
+                ) {
+                    Object.assign(o, data);
+                }
+            }
+            return { count: 1 };
+        },
+        create: async ({ data }: any) => {
+            const rec = { id: `otp_${otps.length + 1}`, createdAt: new Date(), consumedAt: null, ...data };
+            otps.push(rec);
+            return rec;
+        },
+        update: async ({ where, data }: any) => {
+            const rec = otps.find((o) => o.id === where.id);
+            if (rec) Object.assign(rec, data);
+            return rec;
+        },
+    };
+
+    const projectDelegate = {
+        count: async ({ where }: any) =>
+            projects.filter((p) => p.userId === where.userId && p.deletedAt == null).length,
+    };
+
+    return { users, otps, projects, userDelegate, authOtpCodeDelegate, projectDelegate };
+}
+
+test('INR 1,499 Pricing Table: exact amounts across 1..30 days and /plans response', async () => {
+    assert.equal(MONTHLY_PRICE_INR, 1499);
+    assert.equal(DAILY_RATE_INR, 54);
+    assert.equal(calculatePlanAmountInr('recharge', 1), 54);
+    assert.equal(calculatePlanAmountInr('recharge', 7), 375);
+    assert.equal(calculatePlanAmountInr('recharge', 14), 750);
+    assert.equal(calculatePlanAmountInr('recharge', 27), 1445);
+    assert.equal(calculatePlanAmountInr('recharge', 28), 1499);
+    assert.equal(calculatePlanAmountInr('recharge', 30), 1499);
+    assert.equal(calculatePlanAmountInr('monthly', 30), 1499);
+
+    const plans = await SocialBillingService.getPlans();
+    assert.equal(plans.length, 2);
+    assert.equal(plans[0].id, 'pro_monthly');
+    assert.equal(plans[0].price, 1499);
+    assert.equal((plans[0] as any).currency, 'INR');
+    assert.equal(plans[1].id, 'daily_pass');
+    assert.equal(plans[1].price, 54);
+    assert.equal((plans[1] as any).currency, 'INR');
+});
+
+test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay ₹1,499 Checkout -> Concurrent Webhook & Polling Capture -> Unlocked', async () => {
+    const orig = {
+        user: (prisma as any).user,
+        authOtpCode: (prisma as any).authOtpCode,
+        project: (prisma as any).project,
+        fetch: globalThis.fetch,
+        origClientId: process.env['180_CLIENT_ID'],
+        origClientSecret: process.env['180_CLIENT_SECRET'],
+        origWebhookSecret: process.env['180_WEBHOOK_SECRET'],
+        origCreateProject: (SocialMediaModule as any).SocialProjectService?.createProject,
+    };
+
+    const fakeDb = createInMemoryDbStub();
+    (prisma as any).user = fakeDb.userDelegate;
+    (prisma as any).authOtpCode = fakeDb.authOtpCodeDelegate;
+    (prisma as any).project = fakeDb.projectDelegate;
+    process.env['180_CLIENT_ID'] = 'test_client_180';
+    process.env['180_CLIENT_SECRET'] = 'test_secret_180';
+    process.env['180_WEBHOOK_SECRET'] = 'test_webhook_secret_180';
+    clearMemoryOtpStore();
+    clearAuthTokenCache();
+
+    const socialServiceObj =
+        (SocialMediaModule as any).SocialProjectService ||
+        (SocialMediaModule as any).default?.SocialProjectService;
+    if (socialServiceObj) {
+        socialServiceObj.createProject = async (body: any, _actorId: string, ownerId: string) => {
+            const p = { id: `proj_${fakeDb.projects.length + 1}`, name: body.name || 'First Studio', userId: ownerId, deletedAt: null };
+            fakeDb.projects.push(p);
+            return p;
+        };
+    }
+
+    const emails: AuthEmailMessage[] = [];
+    setAuthEmailSender(async (m) => {
+        emails.push(m);
+    });
+
+    const checkoutSessions = new Map<string, { settled: boolean; amount: number; metadata: any }>();
+    const origFetch = orig.fetch;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const s = String(url);
+        if (s === 'https://api.180core.cloud/api/v1/checkout/sessions') {
+            const body = JSON.parse(init.body);
+            const sid = `cs_live_1499_${checkoutSessions.size + 1}`;
+            checkoutSessions.set(sid, { settled: false, amount: body.amount, metadata: body.metadata });
+            return new Response(JSON.stringify({ sessionId: sid, status: 'pending' }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+        const statusMatch = s.match(/\/api\/v1\/checkout\/sessions\/([^/]+)\/status$/);
+        if (statusMatch) {
+            const sid = decodeURIComponent(statusMatch[1]);
+            const sess = checkoutSessions.get(sid);
+            if (!sess) return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+            return new Response(
+                JSON.stringify({
+                    success: true,
+                    status: sess.settled ? 'CAPTURED' : 'PENDING',
+                    isPaid: sess.settled,
+                    transactionId: sess.settled ? `pay_${sid}` : undefined,
+                    amount: sess.amount,
+                    currency: 'INR',
+                    metadata: sess.metadata,
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+        }
+        return origFetch(url, init);
+    }) as any;
+
+    const app = express();
+    app.use(express.json({ verify: (req: any, _res, buf) => { req.rawBody = buf; } }));
+    app.use('/api/auth', authRoutes);
+    app.post('/api/v1/social-media/billing/webhook', socialBillingWebhookHandler);
+    app.use('/api/v1/social-media/billing', billingRouter);
+    app.get('/api/v1/social-media/projects', protect, requireActiveSubscriptionOrPass, (req: any, res) => {
+        const list = fakeDb.projects.filter((p) => p.userId === req.user.id);
+        res.json({ success: true, projects: list });
+    });
+
+    try {
+        await withServer(app, async (base) => {
+            // 1. Complete Email OTP Sign-Up
+            const s1 = await origFetch(`${base}/api/auth/signup/send-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: 'founder@trimqa.app' }),
+            });
+            assert.equal(s1.status, 200);
+            const v1: any = await (await origFetch(`${base}/api/auth/signup/verify-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: 'founder@trimqa.app', otp: emails[0].otp }),
+            })).json();
+            const c1: any = await (await origFetch(`${base}/api/auth/signup/complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ signupToken: v1.signupToken, password: 'FounderPass2026', name: 'Aarav' }),
+            })).json();
+            assert.equal(c1.needsOnboarding, true);
+            const token = c1.accessToken;
+
+            // 2. Onboarding: Update profile + create FIRST project even before paying
+            const prof = await origFetch(`${base}/api/auth/profile`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ name: 'Aarav Mehta', country: 'India', onboardingCompleted: false }),
+            });
+            assert.equal(prof.status, 200);
+
+            const proj1 = await origFetch(`${base}/api/auth/onboarding/project`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ name: 'Aarav Studio' }),
+            });
+            assert.equal(proj1.status, 201);
+
+            // Second project via onboarding endpoint MUST be blocked (prevents free multi-project bypass)
+            const proj2 = await origFetch(`${base}/api/auth/onboarding/project`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ name: 'Bypass Studio' }),
+            });
+            assert.equal(proj2.status, 403);
+
+            // 3. Downstream gated routes stay 403 SUBSCRIPTION_EXPIRED before payment
+            const gatedBefore = await origFetch(`${base}/api/v1/social-media/projects`, {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            assert.equal(gatedBefore.status, 403);
+
+            // 4. Create INR ₹1,499 monthly checkout session
+            const coRes = await origFetch(`${base}/api/v1/social-media/billing/checkout`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ type: 'monthly', days: 30, returnUrl: 'workspace180://oauth/callback' }),
+            });
+            assert.equal(coRes.status, 200);
+            const coJson: any = await coRes.json();
+            assert.equal(coJson.amount, 1499);
+            assert.equal(coJson.currency, 'INR');
+            const sid = coJson.sessionId;
+            assert.ok(sid);
+
+            // Mark settled at payment gateway & race webhook + 10 concurrent polls + /activate
+            checkoutSessions.get(sid)!.settled = true;
+            const whBody = JSON.stringify({
+                type: 'payment.captured',
+                data: {
+                    sessionId: sid,
+                    transactionId: `pay_${sid}`,
+                    amount: 1499,
+                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 30 },
+                },
+            });
+            const whSig = crypto.createHmac('sha256', 'test_webhook_secret_180').update(whBody).digest('hex');
+
+            const burst = await Promise.all([
+                origFetch(`${base}/api/v1/social-media/billing/webhook`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-180-signature': whSig },
+                    body: whBody,
+                }),
+                origFetch(`${base}/api/v1/social-media/billing/activate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ sessionId: sid }),
+                }),
+                ...Array.from({ length: 10 }, () =>
+                    origFetch(`${base}/api/v1/social-media/billing/sessions/${encodeURIComponent(sid)}/status`, {
+                        headers: { Authorization: `Bearer ${token}` },
+                    }),
+                ),
+            ]);
+            for (const r of burst) assert.equal(r.status, 200);
+
+            // Verify user was NOT double-credited under race and access is unlocked
+            const stRes: any = await (await origFetch(`${base}/api/v1/social-media/billing/status`, {
+                headers: { Authorization: `Bearer ${token}` },
+            })).json();
+            assert.equal(stRes.canAccess, true);
+            assert.equal(stRes.hasActiveSubscription, true);
+            assert.equal(stRes.monthlyRate, 1499);
+            assert.equal(stRes.passDetails.days, 30);
+
+            const unlockedProjects = await origFetch(`${base}/api/v1/social-media/projects`, {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            assert.equal(unlockedProjects.status, 200);
+            const projList: any = await unlockedProjects.json();
+            assert.equal(projList.projects.length, 1);
+            assert.equal(projList.projects[0].name, 'Aarav Studio');
+        });
+    } finally {
+        setAuthEmailSender(null);
+        globalThis.fetch = orig.fetch;
+        (prisma as any).user = orig.user;
+        (prisma as any).authOtpCode = orig.authOtpCode;
+        (prisma as any).project = orig.project;
+        if (socialServiceObj && orig.origCreateProject) socialServiceObj.createProject = orig.origCreateProject;
+        if (orig.origClientId !== undefined) process.env['180_CLIENT_ID'] = orig.origClientId;
+        else delete process.env['180_CLIENT_ID'];
+        if (orig.origClientSecret !== undefined) process.env['180_CLIENT_SECRET'] = orig.origClientSecret;
+        else delete process.env['180_CLIENT_SECRET'];
+        if (orig.origWebhookSecret !== undefined) process.env['180_WEBHOOK_SECRET'] = orig.origWebhookSecret;
+        else delete process.env['180_WEBHOOK_SECRET'];
+    }
+});
+
+test('Stress Simulation: 25 concurrent user signups, Google OAuth code replay race & 100 concurrent authenticated reads', async () => {
+    const orig = {
+        user: (prisma as any).user,
+        authOtpCode: (prisma as any).authOtpCode,
+        project: (prisma as any).project,
+        fetch: globalThis.fetch,
+        googleClientId: process.env.GOOGLE_CLIENT_ID,
+        googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    };
+    const fakeDb = createInMemoryDbStub();
+    (prisma as any).user = fakeDb.userDelegate;
+    (prisma as any).authOtpCode = fakeDb.authOtpCodeDelegate;
+    (prisma as any).project = fakeDb.projectDelegate;
+    process.env.GOOGLE_CLIENT_ID = 'stress-google-id';
+    process.env.GOOGLE_CLIENT_SECRET = 'stress-google-secret';
+    clearMemoryOtpStore();
+    clearAuthTokenCache();
+
+    const otpsByEmail = new Map<string, string>();
+    setAuthEmailSender(async (m) => {
+        otpsByEmail.set(m.to, m.otp);
+    });
+
+    const origFetch = orig.fetch;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const s = String(url);
+        if (s === 'https://oauth2.googleapis.com/token') {
+            return new Response(JSON.stringify({ access_token: 'tok_g' }), { status: 200 });
+        }
+        if (s === 'https://www.googleapis.com/oauth2/v3/userinfo') {
+            return new Response(
+                JSON.stringify({
+                    sub: 'stress_sub_1',
+                    email: 'race.google@trimqa.app',
+                    email_verified: true,
+                    name: 'Race Tester',
+                }),
+                { status: 200 },
+            );
+        }
+        return origFetch(url, init);
+    }) as any;
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/auth', authRoutes);
+
+    try {
+        await withServer(app, async (base) => {
+            // A. 25 parallel email OTP signups & immediate login verification
+            const userIndices = Array.from({ length: 25 }, (_, i) => i + 1);
+            const accessTokens = await Promise.all(
+                userIndices.map(async (i) => {
+                    const email = `stress_user_${i}@trimqa.app`;
+                    const s = await origFetch(`${base}/api/auth/signup/send-otp`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email }),
+                    });
+                    assert.equal(s.status, 200);
+                    const v = await origFetch(`${base}/api/auth/signup/verify-otp`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email, otp: otpsByEmail.get(email) }),
+                    });
+                    assert.equal(v.status, 200);
+                    const vj: any = await v.json();
+                    const c = await origFetch(`${base}/api/auth/signup/complete`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ signupToken: vj.signupToken, password: `StressPass${i}`, name: `Creator ${i}` }),
+                    });
+                    assert.equal(c.status, 201);
+                    const cj: any = await c.json();
+                    return { email, token: cj.accessToken as string, userId: cj.user.id as string };
+                }),
+            );
+
+            // B. One-time Google OAuth code race: 10 parallel /google/exchange calls -> EXACTLY 1 succeeds!
+            const startRes = await origFetch(`${base}/api/auth/google/start`, { redirect: 'manual' });
+            const state = new URL(startRes.headers.get('location')!).searchParams.get('state')!;
+            const cbRes = await origFetch(`${base}/api/auth/google/callback?code=g_code&state=${encodeURIComponent(state)}`, { redirect: 'manual' });
+            const gCode = new URL(cbRes.headers.get('location')!).searchParams.get('googleAuthCode')!;
+
+            const exchangeBurst = await Promise.all(
+                Array.from({ length: 10 }, () =>
+                    origFetch(`${base}/api/auth/google/exchange`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ googleAuthCode: gCode }),
+                    }),
+                ),
+            );
+            const okCount = exchangeBurst.filter((r) => r.status === 200).length;
+            const rejectedCount = exchangeBurst.filter((r) => r.status === 401).length;
+            assert.equal(okCount, 1, 'One-time Google auth code must succeed strictly once under parallel race');
+            assert.equal(rejectedCount, 9);
+
+            // C. 100 parallel /api/auth/me reads across all 25 users validating zero cross-user bleed
+            const started = Date.now();
+            const reads = await Promise.all(
+                Array.from({ length: 100 }, (_, idx) => {
+                    const u = accessTokens[idx % accessTokens.length];
+                    return origFetch(`${base}/api/auth/me`, {
+                        headers: { Authorization: `Bearer ${u.token}` },
+                    }).then(async (r) => ({ status: r.status, body: (await r.json()) as any, expected: u }));
+                }),
+            );
+            const elapsed = Date.now() - started;
+            assert.ok(elapsed < 5000, `100 concurrent /me reads should complete quickly (took ${elapsed}ms)`);
+            for (const res of reads) {
+                assert.equal(res.status, 200);
+                assert.equal(res.body.user.email, res.expected.email);
+                assert.equal(res.body.user.id, res.expected.userId);
+            }
+        });
+    } finally {
+        setAuthEmailSender(null);
+        globalThis.fetch = orig.fetch;
+        (prisma as any).user = orig.user;
+        (prisma as any).authOtpCode = orig.authOtpCode;
+        (prisma as any).project = orig.project;
+        process.env.GOOGLE_CLIENT_ID = orig.googleClientId;
+        process.env.GOOGLE_CLIENT_SECRET = orig.googleClientSecret;
+    }
+});

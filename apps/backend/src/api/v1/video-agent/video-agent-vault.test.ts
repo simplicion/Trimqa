@@ -7,6 +7,7 @@ import {
     encryptCredentialBundle,
     maskAccountLabel,
 } from './video-agent-vault';
+import { extractAccountIdentityFromBundle, sanitizeAccountLabel } from './video-agent-identity';
 
 // Ephemeral test-only key generated at runtime (zero hardcoded secrets)
 process.env.VIDEO_AGENT_VAULT_KEY = crypto.randomBytes(32).toString('hex');
@@ -43,4 +44,28 @@ test('maskAccountLabel masks emails and handles', () => {
     assert.equal(maskAccountLabel('a@example.com'), 'a***@example.com');
     assert.equal(maskAccountLabel('creatorhandle'), 'cre***');
     assert.equal(maskAccountLabel(null), null);
+});
+
+test('sanitizeAccountLabel keeps exact email/ID names and only masks accidental API tokens', () => {
+    assert.equal(sanitizeAccountLabel('saavi@gmail.com'), 'saavi@gmail.com');
+    assert.equal(sanitizeAccountLabel('Devin Workspace'), 'Devin Workspace');
+    assert.equal(sanitizeAccountLabel('sk-ant-oat01-supersecret12345'), 'sk-***');
+});
+
+test('extractAccountIdentityFromBundle extracts emails/IDs for Antigravity, Claude, and Devin', () => {
+    const idPayload = Buffer.from(JSON.stringify({ email: 'saavi.dev@gmail.com' })).toString('base64url');
+    const fakeJwt = `hdr.${idPayload}.sig`;
+    assert.equal(extractAccountIdentityFromBundle({ id_token: fakeJwt }), 'saavi.dev@gmail.com');
+    assert.equal(
+        extractAccountIdentityFromBundle({
+            sessionJson: JSON.stringify({ oauthAccount: { emailAddress: 'claude.creator@gmail.com' } }),
+        }),
+        'claude.creator@gmail.com'
+    );
+    assert.equal(
+        extractAccountIdentityFromBundle({
+            credentialsToml: 'email = "devin.team@company.io"\norg_id = "org_42"',
+        }),
+        'devin.team@company.io'
+    );
 });

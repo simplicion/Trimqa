@@ -348,12 +348,12 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         String planTitle = 'No Active Plan';
                         String badgeText = 'Subscribe';
                         Color badgeColor = AppTheme.warning;
-                        String planSub = 'Tap to choose custom days or \$20/mo';
+                        String planSub = 'Tap to choose custom days or ₹1,499/mo';
                         if (billing?.hasActiveSubscription == true) {
                           planTitle = 'Monthly Plan';
                           badgeText = billing!.cancelAtPeriodEnd
                               ? 'Cancelled'
-                              : '\$20/mo';
+                              : '₹1,499/mo';
                           badgeColor = billing.cancelAtPeriodEnd
                               ? AppTheme.warning
                               : AppTheme.success;

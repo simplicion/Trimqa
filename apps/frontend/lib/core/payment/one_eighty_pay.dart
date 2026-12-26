@@ -73,7 +73,7 @@ class OneEightyPayOptions {
     this.checkoutUrl,
     this.checkoutUrlBuilder,
     this.amount,
-    this.currency = 'USD',
+    this.currency = 'INR',
     this.title = '180 Pay Sovereign Checkout',
     this.description,
     this.clientId,
@@ -396,11 +396,11 @@ class OneEightyPay {
 /// Developers place this button anywhere in their widget tree:
 /// ```dart
 /// OneEightyPayButton(
-///   label: 'Subscribe Monthly — $20/mo',
+///   label: 'Subscribe Monthly — ₹1,499/mo',
 ///   icon: Icons.bolt_rounded,
 ///   options: OneEightyPayOptions(
-///     amount: 20.0,
-///     currency: 'USD',
+///     amount: 1499.0,
+///     currency: 'INR',
 ///     title: '180 Creator Pass',
 ///     checkoutUrlBuilder: () => api.createCheckoutUrl(),
 ///     returnUrl: 'socialstudio://oauth-callback',
@@ -686,7 +686,7 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
     if (url.contains('payment=success') ||
         url.contains('status=success') ||
         url.contains('paid=true') ||
-        url.contains('180_PAYMENT_SUCCESS')) {
+        url.toLowerCase().contains('180_payment_success') || url.toLowerCase().contains('status=paid') || url.toLowerCase().contains('status=captured') || url.toLowerCase().contains('status=completed') || url.toLowerCase().contains('status=succeeded') || url.toLowerCase().contains('payment_status=paid') || url.toLowerCase().contains('ispaid=true')) {
       final uri = Uri.tryParse(url);
       final qp = uri?.queryParameters ?? {};
       _popResult(
@@ -708,7 +708,7 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
     final isSuccess = qp['status'] == 'success' ||
         qp['payment'] == 'success' ||
         qp['paid'] == 'true' ||
-        url.contains('success');
+        ['paid', 'captured', 'completed', 'succeeded', 'success'].contains((qp['status'] ?? qp['payment_status'] ?? qp['payment'] ?? '').toLowerCase()) || qp['isPaid'] == 'true' || url.toLowerCase().contains('success');
 
     if (isSuccess) {
       _popResult(

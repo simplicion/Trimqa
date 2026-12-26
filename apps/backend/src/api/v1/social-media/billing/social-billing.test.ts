@@ -87,7 +87,7 @@ test('handleWebhook verifies X-180-Signature HMAC SHA-256 and rejects invalid si
     const payloadObj = {
         type: 'payment.succeeded',
         data: {
-            amount: 20,
+            amount: 1499,
             metadata: { userId: 'user_1', type: 'monthly' },
         },
     };
@@ -157,7 +157,7 @@ test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', as
                 userId: 'user_1',
                 type: 'monthly',
                 days: 30,
-                amount: 20,
+                amount: 1499,
                 createdAt: new Date().toISOString(),
             },
         ],
@@ -180,7 +180,7 @@ test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', as
     }
 });
 
-test('createCheckout converts >= 28 days automatically to $20 monthly plan', async () => {
+test('createCheckout converts >= 28 days automatically to ₹1,499 INR monthly plan', async () => {
     const dbStub = stubUserDb();
     const origFetch = globalThis.fetch;
     const origNodeEnv = process.env.NODE_ENV;
@@ -199,7 +199,17 @@ test('createCheckout converts >= 28 days automatically to $20 monthly plan', asy
         });
         assert.equal(co.type, 'monthly');
         assert.equal(co.days, 30);
-        assert.equal(co.amount, 20.0);
+        assert.equal(co.amount, 1499);
+        assert.equal(co.currency, 'INR');
+
+        const co7 = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
+            type: 'recharge',
+            days: 7,
+        });
+        assert.equal(co7.type, 'recharge');
+        assert.equal(co7.days, 7);
+        assert.equal(co7.amount, 375);
+        assert.equal(co7.currency, 'INR');
     } finally {
         globalThis.fetch = origFetch;
         process.env.NODE_ENV = origNodeEnv;
@@ -241,10 +251,11 @@ test('handleWebhook is idempotent by sessionId/eventId and enforces ownership in
     process.env['180_WEBHOOK_SECRET'] = 'wh_idem_secret';
 
     const eventPayload = {
-        type: 'payment.succeeded',
+        type: 'payment.captured',
         data: {
             id: 'cs_wh_idem_1',
-            amount: 20,
+            transactionId: 'pay_txn_1499',
+            amount: 1499,
             metadata: { userId: 'user_1', type: 'monthly' },
         },
     };
@@ -275,6 +286,61 @@ test('handleWebhook is idempotent by sessionId/eventId and enforces ownership in
             () => SocialBillingService.verifyCheckoutSession('cs_other_user', 'user_1', 'u@example.com'),
             (err: any) => err?.statusCode === 403 && err?.code === 'SESSION_OWNERSHIP_MISMATCH'
         );
+    } finally {
+        globalThis.fetch = origFetch;
+        process.env['180_WEBHOOK_SECRET'] = origWebhookSecret;
+        dbStub.restore();
+    }
+});
+
+test('concurrent webhook + verifyCheckoutSession race never double-credits & order.paid + wrapped status capture cleanly', async () => {
+    const dbStub = stubUserDb();
+    const origWebhookSecret = process.env['180_WEBHOOK_SECRET'];
+    const origFetch = globalThis.fetch;
+    process.env['180_WEBHOOK_SECRET'] = 'wh_race_secret';
+
+    const payload = {
+        type: 'order.paid',
+        data: {
+            checkoutSessionId: 'cs_race_1499',
+            paymentId: 'pay_race_99',
+            amount: 1499,
+            metadata: { userId: 'user_1', type: 'monthly', days: 30 },
+        },
+    };
+    const rawBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+    const sig = crypto.createHmac('sha256', 'wh_race_secret').update(rawBuf).digest('hex');
+
+    globalThis.fetch = (async () =>
+        new Response(
+            JSON.stringify({
+                success: true,
+                session: {
+                    id: 'cs_race_1499',
+                    payment_status: 'settled',
+                    transactionId: 'pay_race_99',
+                    amount: 1499,
+                    metadata: { userId: 'user_1', type: 'monthly', days: 30 },
+                },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as any;
+
+    try {
+        const [whRes, pollRes] = await Promise.all([
+            SocialBillingService.handleWebhook(rawBuf, { 'x-180-signature': sig }),
+            SocialBillingService.verifyCheckoutSession('cs_race_1499', 'user_1', 'u@example.com'),
+        ]);
+        assert.equal(whRes.status, 'processed');
+        assert.equal(pollRes.settled, true);
+
+        const pass = dbStub.userRecord.billingMetadata.creatorPass;
+        const diffDays = (new Date(pass.expiresAt).getTime() - new Date(pass.startsAt).getTime()) / 86_400_000;
+        assert.ok(diffDays >= 29.9 && diffDays <= 30.1, `Expected ~30 days, got ${diffDays}`);
+        assert.equal(pass.activatedSessionIds.filter((s: string) => s === 'cs_race_1499').length, 1);
+        assert.equal(dbStub.userRecord.billingMetadata.lastPayment.currency, 'INR');
+        assert.equal(dbStub.userRecord.billingMetadata.lastPayment.amount, 1499);
+        assert.equal(dbStub.userRecord.billingMetadata.lastPayment.status, 'CAPTURED');
     } finally {
         globalThis.fetch = origFetch;
         process.env['180_WEBHOOK_SECRET'] = origWebhookSecret;

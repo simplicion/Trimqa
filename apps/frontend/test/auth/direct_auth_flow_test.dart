@@ -228,4 +228,104 @@ void main() {
     expect(b.last('POST', '/api/auth/reset-password')?.json['resetToken'], 'rst_1');
     expect(find.byType(LoginScreen), findsOneWidget);
   });
+
+  appTest('Unpaid new Google user completes Setup Password & First Project Onboarding BEFORE hitting Paywall', (tester) async {
+    var needsPw = true;
+    var needsOnboarding = true;
+
+    late final FakeBackend b;
+    b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'canAccess': false,
+        'isTrial': false,
+        'trialDaysRemaining': 0,
+        'hasActiveSubscription': false,
+        'hasActivePass': false,
+        'passDaysRemaining': 0,
+        'lockReason': 'subscriptionExpired',
+        'message': 'Choose custom days or subscribe for ₹1,499/mo',
+      })
+      ..on('POST', '/api/auth/google/exchange', (_) {
+        b.validAccessToken = 'g_unpaid_1';
+        return FakeResponse.json({
+          'token': 'g_unpaid_1',
+          'refreshToken': 'g_unpaid_ref',
+          'needsPasswordSetup': true,
+          'needsOnboarding': true,
+        });
+      })
+      ..on('GET', '/api/auth/me', (_) {
+        return FakeResponse.json({
+          ...meJson(),
+          'user': {
+            'id': 'google_unpaid_1',
+            'name': 'Unpaid Creator',
+            'email': 'unpaid.google@trimqa.app',
+            'role': 'user',
+            'authProvider': 'google',
+            'needsPasswordSetup': needsPw,
+            'needsOnboarding': needsOnboarding,
+          },
+          'needsPasswordSetup': needsPw,
+          'needsOnboarding': needsOnboarding,
+        });
+      })
+      ..on('POST', '/api/auth/setup-password', (_) {
+        needsPw = false;
+        return FakeResponse.json({
+          'success': true,
+          'user': {
+            'id': 'google_unpaid_1',
+            'name': 'Unpaid Creator',
+            'email': 'unpaid.google@trimqa.app',
+            'role': 'user',
+            'needsPasswordSetup': false,
+            'needsOnboarding': true,
+          },
+        });
+      })
+      ..on('PUT', '/api/auth/profile', (req) {
+        if (req.json['onboardingCompleted'] == true) {
+          needsOnboarding = false;
+        }
+        return FakeResponse.json({
+          'success': true,
+          'user': {
+            'id': 'google_unpaid_1',
+            'name': req.json['name'] ?? 'Unpaid Creator',
+            'email': 'unpaid.google@trimqa.app',
+            'role': 'user',
+            'needsPasswordSetup': false,
+            'needsOnboarding': needsOnboarding,
+          },
+        });
+      })
+      ..on('POST', '/api/auth/onboarding/project', (req) {
+        return FakeResponse.json({'success': true, 'project': projectJson(id: 'p_onb', name: req.json['name'] ?? 'New Studio')}, status: 201);
+      });
+
+    await pumpApp(tester, b, store: const {}, location: '/oauth-callback?googleAuthCode=g_code_unpaid');
+    expect(find.byType(SetupPasswordScreen), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('auth.guidedPassword')), 'CreatorPass99');
+    await tester.enterText(find.byKey(const Key('auth.guidedPasswordConfirm')), 'CreatorPass99');
+    await tester.ensureVisible(find.byKey(const Key('setupPassword.submit')));
+    await tester.tap(find.byKey(const Key('setupPassword.submit')));
+    await settle(tester);
+
+    // Must land on Onboarding BEFORE Paywall even though billing is unpaid
+    expect(find.byType(OnboardingScreen), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('onboarding.continueProfile')));
+    await tester.tap(find.byKey(const Key('onboarding.continueProfile')));
+    await settle(tester);
+
+    await tester.enterText(find.byKey(const Key('onboarding.projectName')), 'Launch Brand');
+    await tester.tap(find.byKey(const Key('onboarding.skipProject')));
+    await settle(tester);
+
+    // Now that onboarding is done and plan is unpaid, routes cleanly to ₹1,499/mo Paywall
+    expect(find.text('Monthly Plan'), findsNothing);
+    expect(find.byKey(const Key('lock.daysSlider')), findsOneWidget);
+    expect(find.text('Slide to Pay — ₹375'), findsOneWidget);
+  });
 }

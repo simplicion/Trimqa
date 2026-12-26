@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/social_api_client.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
@@ -115,24 +116,33 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       _error = null;
     });
     try {
-      final project = await ref.read(socialApiProvider).createProject(
-            CreateProjectInput(
-              name: _projectName.text.trim(),
-              description: '',
-              socialServices: const ['content_calendar', 'short_form_video', 'publishing'],
-              brandVoice: _voice,
-              connectedAccountIds: const [],
-              settings: ProjectSettings(approvalRequired: false, defaultTimezone: _tz),
-            ),
-          );
-      if (_pickedLogoPath != null) {
+      final input = CreateProjectInput(
+        name: _projectName.text.trim(),
+        description: '',
+        socialServices: const ['content_calendar', 'short_form_video', 'publishing'],
+        brandVoice: _voice,
+        connectedAccountIds: const [],
+        settings: ProjectSettings(approvalRequired: false, defaultTimezone: _tz),
+      );
+      final hasPaidAccess = ref.read(sessionProvider).valueOrNull?.entitlement.hasSocial == true;
+      Project? created;
+      if (hasPaidAccess) {
+        created = await ref.read(socialApiProvider).createProject(input);
+      } else {
+        final res = await ref.read(authRepositoryProvider).createOnboardingProject(input.toJson());
+        final pJson = jMap(res['project'] ?? res);
+        if (pJson['id'] != null) created = Project.fromJson(pJson);
+      }
+      if (created != null && _pickedLogoPath != null && hasPaidAccess) {
         try {
-          await ref.read(socialApiProvider).uploadBrandLogo(project.id, _pickedLogoPath!);
+          await ref.read(socialApiProvider).uploadBrandLogo(created.id, _pickedLogoPath!);
         } catch (_) {}
       }
       ref.invalidate(allProjectsProvider);
       ref.invalidate(projectListProvider);
-      await ref.read(activeProjectIdProvider.notifier).select(project.id);
+      if (created != null) {
+        await ref.read(activeProjectIdProvider.notifier).select(created.id);
+      }
       await ref.read(sessionProvider.notifier).completeProfileOnboarding(
             name: _name.text.trim(),
             username: _username.text.trim(),
@@ -141,7 +151,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             bio: _bio.text.trim(),
             onboardingCompleted: true,
           );
-      // AppRouter redirects automatically to /home
+      // AppRouter redirects automatically to /home (or /locked if unpaid)
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     } finally {
