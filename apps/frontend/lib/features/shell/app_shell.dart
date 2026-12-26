@@ -28,82 +28,67 @@ class _AppShellState extends ConsumerState<AppShell> {
     final shell = widget.shell;
     ref.watch(themeModeProvider);
     final isLight = Theme.of(context).brightness == Brightness.light;
-    final outerBg = isLight ? const Color(0xFFF8FAFC) : const Color(0xFF09090B);
-    final barSurface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final barSurface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF0C0C0E);
     final barBorder = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
-    final inactiveColor = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
-    final selectedBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
-    final selectedPill = AppTheme.primary.withValues(alpha: isLight ? 0.12 : 0.16);
+    final inactiveColor = isLight ? const Color(0xFF71717A) : const Color(0xFF71717A);
+    final selectedAccent = isLight ? AppTheme.primary : const Color(0xFFFAFAFA);
+    final selectedPill = AppTheme.primary.withValues(alpha: isLight ? 0.12 : 0.22);
 
     return Scaffold(
       body: shell,
-      bottomNavigationBar: ColoredBox(
-        color: outerBg,
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: barSurface,
+          border: Border(top: BorderSide(color: barBorder, width: 0.8)),
+        ),
         child: SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
-            child: Container(
-              decoration: BoxDecoration(
-                color: barSurface,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: barBorder),
+          child: NavigationBarTheme(
+            data: NavigationBarThemeData(
+              height: 58,
+              elevation: 0,
+              backgroundColor: barSurface,
+              surfaceTintColor: Colors.transparent,
+              indicatorColor: selectedPill,
+              indicatorShape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(21),
-                child: MediaQuery.removePadding(
-                  context: context,
-                  removeBottom: true,
-                  child: NavigationBarTheme(
-                    data: NavigationBarThemeData(
-                      height: 62,
-                      elevation: 0,
-                      backgroundColor: barSurface,
-                      surfaceTintColor: Colors.transparent,
-                      indicatorColor: selectedPill,
-                      indicatorShape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      overlayColor: WidgetStateProperty.all(Colors.transparent),
-                      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                      labelTextStyle: WidgetStateProperty.resolveWith((states) {
-                        final selected = states.contains(WidgetState.selected);
-                        return TextStyle(
-                          fontSize: 11,
-                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                          color: selected ? selectedBlue : inactiveColor,
-                          letterSpacing: 0.1,
-                        );
-                      }),
-                      iconTheme: WidgetStateProperty.resolveWith((states) {
-                        final selected = states.contains(WidgetState.selected);
-                        return IconThemeData(
-                          size: 21,
-                          color: selected ? selectedBlue : inactiveColor,
-                        );
-                      }),
-                    ),
-                    child: NavigationBar(
-                      selectedIndex: shell.currentIndex,
-                      backgroundColor: barSurface,
-                      surfaceTintColor: Colors.transparent,
-                      elevation: 0,
-                      animationDuration: Duration.zero,
-                      indicatorColor: selectedPill,
-                      onDestinationSelected: (i) =>
-                          shell.goBranch(i, initialLocation: i == shell.currentIndex),
-                      destinations: [
-                        for (final (icon, activeIcon, label) in _destinations)
-                          NavigationDestination(
-                            icon: Icon(icon),
-                            selectedIcon: Icon(activeIcon),
-                            label: label,
-                          ),
-                      ],
-                    ),
+              overlayColor: WidgetStateProperty.all(Colors.transparent),
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              labelTextStyle: WidgetStateProperty.resolveWith((states) {
+                final selected = states.contains(WidgetState.selected);
+                return TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? selectedAccent : inactiveColor,
+                  letterSpacing: 0.1,
+                );
+              }),
+              iconTheme: WidgetStateProperty.resolveWith((states) {
+                final selected = states.contains(WidgetState.selected);
+                return IconThemeData(
+                  size: 20,
+                  color: selected ? (isLight ? AppTheme.primary : const Color(0xFF60A5FA)) : inactiveColor,
+                );
+              }),
+            ),
+            child: NavigationBar(
+              selectedIndex: shell.currentIndex,
+              backgroundColor: barSurface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              animationDuration: Duration.zero,
+              indicatorColor: selectedPill,
+              onDestinationSelected: (i) =>
+                  shell.goBranch(i, initialLocation: i == shell.currentIndex),
+              destinations: [
+                for (final (icon, activeIcon, label) in _destinations)
+                  NavigationDestination(
+                    icon: Icon(icon),
+                    selectedIcon: Icon(activeIcon),
+                    label: label,
                   ),
-                ),
-              ),
+              ],
             ),
           ),
         ),

@@ -78,13 +78,15 @@ void main() {
     expectNoRoutingError();
   });
 
-  appTest('Studio tab renders Timeline Editor and Auto Clipper Coming Soon cards side by side', (tester) async {
+  appTest('Studio tab renders Video Editor and Auto Clipper Coming Soon cards side by side', (tester) async {
     await pumpApp(tester, seededBackend());
     await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Studio')));
     await settle(tester);
     expect(find.byType(StudioScreen), findsOneWidget);
-    expect(find.text('Timeline Editor'), findsOneWidget);
+    expect(find.text('AI 2D Studio'), findsWidgets);
+    expect(find.text('Video Editor'), findsOneWidget);
     expect(find.text('Auto Clipper'), findsOneWidget);
+    expect(find.text('COMING SOON'), findsNWidgets(2));
   });
 
   appTest('an expired access token is refreshed once and the request retried', (tester) async {
@@ -188,16 +190,18 @@ void main() {
     expect(find.text('Timeline Editor is Coming Soon'), findsOneWidget);
   });
 
-  appTest('bottom navigation bar is rounded, minimal, static, and highlights selected tab subtly', (tester) async {
+  appTest('bottom navigation bar is docked, minimal, static, and highlights selected tab cleanly', (tester) async {
     await pumpApp(tester, seededBackend());
     final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
     expect(navBar.elevation, 0);
     expect(navBar.animationDuration, Duration.zero);
     expect(navBar.surfaceTintColor, Colors.transparent);
 
-    final roundedWrapper = tester.widget<ClipRRect>(
-      find.ancestor(of: find.byType(NavigationBar), matching: find.byType(ClipRRect)).first,
+    final dockedContainer = tester.widget<Container>(
+      find.ancestor(of: find.byType(NavigationBar), matching: find.byType(Container)).first,
     );
-    expect(roundedWrapper.borderRadius, BorderRadius.circular(21));
+    final deco = dockedContainer.decoration as BoxDecoration;
+    expect(deco.borderRadius, isNull);
+    expect((deco.border as Border).top.width, greaterThan(0));
   });
 }

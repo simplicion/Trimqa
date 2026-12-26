@@ -920,7 +920,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'AI 2D Motion Studio',
+                  'AI 2D Studio',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),

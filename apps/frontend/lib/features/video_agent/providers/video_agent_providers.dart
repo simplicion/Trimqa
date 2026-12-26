@@ -157,7 +157,8 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   late VideoAgentAccountsSnapshot snapshot;
   if (cached == null) {
     try {
-      snapshot = await ref.read(videoAgentAccountsProvider.future);
+      // Force a live refresh rather than reading a potentially stale AsyncError future
+      snapshot = await ref.refresh(videoAgentAccountsProvider.future);
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

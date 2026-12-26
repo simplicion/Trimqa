@@ -27,10 +27,22 @@ bool get studioSupported => defaultTargetPlatform != TargetPlatform.iOS;
 class StudioScreen extends ConsumerWidget {
   const StudioScreen({super.key});
 
+  String _aiStudioSubtitle(WidgetRef ref) {
+    final snap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+    if (snap == null) return 'Claude & Antigravity';
+    final connectedNames = snap.accounts
+        .where((a) => a.connected)
+        .map((a) => a.provider.shortLabel)
+        .toList();
+    if (connectedNames.isEmpty) return 'Tap to connect AI';
+    return connectedNames.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(themeModeProvider);
     final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+    final aiStudioHint = _aiStudioSubtitle(ref);
     final posts = projectId == null ? null : ref.watch(projectPostsProvider(PostQuery(projectId: projectId)));
     final allDrafts = ref.watch(studioDraftsProvider);
     final drafts = projectId == null
@@ -70,8 +82,8 @@ class StudioScreen extends ConsumerWidget {
                 Expanded(
                   child: _Action(
                     icon: Icons.auto_awesome_motion_rounded,
-                    label: 'AI 2D Motion Studio',
-                    hint: 'Claude, Antigravity & Devin',
+                    label: 'AI 2D Studio',
+                    hint: aiStudioHint,
                     onTap: () => open2dAnimationFlow(context, ref, projectId: projectId),
                   ),
                 ),
@@ -82,11 +94,11 @@ class StudioScreen extends ConsumerWidget {
                   Expanded(
                     child: _ComingSoonToolCard(
                       icon: Icons.movie_edit,
-                      label: 'Timeline Editor',
+                      label: 'Video Editor',
                       onTap: () {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Timeline Editor is coming soon. Use AI 2D Motion Studio above.'),
+                            content: Text('Video Editor is coming soon. Use AI 2D Studio above.'),
                           ),
                         );
                       },
@@ -458,22 +470,24 @@ class _Action extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SectionCard(
         onTap: onTap,
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: AppTheme.primary, size: 28),
-            const SizedBox(height: 12),
+            Icon(icon, color: AppTheme.primary, size: 24),
+            const SizedBox(height: 10),
             Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
             ),
+            const SizedBox(height: 2),
             Text(
               hint,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(fontSize: 11),
             ),
           ],
         ),
@@ -493,59 +507,90 @@ class _ComingSoonToolCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SectionCard(
-      onTap: onTap,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: AppTheme.textMuted.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: AppTheme.textMuted, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warning.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.55)),
-                  ),
-                  child: Text(
-                    'Coming Soon',
-                    maxLines: 1,
-                    softWrap: false,
-                    style: TextStyle(
-                      color: AppTheme.warning,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
+    final isLight = AppTheme.isLightOf(context);
+    final surface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF71717A) : const Color(0xFFA1A1AA);
+    final stampColor = isLight ? const Color(0xFFD97706) : const Color(0xFFF59E0B);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Material(
+        color: surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: border),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Stack(
+            clipBehavior: Clip.hardEdge,
+            children: [
+              // Diagonal watermark rubber-stamp in corner
+              Positioned(
+                right: 6,
+                bottom: 5,
+                child: IgnorePointer(
+                  child: Transform.rotate(
+                    angle: -0.18,
+                    child: Opacity(
+                      opacity: 0.42,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: stampColor, width: 1.1),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'COMING SOON',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            color: stampColor,
+                            fontSize: 8,
+                            letterSpacing: 0.9,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(11, 13, 10, 15),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: textSecondary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(icon, color: textSecondary, size: 15),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

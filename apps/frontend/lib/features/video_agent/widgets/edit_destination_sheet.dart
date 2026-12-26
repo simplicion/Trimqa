@@ -87,7 +87,7 @@ Future<void> showEditDestinationSheet(
             borderColor: border,
             textPrimary: textPrimary,
             textSecondary: textSecondary,
-            title: 'Timeline Editor (On-Device)',
+            title: 'Video Editor',
             subtitle: StudioFeatureFlags.timelineEditor
                 ? 'Trim clips, split cuts, color filters & fast device export.'
                 : 'Multi-track cuts & device export are coming soon.',
@@ -99,7 +99,7 @@ Future<void> showEditDestinationSheet(
                 Navigator.of(ctx).pop();
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('Timeline Editor (On-Device) is coming soon. Use AI 2D Motion Studio instead.'),
+                    content: Text('Video Editor is coming soon. Use AI 2D Studio instead.'),
                   ),
                 );
               }
@@ -113,7 +113,7 @@ Future<void> showEditDestinationSheet(
             borderColor: border,
             textPrimary: textPrimary,
             textSecondary: textSecondary,
-            title: 'AI 2D Motion Studio',
+            title: 'AI 2D Studio',
             subtitle: 'Claude Code, Antigravity & Devin',
             onTap: () => Navigator.of(ctx).pop('ai_cli'),
           ),

@@ -604,7 +604,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('AI 2D Motion Studio'), findsOneWidget);
+      expect(find.text('AI 2D Studio'), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.video')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.script')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.voice')), findsOneWidget);
@@ -703,7 +703,7 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
 
-      expect(find.text('AI 2D Motion Studio'), findsNothing);
+      expect(find.text('AI 2D Studio'), findsNothing);
       expect(poppedResult, isNotNull);
       expect(poppedResult!.status, 'QUEUED');
 
@@ -1544,6 +1544,68 @@ void main() {
         Create2dVideoSheet.testPickFilesOverride = null;
         tmp.deleteSync(recursive: true);
       }
+    });
+
+    testWidgets(
+        'open2dAnimationFlow retries fresh accounts fetch after initial AsyncError and RenderJobsSection shows retry bar',
+        (tester) async {
+      int fetchAttempt = 0;
+      final snap = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            accountLabel: 'creator@gmail.com',
+            isDefault: true,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async {
+              fetchAttempt++;
+              if (fetchAttempt == 1) {
+                throw Exception('Taking too long to respond.');
+              }
+              return snap;
+            }),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+            videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+            videoAgentStylesProvider.overrideWith((ref) async => const []),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (ctx, ref, _) => Column(
+                  children: [
+                    ElevatedButton(
+                      onPressed: () => open2dAnimationFlow(ctx, ref, projectId: 'p1'),
+                      child: const Text('AI 2D Studio'),
+                    ),
+                    const RenderJobsSection(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Attempt 1 failed -> RenderJobsSection visibly prompts user to reload instead of silently hiding strip
+      expect(find.textContaining('Tap to reload status'), findsOneWidget);
+
+      // Tapping AI 2D Studio forces ref.refresh (attempt 2) instead of re-throwing cached AsyncError
+      await tester.tap(find.text('AI 2D Studio'));
+      await tester.pumpAndSettle();
+
+      expect(fetchAttempt, greaterThanOrEqualTo(2));
+      expect(find.byKey(const Key('videoAgent.modeSelector')), findsOneWidget);
     });
 
     test('VideoAgentApi splits files >20 MB into multipart chunks with ETag tracking and complete', () async {

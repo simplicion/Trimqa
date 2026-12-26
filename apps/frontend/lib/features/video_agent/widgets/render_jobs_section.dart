@@ -45,7 +45,8 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
 
   @override
   Widget build(BuildContext context) {
-    final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+    final asyncAccounts = ref.watch(videoAgentAccountsProvider);
+    final accountsSnap = asyncAccounts.valueOrNull;
     final asyncJobs = ref.watch(optimisticVideoRenderJobsProvider);
     final jobs = asyncJobs.valueOrNull ?? const <VideoRenderJob>[];
 
@@ -63,6 +64,36 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
         if (accountsSnap != null) ...[
           const SizedBox(height: 10),
           _EngineCreditsStrip(snapshot: accountsSnap),
+        ] else if (asyncAccounts.hasError) ...[
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: () => ref.invalidate(videoAgentAccountsProvider),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.isLightOf(context) ? const Color(0xFFFFFFFF) : const Color(0xFF121214),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppTheme.isLightOf(context) ? const Color(0xFFE4E4E7) : const Color(0xFF27272A),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.cloud_off_rounded, size: 16, color: AppTheme.warning),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Claude & Antigravity · Tap to reload status',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                    ),
+                  ),
+                  Icon(Icons.refresh_rounded, size: 16, color: AppTheme.primary),
+                ],
+              ),
+            ),
+          ),
         ],
         if (visible.isNotEmpty) ...[
           const SizedBox(height: 12),

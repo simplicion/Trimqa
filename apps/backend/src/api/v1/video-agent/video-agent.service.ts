@@ -153,7 +153,6 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
                 status: true,
                 authMode: true,
                 accountLabel: true,
-                credentialBundleEnc: true,
                 isDefault: true,
                 tokenExpiresAt: true,
                 lastUsedAt: true,
@@ -175,31 +174,39 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
         }),
     ]);
 
-    // Backfill exact logged-in email/ID from existing encrypted bundles if missing, generic, or masked
-    for (const row of rows) {
-        if (
-            row.status === 'CONNECTED' &&
-            row.credentialBundleEnc &&
-            isGenericOrMaskedAccountLabel(row.accountLabel) &&
-            isVaultConfigured()
-        ) {
-            try {
-                const bundle = decryptCredentialBundle(row.credentialBundleEnc, {
-                    userId,
-                    provider: String(row.provider),
-                });
-                const resolved = extractAccountIdentityFromBundle(bundle);
-                if (resolved) {
-                    row.accountLabel = resolved;
-                    if (row.id && db.userVideoAgentAccount?.update) {
-                        void db.userVideoAgentAccount
-                            .update({ where: { id: row.id }, data: { accountLabel: resolved } })
-                            .catch(() => {});
+    // Backfill exact logged-in email/ID from encrypted bundles only for connected rows missing a label
+    const needsLabelIds = rows
+        .filter((r) => r.status === 'CONNECTED' && r.id && isGenericOrMaskedAccountLabel(r.accountLabel))
+        .map((r) => r.id);
+    if (needsLabelIds.length > 0 && isVaultConfigured() && db.userVideoAgentAccount?.findMany) {
+        try {
+            const bundleRows: any[] = await db.userVideoAgentAccount.findMany({
+                where: { id: { in: needsLabelIds }, userId },
+                select: { id: true, provider: true, credentialBundleEnc: true },
+            });
+            for (const bRow of bundleRows) {
+                if (!bRow?.credentialBundleEnc) continue;
+                try {
+                    const bundle = decryptCredentialBundle(bRow.credentialBundleEnc, {
+                        userId,
+                        provider: String(bRow.provider),
+                    });
+                    const resolved = extractAccountIdentityFromBundle(bundle);
+                    if (resolved) {
+                        const target = rows.find((r) => r.id === bRow.id);
+                        if (target) target.accountLabel = resolved;
+                        if (db.userVideoAgentAccount?.update) {
+                            void db.userVideoAgentAccount
+                                .update({ where: { id: bRow.id }, data: { accountLabel: resolved } })
+                                .catch(() => {});
+                        }
                     }
+                } catch {
+                    // Keep existing accountLabel if bundle cannot be inspected
                 }
-            } catch {
-                // Keep existing accountLabel if bundle cannot be inspected
             }
+        } catch {
+            // Skip backfill cleanly if selective re-fetch is unavailable
         }
     }
 
