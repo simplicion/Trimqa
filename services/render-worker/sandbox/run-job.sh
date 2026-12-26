@@ -84,9 +84,14 @@ Requirements:
    - If `ai_voice` (default) and no spoken user narration was attached: write a crisp spoken narration script matching the target duration and synthesize speech via:
      `tts-generate --voice <gemini_kore|gemini_puck|gemini_charon|gemini_aoede|gemini_fenrir|gemini_sulafat|ryan|amy|lessac|rohan> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav` (add `--style "<mood>"` when Gemini voice is chosen).
      Then run `/usr/local/bin/whisper-transcribe --audio /workspace/project/vo.wav --out /workspace/project/captions.json` so kinetic word captions stay 100% synced to the exact spoken words.
-6. ATTACHED FOOTAGE, AUTO-ENHANCEMENT & MEMORY SAFETY:
-   - Check `/workspace/assets/ENHANCEMENT_REPORT.json` and `/workspace/assets/MANIFEST.json`. When `instructions.enhanceMedia` is enabled (default `true`), attached user videos/audio/images have ALREADY been quality-inspected, background voice noise removed via **DeepFilterNet3**, brightness/color beauty balanced, and sub-HD clips upscaled into `public/` (`enhancedPath`).
-   - Prefer `enhancedPath` (already in `/workspace/project/public/` with `staticFile(...)`) for `<OffthreadVideo>` and `/usr/local/bin/whisper-transcribe` so you never waste time re-cleaning or transcribing noisy raw audio. Only copy/normalize `path` manually if `enhanceMedia` is `false` or `enhancedPath` is absent.
+6. ATTACHED FOOTAGE, MULTI-CLIP UNDERSTANDING, ARRANGEMENT & MEMORY SAFETY:
+   - Check `/workspace/assets/CLIPS_ANALYSIS.json`, `/workspace/assets/ENHANCEMENT_REPORT.json`, and `/workspace/assets/MANIFEST.json`.
+   - **MULTI-CLIP MODE (`CLIPS_ANALYSIS.json` `clipCount > 1`):**
+     - Read `/workspace/assets/CLIPS_ANALYSIS.json`, inspect each clip's `contactSheet` (`public/clips_meta/clip_XX_sheet.jpg`) and `transcriptText` so you understand what happens in every clip.
+     - **Arrange & Merge Intelligently:** Order/sequence clips into the strongest creator story (Hook -> Context -> Value/Demo -> Proof -> CTA) using `<Series>` over the normalized `publicFile` clips OR using `merged_clips.mp4` (`merged_transcript.json`) when sequential order fits best.
+     - Trim dead gaps cleanly, layer crisp 2D motion callout cards, lower thirds, and synced captions across cuts.
+   - When `instructions.enhanceMedia` is enabled (default `true`), attached user videos/audio/images have ALREADY been quality-inspected, background voice noise removed via **DeepFilterNet3**, brightness/color beauty balanced, loudness mastered to `-14 LUFS`, and normalized into `public/` (`enhancedPath`).
+   - Prefer `enhancedPath` (already in `/workspace/project/public/` with `staticFile(...)`) for `<OffthreadVideo>` and `/usr/local/bin/whisper-transcribe` so you never waste time re-cleaning noisy raw audio.
    - Always use Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
    - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
 7. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).

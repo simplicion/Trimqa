@@ -1294,6 +1294,133 @@ void main() {
       }
     });
 
+    testWidgets('Create2dVideoSheet accepts 6 multi-clip videos (900 MB total), auto-compresses each, and blocks >1 GB total',
+        (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('trimqa_multiclip_1gb_');
+      try {
+        final okClips = <String>[];
+        for (int i = 0; i < 6; i++) {
+          final f = File('${tmp.path}/clip_$i.mp4');
+          final raf = f.openSync(mode: FileMode.write);
+          raf.truncateSync(150 * 1024 * 1024); // 6 x 150 MB = 900 MB <= 1024 MB
+          raf.closeSync();
+          okClips.add(f.path);
+        }
+        final overflowClip = File('${tmp.path}/clip_overflow.mp4');
+        final overRaf = overflowClip.openSync(mode: FileMode.write);
+        overRaf.truncateSync(160 * 1024 * 1024); // 900 + 160 = 1060 MB > 1 GB
+        overRaf.closeSync();
+
+        int compressCount = 0;
+        MediaEngineService.testVoiceoverDirOverride = tmp.path;
+        MediaEngineService.testCompressVideoOverride = ({
+          required String sourcePath,
+          required String destPath,
+          int maxBytes = 280 * 1024 * 1024,
+          int maxChunks = 12,
+          void Function(double progress)? onProgress,
+        }) async {
+          compressCount++;
+          final out = File('${tmp.path}/compressed_$compressCount.mp4');
+          out.writeAsBytesSync(List<int>.filled(2048, compressCount));
+          onProgress?.call(1.0);
+          return (
+            paths: [out.path],
+            compressed: true,
+            chunked: false,
+            totalBytes: 2048,
+          );
+        };
+
+        final snap = VideoAgentAccountsSnapshot(
+          hasConnectedAgent: true,
+          defaultProvider: VideoAgentProvider.antigravity,
+          accounts: const [
+            VideoAgentAccount(
+              provider: VideoAgentProvider.antigravity,
+              connected: true,
+              status: 'CONNECTED',
+              isDefault: true,
+            ),
+          ],
+        );
+        final api = _CapturingVideoAgentApi();
+
+        // 1) 6 clips = 900 MB -> all accepted & compressed automatically
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              videoAgentApiProvider.overrideWithValue(api),
+              videoAgentAccountsProvider.overrideWith((ref) async => snap),
+              videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+              videoAgentStylesProvider.overrideWith((ref) async => const []),
+              videoRenderJobsProvider.overrideWith((ref) async => const []),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Create2dVideoSheet(
+                  snapshot: snap,
+                  projectId: 'p1',
+                  initialAttachmentPaths: okClips,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.runAsync(() async {
+          for (int i = 0; i < 80 && api.uploadedPaths.length < 6; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(compressCount, equals(6));
+        expect(api.uploadedPaths.length, equals(6));
+        expect(find.textContaining('exceeds the 1 GB'), findsNothing);
+
+        // 2) Adding a 7th clip pushing total > 1 GB -> rejected with reduce/trim warning
+        compressCount = 0;
+        api.uploadedPaths.clear();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              videoAgentApiProvider.overrideWithValue(api),
+              videoAgentAccountsProvider.overrideWith((ref) async => snap),
+              videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+              videoAgentStylesProvider.overrideWith((ref) async => const []),
+              videoRenderJobsProvider.overrideWith((ref) async => const []),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Create2dVideoSheet(
+                  key: const ValueKey('overflow_sheet'),
+                  snapshot: snap,
+                  projectId: 'p1',
+                  initialAttachmentPaths: [...okClips, overflowClip.path],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.runAsync(() async {
+          for (int i = 0; i < 80 && api.uploadedPaths.length < 6; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(compressCount, equals(6));
+        expect(api.uploadedPaths.length, equals(6));
+        expect(find.textContaining('exceeds the 1 GB'), findsOneWidget);
+      } finally {
+        MediaEngineService.testCompressVideoOverride = null;
+        MediaEngineService.testVoiceoverDirOverride = null;
+        tmp.deleteSync(recursive: true);
+      }
+    });
+
     test('VideoAgentApi splits files >20 MB into multipart chunks with ETag tracking and complete', () async {
       final tmp = Directory.systemTemp.createTempSync('trimqa_chunk_api_');
       try {

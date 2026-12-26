@@ -269,4 +269,31 @@ test('generates valid S3/R2 SigV4 presigned multipart chunk URLs and validates i
         () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { inputMode: 'invalid_mode' } }),
         { code: 'INVALID_INPUT_MODE' }
     );
+
+    // 6 clips totaling 900 MB succeeds; exceeding 1 GB (1024 MB) rejects cleanly with TOTAL_ATTACHMENTS_TOO_LARGE
+    const sixClips = Array.from({ length: 6 }, (_, i) => ({
+        key: `video-agent-uploads/u1/clip_${i}/part_${i}.mp4`,
+        url: `https://r2.example/part_${i}.mp4`,
+        filename: `part_${i}.mp4`,
+        mimeType: 'video/mp4',
+        sizeBytes: 150 * 1024 * 1024,
+    }));
+    const validSix = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { inputMode: 'video' },
+        sourceAssets: sixClips,
+    });
+    assert.equal(validSix.assets.length, 6);
+
+    const sevenOverGb = Array.from({ length: 7 }, (_, i) => ({
+        key: `video-agent-uploads/u1/clip_${i}/part_${i}.mp4`,
+        url: `https://r2.example/part_${i}.mp4`,
+        filename: `part_${i}.mp4`,
+        mimeType: 'video/mp4',
+        sizeBytes: 160 * 1024 * 1024,
+    }));
+    assert.throws(
+        () => validateJobInstructionsAndAssets({ userId: 'u1', sourceAssets: sevenOverGb }),
+        { code: 'TOTAL_ATTACHMENTS_TOO_LARGE' }
+    );
 });

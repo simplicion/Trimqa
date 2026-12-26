@@ -398,13 +398,6 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
         "assets": [],
     }
 
-    if not flags["enhanceMedia"] and not flags["stabilizeVolume"]:
-        report["skipped"] = True
-        report["reason"] = "enhanceMedia and stabilizeVolume toggles are disabled by user"
-        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        print("[enhance-media] Auto-enhance & volume stabilization disabled by user; skipping pre-processing.", flush=True)
-        return report
-
     if not manifest_path.exists():
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
@@ -412,6 +405,26 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
     public_dir.mkdir(parents=True, exist_ok=True)
     target_short = 1440 if flags["upscaleQuality"] == "uhd_2k" else 1080
     manifest: List[Dict[str, Any]] = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    if not flags["enhanceMedia"] and not flags["stabilizeVolume"]:
+        report["skipped"] = True
+        report["reason"] = "enhanceMedia and stabilizeVolume toggles are disabled by user"
+        # Ensure video clips still copy into public/ and build multi-clip intelligence
+        for idx, entry in enumerate(manifest, start=1):
+            src = Path(str(entry.get("path") or ""))
+            cat = str(entry.get("category") or "").lower()
+            if src.exists() and (cat == "video" or src.suffix.lower() in VIDEO_EXTS):
+                stem = re.sub(r"[^a-zA-Z0-9._-]+", "_", src.stem)[:48] or f"asset_{idx}"
+                out_name = f"clip_{idx:02d}_{stem}{src.suffix.lower()}"
+                out_video = public_dir / out_name
+                shutil.copyfile(src, out_video)
+                entry["enhancedPath"] = str(out_video)
+                entry["publicFile"] = out_name
+        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        prepare_multiclip_intelligence(manifest, assets_dir, public_dir, flags)
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print("[enhance-media] Auto-enhance disabled; prepared multi-clip metadata only.", flush=True)
+        return report
 
     for idx, entry in enumerate(manifest, start=1):
         src = Path(str(entry.get("path") or ""))
@@ -488,8 +501,12 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
                     "libx264",
                     "-preset",
                     "fast",
+                    "-profile:v",
+                    "high",
                     "-crf",
-                    "18",
+                    "20",
+                    "-x264-params",
+                    "aq-mode=3",
                     "-pix_fmt",
                     "yuv420p",
                     "-movflags",
@@ -565,8 +582,161 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
                 report["assets"].append({"filename": src.name, "category": "image", **entry["enhancement"]})
 
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    multi_report = prepare_multiclip_intelligence(manifest, assets_dir, public_dir, flags)
+    if multi_report:
+        report["multiClip"] = multi_report
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+def resolve_canvas_dims(aspect_ratio: str) -> Tuple[int, int]:
+    ar = str(aspect_ratio or "9:16").strip()
+    if ar == "16:9":
+        return (1920, 1080)
+    if ar == "1:1":
+        return (1080, 1080)
+    return (1080, 1920)
+
+
+def prepare_multiclip_intelligence(
+    manifest: List[Dict[str, Any]],
+    assets_dir: Path,
+    public_dir: Path,
+    flags: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Generates per-clip contact sheets & Whisper transcripts and, when >=2 clips exist,
+    creates a uniformly encoded merged assembly (`public/merged_clips.mp4`) plus
+    `/workspace/assets/CLIPS_ANALYSIS.json` so AI can understand & re-arrange clips."""
+    video_entries = [
+        (i, e) for i, e in enumerate(manifest, start=1)
+        if str(e.get("category") or "").lower() == "video"
+        or Path(str(e.get("path") or "")).suffix.lower() in VIDEO_EXTS
+    ]
+    if not video_entries:
+        return None
+
+    meta_dir = public_dir / "clips_meta"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    has_whisper = shutil.which("whisper-transcribe") is not None or Path("/usr/local/bin/whisper-transcribe").exists()
+    whisper_bin = "/usr/local/bin/whisper-transcribe" if Path("/usr/local/bin/whisper-transcribe").exists() else "whisper-transcribe"
+
+    clips_meta: List[Dict[str, Any]] = []
+    offset_sec = 0.0
+    combined_words: List[Dict[str, Any]] = []
+
+    for clip_num, (_, entry) in enumerate(video_entries, start=1):
+        clip_path = Path(str(entry.get("enhancedPath") or entry.get("path") or ""))
+        if not clip_path.exists():
+            continue
+        probe = ffprobe_media(clip_path)
+        dur = max(0.1, float(probe.get("durationSec") or 0.0))
+
+        sheet_rel = f"clips_meta/clip_{clip_num:02d}_sheet.jpg"
+        sheet_abs = public_dir / sheet_rel
+        step = max(0.08, 3.0 / max(1.0, dur))
+        run_cmd(
+            ["ffmpeg", "-y", "-i", str(clip_path), "-vf", f"fps={step:.4f},scale=360:-2,tile=3x1", "-frames:v", "1", "-q:v", "4", str(sheet_abs)],
+            timeout=90,
+        )
+
+        transcript_text = ""
+        transcript_rel: Optional[str] = None
+        if probe.get("hasAudio") and has_whisper:
+            tr_abs = assets_dir / f"clip_{clip_num:02d}_transcript.json"
+            rc_w, _, _ = run_cmd([whisper_bin, "--audio", str(clip_path), "--out", str(tr_abs)], timeout=240)
+            if rc_w == 0 and tr_abs.exists():
+                try:
+                    tr_json = json.loads(tr_abs.read_text(encoding="utf-8"))
+                    transcript_text = str(tr_json.get("text") or "").strip()
+                    transcript_rel = f"/workspace/assets/{tr_abs.name}"
+                    for w in tr_json.get("words") or []:
+                        if isinstance(w, dict):
+                            combined_words.append({
+                                "clipIndex": clip_num,
+                                "word": w.get("word", ""),
+                                "start": round(float(w.get("start", 0)) + offset_sec, 3),
+                                "end": round(float(w.get("end", 0)) + offset_sec, 3),
+                            })
+                except Exception:
+                    pass
+
+        clips_meta.append({
+            "clipIndex": clip_num,
+            "filename": str(entry.get("filename") or clip_path.name),
+            "publicFile": entry.get("publicFile"),
+            "path": str(clip_path),
+            "durationSec": round(dur, 2),
+            "startOffsetSec": round(offset_sec, 2),
+            "endOffsetSec": round(offset_sec + dur, 2),
+            "width": probe.get("width"),
+            "height": probe.get("height"),
+            "hasAudio": bool(probe.get("hasAudio")),
+            "contactSheet": f"public/{sheet_rel}" if sheet_abs.exists() else None,
+            "transcriptFile": transcript_rel,
+            "transcriptText": transcript_text,
+        })
+        offset_sec += dur
+
+    merged_public: Optional[str] = None
+    if len(clips_meta) >= 2:
+        tw, th = resolve_canvas_dims(flags.get("aspectRatio", "9:16"))
+        merged_name = "merged_clips.mp4"
+        merged_abs = public_dir / merged_name
+        cmd = ["ffmpeg", "-y"]
+        filter_parts: List[str] = []
+        concat_inputs: List[str] = []
+
+        for idx, c in enumerate(clips_meta):
+            cmd.extend(["-i", str(c["path"])])
+            filter_parts.append(
+                f"[{idx}:v]scale={tw}:{th}:force_original_aspect_ratio=decrease,"
+                f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v{idx}]"
+            )
+            if c["hasAudio"]:
+                filter_parts.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo[a{idx}]")
+            else:
+                filter_parts.append(f"anullsrc=r=48000:cl=stereo:d={max(0.1, float(c['durationSec'])):.2f}[a{idx}]")
+            concat_inputs.append(f"[v{idx}][a{idx}]")
+
+        n_clips = len(clips_meta)
+        filter_parts.append(f"{''.join(concat_inputs)}concat=n={n_clips}:v=1:a=1[vout][aout]")
+        cmd.extend([
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map", "[vout]",
+            "-map", "[aout]",
+            "-c:v", "libx264",
+            "-preset", "fast",
+            "-profile:v", "high",
+            "-crf", "20",
+            "-x264-params", "aq-mode=3",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "160k",
+            "-movflags", "+faststart",
+            str(merged_abs),
+        ])
+        rc_m, _, _ = run_cmd(cmd, timeout=1800)
+        if rc_m == 0 and merged_abs.exists() and merged_abs.stat().st_size > 2048:
+            merged_public = merged_name
+            if combined_words:
+                (assets_dir / "merged_transcript.json").write_text(
+                    json.dumps({
+                        "text": " ".join(c["transcriptText"] for c in clips_meta if c["transcriptText"]).strip(),
+                        "durationSec": round(offset_sec, 2),
+                        "words": combined_words,
+                    }, indent=2),
+                    encoding="utf-8",
+                )
+
+    analysis = {
+        "clipCount": len(clips_meta),
+        "totalDurationSec": round(offset_sec, 2),
+        "mergedPublicFile": merged_public,
+        "clips": clips_meta,
+    }
+    (assets_dir / "CLIPS_ANALYSIS.json").write_text(json.dumps(analysis, indent=2), encoding="utf-8")
+    return analysis
 
 
 def enhance_post_render(input_mp4: Path, output_mp4: Path, flags: Dict[str, Any]) -> None:
@@ -621,9 +791,19 @@ def enhance_post_render(input_mp4: Path, output_mp4: Path, flags: Dict[str, Any]
         "-c:v",
         "libx264",
         "-preset",
-        "fast",
+        "medium",
+        "-profile:v",
+        "high",
+        "-level",
+        "4.2",
         "-crf",
-        "18",
+        "21",
+        "-x264-params",
+        "aq-mode=3:psy-rd=1.0,0.15",
+        "-maxrate",
+        "6500k",
+        "-bufsize",
+        "13000k",
         "-pix_fmt",
         "yuv420p",
         "-movflags",
@@ -633,7 +813,7 @@ def enhance_post_render(input_mp4: Path, output_mp4: Path, flags: Dict[str, Any]
         if flags["stabilizeVolume"]:
             loud = measure_loudness_lufs(input_mp4)
             cmd.extend(["-af", build_stabilize_audio_chain(loud, stabilize=True)])
-        cmd.extend(["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"])
+        cmd.extend(["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"])
     cmd.append(str(output_mp4))
 
     print(

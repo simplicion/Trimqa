@@ -806,7 +806,7 @@ export async function createRenderJob(params: {
             instructions: validatedInstructions,
             sourceAssetUrls: validatedAssets.length > 0
                 ? validatedAssets.map((a) => a.url)
-                : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 18) : []),
+                : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 24) : []),
             status: 'QUEUED',
             progressPercent: 0,
             progressMessage: initialProgressMessage,

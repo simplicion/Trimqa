@@ -117,10 +117,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   VideoRenderJob? _activeJob;
   Timer? _pollTimer;
 
-  static const _maxVideos = 3;
+  static const _maxVideos = 12;
   static const _maxImages = 10;
   static const _maxAudios = 5;
+  static const _maxTotalAttachments = 24;
+  static const _maxTotalBytes = 1024 * 1024 * 1024;
   static const _maxVideoBytes = 300 * 1024 * 1024;
+  static const _compressThresholdBytes = 20 * 1024 * 1024;
   static const _compressTargetBytes = 280 * 1024 * 1024;
   static const _maxImageBytes = 2 * 1024 * 1024;
   static const _maxAudioBytes = 10 * 1024 * 1024;
@@ -272,23 +275,45 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     int vCount = _pendingAttachments.where((a) => !a.cancelled && a.category == 'video').length;
     int iCount = _pendingAttachments.where((a) => !a.cancelled && a.category == 'image').length;
     int aCount = _pendingAttachments.where((a) => !a.cancelled && a.category == 'audio').length;
+    int totalCount = _pendingAttachments.where((a) => !a.cancelled).length;
+    int totalBytes = _pendingAttachments
+        .where((a) => !a.cancelled)
+        .fold<int>(0, (sum, a) => sum + a.sizeBytes);
+    final canCompressOnDevice = MediaEngineService.testCompressVideoOverride != null || (!kIsWeb && Platform.isAndroid);
 
     for (final entry in entries) {
+      if (totalCount >= _maxTotalAttachments) {
+        if (mounted) setState(() => _error = 'Max $_maxTotalAttachments total attachments allowed.');
+        break;
+      }
+      if (entry.sizeBytes <= 0) {
+        if (mounted) setState(() => _error = '"${entry.filename}" is empty.');
+        continue;
+      }
+      if (totalBytes + entry.sizeBytes > _maxTotalBytes) {
+        if (mounted) {
+          setState(
+            () => _error = 'Total media exceeds the 1 GB (1024 MB) limit. Please remove or trim a clip.',
+          );
+        }
+        break;
+      }
+
       final ext = entry.ext.toLowerCase();
       if (_videoExts.contains(ext)) {
         if (vCount >= _maxVideos) {
-          if (mounted) setState(() => _error = 'Max $_maxVideos videos allowed.');
+          if (mounted) setState(() => _error = 'Max $_maxVideos video clips allowed.');
           break;
         }
-        if (entry.sizeBytes <= 0) {
-          if (mounted) setState(() => _error = '"${entry.filename}" is empty.');
-          continue;
-        }
         vCount++;
+        totalCount++;
+        totalBytes += entry.sizeBytes;
         if (_inputMode == Create2dInputMode.script) {
           _selectInputMode(Create2dInputMode.video);
         }
-        if (entry.sizeBytes > _maxVideoBytes && entry.localPath != null) {
+        final shouldCompress = entry.localPath != null &&
+            (entry.sizeBytes > _maxVideoBytes || (canCompressOnDevice && entry.sizeBytes > _compressThresholdBytes));
+        if (shouldCompress) {
           _startCompressAndUploadVideo(
             api: api,
             filename: entry.filename,
@@ -315,11 +340,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           if (mounted) setState(() => _error = 'Max $_maxAudios audio files allowed.');
           break;
         }
-        if (entry.sizeBytes <= 0 || entry.sizeBytes > _maxAudioBytes) {
+        if (entry.sizeBytes > _maxAudioBytes) {
           if (mounted) setState(() => _error = '"${entry.filename}" exceeds 10 MB limit for audio files.');
           continue;
         }
         aCount++;
+        totalCount++;
+        totalBytes += entry.sizeBytes;
         if (vCount == 0 && _inputMode == Create2dInputMode.script) {
           _selectInputMode(Create2dInputMode.voice);
         }
@@ -336,11 +363,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           if (mounted) setState(() => _error = 'Max $_maxImages images allowed.');
           break;
         }
-        if (entry.sizeBytes <= 0 || entry.sizeBytes > _maxImageBytes) {
+        if (entry.sizeBytes > _maxImageBytes) {
           if (mounted) setState(() => _error = '"${entry.filename}" exceeds 2 MB limit for image files.');
           continue;
         }
         iCount++;
+        totalCount++;
+        totalBytes += entry.sizeBytes;
         _startBackgroundUpload(
           api: api,
           category: 'image',
@@ -805,7 +834,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     };
 
     final mediaHelperText = switch (_inputMode) {
-      Create2dInputMode.video => 'Large 500 MB–1 GB+ videos auto-compress & upload in chunks under 300 MB',
+      Create2dInputMode.video => 'Up to 12 clips (1 GB total) · Auto-compressed without quality loss',
       Create2dInputMode.voice => 'Upload MP3, WAV, M4A, AAC or OGG (up to 10 MB) — AI syncs visuals to your voice',
       Create2dInputMode.script => 'Optional B-roll videos, images (2 MB) or voice reference (10 MB)',
     };

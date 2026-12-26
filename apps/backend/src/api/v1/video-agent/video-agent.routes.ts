@@ -468,7 +468,7 @@ router.post('/calendar-automation/:id/publish-delayed', async (req: Authenticate
 
 const upload = multer({
     dest: path.join(os.tmpdir(), 'trimqa-video-agent-uploads'),
-    limits: { fileSize: ATTACHMENT_LIMITS.video.maxBytes }, // Enforces 300 MB hard cap at transport layer
+    limits: { fileSize: ATTACHMENT_LIMITS.video.maxBytes },
 });
 
 // ─── Private Per-User Media Attachment Upload (Video / Image / Audio) ─────────
@@ -477,8 +477,9 @@ router.get('/upload-limits', (_req: AuthenticatedRequest, res: Response) => {
     return res.json({
         success: true,
         maxDurationSec: 300,
+        maxTotalMb: 1024,
         limits: {
-            video: { maxFiles: ATTACHMENT_LIMITS.video.maxFiles, maxMb: 300 },
+            video: { maxFiles: ATTACHMENT_LIMITS.video.maxFiles, maxMb: 500, maxTotalMb: 1024 },
             image: { maxFiles: ATTACHMENT_LIMITS.image.maxFiles, maxMb: 2 },
             audio: { maxFiles: ATTACHMENT_LIMITS.audio.maxFiles, maxMb: 10 },
         },

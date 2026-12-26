@@ -38,11 +38,11 @@ export type AttachmentCategory = 'video' | 'image' | 'audio';
 
 export const ATTACHMENT_LIMITS = {
     video: {
-        maxFiles: 3,
-        maxBytes: 300 * 1024 * 1024, // 300 MB per video
+        maxFiles: 12,
+        maxBytes: 500 * 1024 * 1024, // 500 MB max per compressed video asset (total batch capped at 1 GB)
         extensions: new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v']),
         mimePrefixes: ['video/'],
-        label: 'Videos (MP4, MOV, WebM, MKV, M4V — max 3 files, 300 MB each)',
+        label: 'Videos (MP4, MOV, WebM, MKV, M4V — up to 12 clips, 1 GB total)',
     },
     image: {
         maxFiles: 10,
@@ -60,8 +60,8 @@ export const ATTACHMENT_LIMITS = {
     },
 } as const;
 
-export const MAX_TOTAL_ATTACHMENTS = 18;
-export const MAX_TOTAL_ATTACHMENT_BYTES = 950 * 1024 * 1024;
+export const MAX_TOTAL_ATTACHMENTS = 24;
+export const MAX_TOTAL_ATTACHMENT_BYTES = 1024 * 1024 * 1024; // 1 GB total batch cap
 
 export interface ValidatedAttachment {
     key: string;
@@ -266,7 +266,7 @@ export function validateAttachmentList(params: {
             throw new VideoAgentGuardError(
                 413,
                 'TOTAL_ATTACHMENTS_TOO_LARGE',
-                'Total attached media exceeds 950 MB limit.'
+                'Total attached media exceeds 1 GB (1024 MB) limit. Please remove or trim a clip.'
             );
         }
 

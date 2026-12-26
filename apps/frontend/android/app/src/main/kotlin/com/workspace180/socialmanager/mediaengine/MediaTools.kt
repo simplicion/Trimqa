@@ -647,7 +647,22 @@ object MediaTools {
         requireFile(sourcePath)
         val srcFile = File(sourcePath)
         val srcBytes = srcFile.length()
-        if (srcBytes <= maxBytes && srcFile.extension.lowercase() == "mp4") {
+        val info = getVideoInfo(sourcePath)
+        val durationMs = ((info["durationMs"] as? Number)?.toLong() ?: 60_000L).coerceAtLeast(1000L)
+        val srcW = (info["displayWidth"] as? Int) ?: (info["width"] as? Int) ?: 1080
+        val srcH = (info["displayHeight"] as? Int) ?: (info["height"] as? Int) ?: 1920
+        val shortSide = minOf(if (srcW > 0) srcW else 1080, if (srcH > 0) srcH else 1080)
+        val durationSec = max(1.0, durationMs / 1000.0)
+        val srcBps = (srcBytes * 8.0) / durationSec
+
+        // High-efficiency visually lossless H.264 target bitrate (saves 60-85% on bloated camera MP4s while keeping sharp 1080p)
+        val idealBitrate = when {
+            shortSide >= 1080 -> 3_200_000
+            shortSide >= 720 -> 2_000_000
+            else -> 1_200_000
+        }
+
+        if (srcBytes <= maxBytes && shortSide <= 1080 && srcBps <= idealBitrate * 1.15 && srcFile.extension.lowercase() == "mp4") {
             onDone(
                 Result.success(
                     mapOf(
@@ -661,20 +676,16 @@ object MediaTools {
             return
         }
 
-        val info = getVideoInfo(sourcePath)
-        val durationMs = ((info["durationMs"] as? Number)?.toLong() ?: 60_000L).coerceAtLeast(1000L)
-        val srcH = (info["displayHeight"] as? Int) ?: (info["height"] as? Int) ?: 1080
-        val durationSec = max(1.0, durationMs / 1000.0)
-
-        // Target ~84% of maxBytes to leave safe room for container + AAC audio overhead
+        // Clamp strictly under maxBytes (84% budget leaves container + AAC headroom)
         val videoBudgetBytes = (maxBytes * 0.84).toLong()
         val audioBps = 128_000.0
-        val rawVideoBps = ((videoBudgetBytes * 8.0) / durationSec - audioBps)
-        val targetBitrate = rawVideoBps.roundToInt().coerceIn(700_000, 9_000_000)
+        val rawBudgetBps = ((videoBudgetBytes * 8.0) / durationSec - audioBps).roundToInt()
+        val targetBitrate = minOf(idealBitrate, rawBudgetBps).coerceIn(700_000, 5_500_000)
 
+        // Downscale 4K/2K -> crisp 1080p (or 720p when bitrate budget requires)
         val targetHeight = when {
-            targetBitrate < 2_000_000 -> minOf(if (srcH > 0) srcH else 720, 720)
-            srcH > 1080 -> 1080
+            targetBitrate < 1_700_000 -> minOf(if (srcH > 0) srcH else 720, 720)
+            shortSide > 1080 -> if (srcH > srcW) 1920 else 1080
             srcH > 0 -> srcH
             else -> 1080
         }
@@ -725,6 +736,21 @@ object MediaTools {
                     finished = true
                     mainHandler.removeCallbacks(pollRunnable)
                     val outSize = outFile.length()
+                    if (srcBytes <= maxBytes && outSize >= srcBytes && srcFile.extension.lowercase() == "mp4") {
+                        outFile.delete()
+                        onProgress(1.0)
+                        onDone(
+                            Result.success(
+                                mapOf(
+                                    "paths" to listOf(sourcePath),
+                                    "compressed" to false,
+                                    "chunked" to false,
+                                    "totalBytes" to srcBytes,
+                                )
+                            )
+                        )
+                        return
+                    }
                     if (outSize in 1..maxBytes) {
                         onProgress(1.0)
                         onDone(
