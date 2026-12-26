@@ -111,9 +111,18 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-// Static file serving for uploads
+// Static file serving for uploads (enforce nosniff + attachment for non-media files)
+const SAFE_INLINE_UPLOAD_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v', '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf']);
 const uploadsDir = path.resolve(process.cwd(), 'uploads');
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', express.static(uploadsDir, {
+    setHeaders: (res, filePath) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        const ext = path.extname(filePath).toLowerCase();
+        if (!SAFE_INLINE_UPLOAD_EXTS.has(ext)) {
+            res.setHeader('Content-Disposition', 'attachment');
+        }
+    },
+}));
 
 // Wire automatic JPEG + aspect-ratio normalization & automated carousel storage
 // (uses R2 when configured; otherwise writes into local /uploads so every path works seamlessly).
@@ -284,7 +293,8 @@ app.get('/api/billing', protect, async (req: AuthenticatedRequest, res: Response
             enabledApps: status.canAccess ? ['social-media', 'social_media'] : [],
         });
     } catch (err: any) {
-        return res.status(500).json({ success: false, error: 'BILLING_CHECK_FAILED', message: err.message });
+        console.error('[Billing] check failed:', err?.message || err);
+        return res.status(500).json({ success: false, error: 'BILLING_CHECK_FAILED', message: 'Could not verify subscription status.' });
     }
 });
 
@@ -300,10 +310,14 @@ app.use('/internal/video-agent', videoAgentInternalRouter);
 // ─── Error Handling ───────────────────────────────────────────────────────────
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     console.error('[Trimqa Error]:', err);
-    res.status(err.status || err.statusCode || 500).json({
+    const status = Number(err?.status || err?.statusCode) || 500;
+    const isServerErr = status >= 500;
+    res.status(status).json({
         success: false,
         code: err.code || 'INTERNAL_ERROR',
-        error: err.message || 'An unexpected server error occurred',
+        error: isServerErr
+            ? 'An unexpected server error occurred'
+            : (err.message || 'Request error'),
     });
 });
 

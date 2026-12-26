@@ -24,9 +24,18 @@ function getUploadSigningSecret(): string {
     return '180_social_studio_upload_dev_secret';
 }
 
+const BLOCKED_UPLOAD_EXTENSIONS = new Set([
+    '.html', '.htm', '.xhtml', '.svg', '.js', '.mjs', '.cjs', '.php', '.asp', '.aspx', '.jsp', '.sh', '.bat', '.cmd', '.ps1', '.exe',
+]);
+
 function safeFilename(rawKey: string): string {
     const base = path.basename(String(rawKey || '')).replace(/[^a-zA-Z0-9._-]/g, '_');
-    return base.length > 0 ? base : `upload_${Date.now()}`;
+    const clean = base.length > 0 ? base : `upload_${Date.now()}`;
+    const ext = path.extname(clean).toLowerCase();
+    if (BLOCKED_UPLOAD_EXTENSIONS.has(ext)) {
+        return `${clean}.bin`;
+    }
+    return clean;
 }
 
 function signUploadKey(filename: string, expMs: number): string {
@@ -48,7 +57,8 @@ const storage = multer.diskStorage({
     destination: (req, file, cb) => cb(null, uploadsDir),
     filename: (req, file, cb) => {
         const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-        const ext = path.extname(file.originalname) || '';
+        const rawExt = path.extname(file.originalname || '').toLowerCase();
+        const ext = BLOCKED_UPLOAD_EXTENSIONS.has(rawExt) ? '.bin' : rawExt;
         cb(null, `${unique}${ext}`);
     },
 });
@@ -76,7 +86,8 @@ router.get('/presigned-url', protect, (req: AuthenticatedRequest, res: Response)
             key: filename,
         });
     } catch (err: any) {
-        return res.status(500).json({ success: false, error: err.message });
+        console.error('[FilesRoutes] presigned-url error:', err?.message || err);
+        return res.status(500).json({ success: false, error: 'PRESIGNED_URL_FAILED' });
     }
 });
 
@@ -103,7 +114,8 @@ router.post('/upload', protect, upload.single('file'), (req: AuthenticatedReques
             },
         });
     } catch (err: any) {
-        return res.status(500).json({ success: false, error: err.message });
+        console.error('[FilesRoutes] upload error:', err?.message || err);
+        return res.status(500).json({ success: false, error: 'UPLOAD_FAILED' });
     }
 });
 
@@ -135,10 +147,12 @@ router.put('/upload-direct', async (req: Request, res: Response, next) => {
         });
 
         writeStream.on('error', (err) => {
-            return res.status(500).json({ success: false, error: err.message });
+            console.error('[FilesRoutes] upload-direct stream error:', err?.message || err);
+            return res.status(500).json({ success: false, error: 'UPLOAD_FAILED' });
         });
     } catch (err: any) {
-        return res.status(500).json({ success: false, error: err.message });
+        console.error('[FilesRoutes] upload-direct error:', err?.message || err);
+        return res.status(500).json({ success: false, error: 'UPLOAD_FAILED' });
     }
 });
 

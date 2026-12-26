@@ -89,7 +89,8 @@ router.get("/stock/search", async (req, res) => {
       warnings: Array.from(new Set([...warnings, ...fv.warnings, ...fp.warnings])),
     });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
+    console.error("[media-editor] stock/search failed:", err?.message || err);
+    return res.status(500).json({ success: false, error: "STOCK_SEARCH_FAILED" });
   }
 });
 
@@ -295,7 +296,8 @@ router.get("/stock/unified", async (req, res) => {
     });
 
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
+    console.error("[media-editor] stock/unified failed:", err?.message || err);
+    return res.status(500).json({ success: false, error: "STOCK_SEARCH_FAILED" });
   }
 });
 
@@ -318,7 +320,8 @@ router.get("/stock/music", async (req, res) => {
     });
     return res.status(200).json({ success: true, ...result });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: "MUSIC_SEARCH_FAILED", message: err?.message || String(err) });
+    console.error("[media-editor] stock/music failed:", err?.message || err);
+    return res.status(500).json({ success: false, error: "MUSIC_SEARCH_FAILED", message: "Music search is temporarily unavailable." });
   }
 });
 

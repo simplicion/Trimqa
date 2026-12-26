@@ -13,9 +13,9 @@ import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
 import '../video_agent/providers/video_agent_providers.dart';
-import '../video_agent/widgets/edit_destination_sheet.dart';
 import '../video_agent/widgets/render_jobs_section.dart';
 import 'studio_drafts_service.dart';
+import 'studio_feature_flags.dart';
 import 'teleprompter_setup_sheet.dart';
 import 'video_thumbnails.dart';
 
@@ -64,24 +64,26 @@ class StudioScreen extends ConsumerWidget {
                     onTap: () => showTeleprompterSetupSheet(context, projectId: projectId),
                   ),
                 ),
-                SizedBox(width: 10),
+                const SizedBox(width: 10),
                 Expanded(
                   child: _Action(
-                    icon: Icons.movie_edit,
-                    label: 'Edit a video',
-                    hint: 'Timeline or AI 2D',
-                    onTap: () => showEditDestinationSheet(
-                      context,
-                      ref,
-                      projectId: projectId,
-                      onOpenTimelineEditor: () => context.push(
-                        '/studio/session${projectId == null ? '' : '?projectId=$projectId'}',
-                        extra: const {'autoPickGallery': true},
-                      ),
-                    ),
+                    icon: Icons.auto_awesome_motion_rounded,
+                    label: 'AI 2D Motion Studio',
+                    hint: 'Claude, Antigravity & Devin',
+                    onTap: () => open2dAnimationFlow(context, ref, projectId: projectId),
                   ),
                 ),
               ]),
+              const SizedBox(height: 10),
+              _TimelineComingSoonBanner(
+                onTap: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Timeline Editor (On-Device) is coming soon. Use AI 2D Motion Studio above.'),
+                    ),
+                  );
+                },
+              ),
               const RenderJobsSection(),
 
               // Saved Video Drafts
@@ -104,7 +106,31 @@ class StudioScreen extends ConsumerWidget {
                       final draft = drafts[idx];
                       return _DraftCard(
                         draft: draft,
-                        onResume: () => context.push('/studio/session', extra: {'draft': draft}),
+                        onResume: () {
+                          if (StudioFeatureFlags.timelineEditor) {
+                            context.push('/studio/session', extra: {'draft': draft});
+                            return;
+                          }
+                          final path = draft.sourcePath.trim();
+                          if (path.isNotEmpty) {
+                            open2dAnimationFlow(
+                              context,
+                              ref,
+                              projectId: projectId,
+                              initialPrompt: draft.title.trim().isNotEmpty
+                                  ? 'Enhance "${draft.title}" with AI 2D motion graphics and crisp captions.'
+                                  : null,
+                              initialAttachmentPaths: [path],
+                              initialVoiceMode: 'original_audio',
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Timeline Editor (On-Device) is coming soon.'),
+                              ),
+                            );
+                          }
+                        },
                         onDelete: () async {
                           final ok = await confirm(
                             context,
@@ -380,6 +406,24 @@ class _DraftThumbnail extends StatelessWidget {
       );
 }
 
+class TimelineEditorComingSoonScreen extends StatelessWidget {
+  const TimelineEditorComingSoonScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Timeline Editor')),
+      body: EmptyView(
+        icon: Icons.movie_edit,
+        title: 'Timeline Editor is Coming Soon',
+        message: 'On-device multi-track editing is under development. Use AI 2D Motion Studio in Studio to edit and enhance your videos.',
+        actionLabel: 'Back',
+        onAction: () => Navigator.of(context).maybePop(),
+      ),
+    );
+  }
+}
+
 class _Action extends StatelessWidget {
   const _Action({required this.icon, required this.label, required this.hint, required this.onTap});
   final IconData icon;
@@ -390,11 +434,96 @@ class _Action extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SectionCard(
         onTap: onTap,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: AppTheme.primary, size: 28),
-          SizedBox(height: 12),
-          Text(label, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-          Text(hint, style: Theme.of(context).textTheme.labelSmall),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: AppTheme.primary, size: 28),
+            const SizedBox(height: 12),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            Text(
+              hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ],
+        ),
       );
+}
+
+class _TimelineComingSoonBanner extends StatelessWidget {
+  const _TimelineComingSoonBanner({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SectionCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: AppTheme.textMuted.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(Icons.movie_edit, color: AppTheme.textMuted, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Timeline Editor (On-Device)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Multi-track trim cuts, captions & local device export',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: AppTheme.warning.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.55)),
+            ),
+            child: Text(
+              'Coming Soon',
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                color: AppTheme.warning,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

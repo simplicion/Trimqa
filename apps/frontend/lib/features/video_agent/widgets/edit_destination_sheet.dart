@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../studio/studio_feature_flags.dart';
 import '../providers/video_agent_providers.dart';
 
 /// Shared choice sheet shown after shooting a clip or tapping "Edit Video"
@@ -81,14 +82,28 @@ Future<void> showEditDestinationSheet(
           const SizedBox(height: 16),
           _EditorChoiceCard(
             icon: Icons.movie_edit,
-            accent: AppTheme.success,
+            accent: StudioFeatureFlags.timelineEditor ? AppTheme.success : AppTheme.textMuted,
             surfaceColor: cardBg,
             borderColor: border,
             textPrimary: textPrimary,
             textSecondary: textSecondary,
             title: 'Timeline Editor (On-Device)',
-            subtitle: 'Trim clips, split cuts, color filters & fast device export.',
-            onTap: () => Navigator.of(ctx).pop('timeline'),
+            subtitle: StudioFeatureFlags.timelineEditor
+                ? 'Trim clips, split cuts, color filters & fast device export.'
+                : 'Multi-track cuts & device export are coming soon.',
+            badgeText: StudioFeatureFlags.timelineEditor ? null : 'Coming Soon',
+            onTap: () {
+              if (StudioFeatureFlags.timelineEditor) {
+                Navigator.of(ctx).pop('timeline');
+              } else {
+                Navigator.of(ctx).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Timeline Editor (On-Device) is coming soon. Use AI 2D Motion Studio instead.'),
+                  ),
+                );
+              }
+            },
           ),
           const SizedBox(height: 10),
           _EditorChoiceCard(
@@ -174,6 +189,7 @@ class _EditorChoiceCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.badgeText,
   });
 
   final IconData icon;
@@ -185,6 +201,7 @@ class _EditorChoiceCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final String? badgeText;
 
   @override
   Widget build(BuildContext context) {
@@ -215,13 +232,45 @@ class _EditorChoiceCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: textPrimary)),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: textPrimary),
+                          ),
+                        ),
+                        if (badgeText != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppTheme.warning.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.55)),
+                            ),
+                            child: Text(
+                              badgeText!,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                color: AppTheme.warning,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                     const SizedBox(height: 3),
                     Text(subtitle, style: TextStyle(fontSize: 12, color: textSecondary)),
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: textSecondary),
+              if (badgeText == null) Icon(Icons.chevron_right_rounded, color: textSecondary),
             ],
           ),
         ),

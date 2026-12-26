@@ -2041,7 +2041,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                     ListTile(
                       leading: Icon(Icons.video_library_rounded, color: AppTheme.primary),
                       title: Text('Pick Raw Footage from Gallery'),
-                      subtitle: Text('Choose Timeline Editor or Cloud AI 2D Enhancement'),
+                      subtitle: Text('Enhance with AI 2D Motion Studio (Timeline Editor coming soon)'),
                       onTap: () => Navigator.pop(ctx, 'gallery'),
                     ),
                     ListTile(

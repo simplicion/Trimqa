@@ -37,7 +37,6 @@ class ProjectSection {
   static const all = [
     ProjectSection('auto_clipper', 'Auto Clipper', Icons.movie_filter_rounded),
     ProjectSection('shared_content', 'Shared Content', Icons.share_rounded),
-    ProjectSection('publishing', 'Publishing', Icons.send_rounded),
   ];
 
   static ProjectSection? byTab(String tab) =>
@@ -45,12 +44,12 @@ class ProjectSection {
       switch (tab) {
         'content' => const ProjectSection(
           'content',
-          'Content',
+          'Content & Publishing',
           Icons.view_list_rounded,
         ),
         'publishing' => const ProjectSection(
           'publishing',
-          'Publishing',
+          'Content & Publishing',
           Icons.send_rounded,
         ),
         'brand' => const ProjectSection(
@@ -726,9 +725,7 @@ class _OverviewState extends ConsumerState<_Overview> {
                     label: s.label,
                     color: s.tab == 'auto_clipper'
                         ? AppTheme.textMuted
-                        : s.tab == 'publishing'
-                            ? AppTheme.accent
-                            : AppTheme.primary,
+                        : AppTheme.primary,
                     badgeText: s.tab == 'auto_clipper' ? 'SOON' : null,
                     badgeCount: s.tab == 'shared_content'
                         ? (ref

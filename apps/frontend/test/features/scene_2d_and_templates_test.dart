@@ -243,20 +243,17 @@ void main() {
     expect((beats.first as Map)['headline'], 'Why Ads Fail');
   });
 
-  appTest('Studio tab opens 2D engine picker and Ai2dCreatorSheet 20-template search filters cleanly', (tester) async {
+  appTest('Studio tab shows AI 2D Motion Studio + Timeline Coming Soon and opens 2D engine picker', (tester) async {
     StudioFeatureFlags.ai2dVideo = true;
     addTearDown(StudioFeatureFlags.resetDefaults);
     await pumpApp(tester, seededBackend(), location: '/studio');
     await settle(tester);
 
-    expect(find.text('AI 2D Video'), findsNothing);
-    expect(find.text('Edit a video'), findsOneWidget);
-    await tester.tap(find.text('Edit a video'));
-    await settle(tester);
-
+    expect(find.text('Edit a video'), findsNothing);
     expect(find.text('AI 2D Motion Studio'), findsOneWidget);
-    expect(find.text('Claude Code, Antigravity & Devin'), findsOneWidget);
-    await tester.tap(find.text('Or create AI video from prompt (no clip)'));
+    expect(find.text('Timeline Editor (On-Device)'), findsOneWidget);
+    expect(find.text('Coming Soon'), findsOneWidget);
+    await tester.tap(find.text('AI 2D Motion Studio'));
     await settle(tester);
 
     expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
@@ -275,7 +272,7 @@ void main() {
     Navigator.of(tester.element(find.text('Choose your 2D Video Engine'))).pop();
     await settle(tester);
 
-    showAi2dCreatorSheet(tester.element(find.text('Edit a video')));
+    showAi2dCreatorSheet(tester.element(find.text('AI 2D Motion Studio')));
     await settle(tester);
 
     expect(find.text('Pro Templates (20)'), findsOneWidget);

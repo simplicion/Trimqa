@@ -115,29 +115,48 @@ class _EngineCreditsStrip extends ConsumerWidget {
     final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
-    const providers = [
+    final ordered = [
       VideoAgentProvider.antigravity,
       VideoAgentProvider.claudeCode,
       VideoAgentProvider.devin,
-    ];
+    ]..sort((a, b) {
+        final accA = snapshot.accountFor(a);
+        final accB = snapshot.accountFor(b);
+        if (accA.connected != accB.connected) {
+          return accA.connected ? -1 : 1; // Connected first, disconnected last
+        }
+        if (accA.isDefault != accB.isDefault) {
+          return accA.isDefault ? -1 : 1;
+        }
+        return 0;
+      });
 
-    return Row(
-      children: [
-        for (var i = 0; i < providers.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
-          Expanded(
-            child: _CentralProviderCard(
-              label: providers[i].shortLabel,
-              account: snapshot.accountFor(providers[i]),
-              accent: providers[i].accentColor,
-              surface: surface,
-              border: border,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-            ),
-          ),
-        ],
-      ],
+    return SingleChildScrollView(
+      key: const Key('studio.providerStrip'),
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < ordered.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              SizedBox(
+                width: 176,
+                child: _CentralProviderCard(
+                  label: ordered[i].shortLabel,
+                  account: snapshot.accountFor(ordered[i]),
+                  accent: ordered[i].accentColor,
+                  surface: surface,
+                  border: border,
+                  textPrimary: textPrimary,
+                  textSecondary: textSecondary,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

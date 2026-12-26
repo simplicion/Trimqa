@@ -20,6 +20,7 @@ import '../projects/create_project_screen.dart';
 import '../projects/projects_list_screen.dart';
 import '../studio/camera_screen.dart';
 import '../studio/studio_drafts_service.dart';
+import '../studio/studio_feature_flags.dart';
 import '../studio/studio_screen.dart';
 import '../studio/studio_session_screen.dart';
 import '../workspace/leads_screen.dart';
@@ -232,6 +233,9 @@ List<RouteBase> extraRoutes() => [
       GoRoute(
         path: '/studio/session',
         builder: (_, s) {
+          if (!StudioFeatureFlags.timelineEditor) {
+            return const TimelineEditorComingSoonScreen();
+          }
           final x = _extra(s);
           return studioSupported
               ? StudioSessionScreen(

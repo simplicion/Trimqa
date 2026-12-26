@@ -15,6 +15,7 @@ import '../dashboard/studio_dashboard_screen.dart';
 import '../projects/project_provider.dart';
 import '../studio/teleprompter_setup_sheet.dart';
 import '../studio/video_thumbnails.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
@@ -75,12 +76,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         );
         return;
       }
-      context.push(
-        '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
-        extra: {
-          'sourcePath': item.localPath,
-          'hook': item.name,
-        },
+      final localPath = item.localPath;
+      if (localPath == null || localPath.trim().isEmpty) return;
+      open2dAnimationFlow(
+        context,
+        ref,
+        projectId: activeProjectId,
+        calendarPieceId: item.pieceId,
+        initialPrompt: 'Create an animated 2D video incorporating "${item.name}".',
+        initialAttachmentPaths: [localPath],
+        initialVoiceMode: item.type == VaultItemType.audio ? 'audio_file' : null,
       );
     }
   }

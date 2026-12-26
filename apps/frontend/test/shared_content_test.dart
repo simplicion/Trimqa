@@ -13,15 +13,13 @@ import 'package:social_studio_mobile/features/shared_content/shared_content_scre
 import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
 
 void main() {
-  test('ProjectSection renames Auto Keeper to Auto Clipper and puts Shared Content & Publishing at end', () {
+  test('ProjectSection puts Auto Clipper & Shared Content on Home without separate Publishing box', () {
     final labels = ProjectSection.all.map((s) => s.label).toList();
     expect(labels.contains('Auto Keeper'), isFalse);
     expect(labels.contains('Auto Clipper'), isTrue);
     expect(labels.contains('Shared Content'), isTrue);
-    expect(labels.contains('Publishing'), isTrue);
+    expect(labels.contains('Publishing'), isFalse);
     expect(labels.indexOf('Shared Content'), labels.indexOf('Auto Clipper') + 1);
-    expect(labels.indexOf('Publishing'), labels.indexOf('Shared Content') + 1);
-    expect(labels.last, 'Publishing');
   });
 
   test('CarouselDesignSpec provides 20 distinct presets and SharedContentOutput parses R2 renderedSlides sorted', () {

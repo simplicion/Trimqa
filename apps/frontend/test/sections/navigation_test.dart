@@ -8,6 +8,7 @@ import 'package:social_studio_mobile/features/planner/planner_screen.dart';
 import 'package:social_studio_mobile/features/shell/extra_routes.dart';
 import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_screen.dart';
+import 'package:social_studio_mobile/features/studio/studio_session_screen.dart';
 import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
 
 import '../support/app_harness.dart';
@@ -159,5 +160,12 @@ void main() {
     expect(find.byType(AutoClipperComingSoonView), findsOneWidget);
     expect(find.text('COMING SOON'), findsOneWidget);
     expect(find.text('Auto Clipper'), findsWidgets);
+  });
+
+  appTest('Timeline Editor /studio/session route is locked behind Coming Soon', (tester) async {
+    await pumpApp(tester, seededBackend(), location: '/studio/session');
+    expect(find.byType(TimelineEditorComingSoonScreen), findsOneWidget);
+    expect(find.byType(StudioSessionScreen), findsNothing);
+    expect(find.text('Timeline Editor is Coming Soon'), findsOneWidget);
   });
 }

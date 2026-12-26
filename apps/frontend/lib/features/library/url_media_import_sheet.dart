@@ -36,7 +36,6 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
   final _urlController = TextEditingController();
   bool _fetchingMeta = false;
   bool _downloading = false;
-  bool _autoClipping = false;
   String? _error;
   Map<String, dynamic>? _metadata;
   bool _extractAudioOnly = false;
@@ -140,60 +139,8 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
   }
 
   Future<void> _startAutoClip() async {
-    final url = _urlController.text.trim();
-    if (url.isEmpty) return;
-
-    setState(() {
-      _autoClipping = true;
-      _error = null;
-    });
-
-    try {
-      final client = ref.read(apiClientProvider);
-      final res = await client.post(
-        '/api/v1/media-editor/ingest/auto-clip',
-        body: {
-          'url': url,
-          'maxShorts': 3,
-          'targetShortDurationSec': 35,
-          'sync': true,
-        },
-      );
-
-      if (res['success'] == true && res['result'] != null) {
-        final result = res['result'] as Map<String, dynamic>;
-        final shorts = (result['shorts'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
-
-        for (final s in shorts) {
-          final title = s['title']?.toString() ?? 'Viral Short';
-          final localPath = s['videoPath']?.toString();
-          final durSec = (s['durationSec'] as num?)?.toInt() ?? 30;
-
-          await ref.read(vaultItemsProvider.notifier).addItem(
-            name: title,
-            type: VaultItemType.video,
-            folderId: widget.targetFolderId,
-            localPath: localPath,
-            durationMs: durSec * 1000,
-            tags: ['short', 'ai-director', '9:16', 'viral'],
-          );
-        }
-
-        if (mounted) {
-          Navigator.pop(context);
-          showSuccess(context, 'AI Director created ${shorts.length} viral 9:16 shorts in Vault!');
-        }
-      } else {
-        setState(() {
-          _error = res['message']?.toString() ?? 'Auto-clip analysis failed';
-          _autoClipping = false;
-        });
-      }
-    } catch (e) {
-      setState(() {
-        _error = e.toString();
-        _autoClipping = false;
-      });
+    if (mounted) {
+      showInfo(context, 'Auto Clipper is coming soon. You can import the full video to your Library below.');
     }
   }
 
@@ -296,6 +243,7 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
                           _metadata!['thumbnail'],
                           width: 80,
                           height: 54,
+                          cacheWidth: 240,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => Container(
                             width: 80,
@@ -342,7 +290,7 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
-              onPressed: _downloading || _autoClipping || (_metadata == null && !_fetchingMeta)
+              onPressed: _downloading || (_metadata == null && !_fetchingMeta)
                   ? (_metadata == null ? _fetchMetadata : null)
                   : _startDownload,
               child: _downloading
@@ -358,18 +306,15 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
             ),
             if (_metadata != null) ...[
               const SizedBox(height: 10),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF7C3AED),
-                  foregroundColor: Colors.white,
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.textSecondary,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
-                onPressed: _downloading || _autoClipping ? null : _startAutoClip,
-                icon: _autoClipping
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.auto_awesome_rounded, size: 18),
-                label: Text(_autoClipping ? 'Analyzing & Auto-Clipping Shorts...' : 'Auto-Clip into 9:16 Shorts (AI Director)'),
+                onPressed: _startAutoClip,
+                icon: const Icon(Icons.movie_filter_rounded, size: 18),
+                label: const Text('Auto Clipper (Coming Soon)'),
               ),
             ],
           ],

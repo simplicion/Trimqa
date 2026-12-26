@@ -23,7 +23,7 @@ router.get('/status', protect, async (req: Request, res: Response) => {
         return res.json({ success: true, ...status });
     } catch (error: any) {
         console.error('[SocialBillingRoutes] Error getting status:', error);
-        return res.status(500).json({ success: false, error: 'BILLING_STATUS_FAILED', message: error.message });
+        return res.status(500).json({ success: false, error: 'BILLING_STATUS_FAILED', message: 'Could not verify billing status.' });
     }
 });
 
@@ -37,7 +37,7 @@ router.get('/plans', async (req: Request, res: Response) => {
         return res.json({ success: true, plans });
     } catch (error: any) {
         console.error('[SocialBillingRoutes] Error getting plans:', error);
-        return res.status(500).json({ success: false, error: 'BILLING_PLANS_FAILED', message: error.message });
+        return res.status(500).json({ success: false, error: 'BILLING_PLANS_FAILED', message: 'Could not load subscription plans.' });
     }
 });
 
@@ -119,9 +119,42 @@ router.post('/activate', protect, async (req: Request, res: Response) => {
         return res.json({ success: true, pass, ...status });
     } catch (error: any) {
         console.error('[SocialBillingRoutes] Error activating pass:', error);
-        return res.status(500).json({ success: false, error: 'ACTIVATION_FAILED', message: error.message });
+        return res.status(500).json({ success: false, error: 'ACTIVATION_FAILED', message: 'Could not activate subscription.' });
     }
 });
+
+function escapeHtml(raw: unknown): string {
+    return String(raw ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function safeCheckoutReturnUrl(raw: unknown): string {
+    const fallback = '180social://oauth-callback?status=success';
+    const candidate = typeof raw === 'string' ? raw.trim() : '';
+    if (!candidate) return fallback;
+    try {
+        const parsed = new URL(candidate);
+        const allowedSchemes = new Set(['180social:', 'workspace180:', 'one80:', 'socialstudio:']);
+        if (allowedSchemes.has(parsed.protocol)) return candidate;
+        if (parsed.protocol === 'https:' && (parsed.hostname === '180workspace.com' || parsed.hostname.endsWith('.180workspace.com'))) {
+            return candidate;
+        }
+        if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+            return candidate;
+        }
+    } catch {
+        // Ignore invalid URL and return safe default
+    }
+    return fallback;
+}
+
+function safeJsLiteral(raw: unknown): string {
+    return JSON.stringify(String(raw ?? '')).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
+}
 
 /**
  * GET /api/v1/social-media/billing/pay-modal
@@ -130,9 +163,15 @@ router.post('/activate', protect, async (req: Request, res: Response) => {
 router.get('/pay-modal', (req: Request, res: Response) => {
     const { session_id, type, days, amount, returnUrl } = req.query;
     const isMonthly = type === 'monthly';
-    const planTitle = isMonthly ? 'Trimqa Creator Monthly' : `Creator Recharge Pass (${days || 1} Days)`;
-    const priceDisplay = `$${amount || (isMonthly ? '20.00' : '5.00')}`;
-    const retUrl = (returnUrl as string) || '180social://oauth-callback?status=success';
+    const safeDays = Math.min(Math.max(Number.parseInt(String(days || '1'), 10) || 1, 1), 3650);
+    const parsedAmount = Number.parseFloat(String(amount || ''));
+    const safeAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 10000
+        ? parsedAmount.toFixed(2)
+        : (isMonthly ? '20.00' : '5.00');
+    const safeSessionId = String(session_id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+    const planTitle = isMonthly ? 'Trimqa Creator Monthly' : `Creator Recharge Pass (${safeDays} Days)`;
+    const priceDisplay = `$${safeAmount}`;
+    const retUrl = safeCheckoutReturnUrl(returnUrl);
 
     const html = `<!DOCTYPE html>
 <html lang="en">
@@ -216,13 +255,13 @@ router.get('/pay-modal', (req: Request, res: Response) => {
       </svg>
     </div>
     <div class="badge">180 PAY SOVEREIGN BILLING</div>
-    <div class="title">${planTitle}</div>
-    <div class="price">${priceDisplay}</div>
+    <div class="title">${escapeHtml(planTitle)}</div>
+    <div class="price">${escapeHtml(priceDisplay)}</div>
     <ul class="features">
       <li>Autonomous Autopilot Content Swarm</li>
       <li>AI Video Director & Kinetic Auto-Captions</li>
       <li>Multi-Platform Direct Publishing</li>
-      <li>${isMonthly ? '30 Days Full Access' : `Exact ${Number(days || 1) * 24} Hours Active Access`}</li>
+      <li>${isMonthly ? '30 Days Full Access' : `Exact ${safeDays * 24} Hours Active Access`}</li>
     </ul>
     <button class="btn" id="confirmBtn" onclick="completePayment()">Confirm & Unlock Access</button>
     <div class="footer">🔒 Encrypted 256-bit Sovereign Payment Gateway</div>
@@ -237,8 +276,8 @@ router.get('/pay-modal', (req: Request, res: Response) => {
       // PostMessage to parent Flutter web or webview
       const payload = {
         type: '180_PAY_SUCCESS',
-        sessionId: '${session_id}',
-        amount: '${amount}',
+        sessionId: ${safeJsLiteral(safeSessionId)},
+        amount: ${safeJsLiteral(safeAmount)},
         isSuccess: true
       };
 
@@ -249,7 +288,7 @@ router.get('/pay-modal', (req: Request, res: Response) => {
       } catch(e) {}
 
       // Notify native app via custom URL redirect
-      const targetUrl = '${retUrl}';
+      const targetUrl = ${safeJsLiteral(retUrl)};
       setTimeout(() => {
         window.location.href = targetUrl;
       }, 400);

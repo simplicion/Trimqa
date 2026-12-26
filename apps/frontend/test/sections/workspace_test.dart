@@ -99,10 +99,13 @@ void main() {
     expect(find.byType(LibraryScreen), findsOneWidget);
   });
 
-  appTest('Publishing: empty queue offers an action', (tester) async {
+  appTest('Publishing: merged into Content screen and empty queue switches to Content', (tester) async {
     await pumpApp(tester, seededBackend(), location: '/projects/p1/publishing');
     expect(find.text('Nothing in the publishing queue'), findsOneWidget);
     expect(find.widgetWithText(ElevatedButton, 'Open content'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Open content'));
+    await settle(tester);
+    expect(find.text('Launch teaser'), findsOneWidget);
   });
 
   appTest('Home renders 4 elongated platform performance cards instead of Analytics page', (tester) async {

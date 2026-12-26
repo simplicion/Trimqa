@@ -643,6 +643,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.byKey(const Key('studio.providerStrip')), findsOneWidget);
       expect(find.text('Antigravity'), findsOneWidget);
       expect(find.text('Claude'), findsOneWidget);
       expect(find.text('Devin'), findsOneWidget);
@@ -652,6 +653,55 @@ void main() {
       expect(find.text('Active render job prompt'), findsOneWidget);
       expect(find.text('Old failed render should stay hidden'), findsNothing);
       expect(find.text('Old cancelled render should stay hidden'), findsNothing);
+    });
+
+    testWidgets('RenderJobsSection orders connected providers first and disconnected providers last in horizontal scroll',
+        (tester) async {
+      final devinConnected = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.devin,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: false,
+            status: 'DISCONNECTED',
+            isDefault: false,
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.claudeCode,
+            connected: false,
+            status: 'DISCONNECTED',
+            isDefault: false,
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.devin,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => devinConnected),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final devinDx = tester.getTopLeft(find.text('Devin')).dx;
+      final antigravityDx = tester.getTopLeft(find.text('Antigravity')).dx;
+      final claudeDx = tester.getTopLeft(find.text('Claude')).dx;
+      expect(devinDx, lessThan(antigravityDx));
+      expect(devinDx, lessThan(claudeDx));
     });
 
     test('humanizeTechnicalText strips technical jargon, HTTP codes, and raw engine errors', () {

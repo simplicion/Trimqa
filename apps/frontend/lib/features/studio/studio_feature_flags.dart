@@ -9,6 +9,9 @@ class StudioFeatureFlags {
   /// AI 2D Motion Graphics video generator — shown with a `Coming Soon` badge for V1.0.
   static bool ai2dVideo = false;
 
+  /// On-device multi-track Timeline Editor (`/studio/session`) — Coming Soon.
+  static bool timelineEditor = false;
+
   /// Heavy NLE clip & dock tools (Color Wheels/Curves, Doodles, Glitch FX, Chroma/Cutout,
   /// Masking, Slip, Replace, Audio FX, Stickers, Cards, AI Director, Stabilise, Freeze).
   static bool advancedEditor = false;
@@ -37,6 +40,7 @@ class StudioFeatureFlags {
   /// Reset flags to production defaults (used in widget/unit tests).
   static void resetDefaults() {
     ai2dVideo = false;
+    timelineEditor = false;
     advancedEditor = false;
     subjectMasking = false;
     broll = false;

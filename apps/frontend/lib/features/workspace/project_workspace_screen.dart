@@ -14,7 +14,6 @@ import 'accounts_tab.dart';
 import 'brand_tab.dart';
 import 'content_tab.dart';
 import 'engagement_tab.dart';
-import 'publishing_tab.dart';
 import '../studio/auto_clipper_sheet.dart';
 import '../shared_content/shared_content_screen.dart';
 
@@ -67,7 +66,7 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
               onRetry: () => ref.invalidate(projectDetailProvider(projectId)),
               builder: (d) => _tabBody(d),
             ),
-      floatingActionButton: tab == 'content' && detail.valueOrNull != null
+      floatingActionButton: (tab == 'content' || tab == 'publishing') && detail.valueOrNull != null
           ? FloatingActionButton.extended(
               heroTag: 'content.create',
               onPressed: () => context.push(
@@ -82,7 +81,7 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
 
   Widget _tabBody(ProjectDetail d) => switch (tab) {
     'content' => ContentTab(project: d.project),
-    'publishing' => PublishingTab(project: d.project),
+    'publishing' => ContentTab(project: d.project, initialSection: ContentSection.publishing),
     'inbox' => ConversationList(projectId: d.project.id),
     'engagement' => EngagementTab(project: d.project),
     'brand' => BrandTab(project: d.project),

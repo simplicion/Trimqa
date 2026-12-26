@@ -12,6 +12,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 import 'planner_providers.dart';
 
 final _defaultName = RegExp(r'^Clip \d+$');
@@ -126,14 +127,24 @@ class PieceClipsSection extends ConsumerWidget {
     if (context.mounted) showInfo(context, 'Retake saved as ${replacement.name}.', color: AppTheme.success);
   }
 
-  void _openInStudio(BuildContext context, List<VaultItem> clips) {
-    context.push('/studio/session', extra: {
-      'sourcePaths': [for (final c in clips) c.localPath!],
-      'projectId': projectId,
-      'pieceId': piece.id,
-      'hook': hook,
-      'script': script,
-    });
+  void _openInStudio(BuildContext context, WidgetRef ref, List<VaultItem> clips) {
+    final paths = [
+      for (final c in clips.take(3))
+        if (c.localPath != null && c.localPath!.trim().isNotEmpty) c.localPath!.trim(),
+    ];
+    final scriptText = script.trim();
+    final hookText = hook.trim();
+    open2dAnimationFlow(
+      context,
+      ref,
+      projectId: projectId,
+      calendarPieceId: piece.id,
+      initialPrompt: hookText.isNotEmpty || scriptText.isNotEmpty
+          ? 'Enhance my recorded clips with 2D motion graphics and synced captions.${hookText.isNotEmpty ? '\nHook: $hookText' : ''}${scriptText.isNotEmpty ? '\n\nScript:\n$scriptText' : ''}'
+          : null,
+      initialAttachmentPaths: paths,
+      initialVoiceMode: 'original_audio',
+    );
   }
 
   @override
@@ -190,7 +201,7 @@ class PieceClipsSection extends ConsumerWidget {
           const SizedBox(height: 8),
           FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44), backgroundColor: AppTheme.accent, foregroundColor: Colors.white),
-            onPressed: () => _openInStudio(context, clips),
+            onPressed: () => _openInStudio(context, ref, clips),
             icon: const Icon(Icons.movie_creation_rounded, size: 18),
             label: Text('Edit ${clips.length} clip${clips.length == 1 ? '' : 's'} in Studio'),
           ),

@@ -18,7 +18,6 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../projects/project_provider.dart';
-import '../studio/studio_drafts_service.dart';
 import '../studio/teleprompter_setup_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import 'carousel_slide_renderer.dart';
@@ -1647,13 +1646,12 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                     ? null
                     : () {
                         if (videoOut != null) {
-                          final draftId = videoOut.payload['localVideoPath']?.toString();
-                          final drafts = ref.read(studioDraftsProvider);
-                          final match = draftId != null ? drafts.where((d) => d.id == draftId).firstOrNull : null;
-                          if (match != null) {
-                            context.push('/studio/session', extra: {'draft': match});
+                          final remoteUrl = videoOut.payload['videoUrl']?.toString() ??
+                              videoOut.payload['outputVideoUrl']?.toString();
+                          if (remoteUrl != null && remoteUrl.trim().isNotEmpty) {
+                            launchUrl(Uri.parse(remoteUrl.trim()), mode: LaunchMode.externalApplication);
                           } else {
-                            showInfo(context, '2D video attached and saved in Studio.');
+                            showInfo(context, '2D video saved in Studio Ready AI Videos.');
                           }
                         } else if (bpOut != null) {
                           _openBlueprintViewer(bpOut);

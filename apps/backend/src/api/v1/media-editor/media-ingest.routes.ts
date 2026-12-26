@@ -186,6 +186,13 @@ export async function ingestDownloadHandler(req: Request, res: Response) {
 }
 
 export async function ingestAutoClipHandler(req: Request, res: Response) {
+  if (process.env.ENABLE_AUTO_CLIPPER !== "true") {
+    return res.status(503).json({
+      success: false,
+      error: "FEATURE_COMING_SOON",
+      message: "Auto Clipper is coming soon and is currently disabled.",
+    });
+  }
   try {
     const {
       url,
@@ -202,9 +209,14 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
     // The app sends neutral style names; the clipper runtime still uses its older keys.
     const subtitleStyle = (({ "bold-yellow": "hormozi-yellow", "clean-modern": "vox-clean" } as Record<string, string>)[rawSubtitleStyle] ?? rawSubtitleStyle) as any;
 
+    const allowedUploadsRoot = path.resolve(process.cwd(), "uploads");
     let targetSource = "";
-    if (localPath && typeof localPath === "string" && fs.existsSync(localPath)) {
-      targetSource = localPath;
+    if (localPath && typeof localPath === "string") {
+      const resolvedLocal = path.resolve(localPath);
+      if (!resolvedLocal.startsWith(allowedUploadsRoot + path.sep) || !fs.existsSync(resolvedLocal)) {
+        return res.status(400).json({ success: false, error: "INVALID_LOCAL_PATH", message: "Uploaded file path is invalid or not found." });
+      }
+      targetSource = resolvedLocal;
     } else if (url && typeof url === "string" && url.trim().length > 0) {
       const val = YtDlpService.validateUrl(url);
       if (!val.valid) {
