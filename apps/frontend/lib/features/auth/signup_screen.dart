@@ -152,10 +152,11 @@ class _SignupFlowScreenState extends ConsumerState<SignupFlowScreen> {
       _error = null;
     });
     try {
-      final completedSync = await startDirectGoogleAuth(ref);
-      if (completedSync && mounted) {
+      final outcome = await startDirectGoogleAuth(ref);
+      if (!mounted) return;
+      if (outcome != GoogleAuthFlowOutcome.launchedBrowser) {
         setState(() => _googleBusy = false);
-      } else if (mounted) {
+      } else {
         Future.delayed(const Duration(seconds: 2), () {
           if (mounted) setState(() => _googleBusy = false);
         });

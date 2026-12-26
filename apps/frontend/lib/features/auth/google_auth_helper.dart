@@ -6,6 +6,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_config.dart';
 import 'auth_provider.dart';
 
+enum GoogleAuthFlowOutcome {
+  completedInApp,
+  launchedBrowser,
+  canceled,
+}
+
 Future<void>? _googleSignInInitFuture;
 String? _initializedServerClientId;
 
@@ -22,18 +28,25 @@ Future<void> _ensureGoogleSignInInitialized(String serverClientId) {
   return _googleSignInInitFuture!;
 }
 
+/// Clears any cached native Google session quietly on app sign-out.
+Future<void> clearNativeGoogleSession() async {
+  if (kIsWeb || _googleSignInInitFuture == null) return;
+  try {
+    await GoogleSignIn.instance.signOut();
+  } catch (_) {}
+}
+
 /// Starts direct Google Sign-In / Sign-Up:
-/// 1. Attempts native `google_sign_in` v7 when a Web `serverClientId` is available
-///    (from `GOOGLE_SERVER_CLIENT_ID` build define or `/api/auth/config`) on mobile.
+/// 1. Uses native in-app `google_sign_in` v7 (Android Credential Manager / iOS) when a Web
+///    `serverClientId` is configured (`AppConfig.googleServerClientId` or `/api/auth/config`).
 /// 2. Falls back automatically to direct Google OAuth 2.0 via the Trimqa backend
 ///    (`/api/auth/google/start` -> Google consent -> `workspace180://oauth/callback?googleAuthCode=...`)
-///    when native Play Services / SHA-1 is not bound on the build.
-Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
-  // Try native Google Sign-In only when explicitly enabled & configured with Android/iOS OAuth clients.
+///    only when native Credential Manager / Play Services cannot run on that device.
+Future<GoogleAuthFlowOutcome> startDirectGoogleAuth(WidgetRef ref) async {
   if (!kIsWeb &&
       AppConfig.googleNativeSignIn &&
       (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS)) {
-    var serverClientId = AppConfig.googleServerClientId;
+    var serverClientId = AppConfig.googleServerClientId.trim();
     if (serverClientId.isEmpty) {
       try {
         final cfg = await ref.read(authRepositoryProvider).fetchAuthConfig();
@@ -46,11 +59,16 @@ Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
       String? nativeIdToken;
       try {
         await _ensureGoogleSignInInitialized(serverClientId);
-        final account = await GoogleSignIn.instance.authenticate();
-        nativeIdToken = account.authentication.idToken;
+        if (GoogleSignIn.instance.supportsAuthenticate()) {
+          try {
+            await GoogleSignIn.instance.signOut();
+          } catch (_) {}
+          final account = await GoogleSignIn.instance.authenticate();
+          nativeIdToken = account.authentication.idToken;
+        }
       } on GoogleSignInException catch (e) {
         if (e.code == GoogleSignInExceptionCode.canceled) {
-          return false;
+          return GoogleAuthFlowOutcome.canceled;
         }
         debugPrint('[GoogleAuth] Native fallback to browser OAuth (${e.code}): ${e.description}');
       } catch (e) {
@@ -61,12 +79,12 @@ Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
       // server/network errors surface cleanly instead of relaunching Chrome after selection.
       if (nativeIdToken != null && nativeIdToken.isNotEmpty) {
         await ref.read(sessionProvider.notifier).loginWithGoogle(nativeIdToken);
-        return true;
+        return GoogleAuthFlowOutcome.completedInApp;
       }
     }
   }
 
-  // Direct backend Google OAuth 2.0 flow (uses GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET on server)
+  // Fallback: Direct backend Google OAuth 2.0 browser flow (uses GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET)
   final redirectUri = AppConfig.oauthRedirectUri;
   final startUri = Uri.parse('${AppConfig.apiBaseUrl}/api/auth/google/start').replace(
     queryParameters: {'redirectUri': redirectUri},
@@ -78,5 +96,5 @@ Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
   if (!launched) {
     throw Exception('Could not open browser for Google Sign-In.');
   }
-  return false; // Completion arrives via deep link -> /oauth-callback (`googleAuthCode`)
+  return GoogleAuthFlowOutcome.launchedBrowser;
 }

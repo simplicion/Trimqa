@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/core/config/app_config.dart';
 import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/features/auth/auth_provider.dart';
 import 'package:social_studio_mobile/features/auth/forgot_password_screen.dart';
@@ -418,5 +419,51 @@ void main() {
 
     expect(b.calls('POST', '/api/auth/google/exchange'), hasLength(1));
     expect(find.byType(SetupPasswordScreen), findsOneWidget);
+  });
+
+  appTest('Native Google Sign-In defaults to Trimqa 935379430863 project and routes idToken login cleanly', (tester) async {
+    expect(AppConfig.googleNativeSignIn, isTrue);
+    expect(
+      AppConfig.googleServerClientId,
+      '935379430863-ptrgeiafr4qctvt82bakbi21c99op3pm.apps.googleusercontent.com',
+    );
+
+    final b = seededBackend();
+    b.on('POST', '/api/auth/google', (_) {
+      b.validAccessToken = 'g_nat_tok';
+      return FakeResponse.json({
+        'token': 'g_nat_tok',
+        'refreshToken': 'g_nat_ref',
+        'needsPasswordSetup': true,
+        'needsOnboarding': true,
+      });
+    });
+    b.on('GET', '/api/auth/me', (_) {
+      return FakeResponse.json({
+        ...meJson(),
+        'user': {
+          'id': 'google_native_1',
+          'name': 'Native Creator',
+          'email': 'native@trimqa.app',
+          'role': 'user',
+          'authProvider': 'google',
+          'needsPasswordSetup': true,
+          'needsOnboarding': true,
+        },
+        'needsPasswordSetup': true,
+        'needsOnboarding': true,
+      });
+    });
+
+    final h = await pumpApp(tester, b, store: const {});
+    final loginFuture = h.container.read(sessionProvider.notifier).loginWithGoogle('native_google_id_token_abc');
+    await settle(tester);
+    await loginFuture;
+    await settle(tester);
+
+    expect(b.calls('POST', '/api/auth/google'), hasLength(1));
+    expect(b.last('POST', '/api/auth/google')?.json['idToken'], 'native_google_id_token_abc');
+    expect(find.byType(SetupPasswordScreen), findsOneWidget);
+    expect(find.textContaining('Welcome, Native Creator'), findsOneWidget);
   });
 }

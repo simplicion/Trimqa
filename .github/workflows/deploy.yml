@@ -34,6 +34,8 @@ jobs:
           USER: ${{ secrets.EC2_USERNAME || 'ubuntu' }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           VIDEO_AGENT_VAULT_KEY: ${{ secrets.VIDEO_AGENT_VAULT_KEY }}
@@ -50,6 +52,8 @@ jobs:
 
           OPENAI_B64=$(printf "%s" "$OPENAI_API_KEY" | tr -d '\r\n' | base64 -w 0)
           GEMINI_B64=$(printf "%s" "$GEMINI_API_KEY" | tr -d '\r\n' | base64 -w 0)
+          GOOGLE_ID_B64=$(printf "%s" "$GOOGLE_CLIENT_ID" | tr -d '\r\n' | base64 -w 0)
+          GOOGLE_SEC_B64=$(printf "%s" "$GOOGLE_CLIENT_SECRET" | tr -d '\r\n' | base64 -w 0)
           YT_ID_B64=$(printf "%s" "$YOUTUBE_CLIENT_ID" | tr -d '\r\n' | base64 -w 0)
           YT_SEC_B64=$(printf "%s" "$YOUTUBE_CLIENT_SECRET" | tr -d '\r\n' | base64 -w 0)
           VAULT_B64=$(printf "%s" "$VIDEO_AGENT_VAULT_KEY" | tr -d '\r\n' | base64 -w 0)
@@ -59,6 +63,8 @@ jobs:
           {
             printf "export OPENAI_B64=%q\n" "$OPENAI_B64"
             printf "export GEMINI_B64=%q\n" "$GEMINI_B64"
+            printf "export GOOGLE_ID_B64=%q\n" "$GOOGLE_ID_B64"
+            printf "export GOOGLE_SEC_B64=%q\n" "$GOOGLE_SEC_B64"
             printf "export YT_ID_B64=%q\n" "$YT_ID_B64"
             printf "export YT_SEC_B64=%q\n" "$YT_SEC_B64"
             printf "export VAULT_B64=%q\n" "$VAULT_B64"
@@ -111,6 +117,8 @@ jobs:
             }
             upsert_env_from_b64 "OPENAI_API_KEY" "$OPENAI_B64"
             upsert_env_from_b64 "GEMINI_API_KEY" "$GEMINI_B64"
+            upsert_env_from_b64 "GOOGLE_CLIENT_ID" "$GOOGLE_ID_B64"
+            upsert_env_from_b64 "GOOGLE_CLIENT_SECRET" "$GOOGLE_SEC_B64"
             upsert_env_from_b64 "YOUTUBE_CLIENT_ID" "$YT_ID_B64"
             upsert_env_from_b64 "YOUTUBE_CLIENT_SECRET" "$YT_SEC_B64"
             upsert_env_from_b64 "VIDEO_AGENT_VAULT_KEY" "$VAULT_B64"
@@ -118,7 +126,7 @@ jobs:
             if ! grep -q '^VIDEO_AGENT_VAULT_KEY_ID=' apps/backend/.env 2>/dev/null; then
               echo "VIDEO_AGENT_VAULT_KEY_ID=v1" >> apps/backend/.env
             fi
-            unset OPENAI_B64 GEMINI_B64 YT_ID_B64 YT_SEC_B64 VAULT_B64 WORKER_SEC_B64
+            unset OPENAI_B64 GEMINI_B64 GOOGLE_ID_B64 GOOGLE_SEC_B64 YT_ID_B64 YT_SEC_B64 VAULT_B64 WORKER_SEC_B64
             chmod 600 apps/backend/.env
 
             echo "=== [4/6] Installing dependencies, generating Prisma client, & syncing schema ==="

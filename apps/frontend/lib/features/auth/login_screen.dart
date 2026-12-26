@@ -74,10 +74,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _notice = null;
     });
     try {
-      final completedSync = await startDirectGoogleAuth(ref);
-      if (completedSync && mounted) {
+      final outcome = await startDirectGoogleAuth(ref);
+      if (!mounted) return;
+      if (outcome != GoogleAuthFlowOutcome.launchedBrowser) {
         setState(() => _googleBusy = false);
-      } else if (mounted) {
+      } else {
         // Browser OAuth launched; release spinner gracefully after handoff so user isn't stuck if they minimize browser.
         Future.delayed(const Duration(seconds: 2), () {
           if (mounted) setState(() => _googleBusy = false);

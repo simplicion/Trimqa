@@ -8,6 +8,7 @@ import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/util/json.dart';
 import 'auth_repository.dart';
+import 'google_auth_helper.dart';
 
 class Session {
   Session({required this.user, required this.entitlement, this.offline = false});
@@ -250,6 +251,7 @@ class SessionController extends AsyncNotifier<Session?> {
 
   Future<void> logout() async {
     await ref.read(deviceRegistrationProvider).revoke();
+    await clearNativeGoogleSession();
     await _repo.logout();
     ref.read(currentUserIdProvider.notifier).state = null;
     state = const AsyncData(null);

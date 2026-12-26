@@ -48,18 +48,20 @@ class AppConfig {
   }
 
   /// Google OAuth *web* client id used as `serverClientId` so the native SDK mints an ID token
-  /// the backend accepts. A public identifier, not a secret.
+  /// the backend accepts. Must belong to the same GCP project (`935379430863` Trimqa) as the
+  /// Android OAuth clients (`Trimqa (Playstore)`, release, debug). Public identifier, not a secret.
   static const String googleServerClientId = String.fromEnvironment(
     'GOOGLE_SERVER_CLIENT_ID',
-    defaultValue: '',
+    defaultValue: '935379430863-ptrgeiafr4qctvt82bakbi21c99op3pm.apps.googleusercontent.com',
   );
 
-  /// Opt-in flag for native Android/iOS Credential Manager (`google_sign_in`).
-  /// Disabled by default when `google-services.json` has no SHA-1 Android OAuth client so
-  /// Google Sign-In/Up launches direct backend OAuth cleanly without silent cancellation.
+  /// Enables native in-app Android/iOS Credential Manager (`google_sign_in`) so users stay
+  /// inside Trimqa with an instant system account sheet instead of hopping to an external browser.
+  /// Automatically falls back to direct backend browser OAuth if Play Services / Credential Manager
+  /// is unavailable on the device.
   static const bool googleNativeSignIn = bool.fromEnvironment(
     'GOOGLE_NATIVE_SIGN_IN',
-    defaultValue: false,
+    defaultValue: true,
   );
 
   /// Custom scheme the OS hands back to the app after a browser OAuth hop.

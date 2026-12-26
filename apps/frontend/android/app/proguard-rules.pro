@@ -21,3 +21,9 @@
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
+
+# Google Sign-In & Android Credential Manager (keep Play Services Auth / GoogleId reflection intact)
+-keep class io.flutter.plugins.googlesignin.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**
