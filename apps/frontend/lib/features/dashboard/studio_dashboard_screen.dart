@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/util/json.dart';
@@ -809,9 +812,16 @@ class _OverviewState extends ConsumerState<_Overview> {
                       ),
                   ],
 
-                  SectionHeader('Performance & Momentum'),
+                  SectionHeader(
+                    'Performance & Momentum',
+                    trailing: _buildPerformanceHeaderControls(
+                      context,
+                      ref,
+                      project,
+                    ),
+                  ),
 
-                  // 1. MTD Cross-Platform Reach & Views Card (Hero Growth Card)
+                  // 1. Adaptive Connected Platform Reach, Followers & Views (or Connect Grid when 0 linked)
                   _buildCrossPlatformViewsCard(context, ref, project, now),
                   const SizedBox(height: 10),
 
@@ -1319,24 +1329,141 @@ class _OverviewState extends ConsumerState<_Overview> {
     );
   }
 
+  static const _rangeOptions = <(String id, String label)>[
+    ('current_month', 'This Month'),
+    ('2m', '2 Months'),
+    ('3m', '3 Months'),
+    ('4m', '4 Months'),
+    ('all', 'All Time'),
+  ];
+
+  Widget _buildPerformanceHeaderControls(
+    BuildContext context,
+    WidgetRef ref,
+    Project project,
+  ) {
+    final range = ref.watch(dashboardAnalyticsRangeProvider(project.id));
+    final currentLabel = _rangeOptions
+        .where((e) => e.$1 == range)
+        .map((e) => e.$2)
+        .firstOrNull ?? 'This Month';
+    final connectedCount = project.socialAccounts
+        .where((a) => a.isActive && SocialPlatform.connectable.contains(a.platform))
+        .map((a) => a.platform)
+        .toSet()
+        .length;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (connectedCount > 0 && connectedCount < SocialPlatform.connectable.length)
+          InkWell(
+            key: const Key('home.connectMorePlatforms'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => context.push('/projects/${project.id}/accounts'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.add_link_rounded, size: 14, color: AppTheme.primary),
+                  const SizedBox(width: 3),
+                  Text(
+                    'Connect',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        PopupMenuButton<String>(
+          key: const Key('home.analyticsRangeFilter'),
+          tooltip: 'Filter performance timeframe',
+          initialValue: range,
+          onSelected: (next) {
+            ref.read(dashboardAnalyticsRangeProvider(project.id).notifier).state = next;
+          },
+          itemBuilder: (_) => [
+            for (final (id, lbl) in _rangeOptions)
+              PopupMenuItem<String>(
+                value: id,
+                child: Row(
+                  children: [
+                    Expanded(child: Text(lbl)),
+                    if (id == range) Icon(Icons.check_rounded, size: 16, color: AppTheme.primary),
+                  ],
+                ),
+              ),
+          ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceElevated,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.borderSubtle),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.calendar_today_rounded, size: 11.5, color: AppTheme.primary),
+                const SizedBox(width: 4),
+                Text(
+                  currentLabel,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: AppTheme.textSecondary),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _connectPlatformFromHome(
+    BuildContext context,
+    WidgetRef ref,
+    String projectId,
+    SocialPlatform platform,
+  ) async {
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'account:connect:${platform.id}',
+      () async {
+        final uri = await guarded(
+          context,
+          () => ref.read(socialApiProvider).startAccountOAuth(platform, projectId: projectId),
+        );
+        if (uri == null || !context.mounted) return;
+        if (uri.scheme == AppConfig.deepLinkScheme) {
+          ref.read(deepLinksProvider).routeFor(uri);
+          return;
+        }
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && context.mounted) {
+          showError(context, 'Could not open browser for ${platform.label}.');
+        }
+      },
+    );
+  }
+
   Widget _buildCrossPlatformViewsCard(
     BuildContext context,
     WidgetRef ref,
     Project project,
     DateTime now,
   ) {
+    final range = ref.watch(dashboardAnalyticsRangeProvider(project.id));
     final summariesAsync = ref.watch(
       projectPlatformSummariesProvider(project.id),
     );
     final metricsAsync = ref.watch(projectLiveMetricsProvider(project.id));
     final accounts = project.socialAccounts;
 
-    final liveViewsByPlat = <String, num>{};
+    final liveByPlat = <String, Map<String, dynamic>>{};
     for (final m
         in metricsAsync.valueOrNull ?? const <Map<String, dynamic>>[]) {
       final p = (m['platform'] as String? ?? '').toLowerCase();
-      final v = (m['views'] as num?) ?? (m['reach'] as num?) ?? 0;
-      if (p.isNotEmpty) liveViewsByPlat[p] = (liveViewsByPlat[p] ?? 0) + v;
+      if (p.isNotEmpty) liveByPlat[p] = m;
     }
 
     final summaries = summariesAsync.valueOrNull ?? const <Json>[];
@@ -1345,34 +1472,101 @@ class _OverviewState extends ConsumerState<_Overview> {
     };
 
     const ordered = [
-      SocialPlatform.youtube,
       SocialPlatform.facebook,
       SocialPlatform.instagram,
       SocialPlatform.linkedin,
+      SocialPlatform.youtube,
     ];
 
-    // All 4 platforms side-by-side in ONE non-scrollable equal-width row.
+    final connectedPlatforms = <SocialPlatform>[];
+    for (final p in ordered) {
+      final isConn = summaryByPlat[p.id] != null
+          ? jBool(summaryByPlat[p.id]!['connected']) ||
+              accounts.any((a) => a.platform == p && a.isActive)
+          : accounts.any((a) => a.platform == p && a.isActive);
+      if (isConn) connectedPlatforms.add(p);
+    }
+
+    // New user / 0 connected platforms: show clean Connect launcher cards for Facebook, Instagram, LinkedIn, YouTube.
+    if (connectedPlatforms.isEmpty) {
+      return Column(
+        key: const Key('home.emptyConnectGrid'),
+        children: [
+          for (var r = 0; r < 2; r++) ...[
+            if (r > 0) const SizedBox(height: 8),
+            Row(
+              children: [
+                for (var c = 0; c < 2; c++) ...[
+                  if (c > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: () {
+                      final plat = ordered[r * 2 + c];
+                      return SectionCard(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        borderColor: AppTheme.borderSubtle,
+                        child: Row(
+                          children: [
+                            PlatformBrandIcon(platform: plat, size: 22),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                plat.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            FilledButton.tonal(
+                              key: Key('home.connect.${plat.id}'),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                minimumSize: const Size(0, 30),
+                              ),
+                              onPressed: () => _connectPlatformFromHome(context, ref, project.id, plat),
+                              child: const Text('Connect', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                            ),
+                          ],
+                        ),
+                      );
+                    }(),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      );
+    }
+
+    // Adaptive connected-only row: 1 connected fills 100% width, 2 -> 50% each, 3 -> 33% each, 4 -> 25% each.
+    final isWideSingle = connectedPlatforms.length == 1;
     return Row(
+      key: const Key('home.connectedPlatformRow'),
       children: [
-        for (var i = 0; i < ordered.length; i++) ...[
+        for (var i = 0; i < connectedPlatforms.length; i++) ...[
           Expanded(
             child: _CompactPlatformCard(
-              platform: ordered[i],
-              summary: summaryByPlat[ordered[i].id],
-              fallbackViews: liveViewsByPlat[ordered[i].id] ?? 0,
-              connected: summaryByPlat[ordered[i].id] != null
-                  ? jBool(summaryByPlat[ordered[i].id]!['connected'])
-                  : accounts.any((a) => a.platform == ordered[i] && a.isActive),
+              platform: connectedPlatforms[i],
+              summary: summaryByPlat[connectedPlatforms[i].id],
+              fallbackViews: (liveByPlat[connectedPlatforms[i].id]?['views'] as num?) ??
+                  (liveByPlat[connectedPlatforms[i].id]?['reach'] as num?) ??
+                  0,
+              fallbackFollowers: (liveByPlat[connectedPlatforms[i].id]?['followersCount'] as num?) ?? 0,
+              connected: true,
+              isWideSingle: isWideSingle,
               loading: summariesAsync.isLoading && summaryByPlat.isEmpty,
               onTapCard: () => showChannelAnalyticsSheet(
                 context,
-                platform: ordered[i].id,
+                platform: connectedPlatforms[i].id,
                 projectId: project.id,
                 projectName: project.name,
+                initialRange: range,
               ),
             ),
           ),
-          if (i < ordered.length - 1) const SizedBox(width: 6),
+          if (i < connectedPlatforms.length - 1) const SizedBox(width: 6),
         ],
       ],
     );
@@ -1511,7 +1705,9 @@ class _CompactPlatformCard extends StatelessWidget {
     required this.platform,
     required this.summary,
     required this.fallbackViews,
+    this.fallbackFollowers = 0,
     required this.connected,
+    this.isWideSingle = false,
     required this.loading,
     required this.onTapCard,
   });
@@ -1519,7 +1715,9 @@ class _CompactPlatformCard extends StatelessWidget {
   final SocialPlatform platform;
   final Json? summary;
   final num fallbackViews;
+  final num fallbackFollowers;
   final bool connected;
+  final bool isWideSingle;
   final bool loading;
   final VoidCallback onTapCard;
 
@@ -1543,12 +1741,69 @@ class _CompactPlatformCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final views = jInt(summary?['totalViews']) ?? fallbackViews;
+    final followers = jInt(summary?['followersCount']) ?? fallbackFollowers;
     final uploaded = jInt(summary?['totalVideosUploaded']) ?? 0;
     final engRate = (summary?['engagementRate'] as num?)?.toDouble() ?? 0.0;
     final latest = summary?['latestVideo'] is Map
         ? jMap(summary!['latestVideo'])
         : null;
     final latestDate = latest == null ? null : jDate(latest['publishedAt']);
+
+    if (isWideSingle) {
+      return SectionCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        borderColor: platform.color.withValues(alpha: 0.45),
+        onTap: onTapCard,
+        child: Row(
+          children: [
+            PlatformBrandIcon(platform: platform, size: 26),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _shortName(),
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: AppTheme.textPrimary),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    engRate > 0 ? '${engRate.toStringAsFixed(1)}% ER · $uploaded posts' : '$uploaded ${uploaded == 1 ? 'post' : 'posts'} · ${_lastAge(latestDate)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  loading ? '…' : _formatCompact(followers),
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppTheme.textPrimary),
+                ),
+                Text('followers', style: TextStyle(fontSize: 9.5, color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
+              ],
+            ),
+            const SizedBox(width: 14),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  loading ? '…' : _formatCompact(views),
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppTheme.primary),
+                ),
+                Text('views', style: TextStyle(fontSize: 9.5, color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
+              ],
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
+          ],
+        ),
+      );
+    }
 
     return SectionCard(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
@@ -1573,7 +1828,7 @@ class _CompactPlatformCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
@@ -1581,7 +1836,7 @@ class _CompactPlatformCard extends StatelessWidget {
               maxLines: 1,
               style: TextStyle(
                 fontWeight: FontWeight.w900,
-                fontSize: 14,
+                fontSize: 13.5,
                 color: connected ? AppTheme.textPrimary : AppTheme.textMuted,
               ),
             ),
@@ -1594,13 +1849,26 @@ class _CompactPlatformCard extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${loading ? '…' : _formatCompact(followers)} followers',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 9.5,
+                color: AppTheme.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               '$uploaded ${uploaded == 1 ? 'post' : 'posts'}',
               style: TextStyle(
-                fontSize: 9.5,
+                fontSize: 9,
                 color: AppTheme.textSecondary,
                 fontWeight: FontWeight.w600,
               ),
@@ -1614,7 +1882,7 @@ class _CompactPlatformCard extends StatelessWidget {
                   ? '${engRate.toStringAsFixed(1)}% ER'
                   : _lastAge(latestDate),
               style: TextStyle(
-                fontSize: 9,
+                fontSize: 8.5,
                 fontWeight: FontWeight.w700,
                 color: engRate > 0 ? AppTheme.success : AppTheme.textMuted,
               ),

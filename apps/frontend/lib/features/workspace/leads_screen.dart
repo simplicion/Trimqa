@@ -10,6 +10,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/platform.dart';
+import '../projects/project_provider.dart';
 
 class LeadsScreen extends ConsumerStatefulWidget {
   const LeadsScreen({super.key, this.projectId});
@@ -272,7 +273,13 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                         },
                       ),
                       const SizedBox(width: 8),
-                      for (final p in SocialPlatform.connectable) ...[
+                      for (final p in () {
+                        final accounts = ref.watch(activeProjectProvider).valueOrNull?.socialAccounts ?? const [];
+                        final connected = SocialPlatform.connectable
+                            .where((plat) => accounts.any((a) => a.platform == plat && a.isActive))
+                            .toList();
+                        return connected;
+                      }()) ...[
                         FilterChip(
                           avatar: PlatformBrandIcon(platform: p, size: 15),
                           label: Text(p.label),

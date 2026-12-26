@@ -97,8 +97,18 @@ final projectLiveMetricsProvider = FutureProvider.autoDispose.family<List<Map<St
   return ref.watch(socialApiProvider).getLivePlatformMetrics(id);
 });
 
+final dashboardAnalyticsRangeProvider = StateProvider.family<String, String>(
+  (ref, projectId) => 'current_month',
+);
+
 final projectPlatformSummariesProvider = FutureProvider.autoDispose.family<List<Json>, String>((ref, id) {
-  return ref.watch(socialApiProvider).projectPlatformSummaries(id);
+  final range = ref.watch(dashboardAnalyticsRangeProvider(id));
+  return ref.watch(socialApiProvider).projectPlatformSummaries(id, range: range);
+});
+
+final projectPlatformSummariesRangeProvider = FutureProvider.autoDispose
+    .family<List<Json>, ({String projectId, String range})>((ref, key) {
+  return ref.watch(socialApiProvider).projectPlatformSummaries(key.projectId, range: key.range);
 });
 
 /// Invalidates everything derived from a project after a mutation.

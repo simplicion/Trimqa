@@ -1038,3 +1038,142 @@ test('POST /api/v1/social-media/posts DELETE & bulk-delete remove drafts/schedul
         (prisma as any).videoCalendarAutomation = origAuto;
     }
 });
+
+test('Password-verified Project Destruction wipes all DB records, revokes social links, and blocks wrong passwords', async () => {
+    const { hashPassword } = await import('./services/auth/password.service');
+    const projectsRouter = (await import('./api/v1/social-media/projects/social-project.routes')).default;
+    const orig = {
+        user: (prisma as any).user,
+        project: (prisma as any).project,
+        socialAccount: (prisma as any).socialAccount,
+        socialAccountCredential: (prisma as any).socialAccountCredential,
+        videoRenderJob: (prisma as any).videoRenderJob,
+        socialPost: (prisma as any).socialPost,
+        contentCalendar: (prisma as any).contentCalendar,
+        videoCalendarAutomation: (prisma as any).videoCalendarAutomation,
+        videoAgentStyle: (prisma as any).videoAgentStyle,
+        videoAgentSkill: (prisma as any).videoAgentSkill,
+        userVideoAgentAccount: (prisma as any).userVideoAgentAccount,
+        sharedContentItem: (prisma as any).sharedContentItem,
+        trendReport: (prisma as any).trendReport,
+        brandVoiceProfile: (prisma as any).brandVoiceProfile,
+    };
+
+    const wipedTables: string[] = [];
+    const pwdHash = hashPassword('CorrectPass123!');
+    (prisma as any).user = {
+        findUnique: async () => ({ id: 'u_destroy_1', password: pwdHash }),
+    };
+    (prisma as any).project = {
+        findFirst: async ({ where }: any) => (where.id === 'proj_nuke' ? { id: 'proj_nuke', userId: 'u_destroy_1' } : null),
+        deleteMany: async () => {
+            wipedTables.push('project');
+            return { count: 1 };
+        },
+    };
+    (prisma as any).socialAccount = {
+        findMany: async () => [{ id: 'acc_ig_1', userId: 'u_destroy_1', platform: 'instagram' }],
+        deleteMany: async () => {
+            wipedTables.push('socialAccount');
+            return { count: 1 };
+        },
+    };
+    (prisma as any).socialAccountCredential = {
+        findUnique: async () => null,
+        deleteMany: async () => {
+            wipedTables.push('socialAccountCredential');
+            return { count: 1 };
+        },
+    };
+    for (const table of [
+        'videoRenderJob',
+        'socialPost',
+        'contentCalendar',
+        'videoCalendarAutomation',
+        'videoAgentStyle',
+        'videoAgentSkill',
+        'userVideoAgentAccount',
+        'sharedContentItem',
+        'trendReport',
+        'brandVoiceProfile',
+    ]) {
+        (prisma as any)[table] = {
+            findMany: async () => [],
+            findFirst: async () => null,
+            deleteMany: async () => {
+                wipedTables.push(table);
+                return { count: 1 };
+            },
+        };
+    }
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/social-media/projects',
+        (req: any, _res, next) => {
+            req.user = { id: 'u_destroy_1', email: 'd@trimqa.app', role: 'user' };
+            next();
+        },
+        projectsRouter,
+    );
+
+    try {
+        await withServer(app, async (base) => {
+            // Wrong password rejected with 403 INVALID_PASSWORD
+            const rBad = await fetch(`${base}/api/v1/social-media/projects/proj_nuke`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: 'WrongPassword!' }),
+            });
+            assert.equal(rBad.status, 403);
+            const badJson: any = await rBad.json();
+            assert.equal(badJson.code, 'INVALID_PASSWORD');
+
+            // Valid password triggers full project destruction
+            const rOk = await fetch(`${base}/api/v1/social-media/projects/proj_nuke`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: 'CorrectPass123!' }),
+            });
+            assert.equal(rOk.status, 200);
+            const okJson: any = await rOk.json();
+            assert.equal(okJson.success, true);
+            assert.equal(okJson.result.revokedAccounts, 1);
+            assert.ok(wipedTables.includes('socialAccountCredential'));
+            assert.ok(wipedTables.includes('socialAccount'));
+            assert.ok(wipedTables.includes('videoRenderJob'));
+            assert.ok(wipedTables.includes('socialPost'));
+            assert.ok(wipedTables.includes('contentCalendar'));
+            assert.ok(wipedTables.includes('project'));
+        });
+    } finally {
+        for (const [k, v] of Object.entries(orig)) {
+            (prisma as any)[k] = v;
+        }
+    }
+});
+
+test('PlatformVideosService timeframe filter defaults to current_month and separates 2m/3m/4m/all totals cleanly', () => {
+    const { PlatformVideosService } = require('@workspace/social-media');
+    const now = new Date('2026-12-27T10:00:00.000Z');
+    const cur = PlatformVideosService.resolveAnalyticsWindow(undefined, now);
+    assert.equal(cur.range, 'current_month');
+    assert.equal(cur.start?.toISOString(), '2026-12-01T00:00:00.000Z');
+
+    const m2 = PlatformVideosService.resolveAnalyticsWindow('2m', now);
+    assert.equal(m2.range, '2m');
+    assert.equal(m2.start?.toISOString(), '2026-10-27T00:00:00.000Z');
+
+    const m3 = PlatformVideosService.resolveAnalyticsWindow('3m', now);
+    assert.equal(m3.range, '3m');
+    assert.equal(m3.start?.toISOString(), '2026-09-27T00:00:00.000Z');
+
+    const m4 = PlatformVideosService.resolveAnalyticsWindow('4m', now);
+    assert.equal(m4.range, '4m');
+    assert.equal(m4.start?.toISOString(), '2026-08-27T00:00:00.000Z');
+
+    const all = PlatformVideosService.resolveAnalyticsWindow('all', now);
+    assert.equal(all.range, 'all');
+    assert.equal(all.start, null);
+});

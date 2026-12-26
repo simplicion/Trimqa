@@ -131,7 +131,12 @@ class SocialApi {
   Future<MutationOutcome> updateProject(String id, Json body) =>
       _mutate('PUT', '$base/projects/$id', body: body, label: 'Update project settings');
 
-  Future<void> deleteProject(String id) => _api.delete('$base/projects/$id');
+  Future<void> deleteProject(String id, {String? password}) => _api.delete(
+        '$base/projects/$id',
+        body: {
+          if (password != null && password.isNotEmpty) 'password': password,
+        },
+      );
 
   Future<ProjectDashboard> projectDashboard(String id) async {
     final r = await _api.get('$base/projects/$id/dashboard');
@@ -286,13 +291,29 @@ class SocialApi {
   Future<Json> platformOverview(String platform, String projectId) async =>
       jMap((await _api.get('$base/platform-team/$platform/overview', query: {'projectId': projectId}))['data']);
 
-  Future<List<Json>> projectPlatformSummaries(String projectId) async {
-    final r = await _api.get('$base/projects/$projectId/platform-summaries');
+  Future<List<Json>> projectPlatformSummaries(
+    String projectId, {
+    String range = 'current_month',
+  }) async {
+    final r = await _api.get(
+      '$base/projects/$projectId/platform-summaries',
+      query: {'range': range},
+    );
     return jList(r['summaries'], (m) => m);
   }
 
-  Future<Json> platformVideos(String platform, String projectId, {String? query}) async => jMap(
-      (await _api.get('$base/platform-team/$platform/videos', query: compact({'projectId': projectId, 'q': query})))['data']);
+  Future<Json> platformVideos(
+    String platform,
+    String projectId, {
+    String? query,
+    String range = 'current_month',
+  }) async =>
+      jMap(
+        (await _api.get(
+          '$base/platform-team/$platform/videos',
+          query: compact({'projectId': projectId, 'q': query, 'range': range}),
+        ))['data'],
+      );
 
   Future<Json> videoComments(
     String platform,

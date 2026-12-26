@@ -1132,50 +1132,78 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                 ),
                 const SizedBox(height: 12),
 
-                // Channels Single Row (connected check + official brand icons)
-                Row(
-                  children: [
-                    for (final p in SocialPlatform.connectable)
-                      Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(right: p == SocialPlatform.connectable.last ? 0 : 6),
-                          child: _ChannelTile(
-                            platform: p,
-                            isSelected: _platforms.contains(p),
-                            isConnected: accounts.any((a) => a.platform == p && a.isActive),
-                            account: accounts.where((a) => a.id == _selectedAccount[p]).firstOrNull ??
-                                accounts.where((a) => a.platform == p && a.isDefault).firstOrNull ??
-                                accounts.where((a) => a.platform == p).firstOrNull,
-                            hasCustomOverride: _ownText(_variantText[p], _copiedCaption[p], _content.text.trim()) != null ||
-                                _ownText(_variantTitle[p], _copiedTitle[p], _title.text.trim()) != null,
-                            formatLabel: _platforms.contains(p) ? _formatDisplayName(p, _effectiveFormatFor(p)) : null,
-                            onToggle: () {
-                              final hasConnected = accounts.any((a) => a.platform == p && a.isActive);
-                              if (!hasConnected) {
-                                _promptConnectPlatform(p);
-                                return;
-                              }
-                              final locked = _publishedPlatformsForCurrentVideo().contains(p);
-                              if (locked && !_platforms.contains(p)) {
-                                showError(context, 'This video has already been published on ${p.label}. Select another platform.');
-                                return;
-                              }
-                              if (_platforms.contains(p)) {
-                                setState(() {
-                                  _platforms.remove(p);
-                                  _platformFormat.remove(p);
-                                });
-                              } else {
-                                setState(() => _platforms.add(p));
-                                _openPlatformCustomization(p);
-                              }
-                            },
-                            onCustomize: () => _openPlatformCustomization(p),
+                // Connected Channels Only (adaptive width)
+                () {
+                  final connectedPlatforms = SocialPlatform.connectable
+                      .where((p) => accounts.any((a) => a.platform == p && a.isActive))
+                      .toList();
+                  if (connectedPlatforms.isEmpty) {
+                    return Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.hub_rounded, color: AppTheme.primary, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'No social accounts connected on this project yet.',
+                              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: widget.project == null
+                                ? null
+                                : () => context.push('/projects/${widget.project!.id}/accounts'),
+                            child: const Text('Connect'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  return Row(
+                    children: [
+                      for (final p in connectedPlatforms)
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(right: p == connectedPlatforms.last ? 0 : 6),
+                            child: _ChannelTile(
+                              platform: p,
+                              isSelected: _platforms.contains(p),
+                              isConnected: true,
+                              account: accounts.where((a) => a.id == _selectedAccount[p]).firstOrNull ??
+                                  accounts.where((a) => a.platform == p && a.isDefault).firstOrNull ??
+                                  accounts.where((a) => a.platform == p).firstOrNull,
+                              hasCustomOverride: _ownText(_variantText[p], _copiedCaption[p], _content.text.trim()) != null ||
+                                  _ownText(_variantTitle[p], _copiedTitle[p], _title.text.trim()) != null,
+                              formatLabel: _platforms.contains(p) ? _formatDisplayName(p, _effectiveFormatFor(p)) : null,
+                              onToggle: () {
+                                final locked = _publishedPlatformsForCurrentVideo().contains(p);
+                                if (locked && !_platforms.contains(p)) {
+                                  showError(context, 'This video has already been published on ${p.label}. Select another platform.');
+                                  return;
+                                }
+                                if (_platforms.contains(p)) {
+                                  setState(() {
+                                    _platforms.remove(p);
+                                    _platformFormat.remove(p);
+                                  });
+                                } else {
+                                  setState(() => _platforms.add(p));
+                                  _openPlatformCustomization(p);
+                                }
+                              },
+                              onCustomize: () => _openPlatformCustomization(p),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
+                    ],
+                  );
+                }(),
 
                 const SizedBox(height: 28),
 

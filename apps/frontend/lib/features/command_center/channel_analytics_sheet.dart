@@ -16,8 +16,8 @@ import 'cc_widgets.dart';
 import 'video_detail_sheet.dart';
 
 final channelVideosSheetProvider = FutureProvider.autoDispose
-    .family<Json, ({String platform, String projectId})>(
-  (ref, k) => ref.watch(socialApiProvider).platformVideos(k.platform, k.projectId),
+    .family<Json, ({String platform, String projectId, String range})>(
+  (ref, k) => ref.watch(socialApiProvider).platformVideos(k.platform, k.projectId, range: k.range),
 );
 
 /// Opens the unified scrollable per-channel Analytics bottom sheet.
@@ -26,6 +26,7 @@ Future<void> showChannelAnalyticsSheet(
   required String platform,
   required String projectId,
   required String projectName,
+  String initialRange = 'current_month',
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -36,6 +37,7 @@ Future<void> showChannelAnalyticsSheet(
       platform: platform,
       projectId: projectId,
       projectName: projectName,
+      initialRange: initialRange,
     ),
   );
 }
@@ -63,11 +65,13 @@ class _ChannelAnalyticsSheet extends ConsumerStatefulWidget {
     required this.platform,
     required this.projectId,
     required this.projectName,
+    this.initialRange = 'current_month',
   });
 
   final String platform;
   final String projectId;
   final String projectName;
+  final String initialRange;
 
   @override
   ConsumerState<_ChannelAnalyticsSheet> createState() => _ChannelAnalyticsSheetState();
@@ -76,6 +80,15 @@ class _ChannelAnalyticsSheet extends ConsumerStatefulWidget {
 class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> {
   final _searchCtl = TextEditingController();
   String _searchQuery = '';
+  late String _range = widget.initialRange;
+
+  static const _ranges = [
+    ('current_month', 'This Month'),
+    ('2m', '2 Months'),
+    ('3m', '3 Months'),
+    ('4m', '4 Months'),
+    ('all', 'All Time'),
+  ];
 
   @override
   void dispose() {
@@ -85,7 +98,7 @@ class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> 
 
   @override
   Widget build(BuildContext context) {
-    final key = (platform: widget.platform, projectId: widget.projectId);
+    final key = (platform: widget.platform, projectId: widget.projectId, range: _range);
     final videosAsync = ref.watch(channelVideosSheetProvider(key));
     final label = platformLabel(widget.platform);
     final socialPlat = SocialPlatform.parse(widget.platform);
@@ -124,6 +137,26 @@ class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> 
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 32,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final (id, lbl) in _ranges)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(lbl, style: const TextStyle(fontSize: 11.5)),
+                              selected: _range == id,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              onSelected: (_) => setState(() => _range = id),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -160,7 +193,7 @@ class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> 
     WidgetRef ref,
     ScrollController scrollCtl,
     Json o,
-    ({String platform, String projectId}) key,
+    ({String platform, String projectId, String range}) key,
   ) {
     final label = platformLabel(widget.platform);
     final socialPlat = SocialPlatform.parse(widget.platform);

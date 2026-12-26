@@ -254,8 +254,19 @@ void main() {
     expect(find.text('Reach 10K Followers'), findsOneWidget);
   });
 
-  appTest('V3 Phase 5: Analytics page is completely deleted & Home shows elongated platform cards', (tester) async {
-    final b = seededBackend();
+  appTest('V3 Phase 5: Analytics page is completely deleted & Home shows adaptive connected platform cards', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'success': true,
+        'projects': [
+          projectJson(accounts: [
+            accountJson(id: 'a_fb', platform: 'facebook', name: 'Acme FB'),
+            accountJson(id: 'a_ig', platform: 'instagram', name: 'Acme IG'),
+            accountJson(id: 'a_li', platform: 'linkedin', name: 'Acme LI'),
+            accountJson(id: 'a_yt', platform: 'youtube', name: 'Acme YT'),
+          ]),
+        ],
+      });
     await pumpApp(tester, b, location: '/home');
 
     expect(find.text('Analytics'), findsNothing);
@@ -265,7 +276,7 @@ void main() {
     expect(find.text('YouTube'), findsOneWidget);
   });
 
-  appTest('V3 Phase 3: Composer is single-screen and Next opens Schedule & Auto-DM Bottom Sheet', (tester) async {
+  appTest('V3 Phase 3: Composer is single-screen, shows connected-only channels, and Next opens Schedule & Auto-DM Bottom Sheet', (tester) async {
     final b = seededBackend();
     await pumpApp(tester, b, location: '/posts/new?projectId=p1');
 
@@ -273,7 +284,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Caption *'), 'Test post launch');
     await tester.scrollUntilVisible(find.text('Instagram'), 250, scrollable: find.byType(Scrollable).first);
     await settle(tester);
-    expect(find.byType(PlatformBrandIcon), findsNWidgets(4));
+    expect(find.byType(PlatformBrandIcon), findsOneWidget);
     await tapVisible(tester, find.text('Instagram'));
     if (find.text('Save Instagram Settings').evaluate().isNotEmpty) {
       await tapVisible(tester, find.text('Save Instagram Settings'));

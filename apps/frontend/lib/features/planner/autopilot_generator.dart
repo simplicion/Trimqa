@@ -412,53 +412,86 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                       helper: 'If left empty, AI generates purely from project brand consciousness.'),
                 ),
                 SectionHeader('Platforms'),
-                Row(
-                  key: const Key('planner.platformsRow'),
-                  children: [
-                    for (final entry in _platformIds.entries) ...[
-                      if (entry.key != _platformIds.keys.first) const SizedBox(width: 6),
-                      Expanded(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => setState(() => _platforms.contains(entry.key)
-                              ? _platforms.remove(entry.key)
-                              : _platforms.add(entry.key)),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-                            decoration: BoxDecoration(
-                              color: _platforms.contains(entry.key)
-                                  ? AppTheme.primary.withValues(alpha: 0.16)
-                                  : AppTheme.surfaceElevated,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: _platforms.contains(entry.key)
-                                    ? AppTheme.primary
-                                    : AppTheme.border,
-                                width: _platforms.contains(entry.key) ? 1.5 : 1,
-                              ),
-                            ),
+                () {
+                  final connectedEntries = _platformIds.entries.where((entry) {
+                    return widget.project.socialAccounts.any(
+                      (a) => a.isActive && a.platform.id.toLowerCase().startsWith(entry.key.substring(0, 4)),
+                    );
+                  }).toList();
+                  if (connectedEntries.isEmpty) {
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.hub_rounded, size: 18, color: AppTheme.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
                             child: Text(
-                              entry.value,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: _platforms.contains(entry.key)
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                              'No social accounts connected on this project yet.',
+                              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => context.push('/projects/${widget.project.id}/accounts'),
+                            child: const Text('Connect'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  return Row(
+                    key: const Key('planner.platformsRow'),
+                    children: [
+                      for (final entry in connectedEntries) ...[
+                        if (entry.key != connectedEntries.first.key) const SizedBox(width: 6),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setState(() => _platforms.contains(entry.key)
+                                ? _platforms.remove(entry.key)
+                                : _platforms.add(entry.key)),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                              decoration: BoxDecoration(
                                 color: _platforms.contains(entry.key)
-                                    ? AppTheme.primary
-                                    : AppTheme.textSecondary,
+                                    ? AppTheme.primary.withValues(alpha: 0.16)
+                                    : AppTheme.surfaceElevated,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _platforms.contains(entry.key)
+                                      ? AppTheme.primary
+                                      : AppTheme.border,
+                                  width: _platforms.contains(entry.key) ? 1.5 : 1,
+                                ),
+                              ),
+                              child: Text(
+                                entry.value,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: _platforms.contains(entry.key)
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: _platforms.contains(entry.key)
+                                      ? AppTheme.primary
+                                      : AppTheme.textSecondary,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
-                ),
+                  );
+                }(),
                 SectionHeader('Campaign Goals'),
                 TextField(
                   controller: _goals,

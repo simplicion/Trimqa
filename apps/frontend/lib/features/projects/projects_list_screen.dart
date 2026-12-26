@@ -117,10 +117,15 @@ class _ProjectCard extends ConsumerWidget {
                   ref.invalidate(projectListProvider);
                 }
               } else if (action == 'delete') {
-                final ok = await confirm(context, title: 'Delete ${project.name}?', message: 'This removes the project and its social accounts.', action: 'Delete', destructive: true);
-                if (ok && context.mounted) {
-                  await guarded(context, () => ref.read(socialApiProvider).deleteProject(project.id));
-                  if (ref.read(activeProjectIdProvider) == project.id) await ref.read(activeProjectIdProvider.notifier).select(null);
+                final password = await _promptPasswordForProjectDelete(context, project.name);
+                if (password != null && context.mounted) {
+                  await guarded(
+                    context,
+                    () => ref.read(socialApiProvider).deleteProject(project.id, password: password),
+                  );
+                  if (ref.read(activeProjectIdProvider) == project.id) {
+                    await ref.read(activeProjectIdProvider.notifier).select(null);
+                  }
                   ref.invalidate(allProjectsProvider);
                   ref.invalidate(projectListProvider);
                 }
@@ -173,4 +178,69 @@ class _Count extends StatelessWidget {
           ]),
         ),
       );
+}
+
+Future<String?> _promptPasswordForProjectDelete(BuildContext context, String projectName) {
+  final pwdCtl = TextEditingController();
+  var obscure = true;
+  String? localError;
+
+  return showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) => AlertDialog(
+        title: Text('Delete $projectName?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'This permanently deletes all videos, files, posts, calendars, automations, and disconnects every social account in "$projectName". Enter your password to confirm.',
+              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const Key('projectDelete.passwordInput'),
+              controller: pwdCtl,
+              obscureText: obscure,
+              autofocus: true,
+              decoration: fieldDecoration('Account password').copyWith(
+                errorText: localError,
+                suffixIcon: IconButton(
+                  icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                  onPressed: () => setState(() => obscure = !obscure),
+                ),
+              ),
+              onChanged: (_) {
+                if (localError != null) setState(() => localError = null);
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('projectDelete.confirmBtn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              final v = pwdCtl.text;
+              if (v.trim().isEmpty) {
+                setState(() => localError = 'Password is required');
+                return;
+              }
+              Navigator.of(ctx).pop(v);
+            },
+            child: const Text('Delete Forever'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

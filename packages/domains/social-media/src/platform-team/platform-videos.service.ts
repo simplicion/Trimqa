@@ -114,7 +114,9 @@ export class PlatformVideosService {
         platform: CraftPlatform,
     ): Promise<number> {
         const id = encodeURIComponent(acc.platformAccountId || '');
-        if (!id) return 0;
+        const meta = acc?.metadata && typeof acc.metadata === 'object' ? (acc.metadata as Record<string, any>) : {};
+        const storedFallback = Number(meta.followersCount ?? meta.subscriberCount ?? 0) || 0;
+        if (!id) return storedFallback;
         try {
             if (platform === 'instagram') {
                 const url = metaGraphUrl(`${id}?fields=followers_count,media_count`, token, 'instagram');
@@ -122,7 +124,8 @@ export class PlatformVideosService {
                     headers: { Authorization: `Bearer ${token}` },
                     timeoutMs: 8_000,
                 }));
-                return Number(body?.followers_count) || 0;
+                const live = Number(body?.followers_count);
+                if (Number.isFinite(live) && live >= 0) return live;
             }
             if (platform === 'facebook') {
                 const url = metaGraphUrl(`${id}?fields=followers_count,fan_count`, token, 'facebook');
@@ -130,7 +133,8 @@ export class PlatformVideosService {
                     headers: { Authorization: `Bearer ${token}` },
                     timeoutMs: 8_000,
                 }));
-                return Number(body?.followers_count) || Number(body?.fan_count) || 0;
+                const live = Number(body?.followers_count ?? body?.fan_count);
+                if (Number.isFinite(live) && live >= 0) return live;
             }
             if (platform === 'youtube') {
                 const body = await safeJson(await providerFetch(
@@ -138,10 +142,22 @@ export class PlatformVideosService {
                     'https://www.googleapis.com/youtube/v3/channels?part=statistics&mine=true',
                     { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 8_000 },
                 ));
-                return Number(body?.items?.[0]?.statistics?.subscriberCount) || 0;
+                const live = Number(body?.items?.[0]?.statistics?.subscriberCount);
+                if (Number.isFinite(live) && live >= 0) return live;
+            }
+            if (platform === 'linkedin') {
+                const rawUrn = String(acc.platformAccountId || '');
+                const urn = rawUrn.startsWith('urn:') ? rawUrn : `urn:li:organization:${rawUrn}`;
+                const netUrl = `https://api.linkedin.com/v2/networkSizes/${encodeURIComponent(urn)}?edgeType=CompanyFollowedByMember`;
+                const body = await safeJson(await providerFetch('linkedin', netUrl, {
+                    headers: { Authorization: `Bearer ${token}`, 'X-Restli-Protocol-Version': '2.0.0' },
+                    timeoutMs: 8_000,
+                }));
+                const live = Number(body?.firstDegreeSize);
+                if (Number.isFinite(live) && live >= 0) return live;
             }
         } catch {}
-        return 0;
+        return storedFallback;
     }
 
     private static async enrichInstagramInsights(
@@ -372,12 +388,40 @@ export class PlatformVideosService {
         return [];
     }
 
+    static normalizeAnalyticsRange(raw?: string | null): 'current_month' | '2m' | '3m' | '4m' | 'all' {
+        const s = String(raw || '').trim().toLowerCase();
+        if (s === '2m' || s === '2months' || s === '60d') return '2m';
+        if (s === '3m' || s === '3months' || s === '90d') return '3m';
+        if (s === '4m' || s === '4months' || s === '120d') return '4m';
+        if (s === 'all' || s === 'all_time' || s === 'lifetime') return 'all';
+        return 'current_month';
+    }
+
+    static resolveAnalyticsWindow(rawRange: string | undefined, now: Date): {
+        range: 'current_month' | '2m' | '3m' | '4m' | 'all';
+        start: Date | null;
+        end: Date;
+    } {
+        const range = this.normalizeAnalyticsRange(rawRange);
+        if (range === 'all') return { range, start: null, end: now };
+        if (range === 'current_month') {
+            return {
+                range,
+                start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0)),
+                end: now,
+            };
+        }
+        const monthsBack = range === '2m' ? 2 : range === '3m' ? 3 : 4;
+        const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsBack, now.getUTCDate(), 0, 0, 0, 0));
+        return { range, start, end: now };
+    }
+
     /**
      * Unified list of all posts/videos/reels for a project & platform, with pipeline KPIs and per-video stats.
      */
     static async listPlatformVideos(
         rawPlatform: unknown,
-        params: { userId: string; projectId: string; query?: string },
+        params: { userId: string; projectId: string; query?: string; range?: string },
     ) {
         const userId = requireUserId(params.userId);
         const platform = toCraftPlatform(rawPlatform);
@@ -385,6 +429,7 @@ export class PlatformVideosService {
         const db = await this.resolveProject(userId, params.projectId);
         const projectId = String(params.projectId);
         const now = new Date();
+        const window = this.resolveAnalyticsWindow(params.range, now);
         const scope = { userId, projectId };
         const onPlatform = {
             OR: [{ socialAccount: { platform } }, { variants: { some: { platform } } }],
@@ -476,8 +521,14 @@ export class PlatformVideosService {
             }
         }
 
+        // Seed follower fallback from stored metadata even if live token refresh is skipped/offline
+        let followersCount = accounts.reduce((sum: number, a: any) => {
+            const meta = a?.metadata && typeof a.metadata === 'object' ? (a.metadata as Record<string, any>) : {};
+            return sum + (Number(meta.followersCount ?? meta.subscriberCount ?? 0) || 0);
+        }, 0);
         // 2. Merge live platform media + real follower counts so analytics reflect actual platform insights
-        let followersCount = 0;
+        let liveFollowerTotal = 0;
+        let gotLiveFollower = false;
         for (const acc of accounts) {
             try {
                 const token = await SocialTokenVault.getAccessToken(acc);
@@ -485,7 +536,8 @@ export class PlatformVideosService {
                     this.fetchAccountMediaItems(acc, token, platform),
                     this.fetchAccountFollowers(acc, token, platform),
                 ]);
-                followersCount += followers;
+                liveFollowerTotal += followers;
+                gotLiveFollower = true;
                 for (const item of live) {
                     const prev = byId.get(item.id);
                     const logStats = logsByMedia.get(item.id) ?? { inquiries: 0, conversions: 0, unread: 0 };
@@ -515,11 +567,26 @@ export class PlatformVideosService {
             } catch {}
         }
 
-        let items = Array.from(byId.values()).sort((a, b) => {
+        if (gotLiveFollower) {
+            followersCount = liveFollowerTotal;
+        }
+
+        const allSortedItems = Array.from(byId.values()).sort((a, b) => {
             const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0;
             const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0;
             return tb - ta;
         });
+
+        // Filter items by selected analytics time range (defaults to current_month: 1st of month -> now)
+        const startMs = window.start ? window.start.getTime() : null;
+        const endMs = window.end.getTime();
+        let items = startMs == null
+            ? allSortedItems
+            : allSortedItems.filter((it) => {
+                if (!it.publishedAt) return true;
+                const ts = Date.parse(it.publishedAt);
+                return Number.isFinite(ts) ? ts >= startMs && ts <= endMs : true;
+            });
 
         const totalViews = items.reduce((s, it) => s + (it.views || 0), 0);
         const totalLikes = items.reduce((s, it) => s + (it.likes || 0), 0);
@@ -535,7 +602,7 @@ export class PlatformVideosService {
         const d30 = 30 * 86_400_000;
         let cur30Views = 0;
         let prev30Views = 0;
-        for (const it of items) {
+        for (const it of allSortedItems) {
             const ts = it.publishedAt ? Date.parse(it.publishedAt) : NaN;
             if (!Number.isFinite(ts)) continue;
             if (nowMs - ts <= d30) cur30Views += it.views || 0;
@@ -546,7 +613,7 @@ export class PlatformVideosService {
             : null;
 
         const totalVideosUploaded = items.length;
-        const latestVideo = items[0] ?? null;
+        const latestVideo = items[0] ?? allSortedItems[0] ?? null;
 
         const q = String(params.query || '').trim().toLowerCase();
         if (q) {
@@ -557,6 +624,9 @@ export class PlatformVideosService {
 
         return {
             platform,
+            range: window.range,
+            rangeStart: window.start ? window.start.toISOString() : null,
+            rangeEnd: window.end.toISOString(),
             connected: accounts.length > 0,
             accounts: accounts.map((a: any) => ({
                 id: a.id,
@@ -584,9 +654,10 @@ export class PlatformVideosService {
     /**
      * Fast 4-platform summary cards for the Home Screen (Facebook, Instagram, LinkedIn, YouTube).
      */
-    static async getHomePlatformSummaries(params: { userId: string; projectId: string }): Promise<PlatformHomeSummary[]> {
+    static async getHomePlatformSummaries(params: { userId: string; projectId: string; range?: string }): Promise<PlatformHomeSummary[]> {
         const userId = requireUserId(params.userId);
         await this.resolveProject(userId, params.projectId);
+        const range = this.normalizeAnalyticsRange(params.range);
         const platforms: CraftPlatform[] = ['facebook', 'instagram', 'linkedin', 'youtube'];
         const results = await Promise.all(
             platforms.map(async (plat): Promise<PlatformHomeSummary> => {
@@ -594,6 +665,7 @@ export class PlatformVideosService {
                     const data = await this.listPlatformVideos(plat, {
                         userId,
                         projectId: params.projectId,
+                        range,
                     });
                     return {
                         platform: plat,

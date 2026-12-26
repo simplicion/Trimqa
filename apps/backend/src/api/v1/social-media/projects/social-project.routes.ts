@@ -3,6 +3,9 @@ import * as SocialMediaModule from '@workspace/social-media';
 import { getProjectAnalytics, fetchLivePlatformMetrics, SocialInsightsError, MilestoneService, EngagementRuleService } from '@workspace/social-media';
 import { brandLogoHandler, brandLogoMultipart, defaultBrandLogoDeps } from './brand-logo-upload';
 import { sendRouteError } from '../route-errors';
+import { prisma } from '@workspace/db';
+import { verifyPassword } from '../../../../services/auth/password.service';
+import { destroyProjectCompletely } from './project-destruction.service';
 
 const router = Router();
 
@@ -125,15 +128,18 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
     }
 });
 
-// Get compact 4-platform summaries for Home screen (views, uploaded counts, latest video)
+// Get compact platform summaries for Home screen (views, followers, uploaded counts, latest video)
+// Supports ?range=current_month|2m|3m|4m|all (defaults to current_month: 1st of month -> today).
 router.get('/:id/platform-summaries', async (req: Request, res: Response) => {
     try {
         const userId = userOf(req);
         if (!userId) return res.status(401).json({ success: false, error: 'Unauthorized' });
         const { PlatformVideosService } = require('@workspace/social-media');
+        const range = typeof req.query.range === 'string' ? req.query.range : undefined;
         const summaries = await PlatformVideosService.getHomePlatformSummaries({
             userId: String(userId),
             projectId: String(req.params.id),
+            range,
         });
         res.json({ success: true, summaries });
     } catch (error: any) {
@@ -211,15 +217,53 @@ router.delete('/:id/accounts/:accId', async (req: Request, res: Response) => {
     }
 });
 
-// Delete social media project
+// Permanently destroy social media project (password-verified, wipes all DB data, R2 files, and social links)
 router.delete('/:id', async (req: Request, res: Response) => {
     try {
         const userId = userOf(req);
-        const service = getService();
-        const result = await service.deleteProject(String(req.params.id), userId);
+        if (!userId) {
+            return res.status(401).json({ success: false, error: 'Authentication required' });
+        }
+
+        const password = String(
+            req.body?.password ?? req.headers['x-confirm-password'] ?? req.query?.password ?? '',
+        );
+
+        const user = await (prisma as any).user?.findUnique?.({
+            where: { id: userId },
+            select: { id: true, password: true },
+        });
+        if (!user) {
+            return res.status(401).json({ success: false, error: 'Account not found' });
+        }
+        if (user.password) {
+            if (!password || !verifyPassword(password, user.password)) {
+                return res.status(403).json({
+                    success: false,
+                    code: 'INVALID_PASSWORD',
+                    error: 'Incorrect password. Enter your account password to permanently delete this project.',
+                });
+            }
+        } else if (req.body?.confirmText !== 'DELETE' && !password) {
+            return res.status(403).json({
+                success: false,
+                code: 'PASSWORD_REQUIRED',
+                error: 'Password confirmation is required to delete this project.',
+            });
+        }
+
+        const result = await destroyProjectCompletely({
+            projectId: String(req.params.id),
+            userId,
+        });
         res.json({ success: true, result });
     } catch (error: any) {
-        res.status(400).json({ success: false, error: error.message });
+        const status = Number(error?.status) || 400;
+        res.status(status).json({
+            success: false,
+            code: error?.code || 'PROJECT_DELETE_FAILED',
+            error: error?.message || 'Could not delete project.',
+        });
     }
 });
 

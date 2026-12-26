@@ -14,6 +14,8 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/autopilot.dart';
 import '../../data/models/content_calendar.dart';
+import '../../data/models/platform.dart';
+import '../../data/models/social_account.dart';
 import '../projects/project_provider.dart';
 import 'carousel_sheet.dart';
 import 'piece_clips_section.dart';
@@ -2366,9 +2368,24 @@ class _AddContentPieceSheetState extends ConsumerState<_AddContentPieceSheet> {
 
   static const _types = ['Text Post', 'Carousel', 'Video'];
 
-  List<String> get _allowedPlatforms {
-    if (_contentType == 'Text Post') return const ['LinkedIn', 'Facebook', 'Multi'];
-    return const ['Instagram', 'LinkedIn', 'Facebook', 'Multi'];
+  List<String> _allowedPlatformsFor(List<SocialAccount> accounts) {
+    final activePlats = accounts.where((a) => a.isActive).map((a) => a.platform).toSet();
+    final labels = <String>[];
+    if (activePlats.contains(SocialPlatform.linkedin)) labels.add('LinkedIn');
+    if (activePlats.contains(SocialPlatform.facebook)) labels.add('Facebook');
+    if (_contentType != 'Text Post' && activePlats.contains(SocialPlatform.instagram)) {
+      labels.add('Instagram');
+    }
+    if (_contentType == 'Video' && activePlats.contains(SocialPlatform.youtube)) {
+      labels.add('YouTube');
+    }
+    if (labels.length > 1) labels.add('Multi');
+    if (labels.isEmpty) {
+      return _contentType == 'Text Post'
+          ? const ['LinkedIn', 'Facebook']
+          : const ['Instagram', 'LinkedIn', 'Facebook'];
+    }
+    return labels;
   }
 
   @override
@@ -2408,7 +2425,8 @@ class _AddContentPieceSheetState extends ConsumerState<_AddContentPieceSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final platforms = _allowedPlatforms;
+    final accounts = ref.watch(activeProjectProvider).valueOrNull?.socialAccounts ?? const <SocialAccount>[];
+    final platforms = _allowedPlatformsFor(accounts);
     if (!platforms.contains(_platform)) _platform = platforms.first;
 
     return Padding(

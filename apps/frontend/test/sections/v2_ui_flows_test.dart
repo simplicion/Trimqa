@@ -71,8 +71,13 @@ void main() {
     expect(find.byType(BrandVoiceForm), findsOneWidget);
   });
 
-  testWidgets('AutopilotGenerator removes Master SOP card and dropdowns, uses 30-day picker and single Creative Direction field', (tester) async {
-    final project = Project.fromJson(projectJson());
+  testWidgets('AutopilotGenerator removes Master SOP card and dropdowns, shows connected-only platforms in single compact row', (tester) async {
+    final project = Project.fromJson(projectJson(accounts: [
+      accountJson(id: 'a_ig', platform: 'instagram', name: 'Acme IG'),
+      accountJson(id: 'a_fb', platform: 'facebook', name: 'Acme FB'),
+      accountJson(id: 'a_yt', platform: 'youtube', name: 'Acme YT'),
+      accountJson(id: 'a_li', platform: 'linkedin', name: 'Acme LI'),
+    ]));
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(

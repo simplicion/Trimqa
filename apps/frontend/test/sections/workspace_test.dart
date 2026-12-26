@@ -108,8 +108,50 @@ void main() {
     expect(find.text('Launch teaser'), findsOneWidget);
   });
 
-  appTest('Home renders 4 elongated platform performance cards instead of Analytics page', (tester) async {
-    await pumpApp(tester, seededBackend(), location: '/home');
+  appTest('Home renders 4 Connect buttons when 0 connected and adaptive cards when 4 connected', (tester) async {
+    final bEmpty = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'success': true,
+        'projects': [projectJson(accounts: const [])],
+      })
+      ..json('GET', '$sm/projects/:id/platform-summaries', {
+        'success': true,
+        'summaries': [
+          {'platform': 'facebook', 'connected': false, 'totalViews': 0, 'followersCount': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+          {'platform': 'instagram', 'connected': false, 'totalViews': 0, 'followersCount': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+          {'platform': 'linkedin', 'connected': false, 'totalViews': 0, 'followersCount': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+          {'platform': 'youtube', 'connected': false, 'totalViews': 0, 'followersCount': 0, 'totalVideosUploaded': 0, 'latestVideo': null},
+        ],
+      });
+    await pumpApp(tester, bEmpty, location: '/home');
+    expect(find.byKey(const Key('home.emptyConnectGrid')), findsOneWidget);
+    expect(find.byKey(const Key('home.connect.facebook')), findsOneWidget);
+    expect(find.byKey(const Key('home.connect.instagram')), findsOneWidget);
+    expect(find.byKey(const Key('home.connect.linkedin')), findsOneWidget);
+    expect(find.byKey(const Key('home.connect.youtube')), findsOneWidget);
+
+    final bFull = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'success': true,
+        'projects': [
+          projectJson(accounts: [
+            accountJson(id: 'a_fb', platform: 'facebook', name: 'Acme FB'),
+            accountJson(id: 'a_ig', platform: 'instagram', name: 'Acme IG'),
+            accountJson(id: 'a_li', platform: 'linkedin', name: 'Acme LI'),
+            accountJson(id: 'a_yt', platform: 'youtube', name: 'Acme YT'),
+          ]),
+        ],
+      })
+      ..json('GET', '$sm/projects/:id/platform-summaries', {
+        'success': true,
+        'summaries': [
+          {'platform': 'facebook', 'connected': true, 'totalViews': 100, 'followersCount': 500, 'totalVideosUploaded': 1, 'latestVideo': null},
+          {'platform': 'instagram', 'connected': true, 'totalViews': 200, 'followersCount': 900, 'totalVideosUploaded': 2, 'latestVideo': null},
+          {'platform': 'linkedin', 'connected': true, 'totalViews': 300, 'followersCount': 400, 'totalVideosUploaded': 1, 'latestVideo': null},
+          {'platform': 'youtube', 'connected': true, 'totalViews': 400, 'followersCount': 1200, 'totalVideosUploaded': 3, 'latestVideo': null},
+        ],
+      });
+    await pumpApp(tester, bFull, location: '/home');
     expect(find.text('Facebook'), findsOneWidget);
     expect(find.text('Instagram'), findsOneWidget);
     expect(find.text('LinkedIn'), findsOneWidget);
@@ -299,5 +341,29 @@ void main() {
     await tester.tap(find.text('Delete'));
     await settle(tester);
     expect(b.calls('DELETE', '$sm/engagement/rules/r1'), hasLength(1));
+  });
+
+  appTest('Deleting a project requires account password and sends DELETE with password', (tester) async {
+    final b = seededBackend()
+      ..json('DELETE', '$sm/projects/:id', {'success': true});
+    await pumpApp(tester, b, location: '/projects');
+
+    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await settle(tester);
+    await tester.tap(find.text('Delete project'));
+    await settle(tester);
+
+    expect(find.byKey(const Key('projectDelete.passwordInput')), findsOneWidget);
+    // Empty submit stays open with validation message
+    await tester.tap(find.byKey(const Key('projectDelete.confirmBtn')));
+    await settle(tester);
+    expect(find.text('Password is required'), findsOneWidget);
+    expect(b.calls('DELETE', '$sm/projects/p1'), isEmpty);
+
+    await tester.enterText(find.byKey(const Key('projectDelete.passwordInput')), 'CreatorPass123!');
+    await tester.tap(find.byKey(const Key('projectDelete.confirmBtn')));
+    await settle(tester);
+    expect(b.calls('DELETE', '$sm/projects/p1'), hasLength(1));
+    expect(b.last('DELETE', '$sm/projects/p1')?.json['password'], 'CreatorPass123!');
   });
 }

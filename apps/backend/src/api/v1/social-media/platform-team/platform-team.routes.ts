@@ -90,6 +90,7 @@ export function createPlatformTeamRouter(getService: () => PlatformTeamService =
             userId,
             projectId: String(req.query.projectId || ''),
             query: typeof req.query.q === 'string' ? req.query.q : undefined,
+            range: typeof req.query.range === 'string' ? req.query.range : undefined,
         });
     }));
 

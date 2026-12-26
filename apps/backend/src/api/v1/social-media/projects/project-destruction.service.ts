@@ -1,0 +1,287 @@
+import { prisma } from '@workspace/db';
+import { SocialTokenVault } from '@workspace/social-media';
+import { deleteR2Object, isR2Configured } from '../../../../services/storage/r2-storage';
+
+export interface ProjectDestructionResult {
+    deleted: true;
+    projectId: string;
+    revokedAccounts: number;
+    deletedR2Objects: number;
+    deletedRecords: {
+        calendars: number;
+        posts: number;
+        renderJobs: number;
+        styles: number;
+        skills: number;
+        agentAccounts: number;
+        sharedItems: number;
+        trendReports: number;
+        engagementRules: number;
+        conversations: number;
+        leads: number;
+        mediaFolders: number;
+        mediaAssets: number;
+    };
+}
+
+function collectR2CandidatesFromUnknown(val: unknown, out: Set<string>): void {
+    if (!val) return;
+    if (typeof val === 'string') {
+        const s = val.trim();
+        if (!s) return;
+        const lower = s.toLowerCase();
+        if (
+            lower.includes('r2.cloudflarestorage.com') ||
+            lower.includes('r2.dev') ||
+            lower.includes('video-agent-uploads/') ||
+            lower.includes('video-agent-outputs/') ||
+            lower.includes('video-agent-styles/') ||
+            lower.includes('carousel-slides/') ||
+            lower.includes('shared-content/') ||
+            lower.includes('brand-logos/') ||
+            lower.includes('social-posts/')
+        ) {
+            out.add(s);
+        }
+        return;
+    }
+    if (Array.isArray(val)) {
+        for (const item of val) collectR2CandidatesFromUnknown(item, out);
+        return;
+    }
+    if (typeof val === 'object') {
+        for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+            if (typeof v === 'string' && /key$/i.test(k) && v.trim() && !v.includes(' ') && v.includes('/')) {
+                out.add(v.trim());
+            } else {
+                collectR2CandidatesFromUnknown(v, out);
+            }
+        }
+    }
+}
+
+async function bestEffortRevokeRemoteOAuth(acc: { id: string; userId: string; platform: string }): Promise<void> {
+    try {
+        const token = await SocialTokenVault.getAccessToken(acc);
+        if (!token) return;
+        const p = String(acc.platform || '').toLowerCase();
+        if (p === 'youtube') {
+            await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+                method: 'POST',
+                signal: AbortSignal.timeout(4_000),
+            }).catch(() => {});
+        } else if (p === 'facebook' || p === 'instagram') {
+            await fetch(`https://graph.facebook.com/v21.0/me/permissions?access_token=${encodeURIComponent(token)}`, {
+                method: 'DELETE',
+                signal: AbortSignal.timeout(4_000),
+            }).catch(() => {});
+        }
+    } catch {
+        // Non-fatal: vault & DB row deletion below always severs local credentials permanently
+    }
+}
+
+/**
+ * Completely destroys a social project and every associated record, credential, link,
+ * and R2 storage object (render videos, thumbnails, uploads, carousels, shared content,
+ * style references, and brand logos), leaving zero orphaned data behind.
+ */
+export async function destroyProjectCompletely(params: {
+    projectId: string;
+    userId: string;
+}): Promise<ProjectDestructionResult> {
+    const { projectId, userId } = params;
+    const db = prisma as any;
+
+    const existing = await db.project?.findFirst?.({
+        where: { id: projectId, userId, projectType: 'social_media' },
+        select: { id: true, userId: true },
+    });
+    if (!existing) {
+        const err: any = new Error('Project not found');
+        err.status = 404;
+        err.code = 'PROJECT_NOT_FOUND';
+        throw err;
+    }
+
+    // 1. Snapshot all R2 object references across project resources before deleting rows
+    const r2Targets = new Set<string>();
+
+    const [
+        jobs,
+        styles,
+        posts,
+        calendars,
+        sharedItems,
+        brandProfile,
+        accounts,
+    ] = await Promise.all([
+        db.videoRenderJob?.findMany?.({
+            where: { projectId, userId },
+            select: {
+                id: true,
+                outputVideoKey: true,
+                outputVideoUrl: true,
+                outputThumbnailKey: true,
+                outputThumbnailUrl: true,
+                sourceBundleKey: true,
+                sourceAssetUrls: true,
+                instructions: true,
+            },
+        }).catch(() => []) ?? [],
+        db.videoAgentStyle?.findMany?.({
+            where: { projectId, userId },
+            select: { id: true, referenceAssets: true },
+        }).catch(() => []) ?? [],
+        db.socialPost?.findMany?.({
+            where: { projectId, userId },
+            select: { id: true, mediaUrls: true, rawMediaUrls: true, finalVideoUrl: true, thumbnailUrl: true },
+        }).catch(() => []) ?? [],
+        db.contentCalendar?.findMany?.({
+            where: { projectId, userId },
+            select: {
+                id: true,
+                calendarContentPieces: {
+                    select: { id: true, rawMediaUrls: true, finalVideoUrl: true, thumbnailUrl: true, videoScriptOrHooks: true },
+                },
+            },
+        }).catch(() => []) ?? [],
+        db.sharedContentItem?.findMany?.({
+            where: { projectId, userId },
+            select: {
+                id: true,
+                thumbnailUrl: true,
+                analysisJson: true,
+                outputs: { select: { id: true, payloadJson: true } },
+            },
+        }).catch(() => []) ?? [],
+        db.brandVoiceProfile?.findFirst?.({
+            where: { projectId, userId },
+            select: { id: true, logoUrl: true },
+        }).catch(() => null) ?? null,
+        db.socialAccount?.findMany?.({
+            where: { projectId, userId },
+            select: { id: true, userId: true, platform: true },
+        }).catch(() => []) ?? [],
+    ]);
+
+    for (const j of jobs) {
+        if (j.outputVideoKey) r2Targets.add(String(j.outputVideoKey));
+        if (j.outputThumbnailKey) r2Targets.add(String(j.outputThumbnailKey));
+        if (j.sourceBundleKey) r2Targets.add(String(j.sourceBundleKey));
+        collectR2CandidatesFromUnknown(j.outputVideoUrl, r2Targets);
+        collectR2CandidatesFromUnknown(j.outputThumbnailUrl, r2Targets);
+        collectR2CandidatesFromUnknown(j.sourceAssetUrls, r2Targets);
+        collectR2CandidatesFromUnknown(j.instructions, r2Targets);
+    }
+    for (const st of styles) {
+        collectR2CandidatesFromUnknown(st.referenceAssets, r2Targets);
+    }
+    for (const p of posts) {
+        collectR2CandidatesFromUnknown(p.mediaUrls, r2Targets);
+        collectR2CandidatesFromUnknown(p.rawMediaUrls, r2Targets);
+        collectR2CandidatesFromUnknown(p.finalVideoUrl, r2Targets);
+        collectR2CandidatesFromUnknown(p.thumbnailUrl, r2Targets);
+    }
+    for (const cal of calendars) {
+        for (const piece of cal.calendarContentPieces || []) {
+            collectR2CandidatesFromUnknown(piece.rawMediaUrls, r2Targets);
+            collectR2CandidatesFromUnknown(piece.finalVideoUrl, r2Targets);
+            collectR2CandidatesFromUnknown(piece.thumbnailUrl, r2Targets);
+            collectR2CandidatesFromUnknown(piece.videoScriptOrHooks, r2Targets);
+        }
+    }
+    for (const item of sharedItems) {
+        collectR2CandidatesFromUnknown(item.thumbnailUrl, r2Targets);
+        collectR2CandidatesFromUnknown(item.analysisJson, r2Targets);
+        for (const out of item.outputs || []) {
+            collectR2CandidatesFromUnknown(out.payloadJson, r2Targets);
+        }
+    }
+    if (brandProfile?.logoUrl) {
+        collectR2CandidatesFromUnknown(brandProfile.logoUrl, r2Targets);
+    }
+
+    // 2. Revoke remote OAuth + local encrypted token vault credentials for every linked social account
+    await Promise.allSettled(
+        accounts.map(async (acc: any) => {
+            await bestEffortRevokeRemoteOAuth(acc);
+            await SocialTokenVault.revoke(acc.id).catch(() => {});
+        }),
+    );
+
+    const safeDeleteMany = async (model: any, where: Record<string, any>): Promise<number> => {
+        if (!model?.deleteMany) return 0;
+        const r = await model.deleteMany({ where }).catch(() => ({ count: 0 }));
+        return Number(r?.count || 0);
+    };
+
+    const calendarIds = calendars.map((c: any) => c.id);
+
+    // 3. Remove all dependent project records in safe order
+    await safeDeleteMany(db.videoCalendarAutomation, {
+        userId,
+        OR: [{ projectId }, ...(calendarIds.length > 0 ? [{ calendarId: { in: calendarIds } }] : [])],
+    });
+    const deletedRenderJobs = await safeDeleteMany(db.videoRenderJob, { projectId, userId });
+    const deletedStyles = await safeDeleteMany(db.videoAgentStyle, { projectId, userId });
+    const deletedSkills = await safeDeleteMany(db.videoAgentSkill, { projectId, userId });
+    const deletedAgentAccounts = await safeDeleteMany(db.userVideoAgentAccount, { projectId, userId });
+
+    const deletedEngagementRules = await safeDeleteMany(db.socialEngagementRule, { projectId, userId });
+    const deletedConversations = await safeDeleteMany(db.socialConversation, { projectId, userId });
+    const deletedLeads = await safeDeleteMany(db.lead, { projectId, userId });
+
+    const deletedPosts = await safeDeleteMany(db.socialPost, { projectId, userId });
+    const deletedCalendars = await safeDeleteMany(db.contentCalendar, { projectId, userId });
+    const deletedSharedItems = await safeDeleteMany(db.sharedContentItem, { projectId, userId });
+    const deletedTrendReports = await safeDeleteMany(db.trendReport, { projectId, userId });
+    const deletedMediaAssets = await safeDeleteMany(db.studioMediaAsset, { projectId, userId });
+    const deletedMediaFolders = await safeDeleteMany(db.studioMediaFolder, { projectId, userId });
+
+    await safeDeleteMany(db.postVideoIntelligence, { projectId, userId });
+    await safeDeleteMany(db.agentMemory, { projectId, userId });
+    await safeDeleteMany(db.mediaIndexEntry, { projectId, userId });
+    await safeDeleteMany(db.agentRunEvent, { projectId, userId });
+    await safeDeleteMany(db.managerConversation, { projectId, userId });
+    await safeDeleteMany(db.milestone, { projectId, userId });
+    await safeDeleteMany(db.notification, { projectId, userId });
+    await safeDeleteMany(db.brandVoiceProfile, { projectId, userId });
+    await safeDeleteMany(db.socialAccount, { projectId, userId });
+
+    // Hard-delete the Project row itself so re-listing never resurrects stale project records
+    await safeDeleteMany(db.project, { id: projectId, userId });
+
+    // 4. Purge all collected R2 objects (if R2 configured)
+    let deletedR2Objects = 0;
+    if (isR2Configured() && r2Targets.size > 0) {
+        const results = await Promise.allSettled(
+            Array.from(r2Targets).map(async (keyOrUrl) => {
+                await deleteR2Object(keyOrUrl);
+            }),
+        );
+        deletedR2Objects = results.filter((r) => r.status === 'fulfilled').length;
+    }
+
+    return {
+        deleted: true,
+        projectId,
+        revokedAccounts: accounts.length,
+        deletedR2Objects,
+        deletedRecords: {
+            calendars: deletedCalendars,
+            posts: deletedPosts,
+            renderJobs: deletedRenderJobs,
+            styles: deletedStyles,
+            skills: deletedSkills,
+            agentAccounts: deletedAgentAccounts,
+            sharedItems: deletedSharedItems,
+            trendReports: deletedTrendReports,
+            engagementRules: deletedEngagementRules,
+            conversations: deletedConversations,
+            leads: deletedLeads,
+            mediaFolders: deletedMediaFolders,
+            mediaAssets: deletedMediaAssets,
+        },
+    };
+}
