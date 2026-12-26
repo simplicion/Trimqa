@@ -66,45 +66,6 @@ class AppConfig {
     return 'workspace180://oauth/callback';
   }
 
-  /// 180 Identity Provider Configurations (Live Production 180 Core API)
-  static String get identityServerUrl {
-    const fromEnv = String.fromEnvironment('IDENTITY_SERVER_URL');
-    if (fromEnv.isNotEmpty) return fromEnv;
-    return 'https://api.180core.cloud';
-  }
-
-  /// 180 Profile / Identity Web Auth UI Server (Live Global Cloudflare Edge OIDC/SSO)
-  static String get identityAuthUrl {
-    const fromEnv = String.fromEnvironment('IDENTITY_AUTH_URL');
-    if (fromEnv.isNotEmpty) return fromEnv;
-    return 'https://profile.180core.cloud';
-  }
-
-  /// Registered 180 Social Studio Client ID (180 Sovereign Core)
-  static String get identityClientId {
-    const fromEnv = String.fromEnvironment('IDENTITY_CLIENT_ID');
-    if (fromEnv.isNotEmpty) return fromEnv;
-    const from180Env = String.fromEnvironment('180_CLIENT_ID');
-    if (from180Env.isNotEmpty) return from180Env;
-    return '180_client_e87f2d5fcf3a20b6613ca1f0b10bb3de';
-  }
-
-  static String get identityRedirectUri {
-    const fromEnv = String.fromEnvironment('IDENTITY_REDIRECT_URI');
-    if (fromEnv.isNotEmpty) return fromEnv;
-    if (kIsWeb) {
-      final base = Uri.base.origin;
-      if (base.contains(':3000')) {
-        return '$base/callback';
-      }
-      if (base.contains(':3007')) {
-        return 'http://localhost:3007/oauth-callback';
-      }
-      return 'workspace180://oauth/callback';
-    }
-    return 'workspace180://oauth/callback';
-  }
-
   /// Kebab-case app id used by billing, feature flags and `moduleGuard`.
   static const String socialAppId = 'social-media';
 

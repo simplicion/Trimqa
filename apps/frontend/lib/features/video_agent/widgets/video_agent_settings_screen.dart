@@ -293,6 +293,13 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                       : 'Exhausted')
                   : 'Active';
 
+          final loggedInId = activeAcc.accountLabel?.trim();
+          final loggedInDisplay = !activeAcc.connected
+              ? 'Not connected'
+              : (loggedInId != null && loggedInId.isNotEmpty)
+                  ? loggedInId
+                  : (activeAcc.authMode == 'api_key' ? 'API Key' : 'Connected Account');
+
           final selectableJobs = jobs.where((j) => !j.isActive).toList();
 
           return RefreshIndicator(
@@ -304,7 +311,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
               children: [
-                // Minimal Provider & AI Credits Card
+                // Minimal Provider, Logged-in ID & AI Credits Card
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -322,6 +329,14 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                       ),
+                      if (activeAcc.connected)
+                        _InfoLine(
+                          label: 'Logged in ID',
+                          value: loggedInDisplay,
+                          valueColor: textPrimary,
+                          textPrimary: textPrimary,
+                          textSecondary: textSecondary,
+                        ),
                       _InfoLine(
                         label: 'AI Credits',
                         value: creditsValue,

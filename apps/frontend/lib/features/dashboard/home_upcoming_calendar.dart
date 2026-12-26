@@ -79,6 +79,8 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(vaultFoldersProvider);
+    ref.watch(vaultItemsProvider);
     final postsAsync = ref.watch(projectPostsProvider(_query));
     final loadedPosts = postsAsync.valueOrNull ?? const <SocialPost>[];
     final inMonth = loadedPosts
@@ -260,8 +262,11 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
   ) async {
     final dayPosts = inMonth.where((p) => DateUtils.isSameDay(p.scheduledFor, day)).toList()
       ..sort((a, b) => (a.scheduledFor ?? day).compareTo(b.scheduledFor ?? day));
-    final allFolders = ref.read(vaultFoldersProvider).valueOrNull ?? const <VaultFolder>[];
-    final allVaultItems = ref.read(vaultItemsProvider).valueOrNull ?? const <VaultItem>[];
+    final allFolders = ref.read(vaultFoldersProvider).valueOrNull ??
+        await ref.read(vaultFoldersProvider.future).catchError((_) => <VaultFolder>[]);
+    final allVaultItems = ref.read(vaultItemsProvider).valueOrNull ??
+        await ref.read(vaultItemsProvider.future).catchError((_) => <VaultItem>[]);
+    if (!outerContext.mounted) return;
     final folderNames = {for (final f in allFolders) f.id: f.name};
 
     final pieceIdsOnDay = {
@@ -274,13 +279,12 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     }).toList();
 
     final loadedCalendars = ref.read(calendarsProvider).valueOrNull ?? const <ContentCalendar>[];
-    final dayPieces = <CalendarContentPiece>[];
+    final dayPieces = <CalendarPiece>[];
     for (final cal in loadedCalendars) {
       if (cal.projectId != widget.projectId || cal.status == CalendarStatus.failed) continue;
       for (final piece in cal.pieces) {
         if (pieceIdsOnDay.contains(piece.id)) continue;
-        final pieceDate = piece.scheduledAt ??
-            (cal.dateRangeStart != null ? cal.dateRangeStart!.add(Duration(days: (piece.dayIndex - 1).clamp(0, 365))) : null);
+        final pieceDate = piece.dateScheduled;
         if (pieceDate != null && DateUtils.isSameDay(pieceDate, day)) {
           dayPieces.add(piece);
         }
@@ -578,12 +582,13 @@ class _DayPostRow extends StatelessWidget {
 
 class _DayCalendarPieceRow extends StatelessWidget {
   const _DayCalendarPieceRow({required this.piece, required this.onTap});
-  final CalendarContentPiece piece;
+  final CalendarPiece piece;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final formatLabel = piece.format.label;
+    final formatLabel = piece.contentType.isNotEmpty ? piece.contentType : 'Content';
+    final title = piece.headline.trim().isNotEmpty ? piece.headline.trim() : formatLabel;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -612,7 +617,7 @@ class _DayCalendarPieceRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        piece.displayTitle,
+                        title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),

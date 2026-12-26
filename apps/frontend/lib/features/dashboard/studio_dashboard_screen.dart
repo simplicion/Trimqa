@@ -1938,7 +1938,7 @@ class _RecentActivitySectionState extends State<_RecentActivitySection> {
       return act.isEmpty ? 'Updated' : act[0].toUpperCase() + act.substring(1);
     }
     var clean = raw.replaceFirst(RegExp(r'^Post is now in\s+', caseSensitive: false), '').trim();
-    clean = clean.replaceAll(RegExp(r'\s*\((v\d+)\)$'), r' · $1');
+    clean = clean.replaceAllMapped(RegExp(r'\s*\((v\d+)\)$'), (m) => ' · ${m.group(1)}');
     if (clean.isEmpty) return 'Updated';
     return clean[0].toUpperCase() + clean.substring(1);
   }

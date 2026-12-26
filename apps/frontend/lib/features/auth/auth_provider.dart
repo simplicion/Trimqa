@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/auth/one_eighty_sso_service.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/util/json.dart';
@@ -17,8 +16,11 @@ class Session {
   /// Restored from the cached profile because the server was unreachable at launch.
   final bool offline;
 
-  Session copyWith({Entitlement? entitlement, bool? offline}) => Session(
-        user: user,
+  bool get needsPasswordSetup => user.needsPasswordSetup;
+  bool get needsOnboarding => user.needsOnboarding;
+
+  Session copyWith({SessionUser? user, Entitlement? entitlement, bool? offline}) => Session(
+        user: user ?? this.user,
         entitlement: entitlement ?? this.entitlement,
         offline: offline ?? this.offline,
       );
@@ -96,7 +98,7 @@ class SessionController extends AsyncNotifier<Session?> {
     _publishUser(s);
     // Device token for the media routes; failures surface when those routes are used.
     unawaited(ref.read(deviceRegistrationProvider).ensureToken().then((_) {}, onError: (Object e) {
-      debugPrint("[refreshEntitlement] notice: " + e.toString());
+      debugPrint('[refreshEntitlement] notice: $e');
     }));
     return s;
   }
@@ -112,14 +114,70 @@ class SessionController extends AsyncNotifier<Session?> {
     return result;
   }
 
+  Future<LoginResult> completeEmailSignup({
+    required String signupToken,
+    required String password,
+    String? name,
+  }) async {
+    final result = await _repo.completeEmailSignup(
+      signupToken: signupToken,
+      password: password,
+      name: name,
+    );
+    if (result is LoginSuccess) state = AsyncData(await _establish(result.me));
+    return result;
+  }
+
   Future<LoginResult> loginWithGoogle(String idToken) async {
     final result = await _repo.loginWithGoogle(idToken);
     if (result is LoginSuccess) state = AsyncData(await _establish(result.me));
     return result;
   }
 
+  Future<LoginResult> exchangeGoogleAuthCode(String googleAuthCode) async {
+    final result = await _repo.exchangeGoogleAuthCode(googleAuthCode);
+    if (result is LoginSuccess) state = AsyncData(await _establish(result.me));
+    return result;
+  }
+
+  Future<void> setupPassword({required String password, String? name}) async {
+    final updatedUser = await _repo.setupPassword(password: password, name: name);
+    final current = state.valueOrNull;
+    if (current != null) {
+      state = AsyncData(current.copyWith(user: updatedUser));
+    } else {
+      await retryRestore();
+    }
+  }
+
+  Future<void> completeProfileOnboarding({
+    required String name,
+    String? username,
+    String? phone,
+    String? bio,
+    String? city,
+    String? country,
+    bool onboardingCompleted = true,
+  }) async {
+    final updatedUser = await _repo.updateProfile(
+      name: name,
+      username: username,
+      phone: phone,
+      bio: bio,
+      city: city,
+      country: country,
+      onboardingCompleted: onboardingCompleted,
+    );
+    final current = state.valueOrNull;
+    if (current != null) {
+      state = AsyncData(current.copyWith(user: updatedUser));
+    } else {
+      await retryRestore();
+    }
+  }
+
   Future<void> retryRestore() async {
-    state = AsyncLoading();
+    state = const AsyncLoading();
     state = await AsyncValue.guard(_restore);
   }
 
@@ -151,14 +209,13 @@ class SessionController extends AsyncNotifier<Session?> {
 
   void _onExpired() {
     if (state.valueOrNull == null) return;
-    state = AsyncData(null);
+    state = const AsyncData(null);
   }
 
   Future<void> logout() async {
     await ref.read(deviceRegistrationProvider).revoke();
     await _repo.logout();
     ref.read(currentUserIdProvider.notifier).state = null;
-    state = AsyncData(null);
-    unawaited(OneEightySsoService().logout().catchError((_) {}));
+    state = const AsyncData(null);
   }
 }

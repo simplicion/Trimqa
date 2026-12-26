@@ -194,6 +194,8 @@ class _CentralProviderCard extends ConsumerWidget {
         : isExhausted
             ? (account.quotaResetLabel != null ? 'Reset ${account.quotaResetLabel}' : 'Credits exhausted')
             : '${account.usage.jobsCompleted} videos · Connected';
+    final accountId = account.accountLabel?.trim();
+    final showAccountId = isConnected && accountId != null && accountId.isNotEmpty;
 
     return InkWell(
       onTap: () => Navigator.of(context).push(

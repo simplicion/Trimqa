@@ -252,34 +252,28 @@ test('security: rejects unsigned (alg=none) and invalid-signature JWTs with 401'
     }
 });
 
-test('security: verifies genuine 180 Core SSO tokens online and rejects expired tokens', async () => {
-    const origFetch = globalThis.fetch;
-    const ssoJwt = jwt.sign({ sub: 'sso_usr_1', email: 'creator@sec.test' }, 'remote_180core_key');
-    globalThis.fetch = (async () =>
-        new Response(
-            JSON.stringify({
-                user: { id: 'sec_user_1', email: 'creator@sec.test', name: 'Sec Creator', role: 'creator' },
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } }
-        )) as any;
+test('security: rejects forged/external 180 Core SSO tokens and expired Trimqa JWTs with 401', async () => {
+    const legacyExternalSsoJwt = jwt.sign({ sub: 'sso_usr_1', email: 'creator@sec.test' }, 'remote_180core_key');
+    clearAuthTokenCache();
 
-    try {
-        clearAuthTokenCache();
-        const ok = await httpCall('GET', '/api/v1/social-media/billing/status', {
-            headers: { Authorization: `Bearer ${ssoJwt}` },
-        });
-        assert.equal(ok.status, 200);
-        assert.equal(ok.json.success, true);
+    const rejected = await httpCall('GET', '/api/v1/social-media/billing/status', {
+        headers: { Authorization: `Bearer ${legacyExternalSsoJwt}` },
+    });
+    assert.equal(rejected.status, 401);
 
-        const expiredJwt = jwt.sign({ id: 'sec_user_1', exp: Math.floor(Date.now() / 1000) - 60 }, testJwtSecret());
-        const expiredRes = await httpCall('GET', '/api/v1/social-media/billing/status', {
-            headers: { Authorization: `Bearer ${expiredJwt}` },
-        });
-        assert.equal(expiredRes.status, 401);
-        assert.equal(expiredRes.json.code, 'TOKEN_EXPIRED');
-    } finally {
-        globalThis.fetch = origFetch;
-    }
+    const validTrimqaJwt = jwt.sign({ id: 'sec_user_1', email: 'creator@sec.test' }, testJwtSecret());
+    const ok = await httpCall('GET', '/api/v1/social-media/billing/status', {
+        headers: { Authorization: `Bearer ${validTrimqaJwt}` },
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.success, true);
+
+    const expiredJwt = jwt.sign({ id: 'sec_user_1', exp: Math.floor(Date.now() / 1000) - 60 }, testJwtSecret());
+    const expiredRes = await httpCall('GET', '/api/v1/social-media/billing/status', {
+        headers: { Authorization: `Bearer ${expiredJwt}` },
+    });
+    assert.equal(expiredRes.status, 401);
+    assert.equal(expiredRes.json.code, 'TOKEN_EXPIRED');
 });
 
 test('security: blocks unauthenticated billing mutation and unverified /activate free pass bypass', async () => {
@@ -391,8 +385,7 @@ test('security: production /login and /google reject unverified credentials and 
         });
         assert.equal(noPass.status, 400);
 
-        // Wrong credentials / unreachable 180 Core returns 401 in production
-        globalThis.fetch = (async () => new Response('Unauthorized', { status: 401 })) as any;
+        // Wrong credentials / unknown user returns 401 in production (no 180 Core proxy)
         const badCreds = await httpCall('POST', '/api/auth/login', {
             body: { email: 'victim@example.com', password: 'wrong-password' },
         });

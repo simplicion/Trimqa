@@ -5,17 +5,68 @@ import '../../core/util/json.dart';
 import '../../data/models/creator_billing.dart';
 
 class SessionUser {
-  SessionUser({required this.id, required this.name, required this.email, this.role, this.imageUrl});
+  SessionUser({
+    required this.id,
+    required this.name,
+    required this.email,
+    this.role,
+    this.imageUrl,
+    this.authProvider = 'email',
+    this.needsPasswordSetup = false,
+    this.needsOnboarding = false,
+    this.username,
+    this.phone,
+    this.bio,
+    this.city,
+    this.country,
+  });
+
   final String id;
   final String name;
   final String email;
   final String? role;
   final String? imageUrl;
+  final String authProvider;
+  final bool needsPasswordSetup;
+  final bool needsOnboarding;
+  final String? username;
+  final String? phone;
+  final String? bio;
+  final String? city;
+  final String? country;
 
   bool get isAdmin {
     final r = role?.toLowerCase() ?? '';
     return r == 'admin' || r == 'owner' || r == 'super_admin' || r == 'superadmin';
   }
+
+  SessionUser copyWith({
+    String? name,
+    String? email,
+    String? imageUrl,
+    bool? needsPasswordSetup,
+    bool? needsOnboarding,
+    String? username,
+    String? phone,
+    String? bio,
+    String? city,
+    String? country,
+  }) =>
+      SessionUser(
+        id: id,
+        name: name ?? this.name,
+        email: email ?? this.email,
+        role: role,
+        imageUrl: imageUrl ?? this.imageUrl,
+        authProvider: authProvider,
+        needsPasswordSetup: needsPasswordSetup ?? this.needsPasswordSetup,
+        needsOnboarding: needsOnboarding ?? this.needsOnboarding,
+        username: username ?? this.username,
+        phone: phone ?? this.phone,
+        bio: bio ?? this.bio,
+        city: city ?? this.city,
+        country: country ?? this.country,
+      );
 
   factory SessionUser.fromJson(Json j) => SessionUser(
         id: jStr(j['id']) ?? jStrOr(j['_id'], ''),
@@ -23,7 +74,15 @@ class SessionUser {
             [jStr(j['firstName']), jStr(j['lastName'])].whereType<String>().join(' ').trim(),
         email: jStrOr(j['email'], ''),
         role: jStr(j['role']),
-        imageUrl: jStr(j['image']) ?? jStr(j['photoUrl']),
+        imageUrl: jStr(j['imageUrl']) ?? jStr(j['image']) ?? jStr(j['photoUrl']),
+        authProvider: jStr(j['authProvider']) ?? 'email',
+        needsPasswordSetup: j['needsPasswordSetup'] == true,
+        needsOnboarding: j['needsOnboarding'] == true,
+        username: jStr(j['username']),
+        phone: jStr(j['phone']),
+        bio: jStr(j['bio']),
+        city: jStr(j['city']),
+        country: jStr(j['country']),
       );
 }
 
@@ -76,6 +135,10 @@ class AuthRepository {
   AuthRepository(this._api);
   final ApiClient _api;
 
+  Future<Json> fetchAuthConfig() async {
+    return _api.get('/api/auth/config', auth: false);
+  }
+
   Future<LoginResult> login({required String email, required String password, String? mfaToken}) async {
     Json r;
     try {
@@ -85,10 +148,12 @@ class AuthRepository {
     } on ApiException catch (e) {
       final d = e.data;
       if (e.statusCode == 403 && d is Map) {
+        if (d['code'] == 'PASSWORD_SETUP_REQUIRED') {
+          return LoginPasswordSetupRequired(e.message);
+        }
         if (d['onboardingRequired'] == true) {
           return LoginOnboardingRequired(e.message);
         }
-        if (d['setupToken'] != null) return LoginPasswordSetupRequired(e.message);
       }
       rethrow;
     }
@@ -96,10 +161,118 @@ class AuthRepository {
     return _completeLogin(r);
   }
 
+  Future<void> sendSignupOtp(String email) async {
+    await _api.post('/api/auth/signup/send-otp', auth: false, body: {'email': email.trim()});
+  }
+
+  Future<String> verifySignupOtp({required String email, required String otp}) async {
+    final r = await _api.post(
+      '/api/auth/signup/verify-otp',
+      auth: false,
+      body: {'email': email.trim(), 'otp': otp.trim()},
+    );
+    final tok = jStr(r['signupToken']);
+    if (tok == null || tok.isEmpty) {
+      throw ApiException(kind: ApiErrorKind.server, message: 'Verification did not return a signup token.');
+    }
+    return tok;
+  }
+
+  Future<LoginResult> completeEmailSignup({
+    required String signupToken,
+    required String password,
+    String? name,
+  }) async {
+    final r = await _api.post(
+      '/api/auth/signup/complete',
+      auth: false,
+      body: compact({
+        'signupToken': signupToken,
+        'password': password,
+        'name': name?.trim(),
+      }),
+    );
+    return _completeLogin(r);
+  }
+
   /// Native Google Sign-In: the SDK's ID token is verified by the backend.
   Future<LoginResult> loginWithGoogle(String idToken) async {
     final r = await _api.post('/api/auth/google', auth: false, body: {'idToken': idToken, 'tokenId': idToken});
     return _completeLogin(r);
+  }
+
+  /// Exchanges a one-time Google OAuth callback code for a Trimqa session.
+  Future<LoginResult> exchangeGoogleAuthCode(String googleAuthCode) async {
+    final r = await _api.post(
+      '/api/auth/google/exchange',
+      auth: false,
+      body: {'googleAuthCode': googleAuthCode.trim()},
+    );
+    return _completeLogin(r);
+  }
+
+  Future<SessionUser> setupPassword({required String password, String? name}) async {
+    final r = await _api.post(
+      '/api/auth/setup-password',
+      body: compact({'password': password, 'name': name?.trim()}),
+    );
+    final userMap = jMap(r['user']);
+    if (userMap.isNotEmpty) {
+      await _api.tokens.saveProfile({'user': userMap});
+    }
+    return SessionUser.fromJson(userMap);
+  }
+
+  Future<SessionUser> updateProfile({
+    String? name,
+    String? username,
+    String? phone,
+    String? bio,
+    String? city,
+    String? country,
+    bool? onboardingCompleted,
+  }) async {
+    final r = await _api.put(
+      '/api/auth/profile',
+      body: compact({
+        'name': name?.trim(),
+        'username': username?.trim(),
+        'phone': phone?.trim(),
+        'bio': bio?.trim(),
+        'city': city?.trim(),
+        'country': country?.trim(),
+        if (onboardingCompleted == true) 'onboardingCompleted': true,
+      }),
+    );
+    final userMap = jMap(r['user']);
+    if (userMap.isNotEmpty) {
+      await _api.tokens.saveProfile({'user': userMap});
+    }
+    return SessionUser.fromJson(userMap);
+  }
+
+  Future<void> forgotPassword(String email) =>
+      _api.post('/api/auth/forgot-password', auth: false, body: {'email': email.trim()});
+
+  Future<String> verifyResetOtp({required String email, required String otp}) async {
+    final r = await _api.post(
+      '/api/auth/forgot-password/verify-otp',
+      auth: false,
+      body: {'email': email.trim(), 'otp': otp.trim()},
+    );
+    final tok = jStr(r['resetToken']);
+    if (tok == null || tok.isEmpty) {
+      throw ApiException(kind: ApiErrorKind.server, message: 'Could not start password reset session.');
+    }
+    return tok;
+  }
+
+  Future<void> resetPassword({required String resetToken, required String newPassword}) async {
+    await _api.post(
+      '/api/auth/reset-password',
+      auth: false,
+      body: {'resetToken': resetToken, 'newPassword': newPassword},
+    );
   }
 
   Future<LoginResult> _completeLogin(Json r) async {
@@ -156,9 +329,7 @@ class AuthRepository {
     }
   }
 
-  Future<void> forgotPassword(String email) => _api.post('/api/auth/forgot-password', auth: false, body: {'email': email.trim()});
-
-  /// Revokes the refresh token server-side (on servers that support it) and clears local credentials.
+  /// Revokes the refresh token server-side and clears local credentials.
   Future<void> logout() async {
     final refresh = await _api.tokens.refreshToken;
     try {

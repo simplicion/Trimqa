@@ -1,12 +1,18 @@
+import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@workspace/db';
+import { redis } from '../config/redis';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
 import { SocialBillingService } from '../api/v1/social-media/billing/social-billing.service';
 import { clearActiveSession, createSessionId, isSessionActive, setActiveSession } from '../services/session/active-session.service';
 import { resolveCanonicalUser, serializePublicUser } from '../services/identity/canonical-user';
+import { hashPassword, validateGuidedPassword, verifyPassword } from '../services/auth/password.service';
+import { EmailDeliveryError, sendAuthOtpEmail } from '../services/auth/auth-email.service';
+import { issueOtp, OtpError, verifyOtp } from '../services/auth/otp.service';
 
 const router = Router();
+const pendingGoogleCodes = new Map<string, { userId: string; email: string; expiresAtMs: number }>();
 
 function getJwtSecret(): string {
     const s = process.env.JWT_SECRET || process.env.JWT_ACCESS_SECRET;
@@ -24,6 +30,104 @@ function getJwtRefreshSecret(): string {
         throw new Error('JWT_REFRESH_SECRET must be configured in production.');
     }
     return '180_social_studio_refresh_secret_dev';
+}
+
+function getGoogleOAuthCreds() {
+    const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID || '').trim();
+    const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || process.env.YOUTUBE_CLIENT_SECRET || '').trim();
+    return { clientId, clientSecret };
+}
+
+function getGoogleCallbackUrl(req: Request): string {
+    const override = process.env.GOOGLE_AUTH_REDIRECT_URI?.trim();
+    if (override) return override;
+    const base = (
+        process.env.SOCIAL_OAUTH_CALLBACK_BASE_URL ||
+        process.env.API_BASE_URL ||
+        `${req.protocol}://${req.get('host') || 'localhost:4007'}`
+    )
+        .trim()
+        .replace(/\/+$/, '');
+    return `${base}/api/auth/google/callback`;
+}
+
+function sanitizeAppReturnUri(raw: unknown): string {
+    const candidate = typeof raw === 'string' ? raw.trim() : '';
+    if (!candidate) return 'workspace180://oauth/callback';
+    if (
+        candidate.startsWith('workspace180://oauth/callback') ||
+        candidate.startsWith('180social://oauth-callback')
+    ) {
+        return candidate;
+    }
+    try {
+        const u = new URL(candidate);
+        const h = u.hostname.toLowerCase();
+        if (
+            h === 'localhost' ||
+            h === '127.0.0.1' ||
+            h === '10.0.2.2' ||
+            (u.protocol === 'https:' && (h === '180workspace.com' || h.endsWith('.180workspace.com')))
+        ) {
+            return candidate;
+        }
+    } catch {}
+    return 'workspace180://oauth/callback';
+}
+
+function escapeHtml(raw: string): string {
+    return raw
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function isValidEmail(email: string): boolean {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
+async function getUserProjectCount(userId: string): Promise<number> {
+    try {
+        if ((prisma as any).project?.count) {
+            return await (prisma as any).project.count({ where: { userId, deletedAt: null } });
+        }
+    } catch {}
+    return 0;
+}
+
+async function storeGoogleAuthCode(userId: string, email: string): Promise<string> {
+    const code = crypto.randomBytes(24).toString('hex');
+    const payload = { userId, email, expiresAtMs: Date.now() + 5 * 60 * 1000 };
+    pendingGoogleCodes.set(code, payload);
+    if (pendingGoogleCodes.size > 5000) {
+        const first = pendingGoogleCodes.keys().next().value;
+        if (first) pendingGoogleCodes.delete(first);
+    }
+    if (redis && redis.status === 'ready') {
+        await redis.set(`auth:google-code:${code}`, JSON.stringify(payload), 'EX', 300).catch(() => {});
+    }
+    return code;
+}
+
+async function consumeGoogleAuthCode(code: string): Promise<{ userId: string; email: string } | null> {
+    if (!code) return null;
+    let payload = pendingGoogleCodes.get(code) || null;
+    pendingGoogleCodes.delete(code);
+
+    if (!payload && redis && redis.status === 'ready') {
+        try {
+            const raw = await redis.get(`auth:google-code:${code}`);
+            if (raw) payload = JSON.parse(raw);
+            await redis.del(`auth:google-code:${code}`);
+        } catch {}
+    } else if (redis && redis.status === 'ready') {
+        await redis.del(`auth:google-code:${code}`).catch(() => {});
+    }
+
+    if (!payload || payload.expiresAtMs <= Date.now()) return null;
+    return { userId: payload.userId, email: payload.email };
 }
 
 async function mintTokens(user: any, existingSid?: string) {
@@ -46,99 +150,234 @@ async function mintTokens(user: any, existingSid?: string) {
     return { accessToken, refreshToken, expiresIn: 30 * 24 * 3600 };
 }
 
-// POST /api/auth/login
+async function buildAuthResponse(user: any, existingSid?: string) {
+    const projectCount = await getUserProjectCount(String(user.id));
+    const publicUser = serializePublicUser(user, { projectCount });
+    const tokens = await mintTokens(publicUser, existingSid);
+    return {
+        token: tokens.accessToken,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        tokenType: 'Bearer',
+        expiresIn: tokens.expiresIn,
+        needsPasswordSetup: publicUser.needsPasswordSetup,
+        needsOnboarding: publicUser.needsOnboarding,
+        user: publicUser,
+    };
+}
+
+function sendKnownAuthError(res: Response, err: any, fallback: string) {
+    if (err instanceof OtpError || err instanceof EmailDeliveryError) {
+        return res.status(err.statusCode).json({
+            success: false,
+            code: err.code,
+            error: err.message,
+            ...(err instanceof OtpError && err.retryAfterSec ? { retryAfterSec: err.retryAfterSec } : {}),
+        });
+    }
+    return res.status(500).json({ success: false, error: err?.message || fallback });
+}
+
+// GET /api/auth/config (public non-secret capabilities & Google Client ID)
+router.get('/config', (_req: Request, res: Response) => {
+    const { clientId, clientSecret } = getGoogleOAuthCreds();
+    return res.json({
+        success: true,
+        googleClientId: clientId,
+        googleAuthEnabled: Boolean(clientId && clientSecret),
+        emailOtpEnabled: true,
+        legacySsoRemoved: true,
+    });
+});
+
+// POST /api/auth/signup/send-otp
+router.post('/signup/send-otp', async (req: Request, res: Response) => {
+    try {
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        if (!email || !isValidEmail(email)) {
+            return res.status(400).json({ success: false, code: 'INVALID_EMAIL', error: 'Enter a valid email address.' });
+        }
+
+        const db = prisma as any;
+        const existing = await db.user?.findFirst?.({ where: { email } }).catch(() => null);
+        if (existing && !existing.deletedAt && existing.password) {
+            return res.status(409).json({
+                success: false,
+                code: 'EMAIL_ALREADY_EXISTS',
+                error: 'An account with this email already exists. Please sign in or reset your password.',
+            });
+        }
+
+        const { otp, expiresInSec } = await issueOtp(email, 'signup');
+        await sendAuthOtpEmail(email, otp, 'signup');
+
+        return res.json({
+            success: true,
+            email,
+            expiresInSec,
+            message: '6-digit verification code sent to your email.',
+        });
+    } catch (err: any) {
+        return sendKnownAuthError(res, err, 'Could not send verification code.');
+    }
+});
+
+// POST /api/auth/signup/verify-otp
+router.post('/signup/verify-otp', async (req: Request, res: Response) => {
+    try {
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
+        if (!email || !isValidEmail(email)) {
+            return res.status(400).json({ success: false, code: 'INVALID_EMAIL', error: 'Enter a valid email address.' });
+        }
+
+        await verifyOtp(email, 'signup', otp);
+
+        const signupToken = jwt.sign(
+            { purpose: 'email_signup', email, verified: true },
+            getJwtSecret(),
+            { expiresIn: '30m' },
+        );
+
+        return res.json({
+            success: true,
+            email,
+            signupToken,
+        });
+    } catch (err: any) {
+        return sendKnownAuthError(res, err, 'OTP verification failed.');
+    }
+});
+
+// POST /api/auth/signup/complete
+router.post('/signup/complete', async (req: Request, res: Response) => {
+    try {
+        const signupToken = typeof req.body?.signupToken === 'string' ? req.body.signupToken.trim() : '';
+        const password = req.body?.password;
+        const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+
+        if (!signupToken) {
+            return res.status(400).json({ success: false, code: 'SIGNUP_TOKEN_REQUIRED', error: 'Verify your email with OTP first.' });
+        }
+
+        let tokenData: any;
+        try {
+            tokenData = jwt.verify(signupToken, getJwtSecret());
+        } catch {
+            return res.status(401).json({ success: false, code: 'SIGNUP_TOKEN_INVALID', error: 'Verification session expired. Verify your email again.' });
+        }
+
+        if (tokenData?.purpose !== 'email_signup' || !tokenData?.verified || !tokenData?.email) {
+            return res.status(401).json({ success: false, code: 'SIGNUP_TOKEN_INVALID', error: 'Invalid signup verification token.' });
+        }
+
+        const pwCheck = validateGuidedPassword(password);
+        if (!pwCheck.valid) {
+            return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', error: pwCheck.errors[0], details: pwCheck.errors });
+        }
+
+        const normalizedEmail = String(tokenData.email).trim().toLowerCase();
+        const db = prisma as any;
+        const existing = await db.user?.findFirst?.({ where: { email: normalizedEmail } }).catch(() => null);
+        if (existing && !existing.deletedAt && existing.password) {
+            return res.status(409).json({
+                success: false,
+                code: 'EMAIL_ALREADY_EXISTS',
+                error: 'An account with this email already exists. Please sign in.',
+            });
+        }
+
+        const passwordHash = hashPassword(password);
+        const displayName = rawName || normalizedEmail.split('@')[0] || 'Creator';
+
+        let userRecord: any;
+        if (existing) {
+            userRecord = await db.user.update({
+                where: { id: existing.id },
+                data: {
+                    password: passwordHash,
+                    name: rawName || existing.name || displayName,
+                    emailVerifiedAt: new Date(),
+                    deletedAt: null,
+                    authProvider: existing.authProvider === 'google' ? 'both' : 'email',
+                    ...(typeof req.body?.phone === 'string' && req.body.phone.trim() ? { phone: req.body.phone.trim().slice(0, 32) } : {}),
+                    ...(typeof req.body?.country === 'string' && req.body.country.trim() ? { country: req.body.country.trim().slice(0, 80) } : {}),
+                },
+            });
+        } else {
+            userRecord = await db.user.create({
+                data: {
+                    id: crypto.randomUUID(),
+                    email: normalizedEmail,
+                    name: displayName,
+                    password: passwordHash,
+                    emailVerifiedAt: new Date(),
+                    authProvider: 'email',
+                    onboardingCompleted: false,
+                    role: 'user',
+                    subscriptionStatus: 'trial',
+                    trialEndDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+                    billingMetadata: {},
+                    ...(typeof req.body?.phone === 'string' && req.body.phone.trim() ? { phone: req.body.phone.trim().slice(0, 32) } : {}),
+                    ...(typeof req.body?.country === 'string' && req.body.country.trim() ? { country: req.body.country.trim().slice(0, 80) } : {}),
+                },
+            });
+        }
+
+        return res.status(201).json(await buildAuthResponse(userRecord));
+    } catch (err: any) {
+        console.error('[auth/signup/complete] error:', err);
+        return res.status(500).json({ success: false, error: err?.message || 'Account creation failed' });
+    }
+});
+
+// POST /api/auth/login (Email & Password verification against Trimqa DB)
 router.post('/login', async (req: Request, res: Response) => {
     try {
         const { email, password } = req.body || {};
         if (!email || typeof email !== 'string' || !email.trim()) {
             return res.status(400).json({ success: false, error: 'Email is required' });
         }
+        if (!password || typeof password !== 'string') {
+            return res.status(400).json({ success: false, error: 'Password is required' });
+        }
 
         const normalizedEmail = email.trim().toLowerCase();
-        const isProd = process.env.NODE_ENV === 'production';
+        const db = prisma as any;
+        const user = await db.user?.findFirst?.({ where: { email: normalizedEmail } }).catch(() => null);
 
-        if (isProd || process.env.STRICT_AUTH_LOGIN === 'true') {
-            if (!password || typeof password !== 'string') {
-                return res.status(400).json({ success: false, error: 'Password is required' });
-            }
-            const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
-            let verifiedUser: any = null;
-            let remoteStatus = 401;
-            for (const ep of [`${identityServer}/api/v1/auth/login`, `${identityServer}/api/auth/login`]) {
-                try {
-                    const remoteRes = await fetch(ep, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email: normalizedEmail, password }),
-                    });
-                    remoteStatus = remoteRes.status;
-                    if (remoteRes.ok) {
-                        const remoteData: any = await remoteRes.json();
-                        verifiedUser = remoteData?.user || remoteData;
-                        if (verifiedUser?.email || verifiedUser?.id || verifiedUser?.sub) {
-                            break;
-                        }
-                    }
-                } catch (_) {}
-            }
-            if (!verifiedUser || (!verifiedUser.email && !verifiedUser.id && !verifiedUser.sub)) {
-                return res.status(remoteStatus === 403 ? 403 : 401).json({
-                    success: false,
-                    code: 'INVALID_CREDENTIALS',
-                    error: 'Invalid email or password. Sign in with 180 Core OAuth or valid credentials.',
-                });
-            }
-
-            const uId = verifiedUser.id || verifiedUser.sub;
-            const uName = verifiedUser.name || verifiedUser.displayName || normalizedEmail.split('@')[0];
-            const canonical = await resolveCanonicalUser({
-                userId: uId ? String(uId) : undefined,
-                email: normalizedEmail,
-                name: uName,
-                photoUrl: verifiedUser.avatarUrl || verifiedUser.picture,
-                updateProfile: true,
-                createIfMissing: true,
-            });
-
-            const publicUser = serializePublicUser(canonical || { id: String(uId || `usr_${Date.now()}`), email: normalizedEmail, name: uName });
-            const tokens = await mintTokens(publicUser);
-            return res.json({
-                token: tokens.accessToken,
-                accessToken: tokens.accessToken,
-                refreshToken: tokens.refreshToken,
-                tokenType: 'Bearer',
-                expiresIn: tokens.expiresIn,
-                user: publicUser,
+        if (!user || user.deletedAt) {
+            return res.status(401).json({
+                success: false,
+                code: 'INVALID_CREDENTIALS',
+                error: 'Invalid email or password.',
             });
         }
 
-        // Non-production dev/test lookup isolated by email
-        const canonical = await resolveCanonicalUser({
-            email: normalizedEmail,
-            createIfMissing: true,
-        });
-        const publicUser = serializePublicUser(canonical || {
-            id: 'creator_usr_' + Date.now(),
-            email: normalizedEmail,
-            name: normalizedEmail.split('@')[0],
-        });
-        const tokens = await mintTokens(publicUser);
+        if (!user.password) {
+            return res.status(403).json({
+                success: false,
+                code: 'PASSWORD_SETUP_REQUIRED',
+                error: 'This account uses Google Sign-In and does not have a password yet. Continue with Google or reset your password via OTP.',
+            });
+        }
 
-        return res.json({
-            token: tokens.accessToken,
-            accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
-            tokenType: 'Bearer',
-            expiresIn: tokens.expiresIn,
-            user: publicUser,
-        });
+        if (!verifyPassword(password, user.password)) {
+            return res.status(401).json({
+                success: false,
+                code: 'INVALID_CREDENTIALS',
+                error: 'Invalid email or password.',
+            });
+        }
+
+        return res.json(await buildAuthResponse(user));
     } catch (err: any) {
         console.error('[auth/login] error:', err);
         return res.status(500).json({ success: false, error: err.message || 'Login failed' });
     }
 });
 
-// POST /api/auth/google
+// POST /api/auth/google (Verifies native Google SDK ID token directly with Google)
 router.post('/google', async (req: Request, res: Response) => {
     try {
         const { idToken } = req.body || {};
@@ -149,7 +388,7 @@ router.post('/google', async (req: Request, res: Response) => {
         let verifiedPayload: any = null;
         try {
             const verifyRes = await fetch(
-                `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken.trim())}`
+                `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken.trim())}`,
             );
             if (verifyRes.ok) {
                 verifiedPayload = await verifyRes.json();
@@ -158,7 +397,7 @@ router.post('/google', async (req: Request, res: Response) => {
             console.warn('[auth/google] tokeninfo verification error:', netErr.message);
         }
 
-        if (!verifiedPayload?.email || verifiedPayload?.email_verified === 'false') {
+        if (!verifiedPayload?.email || verifiedPayload?.email_verified === 'false' || verifiedPayload?.email_verified === false) {
             return res.status(401).json({
                 success: false,
                 code: 'INVALID_GOOGLE_TOKEN',
@@ -166,8 +405,8 @@ router.post('/google', async (req: Request, res: Response) => {
             });
         }
 
-        const expectedAud = process.env.GOOGLE_CLIENT_ID;
-        if (expectedAud && verifiedPayload.aud && verifiedPayload.aud !== expectedAud) {
+        const { clientId } = getGoogleOAuthCreds();
+        if (clientId && verifiedPayload.aud && verifiedPayload.aud !== clientId) {
             return res.status(401).json({
                 success: false,
                 code: 'GOOGLE_AUDIENCE_MISMATCH',
@@ -184,296 +423,432 @@ router.post('/google', async (req: Request, res: Response) => {
             email: normalizedEmail,
             name: uName,
             photoUrl: verifiedPayload.picture,
+            authProvider: 'google',
+            emailVerifiedAt: new Date(),
             updateProfile: true,
             createIfMissing: true,
         });
 
-        const publicUser = serializePublicUser(canonical || {
+        const userObj = canonical || {
             id: uId || `google_${Date.now()}`,
             email: normalizedEmail,
             name: uName,
             photoUrl: verifiedPayload.picture,
-        });
-        const tokens = await mintTokens(publicUser);
+            authProvider: 'google',
+            emailVerifiedAt: new Date(),
+            onboardingCompleted: false,
+        };
 
-        return res.json({
-            token: tokens.accessToken,
-            accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
-            tokenType: 'Bearer',
-            expiresIn: tokens.expiresIn,
-            user: publicUser,
-        });
+        return res.json(await buildAuthResponse(userObj));
     } catch (err: any) {
         console.error('[auth/google] error:', err);
         return res.status(500).json({ success: false, error: err.message || 'Google login failed' });
     }
 });
 
-// POST /oauth/token & POST /token (Handles token exchange for PKCE authorization code)
-router.post(['/oauth/token', '/token'], async (req: Request, res: Response) => {
-    const identityServer = process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud';
-    const clientId = req.body.client_id || process.env['180_CLIENT_ID'] || process.env.CLIENT_ID;
-    const clientSecret = req.body.client_secret || process.env['180_CLIENT_SECRET'] || process.env.CLIENT_SECRET;
-
-    const payload = {
-        grant_type: req.body.grant_type || 'authorization_code',
-        client_id: clientId,
-        client_secret: clientSecret,
-        code: req.body.code,
-        redirect_uri: req.body.redirect_uri,
-        code_verifier: req.body.code_verifier,
-    };
-
-    const candidateEndpoints = [
-        `${identityServer}/api/v1/auth/token`,
-        `${identityServer}/api/oauth/token`,
-        `${identityServer}/oauth/token`,
-    ];
-
-    let lastError: any = null;
-    let forwardRes: any = null;
-    let data: any = null;
-
-    for (const ep of candidateEndpoints) {
-        try {
-            forwardRes = await fetch(ep, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-            const text = await forwardRes.text();
-            try {
-                data = JSON.parse(text);
-            } catch {
-                data = { raw: text };
-            }
-            if (forwardRes.ok) {
-                break;
-            } else {
-                lastError = data;
-            }
-        } catch (e: any) {
-            console.warn(`[oauth/token] Failed attempt on ${ep}:`, e.message);
-            lastError = { error: 'network_error', message: e.message };
-        }
+// GET /api/auth/google/start (Direct Google OAuth 2.0 browser flow using GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET)
+router.get('/google/start', (req: Request, res: Response) => {
+    const { clientId, clientSecret } = getGoogleOAuthCreds();
+    if (!clientId || !clientSecret) {
+        return res.status(503).json({
+            success: false,
+            code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
+            error: 'Google OAuth credentials are not configured on the server.',
+        });
     }
 
-    if (!forwardRes || !forwardRes.ok || !data) {
-        console.warn('[oauth/token] 180 Core token exchange failed:', lastError);
-        return res.status(forwardRes?.status || 400).json(lastError || { error: 'invalid_grant', error_description: 'Failed to exchange authorization code' });
-    }
+    const appRedirectUri = sanitizeAppReturnUri(req.query.redirectUri);
+    const state = jwt.sign(
+        { purpose: 'google_oauth', appRedirectUri, nonce: crypto.randomBytes(12).toString('hex') },
+        getJwtSecret(),
+        { expiresIn: '10m' },
+    );
 
-    const accessToken = data.access_token || data.token;
-    if (accessToken && (!data.user || !data.user.email)) {
-        for (const uiUrl of [`${identityServer}/api/oauth/userinfo`, `${identityServer}/api/v1/auth/userinfo`]) {
-            try {
-                const userinfoRes = await fetch(uiUrl, {
-                    headers: { Authorization: `Bearer ${accessToken}` },
-                });
-                if (userinfoRes.ok) {
-                    const uiData: any = await userinfoRes.json();
-                    data.user = uiData.user || uiData;
-                    break;
-                }
-            } catch (uiErr: any) {
-                console.warn(`[oauth/token] Userinfo lookup notice (${uiUrl}):`, uiErr.message);
-            }
-        }
-    }
+    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authUrl.searchParams.set('client_id', clientId);
+    authUrl.searchParams.set('redirect_uri', getGoogleCallbackUrl(req));
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', 'openid email profile');
+    authUrl.searchParams.set('access_type', 'offline');
+    authUrl.searchParams.set('prompt', 'select_account');
+    authUrl.searchParams.set('state', state);
 
-    if (!data.user && accessToken) {
-        const claims: any = jwt.decode(accessToken);
-        if (claims && (claims.id || claims.sub || claims.userId || claims.email)) {
-            data.user = {
-                id: claims.id || claims.sub || claims.userId,
-                email: claims.email,
-                name: claims.name || claims.displayName,
-                avatarUrl: claims.avatarUrl || claims.picture,
-            };
-        }
-    }
-
-    if (data.user) {
-        try {
-            const uId = data.user.id || data.user.sub;
-            const uEmail = data.user.email;
-            const uName = data.user.name || data.user.displayName || (uEmail ? uEmail.split('@')[0] : 'Creator');
-            const canonical = await resolveCanonicalUser({
-                userId: uId ? String(uId) : undefined,
-                email: uEmail,
-                name: uName,
-                photoUrl: data.user.avatarUrl || data.user.picture,
-                updateProfile: true,
-                createIfMissing: true,
-            });
-            const studioUser = serializePublicUser(canonical || {
-                id: String(uId || `user_${Date.now()}`),
-                email: uEmail,
-                name: uName,
-                photoUrl: data.user.avatarUrl || data.user.picture,
-            });
-            const studioTokens = await mintTokens(studioUser);
-            data.sso_access_token = accessToken;
-            data.sso_refresh_token = data.refresh_token;
-            data.access_token = studioTokens.accessToken;
-            data.accessToken = studioTokens.accessToken;
-            data.token = studioTokens.accessToken;
-            data.refresh_token = studioTokens.refreshToken;
-            data.refreshToken = studioTokens.refreshToken;
-            data.expires_in = studioTokens.expiresIn;
-            data.user = studioUser;
-        } catch (syncErr: any) {
-            console.warn('[oauth/token] DB sync notice:', syncErr.message);
-        }
-    }
-
-    return res.json(data);
+    return res.redirect(302, authUrl.toString());
 });
 
-// POST /api/auth/sso-exchange
-router.post('/sso-exchange', async (req: Request, res: Response) => {
+// GET /api/auth/google/callback
+router.get('/google/callback', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    const rawState = typeof req.query.state === 'string' ? req.query.state : '';
+    let appRedirectUri = 'workspace180://oauth/callback';
     try {
-        const rawToken = String(req.body?.token || req.body?.accessToken || '').trim();
-        if (!rawToken) {
-            return res.status(400).json({ success: false, error: 'SSO token is required' });
+        const parsed = jwt.verify(rawState, getJwtSecret()) as any;
+        if (parsed?.purpose !== 'google_oauth') throw new Error('Invalid state purpose');
+        appRedirectUri = sanitizeAppReturnUri(parsed.appRedirectUri);
+    } catch {
+        return res.status(400).type('html').send(
+            '<!doctype html><meta charset="utf-8"><title>Sign-in expired</title><p><strong>Google sign-in session expired.</strong> Close this window and try again in Trimqa.</p>',
+        );
+    }
+
+    const appendParam = (baseUrl: string, key: string, value: string) => {
+        const sep = baseUrl.includes('?') ? '&' : '?';
+        return `${baseUrl}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+    };
+
+    const providerError = req.query.error ? String(req.query.error_description || req.query.error) : null;
+    if (providerError) {
+        const failRedirect = appendParam(appRedirectUri, 'googleAuthError', providerError);
+        return res.status(302).setHeader('Location', failRedirect).type('html').send(
+            `<!doctype html><meta charset="utf-8"><title>Google Sign-In</title><p>Cancelled or failed. <a href="${escapeHtml(failRedirect)}">Return to Trimqa</a>.</p>`,
+        );
+    }
+
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    if (!code) {
+        const failRedirect = appendParam(appRedirectUri, 'googleAuthError', 'Missing authorization code from Google.');
+        return res.status(302).setHeader('Location', failRedirect).type('html').send(
+            `<!doctype html><meta charset="utf-8"><title>Google Sign-In</title><p>Missing code. <a href="${escapeHtml(failRedirect)}">Return to Trimqa</a>.</p>`,
+        );
+    }
+
+    const { clientId, clientSecret } = getGoogleOAuthCreds();
+    if (!clientId || !clientSecret) {
+        return res.status(503).type('html').send('<p>Google OAuth is not configured on the server.</p>');
+    }
+
+    try {
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+                code,
+                client_id: clientId,
+                client_secret: clientSecret,
+                redirect_uri: getGoogleCallbackUrl(req),
+                grant_type: 'authorization_code',
+            }),
+        });
+        const tokenJson: any = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || (!tokenJson.id_token && !tokenJson.access_token)) {
+            const errDesc = tokenJson?.error_description || tokenJson?.error || 'Could not exchange Google code.';
+            const failRedirect = appendParam(appRedirectUri, 'googleAuthError', String(errDesc));
+            return res.status(302).setHeader('Location', failRedirect).type('html').send(
+                `<!doctype html><meta charset="utf-8"><title>Google Sign-In Failed</title><p>${escapeHtml(String(errDesc))}. <a href="${escapeHtml(failRedirect)}">Return to Trimqa</a>.</p>`,
+            );
         }
 
-        const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
         let profile: any = null;
-        let sawTransient = false;
-        let sawRejected = false;
-
-        const identitySecret = process.env.IDENTITY_JWT_SECRET || process.env.IDENTITY_JWT_PUBLIC_KEY;
-        if (identitySecret && identitySecret.trim().length > 0) {
-            try {
-                profile = jwt.verify(rawToken, identitySecret) as any;
-            } catch (err: any) {
-                if (err?.name === 'TokenExpiredError') {
-                    return res.status(401).json({ success: false, code: 'TOKEN_EXPIRED', error: 'SSO token expired' });
-                }
-            }
+        if (tokenJson.access_token) {
+            const uiRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+            }).catch(() => null);
+            if (uiRes?.ok) profile = await uiRes.json();
+        }
+        if (!profile?.email && tokenJson.id_token) {
+            const tiRes = await fetch(
+                `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(tokenJson.id_token)}`,
+            ).catch(() => null);
+            if (tiRes?.ok) profile = await tiRes.json();
         }
 
-        if (!profile) {
-            for (const uiUrl of [`${identityServer}/api/oauth/userinfo`, `${identityServer}/api/v1/auth/userinfo`]) {
-                try {
-                    const controller = new AbortController();
-                    const timer = setTimeout(() => controller.abort(), 5000);
-                    const uiRes = await fetch(uiUrl, {
-                        headers: { Authorization: `Bearer ${rawToken}` },
-                        signal: controller.signal,
-                    }).finally(() => clearTimeout(timer));
-                    if (uiRes.ok) {
-                        const uiData: any = await uiRes.json();
-                        profile = uiData.user || uiData;
-                        if (profile?.id || profile?.sub || profile?.email) break;
-                    } else if (uiRes.status === 401 || uiRes.status === 403) {
-                        sawRejected = true;
-                    } else if (uiRes.status >= 500 || uiRes.status === 429) {
-                        sawTransient = true;
-                    }
-                } catch {
-                    sawTransient = true;
-                }
-            }
+        if (!profile?.email || profile?.email_verified === false || profile?.email_verified === 'false') {
+            const failRedirect = appendParam(appRedirectUri, 'googleAuthError', 'Google account email is not verified.');
+            return res.status(302).setHeader('Location', failRedirect).type('html').send(
+                `<!doctype html><meta charset="utf-8"><title>Google Sign-In</title><p>Email not verified. <a href="${escapeHtml(failRedirect)}">Return to Trimqa</a>.</p>`,
+            );
         }
 
-        if (!profile || (!profile.id && !profile.sub && !profile.email)) {
-            if (sawTransient && !sawRejected) {
-                return res.status(503).json({
-                    success: false,
-                    code: 'IDENTITY_UNAVAILABLE',
-                    error: '180 Identity service temporarily unavailable',
-                });
-            }
-            return res.status(401).json({ success: false, code: 'INVALID_SSO_TOKEN', error: 'Invalid or expired SSO token' });
-        }
+        const normalizedEmail = String(profile.email).trim().toLowerCase();
+        const uId = profile.sub ? `google_${profile.sub}` : undefined;
+        const uName = profile.name || normalizedEmail.split('@')[0];
 
-        const uId = profile.id || profile.sub;
-        const uEmail = profile.email ? String(profile.email).trim().toLowerCase() : undefined;
-        const uName = profile.name || profile.displayName || (uEmail ? uEmail.split('@')[0] : 'Creator');
         const canonical = await resolveCanonicalUser({
-            userId: uId ? String(uId) : undefined,
-            email: uEmail,
+            userId: uId,
+            email: normalizedEmail,
             name: uName,
-            photoUrl: profile.avatarUrl || profile.picture,
+            photoUrl: profile.picture,
+            authProvider: 'google',
+            emailVerifiedAt: new Date(),
             updateProfile: true,
             createIfMissing: true,
         });
 
-        const studioUser = serializePublicUser(canonical || {
-            id: String(uId || `user_${Date.now()}`),
-            email: uEmail,
-            name: uName,
-            photoUrl: profile.avatarUrl || profile.picture,
-        });
-        const tokens = await mintTokens(studioUser);
+        const oneTimeCode = await storeGoogleAuthCode(String(canonical?.id || uId), normalizedEmail);
+        const successRedirect = appendParam(appRedirectUri, 'googleAuthCode', oneTimeCode);
+        return res.status(302)
+            .setHeader('Location', successRedirect)
+            .type('html')
+            .send(`<!doctype html><meta charset="utf-8"><title>Returning to Trimqa</title><p>Signed in with Google. <a href="${escapeHtml(successRedirect)}">Open Trimqa</a>.</p>`);
+    } catch (err: any) {
+        console.error('[auth/google/callback] error:', err);
+        const failRedirect = appendParam(appRedirectUri, 'googleAuthError', err?.message || 'Google sign-in failed.');
+        return res.status(302).setHeader('Location', failRedirect).type('html').send(
+            `<!doctype html><meta charset="utf-8"><title>Google Sign-In Error</title><p>Error completing sign-in. <a href="${escapeHtml(failRedirect)}">Return to Trimqa</a>.</p>`,
+        );
+    }
+});
 
+// POST /api/auth/google/exchange
+router.post('/google/exchange', async (req: Request, res: Response) => {
+    try {
+        const googleAuthCode = typeof req.body?.googleAuthCode === 'string' ? req.body.googleAuthCode.trim() : '';
+        const entry = await consumeGoogleAuthCode(googleAuthCode);
+        if (!entry) {
+            return res.status(401).json({
+                success: false,
+                code: 'INVALID_GOOGLE_AUTH_CODE',
+                error: 'Google authorization expired. Please sign in again.',
+            });
+        }
+
+        const canonical = await resolveCanonicalUser({
+            userId: entry.userId,
+            email: entry.email,
+            createIfMissing: true,
+        });
+        if (!canonical) {
+            return res.status(401).json({ success: false, error: 'Account could not be resolved.' });
+        }
+
+        return res.json(await buildAuthResponse(canonical));
+    } catch (err: any) {
+        console.error('[auth/google/exchange] error:', err);
+        return res.status(500).json({ success: false, error: err?.message || 'Google sign-in failed' });
+    }
+});
+
+// POST /api/auth/setup-password (Authenticated: sets guided password after Google Sign-Up)
+router.post('/setup-password', protect, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = req.user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required.' });
+
+        const pwCheck = validateGuidedPassword(req.body?.password);
+        if (!pwCheck.valid) {
+            return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', error: pwCheck.errors[0], details: pwCheck.errors });
+        }
+
+        const db = prisma as any;
+        const existing = await db.user?.findFirst?.({ where: { id: userId } }).catch(() => null);
+        if (!existing) return res.status(404).json({ success: false, error: 'User not found.' });
+
+        const nextName = typeof req.body?.name === 'string' && req.body.name.trim().length >= 2
+            ? req.body.name.trim().slice(0, 80)
+            : existing.name;
+
+        const updated = await db.user.update({
+            where: { id: userId },
+            data: {
+                password: hashPassword(req.body.password),
+                name: nextName,
+                authProvider: existing.authProvider === 'google' ? 'both' : (existing.authProvider || 'email'),
+                emailVerifiedAt: existing.emailVerifiedAt || new Date(),
+            },
+        });
+
+        const projectCount = await getUserProjectCount(userId);
         return res.json({
-            token: tokens.accessToken,
-            accessToken: tokens.accessToken,
-            access_token: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
-            refresh_token: tokens.refreshToken,
-            tokenType: 'Bearer',
-            expiresIn: tokens.expiresIn,
-            user: studioUser,
+            success: true,
+            user: serializePublicUser(updated, { projectCount }),
         });
     } catch (err: any) {
-        console.error('[auth/sso-exchange] error:', err);
-        return res.status(500).json({ success: false, error: err.message || 'SSO exchange failed' });
+        console.error('[auth/setup-password] error:', err);
+        return res.status(500).json({ success: false, error: err?.message || 'Could not save password' });
     }
+});
+
+// PUT /api/auth/profile (Authenticated: updates Name + basic onboarding info & onboardingCompleted)
+router.put('/profile', protect, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = req.user?.id;
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required.' });
+
+        const db = prisma as any;
+        const existing = await db.user?.findFirst?.({ where: { id: userId } }).catch(() => null);
+        if (!existing) return res.status(404).json({ success: false, error: 'User not found.' });
+
+        const patch: Record<string, any> = {};
+        if (typeof req.body?.name === 'string') {
+            const name = req.body.name.trim();
+            if (name.length < 2) {
+                return res.status(400).json({ success: false, error: 'Full name must be at least 2 characters.' });
+            }
+            patch.name = name.slice(0, 80);
+        }
+        if (typeof req.body?.username === 'string') {
+            const uname = req.body.username.trim().replace(/^@+/, '').toLowerCase();
+            if (uname.length > 0) {
+                if (!/^[a-z0-9._-]{3,30}$/.test(uname)) {
+                    return res.status(400).json({ success: false, error: 'Handle must be 3-30 lowercase letters, numbers, dots, hyphens or underscores.' });
+                }
+                const taken = await db.user?.findFirst?.({ where: { username: uname, id: { not: userId } } }).catch(() => null);
+                if (taken) {
+                    return res.status(409).json({ success: false, code: 'USERNAME_TAKEN', error: 'That creator handle is already in use.' });
+                }
+                patch.username = uname;
+            } else {
+                patch.username = null;
+            }
+        }
+        if (typeof req.body?.phone === 'string') patch.phone = req.body.phone.trim().slice(0, 32) || null;
+        if (typeof req.body?.bio === 'string') patch.bio = req.body.bio.trim().slice(0, 280) || null;
+        if (typeof req.body?.city === 'string') patch.city = req.body.city.trim().slice(0, 80) || null;
+        if (typeof req.body?.country === 'string') patch.country = req.body.country.trim().slice(0, 80) || null;
+        if (req.body?.onboardingCompleted === true) patch.onboardingCompleted = true;
+
+        const updated = Object.keys(patch).length > 0
+            ? await db.user.update({ where: { id: userId }, data: patch })
+            : existing;
+        const projectCount = await getUserProjectCount(userId);
+        return res.json({
+            success: true,
+            user: serializePublicUser(updated, { projectCount }),
+        });
+    } catch (err: any) {
+        console.error('[auth/profile] error:', err);
+        return res.status(500).json({ success: false, error: err?.message || 'Failed to update profile' });
+    }
+});
+
+// POST /api/auth/forgot-password (Sends 6-digit password reset OTP via email)
+router.post('/forgot-password', async (req: Request, res: Response) => {
+    try {
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        if (!email || !isValidEmail(email)) {
+            return res.status(400).json({ success: false, code: 'INVALID_EMAIL', error: 'Enter a valid email address.' });
+        }
+
+        const db = prisma as any;
+        const existing = await db.user?.findFirst?.({ where: { email } }).catch(() => null);
+        if (existing && !existing.deletedAt) {
+            const { otp } = await issueOtp(email, 'reset_password');
+            await sendAuthOtpEmail(email, otp, 'reset_password');
+        }
+
+        return res.json({
+            success: true,
+            email,
+            expiresInSec: 600,
+            message: 'If an account exists for this email, a 6-digit reset code has been sent.',
+        });
+    } catch (err: any) {
+        return sendKnownAuthError(res, err, 'Could not dispatch password reset code.');
+    }
+});
+
+// POST /api/auth/forgot-password/verify-otp
+router.post('/forgot-password/verify-otp', async (req: Request, res: Response) => {
+    try {
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
+        if (!email || !isValidEmail(email)) {
+            return res.status(400).json({ success: false, code: 'INVALID_EMAIL', error: 'Enter a valid email address.' });
+        }
+
+        await verifyOtp(email, 'reset_password', otp);
+
+        const resetToken = jwt.sign(
+            { purpose: 'password_reset', email, verified: true },
+            getJwtSecret(),
+            { expiresIn: '15m' },
+        );
+
+        return res.json({
+            success: true,
+            email,
+            resetToken,
+        });
+    } catch (err: any) {
+        return sendKnownAuthError(res, err, 'Could not verify reset code.');
+    }
+});
+
+// POST /api/auth/reset-password
+router.post('/reset-password', async (req: Request, res: Response) => {
+    try {
+        const resetToken = typeof req.body?.resetToken === 'string' ? req.body.resetToken.trim() : '';
+        const newPassword = req.body?.newPassword ?? req.body?.password;
+        if (!resetToken) {
+            return res.status(400).json({ success: false, code: 'RESET_TOKEN_REQUIRED', error: 'Verify your reset code first.' });
+        }
+
+        let tokenData: any;
+        try {
+            tokenData = jwt.verify(resetToken, getJwtSecret());
+        } catch {
+            return res.status(401).json({ success: false, code: 'RESET_TOKEN_INVALID', error: 'Reset session expired. Request a new code.' });
+        }
+        if (tokenData?.purpose !== 'password_reset' || !tokenData?.verified || !tokenData?.email) {
+            return res.status(401).json({ success: false, code: 'RESET_TOKEN_INVALID', error: 'Invalid password reset token.' });
+        }
+
+        const pwCheck = validateGuidedPassword(newPassword);
+        if (!pwCheck.valid) {
+            return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', error: pwCheck.errors[0], details: pwCheck.errors });
+        }
+
+        const normalizedEmail = String(tokenData.email).trim().toLowerCase();
+        const db = prisma as any;
+        const user = await db.user?.findFirst?.({ where: { email: normalizedEmail } }).catch(() => null);
+        if (!user || user.deletedAt) {
+            return res.status(404).json({ success: false, error: 'Account not found.' });
+        }
+
+        await db.user.update({
+            where: { id: user.id },
+            data: {
+                password: hashPassword(newPassword),
+                emailVerifiedAt: user.emailVerifiedAt || new Date(),
+                authProvider: user.authProvider === 'google' ? 'both' : (user.authProvider || 'email'),
+            },
+        });
+        await clearActiveSession(String(user.id));
+
+        return res.json({
+            success: true,
+            message: 'Password updated successfully. Please sign in with your new password.',
+        });
+    } catch (err: any) {
+        console.error('[auth/reset-password] error:', err);
+        return res.status(500).json({ success: false, error: err?.message || 'Password reset failed' });
+    }
+});
+
+// Deprecated 180 Core SSO token exchange endpoints (explicitly removed)
+router.post(['/sso-exchange', '/oauth/token', '/token'], (_req: Request, res: Response) => {
+    return res.status(410).json({
+        success: false,
+        code: 'LEGACY_SSO_REMOVED',
+        error: '180 Core Identity sign-in has been removed. Use Google Sign-In or Email & Password.',
+    });
 });
 
 // GET /api/auth/me
 router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
     try {
-        const identityServer = process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud';
-
-        let userId = req.user?.id;
-        let email = req.user?.email;
-        let name = req.user?.name;
-        let avatarUrl: string | undefined;
-
-        const authHeader = req.headers.authorization;
-        if ((!email || !name || name === 'Creator') && authHeader) {
-            for (const uiUrl of [`${identityServer}/api/oauth/userinfo`, `${identityServer}/api/v1/auth/userinfo`]) {
-                try {
-                    const userinfoRes = await fetch(uiUrl, {
-                        headers: { Authorization: authHeader }
-                    });
-                    if (userinfoRes.ok) {
-                        const uiData: any = await userinfoRes.json();
-                        const profile = uiData.user || uiData;
-                        if (profile) {
-                            userId = profile.id || profile.sub || userId;
-                            email = profile.email || email;
-                            name = profile.name || profile.displayName || (profile.firstName ? `${profile.firstName} ${profile.lastName || ''}`.trim() : name);
-                            avatarUrl = profile.avatarUrl || profile.picture;
-                            break;
-                        }
-                    }
-                } catch (e: any) {
-                    console.warn(`[auth/me] 180 Core userinfo fetch notice (${uiUrl}):`, e.message);
-                }
-            }
-        }
+        const userId = req.user?.id;
+        const email = req.user?.email;
+        const name = req.user?.name;
 
         const canonical = await resolveCanonicalUser({
             userId,
             email,
             name,
-            photoUrl: avatarUrl,
             createIfMissing: true,
         });
 
-        const userObj = serializePublicUser(canonical || {
-            id: userId || 'user_active',
-            email: email || `${userId || 'user'}@180workspace.com`,
-            name: name || 'Creator',
-            photoUrl: avatarUrl,
-        });
+        const projectCount = await getUserProjectCount(String(canonical?.id || userId || 'user_active'));
+        const userObj = serializePublicUser(
+            canonical || {
+                id: userId || 'user_active',
+                email: email || `${userId || 'user'}@180workspace.com`,
+                name: name || 'Creator',
+            },
+            { projectCount },
+        );
 
         const billingStatus = await SocialBillingService.getBillingStatus(userObj.id, userObj.email);
         const isPaid = Boolean(billingStatus.hasActiveSubscription || billingStatus.hasActivePass);
@@ -494,6 +869,8 @@ router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
             name: userObj.name,
             role: userObj.role,
             imageUrl: userObj.imageUrl,
+            needsPasswordSetup: userObj.needsPasswordSetup,
+            needsOnboarding: userObj.needsOnboarding,
             entitlements: {
                 subscriptionStatus,
                 isPaidPlan: isPaid,
@@ -524,105 +901,36 @@ router.post('/refresh', async (req: Request, res: Response) => {
         }
 
         let decoded: any = null;
-        let sawTransientUpstream = false;
-        let sawExplicitUpstreamReject = false;
-
         try {
             decoded = jwt.verify(refreshToken, getJwtRefreshSecret()) as any;
         } catch {
-            const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
-            const clientId = process.env['180_CLIENT_ID'] || process.env.CLIENT_ID;
-            const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.CLIENT_SECRET;
-
-            for (const tokenEp of [`${identityServer}/api/oauth/token`, `${identityServer}/api/v1/auth/token`, `${identityServer}/oauth/token`]) {
-                try {
-                    const controller = new AbortController();
-                    const timer = setTimeout(() => controller.abort(), 5000);
-                    const rRes = await fetch(tokenEp, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            grant_type: 'refresh_token',
-                            refresh_token: refreshToken,
-                            ...(clientId ? { client_id: clientId } : {}),
-                            ...(clientSecret ? { client_secret: clientSecret } : {}),
-                        }),
-                        signal: controller.signal,
-                    }).finally(() => clearTimeout(timer));
-
-                    if (rRes.ok) {
-                        const rBody: any = await rRes.json();
-                        const nextAccess = rBody.access_token || rBody.token;
-                        if (nextAccess) {
-                            const uiRes = await fetch(`${identityServer}/api/oauth/userinfo`, {
-                                headers: { Authorization: `Bearer ${nextAccess}` },
-                            }).catch(() => null);
-                            const uiBody: any = uiRes && uiRes.ok ? await uiRes.json() : {};
-                            const profile = uiBody?.user || uiBody || {};
-                            decoded = {
-                                id: profile.id || profile.sub || rBody.user?.id || 'user_sso',
-                                email: profile.email || rBody.user?.email,
-                                name: profile.name || rBody.user?.name,
-                            };
-                            break;
-                        }
-                    } else if (rRes.status === 400 || rRes.status === 401 || rRes.status === 403) {
-                        sawExplicitUpstreamReject = true;
-                    } else if (rRes.status >= 500 || rRes.status === 429) {
-                        sawTransientUpstream = true;
-                    }
-                } catch {
-                    sawTransientUpstream = true;
-                }
-            }
-
-            if (!decoded && !sawExplicitUpstreamReject) {
-                try {
-                    const resUi = await fetch(`${identityServer}/api/oauth/userinfo`, {
-                        headers: { Authorization: `Bearer ${refreshToken}` },
-                    });
-                    if (resUi.ok) {
-                        const ui: any = await resUi.json();
-                        const profile = ui?.user || ui;
-                        if (profile?.id || profile?.sub || profile?.email) {
-                            decoded = {
-                                id: profile.id || profile.sub,
-                                email: profile.email,
-                                name: profile.name,
-                            };
-                        }
-                    } else if (resUi.status >= 500 || resUi.status === 429) {
-                        sawTransientUpstream = true;
-                    }
-                } catch {
-                    sawTransientUpstream = true;
-                }
-            }
-        }
-
-        if (!decoded) {
-            if (sawTransientUpstream && !sawExplicitUpstreamReject) {
-                return res.status(503).json({ success: false, code: 'IDENTITY_UNAVAILABLE', error: 'Identity server temporarily unreachable' });
-            }
             return res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
         }
 
-        if (decoded?.sid && decoded?.id && !(await isSessionActive(String(decoded.id), String(decoded.sid)))) {
+        if (!decoded?.id || decoded?.tokenType !== 'refresh') {
+            return res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
+        }
+
+        if (decoded?.sid && !(await isSessionActive(String(decoded.id), String(decoded.sid)))) {
             return res.status(401).json({ success: false, code: 'SESSION_REVOKED', error: 'Session was signed out.' });
         }
 
         const canonical = await resolveCanonicalUser({
-            userId: decoded.id ? String(decoded.id) : undefined,
+            userId: String(decoded.id),
             email: decoded.email,
             name: decoded.name,
             createIfMissing: true,
         }).catch(() => null);
 
-        const publicUser = serializePublicUser(canonical || {
-            id: String(decoded.id),
-            email: decoded.email,
-            name: decoded.name,
-        });
+        const projectCount = await getUserProjectCount(String(canonical?.id || decoded.id));
+        const publicUser = serializePublicUser(
+            canonical || {
+                id: String(decoded.id),
+                email: decoded.email,
+                name: decoded.name,
+            },
+            { projectCount },
+        );
         const tokens = await mintTokens(publicUser, decoded?.sid ? String(decoded.sid) : undefined);
 
         return res.json({
@@ -631,7 +939,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
             refreshToken: tokens.refreshToken,
             expiresIn: tokens.expiresIn,
         });
-    } catch (err: any) {
+    } catch {
         return res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
     }
 });
@@ -647,11 +955,6 @@ router.post('/logout', async (req: Request, res: Response) => {
         }
     } catch (_) {}
     return res.json({ success: true, message: 'Logged out successfully' });
-});
-
-// POST /api/auth/forgot-password
-router.post('/forgot-password', (req: Request, res: Response) => {
-    return res.json({ success: true, message: 'Password reset instructions dispatched' });
 });
 
 export default router;

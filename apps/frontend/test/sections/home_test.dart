@@ -222,14 +222,19 @@ void main() {
     final h = await pumpApp(tester, b, location: '/home');
     await settle(tester);
 
-    // Create a Library folder & item on the 15th if current day is 15 (updatedAt=now) OR add a folder item linked to pieceId,
-    // wait - let's test direct Library navigation via updatedAt matching today cleanly on today's cell!
-    final todayFolder = await h.container.read(vaultFoldersProvider.notifier).createFolder(name: 'Shoot Clips');
-    await h.container.read(vaultItemsProvider.notifier).addItem(
-          folderId: todayFolder.id,
-          name: 'Clip Today.mp4',
-          type: VaultItemType.video,
-        );
+    final todayFolder = await drive(
+      tester,
+      h.container.read(vaultFoldersProvider.notifier).createFolder(name: 'Shoot Clips'),
+    );
+    await drive(
+      tester,
+      h.container.read(vaultItemsProvider.notifier).addItem(
+            folderId: todayFolder.id,
+            name: 'Clip Today.mp4',
+            type: VaultItemType.video,
+          ),
+    );
+    await settle(tester);
 
     await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
     await settle(tester);

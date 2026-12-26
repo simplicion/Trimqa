@@ -10,6 +10,7 @@ import '../../core/routing/deep_links.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/platform.dart';
+import '../auth/auth_provider.dart';
 import 'account_selection_sheet.dart';
 import 'accounts_tab.dart';
 
@@ -27,6 +28,8 @@ class _OAuthCallbackScreenState extends ConsumerState<OAuthCallbackScreen> {
   late OAuthCallback _callback;
   Timer? _redirectTimer;
   bool _selectionHandled = false;
+  bool _googleHandled = false;
+  String? _googleError;
 
   @override
   void initState() {
@@ -55,7 +58,26 @@ class _OAuthCallbackScreenState extends ConsumerState<OAuthCallbackScreen> {
     _callback = OAuthCallback(fakeUri);
 
     // Notify global deep links and invalidate accounts cache
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (_callback.isGoogleAuth && !_googleHandled) {
+        _googleHandled = true;
+        final err = _callback.googleAuthError;
+        if (err != null && err.isNotEmpty) {
+          if (mounted) setState(() => _googleError = err);
+          return;
+        }
+        final code = _callback.googleAuthCode;
+        if (code != null && code.isNotEmpty) {
+          try {
+            await ref.read(sessionProvider.notifier).exchangeGoogleAuthCode(code);
+            if (mounted) context.go('/home');
+          } catch (e) {
+            if (mounted) setState(() => _googleError = errorText(e));
+          }
+        }
+        return;
+      }
+
       ref.invalidate(allAccountsProvider);
       ref.read(deepLinksProvider).routeFor(fakeUri);
 
@@ -84,6 +106,22 @@ class _OAuthCallbackScreenState extends ConsumerState<OAuthCallbackScreen> {
   @override
   Widget build(BuildContext context) {
     final cb = _callback;
+    if (cb.isGoogleAuth) {
+      return Scaffold(
+        backgroundColor: AppTheme.background,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: _googleError != null
+                ? ErrorView(
+                    error: _googleError!,
+                    onRetry: () => context.go('/login'),
+                  )
+                : const LoadingView(label: 'Signing you in with Google...'),
+          ),
+        ),
+      );
+    }
     final platform = SocialPlatform.parse(cb.platform);
 
     if (cb.needsSelection) {

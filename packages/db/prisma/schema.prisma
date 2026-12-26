@@ -14,10 +14,13 @@ datasource db {
 
 model User {
   id                 String    @id @default(uuid())
-  ssoId              String?   @unique
-  name               String
-  email              String    @unique
-  password           String?
+  ssoId               String?   @unique
+  name                String
+  email               String    @unique
+  password            String?
+  emailVerifiedAt     DateTime?
+  authProvider        String    @default("email")
+  onboardingCompleted Boolean   @default(false)
   avatarUrl          String?   @default("")
   role               String    @default("user")
   image              String?
@@ -1042,4 +1045,18 @@ model VideoCalendarAutomation {
   @@index([userId, calendarId])
   @@index([userId])
   @@map("video_calendar_automations")
+}
+
+model AuthOtpCode {
+  id         String    @id @default(uuid())
+  email      String
+  purpose    String
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email, purpose, createdAt])
+  @@map("auth_otp_codes")
 }

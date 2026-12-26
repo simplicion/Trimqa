@@ -5,9 +5,14 @@ import { sendPushToUser } from '../../../services/push/fcm.service';
 import { redis } from '../../../config/redis';
 import {
     encryptCredentialBundle,
+    decryptCredentialBundle,
     isVaultConfigured,
-    maskAccountLabel,
 } from './video-agent-vault';
+import {
+    extractAccountIdentityFromBundle,
+    isGenericOrMaskedAccountLabel,
+    sanitizeAccountLabel,
+} from './video-agent-identity';
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 
@@ -143,10 +148,12 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
         db.userVideoAgentAccount.findMany({
             where: { userId, projectId: scopedProjectId },
             select: {
+                id: true,
                 provider: true,
                 status: true,
                 authMode: true,
                 accountLabel: true,
+                credentialBundleEnc: true,
                 isDefault: true,
                 tokenExpiresAt: true,
                 lastUsedAt: true,
@@ -167,6 +174,34 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
             },
         }),
     ]);
+
+    // Backfill exact logged-in email/ID from existing encrypted bundles if missing, generic, or masked
+    for (const row of rows) {
+        if (
+            row.status === 'CONNECTED' &&
+            row.credentialBundleEnc &&
+            isGenericOrMaskedAccountLabel(row.accountLabel) &&
+            isVaultConfigured()
+        ) {
+            try {
+                const bundle = decryptCredentialBundle(row.credentialBundleEnc, {
+                    userId,
+                    provider: String(row.provider),
+                });
+                const resolved = extractAccountIdentityFromBundle(bundle);
+                if (resolved) {
+                    row.accountLabel = resolved;
+                    if (row.id && db.userVideoAgentAccount?.update) {
+                        void db.userVideoAgentAccount
+                            .update({ where: { id: row.id }, data: { accountLabel: resolved } })
+                            .catch(() => {});
+                    }
+                }
+            } catch {
+                // Keep existing accountLabel if bundle cannot be inspected
+            }
+        }
+    }
 
     const usageByProvider = new Map<VideoAgentProvider, AccountUsageStats>();
     for (const p of SUPPORTED_PROVIDERS) {
@@ -418,6 +453,11 @@ export async function completeAgentAuthSession(params: {
         where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
     });
 
+    const resolvedLabel =
+        sanitizeAccountLabel(params.accountLabel) ||
+        extractAccountIdentityFromBundle(bundlePayload) ||
+        null;
+
     const account = await db.userVideoAgentAccount.upsert({
         where: {
             userId_projectId_provider: {
@@ -428,7 +468,7 @@ export async function completeAgentAuthSession(params: {
         },
         update: {
             authMode: 'oauth_session',
-            accountLabel: maskAccountLabel(params.accountLabel) || null,
+            ...(resolvedLabel ? { accountLabel: resolvedLabel } : {}),
             status: 'CONNECTED',
             credentialBundleEnc: encrypted,
             credentialKeyId: keyId,
@@ -444,7 +484,7 @@ export async function completeAgentAuthSession(params: {
             projectId: scopedProjectId,
             provider: params.provider,
             authMode: 'oauth_session',
-            accountLabel: maskAccountLabel(params.accountLabel) || null,
+            accountLabel: resolvedLabel,
             status: 'CONNECTED',
             credentialBundleEnc: encrypted,
             credentialKeyId: keyId,
@@ -484,8 +524,8 @@ export async function connectAgentApiKey(params: {
         where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
     });
 
-    const maskedKeyLabel =
-        maskAccountLabel(params.accountLabel) || `API Key (${trimmedKey.slice(-4)})`;
+    const cleanKeyLabel =
+        sanitizeAccountLabel(params.accountLabel) || `API Key (${trimmedKey.slice(-4)})`;
 
     const account = await db.userVideoAgentAccount.upsert({
         where: {
@@ -497,7 +537,7 @@ export async function connectAgentApiKey(params: {
         },
         update: {
             authMode: 'api_key',
-            accountLabel: maskedKeyLabel,
+            accountLabel: cleanKeyLabel,
             status: 'CONNECTED',
             credentialBundleEnc: encrypted,
             credentialKeyId: keyId,
@@ -513,7 +553,7 @@ export async function connectAgentApiKey(params: {
             projectId: scopedProjectId,
             provider: params.provider,
             authMode: 'api_key',
-            accountLabel: maskedKeyLabel,
+            accountLabel: cleanKeyLabel,
             status: 'CONNECTED',
             credentialBundleEnc: encrypted,
             credentialKeyId: keyId,

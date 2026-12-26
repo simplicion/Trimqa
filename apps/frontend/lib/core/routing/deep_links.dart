@@ -26,6 +26,11 @@ class OAuthCallback {
   String? get state => _allParams['state'];
   String? get selectionId => _allParams['selectionId'];
   String? get code => _allParams['code'];
+  String? get googleAuthCode => _allParams['googleAuthCode'];
+  String? get googleAuthError => _allParams['googleAuthError'];
+
+  bool get isGoogleAuth =>
+      (googleAuthCode?.isNotEmpty ?? false) || (googleAuthError?.isNotEmpty ?? false);
 
   /// The provider returned several pages / organisations; the user picks which to connect.
   bool get needsSelection => status == 'select' && (selectionId?.isNotEmpty ?? false);
@@ -56,6 +61,10 @@ class DeepLinkService {
     final isOAuth = uri.host == 'oauth-callback' ||
         uri.path.contains('oauth-callback') ||
         uri.fragment.contains('oauth-callback') ||
+        uri.queryParameters.containsKey('googleAuthCode') ||
+        uri.fragment.contains('googleAuthCode=') ||
+        uri.queryParameters.containsKey('googleAuthError') ||
+        uri.fragment.contains('googleAuthError=') ||
         uri.queryParameters.containsKey('code') ||
         uri.fragment.contains('code=') ||
         uri.queryParameters.containsKey('status') ||
@@ -68,7 +77,11 @@ class DeepLinkService {
         uri.fragment.contains('error=');
 
     if (isOAuth) {
-      _oauth.add(OAuthCallback(uri));
+      final cb = OAuthCallback(uri);
+      _oauth.add(cb);
+      if (cb.isGoogleAuth) {
+        return null;
+      }
       final query = uri.hasQuery ? '?${uri.query}' : (uri.fragment.contains('?') ? '?${uri.fragment.substring(uri.fragment.indexOf('?') + 1)}' : '');
       return '/oauth-callback$query';
     }

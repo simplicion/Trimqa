@@ -285,8 +285,10 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
                   ? [authCode]
                   : null;
         const homeTarB64 = await packHomeTarB64(handle.homeDir);
+        const extractedIdentity = await extractIdentityFromHomeDir(handle.homeDir, cleanLogs);
         const bundlePayload: Record<string, unknown> = {
             homeTarB64,
+            ...(extractedIdentity ? { accountEmail: extractedIdentity } : {}),
             ...(tokenMatch ? { oauthToken: tokenMatch[0] } : {}),
             linkedAt: new Date().toISOString(),
         };
@@ -302,12 +304,13 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
                 : provider === 'DEVIN'
                   ? 'Devin'
                   : 'Google Antigravity';
+        const resolvedLabel = accountLabelRaw || extractedIdentity || defaultLabel;
 
         await prisma.userVideoAgentAccount.upsert({
             where: { userId_projectId_provider: { userId: session.userId, projectId: scopedProjectId, provider } },
             update: {
                 authMode: 'oauth_session',
-                ...(accountLabelRaw ? { accountLabel: accountLabelRaw } : {}),
+                accountLabel: resolvedLabel,
                 status: 'CONNECTED',
                 credentialBundleEnc: encrypted,
                 credentialKeyId: keyId,
@@ -322,7 +325,7 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
                 projectId: scopedProjectId,
                 provider,
                 authMode: 'oauth_session',
-                accountLabel: accountLabelRaw || defaultLabel,
+                accountLabel: resolvedLabel,
                 status: 'CONNECTED',
                 credentialBundleEnc: encrypted,
                 credentialKeyId: keyId,
@@ -342,6 +345,88 @@ async function completeInteractiveLoginSession(prisma: any, session: any): Promi
     } finally {
         await cleanupHandle(session.id);
     }
+}
+
+async function extractIdentityFromHomeDir(homeDir: string, logs: string): Promise<string | null> {
+    const candidateFiles: string[] = [
+        path.join(homeDir, '.gemini', 'google_accounts.json'),
+        path.join(homeDir, '.gemini', 'oauth_creds.json'),
+        path.join(homeDir, '.claude.json'),
+        path.join(homeDir, '.claude', '.credentials.json'),
+        path.join(homeDir, '.local', 'share', 'devin', 'credentials.toml'),
+        path.join(homeDir, '.config', 'devin', 'credentials.toml'),
+    ];
+
+    const collectFiles = async (dir: string, depth: number) => {
+        if (depth > 3) return;
+        const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+        for (const e of entries) {
+            if (e.name === '.cache' || e.name === '.npm' || e.name === 'node_modules') continue;
+            const full = path.join(dir, e.name);
+            if (e.isDirectory()) {
+                await collectFiles(full, depth + 1);
+            } else if (e.isFile() && /\.(json|toml|creds)$/i.test(e.name) && !candidateFiles.includes(full)) {
+                candidateFiles.push(full);
+            }
+        }
+    };
+    await collectFiles(homeDir, 0);
+
+    const ignoredDomains = new Set(['example.com', 'anthropic.com', 'noreply.anthropic.com', 'cognition.ai']);
+    const isValidEmail = (v: string) =>
+        /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v) &&
+        !ignoredDomains.has(v.split('@')[1]?.toLowerCase() || '');
+
+    for (const file of candidateFiles) {
+        const raw = await fs.promises.readFile(file, 'utf8').catch(() => '');
+        if (!raw || raw.length > 256 * 1024) continue;
+        if (file.endsWith('.json')) {
+            try {
+                const obj = JSON.parse(raw);
+                for (const c of [
+                    obj?.active,
+                    obj?.email,
+                    obj?.emailAddress,
+                    obj?.accountEmail,
+                    obj?.oauthAccount?.emailAddress,
+                    obj?.oauthAccount?.email,
+                    obj?.claudeAiOauth?.emailAddress,
+                    obj?.user?.email,
+                    obj?.account?.email,
+                ]) {
+                    if (typeof c === 'string' && isValidEmail(c.trim())) return c.trim();
+                }
+                for (const tok of [obj?.id_token, obj?.idToken, obj?.access_token, obj?.token]) {
+                    if (typeof tok === 'string' && tok.split('.').length === 3) {
+                        try {
+                            const claims = JSON.parse(
+                                Buffer.from(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+                            );
+                            const em = claims?.email || claims?.upn || claims?.preferred_username;
+                            if (typeof em === 'string' && isValidEmail(em.trim())) return em.trim();
+                        } catch {
+                            // ignore malformed JWT
+                        }
+                    }
+                }
+                for (const lbl of [obj?.oauthAccount?.displayName, obj?.oauthAccount?.organizationName, obj?.orgName, obj?.username]) {
+                    if (typeof lbl === 'string' && lbl.trim().length >= 2) return lbl.trim().slice(0, 80);
+                }
+            } catch {
+                // ignore malformed json
+            }
+        }
+        if (file.endsWith('.toml')) {
+            const m = raw.match(/(?:^|\n)\s*(?:email|user_email|username|user|org_name|org_id)\s*=\s*["']([^"']+)["']/i);
+            if (m?.[1]?.trim()) return m[1].trim().slice(0, 80);
+        }
+    }
+
+    const logEmails = logs.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [];
+    for (const em of logEmails) {
+        if (isValidEmail(em)) return em;
+    }
+    return null;
 }
 
 export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {

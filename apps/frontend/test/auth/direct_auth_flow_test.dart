@@ -1,0 +1,231 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/features/auth/forgot_password_screen.dart';
+import 'package:social_studio_mobile/features/auth/login_screen.dart';
+import 'package:social_studio_mobile/features/auth/onboarding_screen.dart';
+import 'package:social_studio_mobile/features/auth/setup_password_screen.dart';
+import 'package:social_studio_mobile/features/auth/signup_screen.dart';
+import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
+
+import '../support/app_harness.dart';
+import '../support/fake_backend.dart';
+import '../support/fixtures.dart';
+
+void main() {
+  appTest('LoginScreen shows Google + Email/Password + Forgot Password + Create Account without 180 Core SSO', (tester) async {
+    final b = seededBackend();
+    await pumpApp(tester, b, store: const {});
+
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.byKey(const Key('login.google')), findsOneWidget);
+    expect(find.byKey(const Key('login.email')), findsOneWidget);
+    expect(find.byKey(const Key('login.password')), findsOneWidget);
+    expect(find.byKey(const Key('login.forgotPassword')), findsOneWidget);
+    expect(find.byKey(const Key('login.createAccount')), findsOneWidget);
+    expect(find.textContaining('Sovereign'), findsNothing);
+    expect(find.textContaining('180 Core'), findsNothing);
+  });
+
+  appTest('Email Sign-Up flow: Email -> 6-digit OTP -> Guided Password -> Basic Onboarding -> Home', (tester) async {
+    var needsOnboarding = true;
+    late final FakeBackend b;
+    b = seededBackend()
+      ..json('POST', '/api/auth/signup/send-otp', {'success': true, 'expiresInSec': 600})
+      ..json('POST', '/api/auth/signup/verify-otp', {'success': true, 'signupToken': 'sig_tok_1'})
+      ..on('POST', '/api/auth/signup/complete', (_) {
+        b.validAccessToken = 'acc_new_1';
+        return FakeResponse.json({
+          'token': 'acc_new_1',
+          'refreshToken': 'ref_new_1',
+          'needsPasswordSetup': false,
+          'needsOnboarding': true,
+        });
+      })
+      ..on('GET', '/api/auth/me', (_) {
+        return FakeResponse.json({
+          ...meJson(),
+          'user': {
+            'id': 'u_email_1',
+            'name': 'Creator',
+            'email': 'creator@trimqa.app',
+            'role': 'user',
+            'needsPasswordSetup': false,
+            'needsOnboarding': needsOnboarding,
+          },
+          'needsPasswordSetup': false,
+          'needsOnboarding': needsOnboarding,
+        });
+      })
+      ..on('PUT', '/api/auth/profile', (req) {
+        if (req.json['onboardingCompleted'] == true) {
+          needsOnboarding = false;
+        }
+        return FakeResponse.json({
+          'success': true,
+          'user': {
+            'id': 'u_email_1',
+            'name': req.json['name'] ?? 'Riya Sharma',
+            'email': 'creator@trimqa.app',
+            'role': 'user',
+            'needsPasswordSetup': false,
+            'needsOnboarding': needsOnboarding,
+          },
+        });
+      });
+
+    await pumpApp(tester, b, store: const {});
+    await tester.tap(find.byKey(const Key('login.createAccount')));
+    await settle(tester);
+    expect(find.byType(SignupFlowScreen), findsOneWidget);
+
+    // Step 1: Enter email & send 6-digit OTP
+    await tester.enterText(find.byKey(const Key('signup.email')), 'creator@trimqa.app');
+    await tester.tap(find.byKey(const Key('signup.sendOtp')));
+    await settle(tester);
+
+    // Step 2: Enter 6-digit OTP & verify
+    expect(find.byKey(const Key('signup.otp')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('signup.otp')), '482910');
+    await tester.tap(find.byKey(const Key('signup.verifyOtp')));
+    await settle(tester);
+
+    // Step 3: Guided Password Creation -> logs in & routes automatically to /onboarding
+    expect(find.byKey(const Key('auth.guidedPassword')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('auth.guidedPassword')), 'CreatorPass2026');
+    await tester.enterText(find.byKey(const Key('auth.guidedPasswordConfirm')), 'CreatorPass2026');
+    await tester.ensureVisible(find.byKey(const Key('signup.complete')));
+    await tester.tap(find.byKey(const Key('signup.complete')));
+    await settle(tester);
+
+    expect(find.byType(OnboardingScreen), findsOneWidget);
+
+    // Onboarding Step 1: Basic Details
+    await tester.enterText(find.byKey(const Key('onboarding.name')), 'Riya Sharma');
+    await tester.enterText(find.byKey(const Key('onboarding.username')), 'riya_creates');
+    await tester.ensureVisible(find.byKey(const Key('onboarding.continueProfile')));
+    await tester.tap(find.byKey(const Key('onboarding.continueProfile')));
+    await settle(tester);
+
+    // Onboarding Step 2: Skip first project -> lands on Home
+    expect(find.byKey(const Key('onboarding.skipProject')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('onboarding.skipProject')));
+    await settle(tester);
+
+    expect(find.byType(StudioDashboardScreen), findsOneWidget);
+  });
+
+  appTest('Google Sign-Up routes new user to Create Password -> Onboarding -> Home', (tester) async {
+    var needsPw = true;
+    var needsOnboarding = true;
+
+    late final FakeBackend b;
+    b = seededBackend()
+      ..on('POST', '/api/auth/google/exchange', (_) {
+        b.validAccessToken = 'g_acc_1';
+        return FakeResponse.json({
+          'token': 'g_acc_1',
+          'refreshToken': 'g_ref_1',
+          'needsPasswordSetup': true,
+          'needsOnboarding': true,
+        });
+      })
+      ..on('GET', '/api/auth/me', (_) {
+        return FakeResponse.json({
+          ...meJson(),
+          'user': {
+            'id': 'google_101',
+            'name': 'Google Creator',
+            'email': 'google.user@trimqa.app',
+            'role': 'user',
+            'authProvider': 'google',
+            'needsPasswordSetup': needsPw,
+            'needsOnboarding': needsOnboarding,
+          },
+          'needsPasswordSetup': needsPw,
+          'needsOnboarding': needsOnboarding,
+        });
+      })
+      ..on('POST', '/api/auth/setup-password', (_) {
+        needsPw = false;
+        return FakeResponse.json({
+          'success': true,
+          'user': {
+            'id': 'google_101',
+            'name': 'Google Creator',
+            'email': 'google.user@trimqa.app',
+            'role': 'user',
+            'needsPasswordSetup': false,
+            'needsOnboarding': true,
+          },
+        });
+      })
+      ..on('PUT', '/api/auth/profile', (req) {
+        if (req.json['onboardingCompleted'] == true) {
+          needsOnboarding = false;
+        }
+        return FakeResponse.json({
+          'success': true,
+          'user': {
+            'id': 'google_101',
+            'name': req.json['name'] ?? 'Google Creator',
+            'email': 'google.user@trimqa.app',
+            'role': 'user',
+            'needsPasswordSetup': false,
+            'needsOnboarding': needsOnboarding,
+          },
+        });
+      });
+
+    // Simulate returning from Google OAuth browser callback via deep link /oauth-callback?googleAuthCode=g_code_1
+    await pumpApp(tester, b, store: const {}, location: '/oauth-callback?googleAuthCode=g_code_1');
+    expect(find.byType(SetupPasswordScreen), findsOneWidget);
+    expect(find.textContaining('Welcome, Google Creator'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('auth.guidedPassword')), 'GooglePass99');
+    await tester.enterText(find.byKey(const Key('auth.guidedPasswordConfirm')), 'GooglePass99');
+    await tester.ensureVisible(find.byKey(const Key('setupPassword.submit')));
+    await tester.tap(find.byKey(const Key('setupPassword.submit')));
+    await settle(tester);
+
+    // Next: Onboarding pre-filled with Google name
+    expect(find.byType(OnboardingScreen), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Google Creator'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('onboarding.continueProfile')));
+    await tester.tap(find.byKey(const Key('onboarding.continueProfile')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('onboarding.skipProject')));
+    await settle(tester);
+
+    expect(find.byType(StudioDashboardScreen), findsOneWidget);
+  });
+
+  appTest('Forgot Password flow sends 6-digit OTP, verifies code, and resets password', (tester) async {
+    final b = seededBackend()
+      ..json('POST', '/api/auth/forgot-password', {'success': true, 'expiresInSec': 600})
+      ..json('POST', '/api/auth/forgot-password/verify-otp', {'success': true, 'resetToken': 'rst_1'})
+      ..json('POST', '/api/auth/reset-password', {'success': true});
+
+    await pumpApp(tester, b, store: const {});
+    await tester.tap(find.byKey(const Key('login.forgotPassword')));
+    await settle(tester);
+    expect(find.byType(ForgotPasswordScreen), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('forgot.email')), 'creator@trimqa.app');
+    await tester.tap(find.byKey(const Key('forgot.sendCode')));
+    await settle(tester);
+
+    await tester.enterText(find.byKey(const Key('forgot.otp')), '654321');
+    await tester.tap(find.byKey(const Key('forgot.verifyOtp')));
+    await settle(tester);
+
+    await tester.enterText(find.byKey(const Key('auth.guidedPassword')), 'FreshPass2026');
+    await tester.enterText(find.byKey(const Key('auth.guidedPasswordConfirm')), 'FreshPass2026');
+    await tester.ensureVisible(find.byKey(const Key('forgot.savePassword')));
+    await tester.tap(find.byKey(const Key('forgot.savePassword')));
+    await settle(tester);
+
+    expect(b.last('POST', '/api/auth/reset-password')?.json['resetToken'], 'rst_1');
+    expect(find.byType(LoginScreen), findsOneWidget);
+  });
+}

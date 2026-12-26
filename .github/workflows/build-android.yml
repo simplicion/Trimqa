@@ -102,7 +102,7 @@ jobs:
         env:
           API_BASE_URL: ${{ secrets.API_BASE_URL || 'https://api.180workspace.com' }}
         run: |
-          flutter build apk --release --split-per-abi --target-platform android-arm64 --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=180_CLIENT_ID="180_client_e87f2d5fcf3a20b6613ca1f0b10bb3de"
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --dart-define=API_BASE_URL="$API_BASE_URL"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../../trimqa-release.apk
           (cd android && ./gradlew --stop) || true
           rm -rf build/app/outputs/flutter-apk build/app/intermediates/merged_native_libs/release build/app/intermediates/stripped_native_libs/release
@@ -119,7 +119,7 @@ jobs:
         env:
           API_BASE_URL: ${{ secrets.API_BASE_URL || 'https://api.180workspace.com' }}
         run: |
-          flutter build appbundle --release --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=180_CLIENT_ID="180_client_e87f2d5fcf3a20b6613ca1f0b10bb3de"
+          flutter build appbundle --release --dart-define=API_BASE_URL="$API_BASE_URL"
           cp build/app/outputs/bundle/release/app-release.aab ../../trimqa-release.aab
           (cd android && ./gradlew --stop) || true
 

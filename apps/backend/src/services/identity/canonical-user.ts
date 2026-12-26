@@ -6,6 +6,8 @@ export interface ResolveCanonicalUserInput {
     email?: string;
     name?: string;
     photoUrl?: string;
+    authProvider?: 'email' | 'google' | 'both';
+    emailVerifiedAt?: Date | null;
     updateProfile?: boolean;
     createIfMissing?: boolean;
 }
@@ -15,6 +17,15 @@ export interface CanonicalUserRecord {
     ssoId?: string | null;
     email: string;
     name: string;
+    password?: string | null;
+    emailVerifiedAt?: Date | string | null;
+    authProvider?: string | null;
+    onboardingCompleted?: boolean;
+    username?: string | null;
+    phone?: string | null;
+    bio?: string | null;
+    city?: string | null;
+    country?: string | null;
     role: string;
     avatarUrl?: string | null;
     photoUrl?: string | null;
@@ -82,6 +93,10 @@ export async function resolveCanonicalUser(
         const patch: Record<string, any> = {};
         if (input.name && input.name !== user.name) patch.name = input.name;
         if (input.photoUrl && input.photoUrl !== user.photoUrl) patch.photoUrl = input.photoUrl;
+        if (input.emailVerifiedAt && !user.emailVerifiedAt) patch.emailVerifiedAt = input.emailVerifiedAt;
+        if (input.authProvider && user.authProvider && user.authProvider !== input.authProvider && user.authProvider !== 'both') {
+            patch.authProvider = 'both';
+        }
         if (user.role !== 'user') patch.role = 'user';
         if (Object.keys(patch).length > 0) {
             try {
@@ -110,6 +125,9 @@ export async function resolveCanonicalUser(
             email: safeEmail,
             name: displayName,
             role: 'user',
+            authProvider: input.authProvider || 'email',
+            ...(input.emailVerifiedAt ? { emailVerifiedAt: input.emailVerifiedAt } : {}),
+            onboardingCompleted: false,
             ...(input.photoUrl ? { photoUrl: input.photoUrl } : {}),
             subscriptionStatus: 'trial',
             trialEndDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -120,15 +138,33 @@ export async function resolveCanonicalUser(
     return created;
 }
 
-export function serializePublicUser(user: Partial<CanonicalUserRecord> & { id: string }) {
+export function serializePublicUser(
+    user: Partial<CanonicalUserRecord> & { id: string },
+    extra?: { projectCount?: number },
+) {
     const email = user.email || `${user.id}@180workspace.com`;
     const name = user.name || (email.includes('@') ? email.split('@')[0] : 'Creator');
     const photoUrl = user.photoUrl || user.avatarUrl || undefined;
+    const hasPassword = Boolean(user.password && String(user.password).length > 0);
+    const onboardingCompleted = Boolean(
+        user.onboardingCompleted || (extra?.projectCount != null && extra.projectCount > 0),
+    );
     return {
         id: user.id,
         email,
         name,
         role: 'user',
+        authProvider: user.authProvider || 'email',
+        emailVerified: Boolean(user.emailVerifiedAt || user.authProvider === 'google'),
+        hasPassword,
+        needsPasswordSetup: !hasPassword,
+        onboardingCompleted,
+        needsOnboarding: !onboardingCompleted,
+        ...(user.username ? { username: user.username } : {}),
+        ...(user.phone ? { phone: user.phone } : {}),
+        ...(user.bio ? { bio: user.bio } : {}),
+        ...(user.city ? { city: user.city } : {}),
+        ...(user.country ? { country: user.country } : {}),
         ...(photoUrl ? { imageUrl: photoUrl, photoUrl } : {}),
     };
 }

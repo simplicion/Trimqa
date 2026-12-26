@@ -3,7 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/auth/auth_provider.dart';
+import '../../features/auth/forgot_password_screen.dart';
 import '../../features/auth/login_screen.dart';
+import '../../features/auth/onboarding_screen.dart';
+import '../../features/auth/setup_password_screen.dart';
+import '../../features/auth/signup_screen.dart';
 import '../../features/common/feature_lock_view.dart';
 import '../../features/dashboard/studio_dashboard_screen.dart';
 import '../../features/shell/app_shell.dart';
@@ -45,12 +49,21 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (loc == '/oauth-callback' || loc.startsWith('/oauth-callback') || loc.startsWith('/oauth/callback') || loc.startsWith('/callback')) {
         return null; // OAuth callback processing
       }
+      const unauthAllowed = {'/login', '/signup', '/forgot-password'};
       final session = ref.read(sessionProvider);
       if (!session.hasValue) return loc == '/splash' ? null : '/splash';
       final s = session.value;
-      if (s == null) return loc == '/login' ? null : '/login';
+      if (s == null) return unauthAllowed.contains(loc) ? null : '/login';
       if (!s.entitlement.hasSocial) return loc == '/locked' ? null : '/locked';
-      if (loc == '/login' || loc == '/splash' || loc == '/locked') return '/home';
+      if (s.needsPasswordSetup) return loc == '/setup-password' ? null : '/setup-password';
+      if (s.needsOnboarding) return loc == '/onboarding' ? null : '/onboarding';
+      if (unauthAllowed.contains(loc) ||
+          loc == '/setup-password' ||
+          loc == '/onboarding' ||
+          loc == '/splash' ||
+          loc == '/locked') {
+        return '/home';
+      }
       return null;
     },
     onException: (context, state, router) {
@@ -72,7 +85,11 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/splash', builder: (_, _) => SplashScreen()),
-      GoRoute(path: '/login', builder: (_, _) => LoginScreen()),
+      GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
+      GoRoute(path: '/signup', builder: (_, _) => const SignupFlowScreen()),
+      GoRoute(path: '/forgot-password', builder: (_, _) => const ForgotPasswordScreen()),
+      GoRoute(path: '/setup-password', builder: (_, _) => const SetupPasswordScreen()),
+      GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingScreen()),
       GoRoute(path: '/locked', builder: (_, _) => FeatureLockView()),
       GoRoute(
         path: '/video-agent/:jobId',

@@ -1,22 +1,21 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:go_router/go_router.dart';
 
-import '../../core/config/app_config.dart';
+import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
-import '../../core/auth/one_eighty_sso_service.dart';
-import '../../core/providers.dart';
 import 'auth_provider.dart';
 import 'auth_repository.dart';
-
-enum _Step { credentials, mfa }
+import 'google_auth_helper.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key, this.autoLaunchSovereignIdentity = true});
+  const LoginScreen({super.key, this.initialNotice, this.initialEmail});
 
-  final bool autoLaunchSovereignIdentity;
+  final String? initialNotice;
+  final String? initialEmail;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -24,10 +23,11 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _form = GlobalKey<FormState>();
-  final _mfa = TextEditingController();
-  _Step _step = _Step.credentials;
+  late final TextEditingController _email;
+  final _password = TextEditingController();
+  bool _obscure = true;
   bool _busy = false;
-  bool _didAutoLaunch = false;
+  bool _googleBusy = false;
   String? _error;
   String? _notice;
   StreamSubscription? _oauthSub;
@@ -35,125 +35,59 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    _email = TextEditingController(text: widget.initialEmail ?? '');
+    _notice = widget.initialNotice;
     _oauthSub = ref.read(deepLinksProvider).oauthCallbacks.listen((cb) async {
-      final code = cb.uri.queryParameters['code'];
+      if (!mounted) return;
+      if (cb.googleAuthError != null && cb.googleAuthError!.isNotEmpty) {
+        setState(() {
+          _googleBusy = false;
+          _error = cb.googleAuthError;
+        });
+        return;
+      }
+      final code = cb.googleAuthCode;
       if (code != null && code.isNotEmpty) {
         setState(() {
-          _busy = true;
+          _googleBusy = true;
           _error = null;
         });
         try {
-          final sso = OneEightySsoService();
-          final data = await sso.handleCallbackUri(cb.uri);
-          await _persistSsoAndRestore(data);
+          await ref.read(sessionProvider.notifier).exchangeGoogleAuthCode(code);
         } catch (e) {
           if (mounted) setState(() => _error = errorText(e));
         } finally {
-          if (mounted) setState(() => _busy = false);
+          if (mounted) setState(() => _googleBusy = false);
         }
       }
     });
-
-    if (widget.autoLaunchSovereignIdentity) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _didAutoLaunch || _busy || _step != _Step.credentials) return;
-        _didAutoLaunch = true;
-        _loginWith180Identity(fullScreen: true);
-      });
-    }
   }
 
   @override
   void dispose() {
     _oauthSub?.cancel();
-    _mfa.dispose();
+    _email.dispose();
+    _password.dispose();
     super.dispose();
   }
 
-  /// Persists SSO tokens and upgrades short-lived upstream SSO tokens via `/api/auth/sso-exchange`
-  /// when a durable Trimqa refreshToken is missing, preventing future automatic logouts.
-  Future<void> _persistSsoAndRestore(Map<String, dynamic> data) async {
-    var accessToken = (data['access_token'] ?? data['accessToken'] ?? data['token'] ?? data['id_token']) as String?;
-    var refreshToken = (data['refresh_token'] ?? data['refreshToken']) as String?;
-    if (accessToken == null || accessToken.isEmpty) return;
-
-    if (refreshToken == null || refreshToken.isEmpty) {
-      try {
-        final exchanged = await ref.read(apiClientProvider).post(
-          '/api/auth/sso-exchange',
-          auth: false,
-          body: {'token': accessToken},
-        );
-        final nextAccess = (exchanged['token'] ?? exchanged['accessToken'] ?? exchanged['access_token']) as String?;
-        final nextRefresh = (exchanged['refreshToken'] ?? exchanged['refresh_token']) as String?;
-        if (nextAccess != null && nextAccess.isNotEmpty) {
-          accessToken = nextAccess;
-        }
-        if (nextRefresh != null && nextRefresh.isNotEmpty) {
-          refreshToken = nextRefresh;
-        }
-      } catch (_) {}
-    }
-
-    await ref.read(tokenStoreProvider).saveSession(
-          accessToken: accessToken!,
-          refreshToken: refreshToken,
-        );
-    await ref.read(sessionProvider.notifier).retryRestore();
-  }
-
-  Future<void> _loginWith180Identity({bool fullScreen = true}) async {
+  Future<void> _submitEmailLogin() async {
+    if (!(_form.currentState?.validate() ?? false)) return;
     setState(() {
       _busy = true;
       _error = null;
       _notice = null;
     });
     try {
-      final sso = OneEightySsoService();
-      final data = await sso.launch180IdentityLogin(
-        context: context,
-        fullScreen: fullScreen,
-      );
-      if (data != null && (data['access_token'] != null || data['id_token'] != null)) {
-        await _persistSsoAndRestore(data);
-        var session = ref.read(sessionProvider).valueOrNull;
-        if (session == null && mounted) {
-          final accessToken = (data['access_token'] ?? data['id_token']) as String;
-          final refreshToken = (data['refresh_token'] ?? data['refreshToken']) as String?;
-          final idToken = data['id_token'] as String?;
-          if (idToken != null && idToken.isNotEmpty && idToken != accessToken) {
-            await ref.read(tokenStoreProvider).saveSession(accessToken: idToken, refreshToken: refreshToken);
-            await ref.read(sessionProvider.notifier).retryRestore();
-            session = ref.read(sessionProvider).valueOrNull;
-          }
-        }
-        if (session == null && mounted) {
-          final userInfo = data['user'];
-          final userMap = (userInfo is Map)
-              ? Map<String, dynamic>.from(userInfo)
-              : <String, dynamic>{
-                  'id': 'authenticated_user',
-                  'name': 'Workspace User',
-                  'email': '',
-                };
-          try {
-              final meMap = {
-                'user': userMap,
-                'entitlements': {
-                  'subscriptionStatus': 'active',
-                  'isPaidPlan': true,
-                  'availableApps': ['social-media', 'social_media'],
-                  'enabledApps': ['social-media', 'social_media'],
-                }
-              };
-              await ref.read(sessionProvider.notifier).establishFromData(meMap);
-            session = ref.read(sessionProvider).valueOrNull;
-          } catch (_) {}
-        }
-        if (session == null && mounted) {
-          final err = ref.read(sessionProvider).error;
-          setState(() => _error = err != null ? errorText(err) : 'Authentication could not establish a workspace session. Please try again.');
-        }
+      final res = await ref.read(sessionProvider.notifier).login(
+            email: _email.text.trim(),
+            password: _password.text,
+          );
+      if (!mounted) return;
+      if (res is LoginPasswordSetupRequired) {
+        setState(() => _error = res.message);
+      } else if (res is LoginOnboardingRequired) {
+        setState(() => _error = res.message);
       }
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -162,36 +96,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
-  Future<void> _submitMfa() async {
-    if (!(_form.currentState?.validate() ?? false)) return;
+  Future<void> _handleGoogle() async {
     setState(() {
-      _busy = true;
+      _googleBusy = true;
       _error = null;
+      _notice = null;
     });
     try {
-      final result = await ref.read(sessionProvider.notifier).login(
-            email: '',
-            password: '',
-            mfaToken: _mfa.text.trim(),
-          );
-      if (!mounted) return;
-      if (result is LoginSuccess) {
-        // Router will redirect
+      final completedSync = await startDirectGoogleAuth(ref);
+      if (completedSync && mounted) {
+        setState(() => _googleBusy = false);
+      } else if (mounted) {
+        // Browser OAuth launched; release spinner gracefully after handoff so user isn't stuck if they minimize browser.
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) setState(() => _googleBusy = false);
+        });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = errorText(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _googleBusy = false;
+          _error = errorText(e);
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final anyBusy = _busy || _googleBusy;
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Form(
@@ -199,19 +137,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Brand Favicon Logo
                     Center(
                       child: Container(
-                        width: 84,
-                        height: 84,
+                        width: 76,
+                        height: 76,
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: Colors.white,
-                          borderRadius: BorderRadius.circular(22),
+                          borderRadius: BorderRadius.circular(20),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.12),
-                              blurRadius: 18,
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 16,
                               offset: const Offset(0, 6),
                             ),
                           ],
@@ -222,183 +159,141 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 24),
-
-                    // App Title
+                    const SizedBox(height: 18),
                     Text(
-                      'Trimqa',
+                      'Welcome to Trimqa',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontSize: 26,
+                            fontSize: 24,
                             fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
+                            letterSpacing: -0.4,
                           ),
                     ),
-                    const SizedBox(height: 8),
-
-                    // Subtitle
+                    const SizedBox(height: 6),
                     Text(
-                      _step == _Step.mfa
-                          ? 'Enter the 6-digit code from your authenticator app.'
-                          : 'Your Autonomous AI Video & Social Studio.\nSign in to manage & automate your channels.',
+                      'Sign in to manage your AI videos & social channels',
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: AppTheme.textSecondary,
-                            height: 1.4,
-                          ),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppTheme.textSecondary),
                     ),
-                    const SizedBox(height: 36),
+                    const SizedBox(height: 28),
 
-                    if (_step == _Step.credentials) ...[
-                      // ─── 1-CLICK 180 SOVEREIGN IDENTITY FULL-PAGE LAUNCHER ───
-                      Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          key: const Key('login.180identity'),
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: _busy ? null : () => _loginWith180Identity(fullScreen: true),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surfaceElevated,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: AppTheme.border,
-                                width: 1.5,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.25),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              children: [
-                                // Left Logo Container with Live Status Dot
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Container(
-                                      width: 42,
-                                      height: 42,
-                                      padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: AppTheme.border),
-                                      ),
-                                      child: Image.asset(
-                                        'assets/logo/brand_favicon_transparent.png',
-                                        fit: BoxFit.contain,
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: -2,
-                                      right: -2,
-                                      child: Container(
-                                        width: 10,
-                                        height: 10,
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF10B981),
-                                          shape: BoxShape.circle,
-                                          border: Border.all(color: AppTheme.surfaceElevated, width: 2),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(width: 14),
-
-                                // Main Title
-                                Expanded(
-                                  child: Text(
-                                    'Continue with 180 Sovereign Identity',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTheme.textPrimary,
-                                      letterSpacing: -0.2,
-                                    ),
-                                  ),
-                                ),
-
-                                // Status Indicator or Chevron
-                                _busy
-                                    ? SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: AppTheme.textPrimary,
-                                        ),
-                                      )
-                                    : Icon(
-                                        Icons.chevron_right_rounded,
-                                        color: AppTheme.textMuted,
-                                        size: 22,
-                                      ),
-                              ],
-                            ),
+                    // Direct Google Sign-In / Sign-Up
+                    SizedBox(
+                      height: 50,
+                      child: OutlinedButton.icon(
+                        key: const Key('login.google'),
+                        onPressed: anyBusy ? null : _handleGoogle,
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: AppTheme.surfaceElevated,
+                          side: BorderSide(color: AppTheme.border, width: 1.3),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        icon: _googleBusy
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const _GoogleGMark(),
+                        label: Text(
+                          _googleBusy ? 'Connecting with Google...' : 'Continue with Google',
+                          style: TextStyle(
+                            color: AppTheme.textPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 20),
+                    ),
+                    const SizedBox(height: 20),
 
-                      // Cryptographic Trust Badge
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.lock_outline_rounded, size: 13, color: Color(0xFF10B981)),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'End-to-End Cryptographic Sovereign Verification',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: AppTheme.textMuted,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+                    Row(
+                      children: [
+                        Expanded(child: Divider(color: AppTheme.border)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            'or sign in with email',
+                            style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                           ),
-                        ],
+                        ),
+                        Expanded(child: Divider(color: AppTheme.border)),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+
+                    TextFormField(
+                      key: const Key('login.email'),
+                      controller: _email,
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [AutofillHints.email],
+                      textInputAction: TextInputAction.next,
+                      decoration: fieldDecoration('Email address', hint: 'you@example.com'),
+                      validator: (v) {
+                        final s = v?.trim() ?? '';
+                        if (s.isEmpty || !s.contains('@')) return 'Enter a valid email address';
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+
+                    TextFormField(
+                      key: const Key('login.password'),
+                      controller: _password,
+                      obscureText: _obscure,
+                      autofillHints: const [AutofillHints.password],
+                      onFieldSubmitted: (_) => _submitEmailLogin(),
+                      decoration: fieldDecoration('Password').copyWith(
+                        suffixIcon: IconButton(
+                          icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+                          onPressed: () => setState(() => _obscure = !_obscure),
+                        ),
                       ),
-                    ] else ...[
-                      // MFA Verification Code Field
-                      TextFormField(
-                        key: const Key('login.mfa'),
-                        controller: _mfa,
-                        autofocus: true,
-                        keyboardType: TextInputType.number,
-                        maxLength: 8,
-                        onFieldSubmitted: (_) => _submitMfa(),
-                        decoration: fieldDecoration('Verification code'),
-                        validator: (v) => (v == null || v.trim().length < 6) ? 'Enter the code' : null,
+                      validator: (v) => (v == null || v.isEmpty) ? 'Enter your password' : null,
+                    ),
+
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        key: const Key('login.forgotPassword'),
+                        onPressed: anyBusy ? null : () => context.push('/forgot-password'),
+                        child: const Text('Forgot password?', style: TextStyle(fontSize: 13)),
                       ),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        onPressed: _busy ? null : _submitMfa,
+                    ),
+                    const SizedBox(height: 6),
+
+                    SizedBox(
+                      height: 50,
+                      child: FilledButton(
+                        key: const Key('login.submit'),
+                        onPressed: anyBusy ? null : _submitEmailLogin,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.primary,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
                         child: _busy
                             ? const SizedBox(
                                 width: 20,
                                 height: 20,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                               )
-                            : const Text('Verify MFA', style: TextStyle(fontWeight: FontWeight.w700)),
+                            : const Text('Sign In', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                       ),
-                      TextButton(
-                        onPressed: _busy ? null : () => setState(() => _step = _Step.credentials),
-                        child: const Text('Use a different account'),
-                      ),
-                    ],
+                    ),
 
-                    if (_error != null)
-                      _Banner(text: _error!, color: AppTheme.error, icon: Icons.error_outline_rounded),
-                    if (_notice != null)
-                      _Banner(text: _notice!, color: AppTheme.warning, icon: Icons.info_outline_rounded, onOpenWeb: true),
+                    if (_error != null) _StatusBanner(text: _error!, color: AppTheme.error, icon: Icons.error_outline_rounded),
+                    if (_notice != null) _StatusBanner(text: _notice!, color: AppTheme.success, icon: Icons.check_circle_outline_rounded),
+
+                    const SizedBox(height: 22),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('New to Trimqa?', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13.5)),
+                        TextButton(
+                          key: const Key('login.createAccount'),
+                          onPressed: anyBusy ? null : () => context.push('/signup'),
+                          child: const Text('Create account', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -410,12 +305,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 }
 
-class _Banner extends StatelessWidget {
-  const _Banner({required this.text, required this.color, required this.icon, this.onOpenWeb = false});
+class _GoogleGMark extends StatelessWidget {
+  const _GoogleGMark();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      alignment: Alignment.center,
+      child: const Text(
+        'G',
+        style: TextStyle(
+          color: Color(0xFF4285F4),
+          fontWeight: FontWeight.w900,
+          fontSize: 14,
+          height: 1,
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusBanner extends StatelessWidget {
+  const _StatusBanner({required this.text, required this.color, required this.icon});
   final String text;
   final Color color;
   final IconData icon;
-  final bool onOpenWeb;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -426,17 +346,13 @@ class _Banner extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: color.withValues(alpha: 0.4)),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Icon(icon, color: color, size: 18),
             const SizedBox(width: 8),
             Expanded(child: Text(text, style: TextStyle(color: AppTheme.textPrimary, fontSize: 13))),
-          ]),
-          if (onOpenWeb)
-            TextButton(
-              onPressed: () => launchUrl(Uri.parse(AppConfig.webAppUrl), mode: LaunchMode.externalApplication),
-              child: const Text('Open Trimqa on the web'),
-            ),
-        ]),
+          ],
+        ),
       );
 }

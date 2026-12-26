@@ -37,14 +37,16 @@ async function withServer(app: express.Express, fn: (baseUrl: string) => Promise
     }
 }
 
-test('Phase 1: /sso-exchange mints durable Studio refreshToken & /refresh rotates it', async () => {
+test('Phase 1: legacy /sso-exchange is 410 Gone and direct Google auth mints durable refreshToken & /refresh rotates it', async () => {
     const origFetch = globalThis.fetch;
-    const origDb = { user: (prisma as any).user };
+    const origDb = { user: (prisma as any).user, project: (prisma as any).project };
     (prisma as any).user = {
-        findFirst: async () => ({ id: 'u_sso_1', ssoId: 'u_sso_1', email: 'sso@example.com', name: 'Alex', role: 'user' }),
-        findUnique: async () => ({ id: 'u_sso_1', ssoId: 'u_sso_1', email: 'sso@example.com', name: 'Alex', role: 'user' }),
-        upsert: async () => ({ id: 'u_sso_1', ssoId: 'u_sso_1', email: 'sso@example.com', name: 'Alex', role: 'user' }),
+        findFirst: async () => ({ id: 'u_google_1', email: 'google@example.com', name: 'Alex', role: 'user', authProvider: 'google', onboardingCompleted: true }),
+        findUnique: async () => ({ id: 'u_google_1', email: 'google@example.com', name: 'Alex', role: 'user', authProvider: 'google', onboardingCompleted: true }),
+        upsert: async () => ({ id: 'u_google_1', email: 'google@example.com', name: 'Alex', role: 'user', authProvider: 'google', onboardingCompleted: true }),
+        update: async ({ data }: any) => ({ id: 'u_google_1', email: 'google@example.com', name: 'Alex', role: 'user', ...data }),
     };
+    (prisma as any).project = { count: async () => 1 };
 
     const app = express();
     app.use(express.json());
@@ -52,31 +54,27 @@ test('Phase 1: /sso-exchange mints durable Studio refreshToken & /refresh rotate
 
     try {
         await withServer(app, async (base) => {
-            // 1. Transient 503 from 180 Core returns 503 (never false 401 logout)
-            globalThis.fetch = (async (url: any, init?: any) => {
-                if (!String(url).includes('180core.cloud')) return origFetch(url, init);
-                return new Response('down', { status: 503 });
-            }) as any;
-            const res503 = await origFetch(`${base}/api/auth/sso-exchange`, {
+            // 1. Legacy 180 Core /sso-exchange explicitly disabled (410 Gone)
+            const goneRes = await origFetch(`${base}/api/auth/sso-exchange`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ token: 'sso_tok_1' }),
             });
-            assert.equal(res503.status, 503);
+            assert.equal(goneRes.status, 410);
 
-            // 2. Valid SSO token yields both accessToken and refreshToken
+            // 2. Direct Google ID token yields both accessToken and refreshToken
             globalThis.fetch = (async (url: any, init?: any) => {
-                if (!String(url).includes('180core.cloud')) return origFetch(url, init);
+                if (!String(url).includes('oauth2.googleapis.com/tokeninfo')) return origFetch(url, init);
                 return new Response(
-                    JSON.stringify({ user: { id: 'u_sso_1', email: 'sso@example.com', name: 'Alex' } }),
+                    JSON.stringify({ sub: 'g1', email: 'google@example.com', email_verified: 'true', name: 'Alex' }),
                     { status: 200, headers: { 'Content-Type': 'application/json' } }
                 );
             }) as any;
 
-            const exRes = await origFetch(`${base}/api/auth/sso-exchange`, {
+            const exRes = await origFetch(`${base}/api/auth/google`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token: 'sso_tok_valid' }),
+                body: JSON.stringify({ idToken: 'google_tok_valid' }),
             });
             assert.equal(exRes.status, 200);
             const exJson: any = await exRes.json();
@@ -96,12 +94,13 @@ test('Phase 1: /sso-exchange mints durable Studio refreshToken & /refresh rotate
 
             // 4. Verify minted accessToken decodes with canonical user claims
             const decoded: any = jwt.decode(refJson.accessToken);
-            assert.equal(decoded.email, 'sso@example.com');
-            assert.equal(decoded.id, 'u_sso_1');
+            assert.equal(decoded.email, 'google@example.com');
+            assert.equal(decoded.id, 'u_google_1');
         });
     } finally {
         globalThis.fetch = origFetch;
         (prisma as any).user = origDb.user;
+        (prisma as any).project = origDb.project;
     }
 });
 
