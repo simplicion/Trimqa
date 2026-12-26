@@ -1421,6 +1421,131 @@ void main() {
       }
     });
 
+    testWidgets(
+        'Create2dVideoSheet allows adding extra videos, images & audios across Script, Video & Voice modes and inside Advanced Settings',
+        (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('trimqa_extra_files_');
+      try {
+        final extraClip = File('${tmp.path}/broll_clip.mp4')..writeAsBytesSync(List<int>.filled(4096, 1));
+        final extraImg = File('${tmp.path}/overlay_chart.png')..writeAsBytesSync(List<int>.filled(1024, 2));
+        final extraAudio = File('${tmp.path}/bgm_track.mp3')..writeAsBytesSync(List<int>.filled(2048, 3));
+
+        final pickedExtensionsLog = <List<String>>[];
+        Create2dVideoSheet.testPickFilesOverride = (exts) async {
+          pickedExtensionsLog.add(exts);
+          if (exts.contains('mp4') && !exts.contains('png')) return [extraClip.path];
+          if (exts.contains('png') && !exts.contains('mp4')) return [extraImg.path];
+          if (exts.contains('mp3') && !exts.contains('mp4')) return [extraAudio.path];
+          return [extraImg.path];
+        };
+
+        final snap = VideoAgentAccountsSnapshot(
+          hasConnectedAgent: true,
+          defaultProvider: VideoAgentProvider.antigravity,
+          accounts: const [
+            VideoAgentAccount(
+              provider: VideoAgentProvider.antigravity,
+              connected: true,
+              status: 'CONNECTED',
+              isDefault: true,
+            ),
+          ],
+        );
+        final api = _CapturingVideoAgentApi();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              videoAgentApiProvider.overrideWithValue(api),
+              videoAgentAccountsProvider.overrideWith((ref) async => snap),
+              videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+              videoAgentStylesProvider.overrideWith((ref) async => const []),
+              videoRenderJobsProvider.overrideWith((ref) async => const []),
+            ],
+            child: MaterialApp(
+              home: Scaffold(body: Create2dVideoSheet(snapshot: snap, projectId: 'p1')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) In Script mode: all 3 quick-add pills exist and adding a video clip keeps Script mode intact
+        expect(find.byKey(const Key('videoAgent.addVideoClipBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.addImageBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.addAudioBtn')), findsOneWidget);
+
+        await tester.ensureVisible(find.byKey(const Key('videoAgent.addVideoClipBtn')));
+        await tester.tap(find.byKey(const Key('videoAgent.addVideoClipBtn')));
+        await tester.pumpAndSettle();
+        expect(api.uploadedPaths, contains(extraClip.path));
+
+        // Open Advanced Settings in Script mode -> Target Length still present (stayed in Script mode!) AND Extra Files section works
+        final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
+        await tester.ensureVisible(advBtn);
+        await tester.tap(advBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.adv.addVideoClipBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.adv.addImageBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.adv.addAudioBtn')), findsOneWidget);
+
+        await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.addImageBtn')));
+        await tester.tap(find.byKey(const Key('videoAgent.adv.addImageBtn')));
+        await tester.pumpAndSettle();
+        expect(api.uploadedPaths, contains(extraImg.path));
+
+        await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.addAudioBtn')));
+        await tester.tap(find.byKey(const Key('videoAgent.adv.addAudioBtn')));
+        await tester.pumpAndSettle();
+        expect(api.uploadedPaths, contains(extraAudio.path));
+
+        expect(find.text('Extra Files — Videos, Images & Audio (3)'), findsOneWidget);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+
+        // Main sheet also reflects all 3 uploaded files
+        expect(find.text('Extra Clips, Images & Audio (3)'), findsOneWidget);
+
+        // 2) Switch to Video mode and open Advanced Settings -> Extra Files section available there too
+        await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.video')));
+        await tester.tap(find.byKey(const Key('videoAgent.mode.video')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('videoAgent.addImageBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.addAudioBtn')), findsOneWidget);
+
+        await tester.ensureVisible(advBtn);
+        await tester.tap(advBtn);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('videoAgent.adv.addVideoClipBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.adv.addImageBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.adv.addAudioBtn')), findsOneWidget);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+
+        // 3) Switch to Voice mode and open Advanced Settings -> Extra Files section available there too
+        await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.voice')));
+        await tester.tap(find.byKey(const Key('videoAgent.mode.voice')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('videoAgent.addVideoClipBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.addImageBtn')), findsOneWidget);
+
+        await tester.ensureVisible(advBtn);
+        await tester.tap(advBtn);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('videoAgent.adv.addVideoClipBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.adv.addImageBtn')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.adv.addAudioBtn')), findsOneWidget);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+
+        expect(pickedExtensionsLog.length, equals(3));
+      } finally {
+        Create2dVideoSheet.testPickFilesOverride = null;
+        tmp.deleteSync(recursive: true);
+      }
+    });
+
     test('VideoAgentApi splits files >20 MB into multipart chunks with ETag tracking and complete', () async {
       final tmp = Directory.systemTemp.createTempSync('trimqa_chunk_api_');
       try {
@@ -1559,12 +1684,16 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
   }) async {
     uploadedPaths.add(filePath);
     onProgress?.call(100, 100);
+    final lower = filename.toLowerCase();
+    final cat = (lower.endsWith('.mp3') || lower.endsWith('.m4a') || lower.endsWith('.wav'))
+        ? 'audio'
+        : ((lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.webp')) ? 'image' : 'video');
     return UploadedVideoAsset(
       key: 'video-agent-uploads/u1/${uploadedPaths.length}/$filename',
       url: 'https://cdn.example.com/$filename',
-      category: filename.endsWith('.mp3') || filename.endsWith('.m4a') ? 'audio' : 'video',
+      category: cat,
       filename: filename,
-      mimeType: 'video/mp4',
+      mimeType: cat == 'audio' ? 'audio/mpeg' : (cat == 'image' ? 'image/png' : 'video/mp4'),
       sizeBytes: 4096,
     );
   }

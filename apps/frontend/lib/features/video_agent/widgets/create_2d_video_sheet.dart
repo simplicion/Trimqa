@@ -55,6 +55,9 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
   final int? initialDurationSec;
   final Create2dInputMode? initialInputMode;
 
+  @visibleForTesting
+  static Future<List<String>> Function(List<String> allowedExtensions)? testPickFilesOverride;
+
   static Future<VideoRenderJob?> show(
     BuildContext context, {
     required VideoAgentAccountsSnapshot snapshot,
@@ -111,11 +114,30 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     'builtin:2d-animation',
   };
   final List<_PendingAttachment> _pendingAttachments = [];
+  final _attachmentsNotifier = _AttachmentsChangeNotifier();
   final StreamController<double> _uploadProgressController = StreamController<double>.broadcast();
   bool _handedOffToBackground = false;
   String? _error;
   VideoRenderJob? _activeJob;
   Timer? _pollTimer;
+
+  void _refreshAttachmentsUi([VoidCallback? fn]) {
+    if (!mounted) {
+      _attachmentsNotifier.notify();
+      return;
+    }
+    if (fn != null) {
+      setState(fn);
+    } else {
+      setState(() {});
+    }
+    _attachmentsNotifier.notify();
+  }
+
+  void _removeAttachment(_PendingAttachment item) {
+    item.cancelled = true;
+    _refreshAttachmentsUi(() => _pendingAttachments.remove(item));
+  }
 
   static const _maxVideos = 12;
   static const _maxImages = 10;
@@ -283,34 +305,29 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
     for (final entry in entries) {
       if (totalCount >= _maxTotalAttachments) {
-        if (mounted) setState(() => _error = 'Max $_maxTotalAttachments total attachments allowed.');
+        _refreshAttachmentsUi(() => _error = 'Max $_maxTotalAttachments total attachments allowed.');
         break;
       }
       if (entry.sizeBytes <= 0) {
-        if (mounted) setState(() => _error = '"${entry.filename}" is empty.');
+        _refreshAttachmentsUi(() => _error = '"${entry.filename}" is empty.');
         continue;
       }
       if (totalBytes + entry.sizeBytes > _maxTotalBytes) {
-        if (mounted) {
-          setState(
-            () => _error = 'Total media exceeds the 1 GB (1024 MB) limit. Please remove or trim a clip.',
-          );
-        }
+        _refreshAttachmentsUi(
+          () => _error = 'Total media exceeds the 1 GB (1024 MB) limit. Please remove or trim a clip.',
+        );
         break;
       }
 
       final ext = entry.ext.toLowerCase();
       if (_videoExts.contains(ext)) {
         if (vCount >= _maxVideos) {
-          if (mounted) setState(() => _error = 'Max $_maxVideos video clips allowed.');
+          _refreshAttachmentsUi(() => _error = 'Max $_maxVideos video clips allowed.');
           break;
         }
         vCount++;
         totalCount++;
         totalBytes += entry.sizeBytes;
-        if (_inputMode == Create2dInputMode.script) {
-          _selectInputMode(Create2dInputMode.video);
-        }
         final shouldCompress = entry.localPath != null &&
             (entry.sizeBytes > _maxVideoBytes || (canCompressOnDevice && entry.sizeBytes > _compressThresholdBytes));
         if (shouldCompress) {
@@ -322,9 +339,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             remainingVideoSlots: (_maxVideos - vCount + 1).clamp(1, _maxVideos),
           );
         } else if (entry.sizeBytes > _maxVideoBytes) {
-          if (mounted) {
-            setState(() => _error = '"${entry.filename}" exceeds 300 MB and no local file path is available for compression.');
-          }
+          _refreshAttachmentsUi(
+            () => _error = '"${entry.filename}" exceeds 300 MB and no local file path is available for compression.',
+          );
         } else {
           _startBackgroundUpload(
             api: api,
@@ -337,19 +354,16 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         }
       } else if (_audioExts.contains(ext)) {
         if (aCount >= _maxAudios) {
-          if (mounted) setState(() => _error = 'Max $_maxAudios audio files allowed.');
+          _refreshAttachmentsUi(() => _error = 'Max $_maxAudios audio files allowed.');
           break;
         }
         if (entry.sizeBytes > _maxAudioBytes) {
-          if (mounted) setState(() => _error = '"${entry.filename}" exceeds 10 MB limit for audio files.');
+          _refreshAttachmentsUi(() => _error = '"${entry.filename}" exceeds 10 MB limit for audio files.');
           continue;
         }
         aCount++;
         totalCount++;
         totalBytes += entry.sizeBytes;
-        if (vCount == 0 && _inputMode == Create2dInputMode.script) {
-          _selectInputMode(Create2dInputMode.voice);
-        }
         _startBackgroundUpload(
           api: api,
           category: 'audio',
@@ -360,11 +374,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         );
       } else if (_imageExts.contains(ext)) {
         if (iCount >= _maxImages) {
-          if (mounted) setState(() => _error = 'Max $_maxImages images allowed.');
+          _refreshAttachmentsUi(() => _error = 'Max $_maxImages images allowed.');
           break;
         }
         if (entry.sizeBytes > _maxImageBytes) {
-          if (mounted) setState(() => _error = '"${entry.filename}" exceeds 2 MB limit for image files.');
+          _refreshAttachmentsUi(() => _error = '"${entry.filename}" exceeds 2 MB limit for image files.');
           continue;
         }
         iCount++;
@@ -379,7 +393,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           bytes: entry.bytes,
         );
       } else {
-        if (mounted) setState(() => _error = 'Unsupported format ".$ext" for "${entry.filename}".');
+        _refreshAttachmentsUi(() => _error = 'Unsupported format ".$ext" for "${entry.filename}".');
       }
     }
   }
@@ -404,12 +418,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       uploadFuture: completer.future,
     )..optimizing = true;
 
-    if (mounted) {
-      setState(() {
-        _error = null;
-        _pendingAttachments.add(item);
-      });
-    }
+    _refreshAttachmentsUi(() {
+      _error = null;
+      _pendingAttachments.add(item);
+    });
 
     unawaited(() async {
       try {
@@ -436,7 +448,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             item.optimizeProgress = p.clamp(0.0, 1.0);
             item.progress = (p * 0.45).clamp(0.0, 0.45);
             _emitAggregateUploadProgress();
-            if (mounted) setState(() {});
+            _refreshAttachmentsUi();
           },
         );
 
@@ -480,19 +492,19 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             if (item.cancelled || total <= 0) return;
             item.progress = (0.45 + (sent / total) * 0.55).clamp(0.45, 1.0);
             _emitAggregateUploadProgress();
-            if (mounted) setState(() {});
+            _refreshAttachmentsUi();
           },
         );
         item.progress = 1.0;
         item.uploaded = uploaded;
         _emitAggregateUploadProgress();
         if (!completer.isCompleted) completer.complete(uploaded);
-        if (mounted) setState(() {});
+        _refreshAttachmentsUi();
       } catch (e) {
         item.optimizing = false;
         item.error = errorText(e);
         if (!completer.isCompleted) completer.completeError(e);
-        if (mounted) setState(() {});
+        _refreshAttachmentsUi();
       }
     }());
   }
@@ -516,12 +528,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       bytes: bytes,
       uploadFuture: completer.future,
     );
-    if (mounted) {
-      setState(() {
-        _error = null;
-        _pendingAttachments.add(item);
-      });
-    }
+    _refreshAttachmentsUi(() {
+      _error = null;
+      _pendingAttachments.add(item);
+    });
     unawaited(() async {
       try {
         final uploaded = await api.uploadAttachment(
@@ -532,18 +542,18 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             if (item.cancelled || total <= 0) return;
             item.progress = (sent / total).clamp(0.0, 1.0);
             _emitAggregateUploadProgress();
-            if (mounted) setState(() {});
+            _refreshAttachmentsUi();
           },
         );
         item.progress = 1.0;
         item.uploaded = uploaded;
         _emitAggregateUploadProgress();
         if (!completer.isCompleted) completer.complete(uploaded);
-        if (mounted) setState(() {});
+        _refreshAttachmentsUi();
       } catch (e) {
         item.error = errorText(e);
         if (!completer.isCompleted) completer.completeError(e);
-        if (mounted) setState(() {});
+        _refreshAttachmentsUi();
       }
     }());
     return item;
@@ -583,6 +593,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     if (!_handedOffToBackground && !_uploadProgressController.isClosed) {
       unawaited(_uploadProgressController.close());
     }
+    _attachmentsNotifier.dispose();
     _promptController.dispose();
     _voiceStyleController.dispose();
     super.dispose();
@@ -623,9 +634,22 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   }
 
   Future<void> _pickAttachments({List<String>? allowedExtensions}) async {
+    final exts = allowedExtensions ?? [..._videoExts, ..._imageExts, ..._audioExts];
+    final testPicker = Create2dVideoSheet.testPickFilesOverride;
+    if (testPicker != null) {
+      try {
+        final pickedPaths = await testPicker(exts);
+        if (pickedPaths.isEmpty) return;
+        await _enqueueLocalPaths(pickedPaths);
+      } catch (e) {
+        _refreshAttachmentsUi(() => _error = errorText(e));
+      }
+      return;
+    }
+
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: allowedExtensions ?? [..._videoExts, ..._imageExts, ..._audioExts],
+      allowedExtensions: exts,
     );
     if (files.isEmpty) return;
 
@@ -647,7 +671,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       }
       await _handleSelectedFiles(api: api, entries: entries);
     } catch (e) {
-      if (mounted) setState(() => _error = errorText(e));
+      _refreshAttachmentsUi(() => _error = errorText(e));
     }
   }
 
@@ -670,6 +694,14 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         voiceStyleController: _voiceStyleController,
         selectedSkillIds: _selectedSkillIds,
         builtInStylePresets: _builtInStylePresets,
+        attachmentsNotifier: _attachmentsNotifier,
+        pendingAttachments: _pendingAttachments,
+        attachmentError: () => _error,
+        onPickMedia: () => _pickAttachments(allowedExtensions: [..._videoExts, ..._imageExts, ..._audioExts]),
+        onPickVideos: () => _pickAttachments(allowedExtensions: _videoExts.toList()),
+        onPickImages: () => _pickAttachments(allowedExtensions: _imageExts.toList()),
+        onPickAudios: () => _pickAttachments(allowedExtensions: _audioExts.toList()),
+        onRemoveAttachment: _removeAttachment,
         onAspectRatioChanged: (v) => setState(() => _aspectRatio = v),
         onDurationChanged: (v) => setState(() => _durationSec = v),
         onCustomStyleSelected: _applyCustomStyle,
@@ -834,9 +866,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     };
 
     final mediaHelperText = switch (_inputMode) {
-      Create2dInputMode.video => 'Up to 12 clips (1 GB total) · Auto-compressed without quality loss',
-      Create2dInputMode.voice => 'Upload MP3, WAV, M4A, AAC or OGG (up to 10 MB) — AI syncs visuals to your voice',
-      Create2dInputMode.script => 'Optional B-roll videos, images (2 MB) or voice reference (10 MB)',
+      Create2dInputMode.video => 'Up to 12 clips (1 GB total) · Plus extra images (2 MB) & audio (10 MB)',
+      Create2dInputMode.voice => 'Voice/Audio (10 MB) plus optional extra video clips & images',
+      Create2dInputMode.script => 'Add extra video clips, images (2 MB) or audio files (10 MB)',
     };
 
     final promptLabel = switch (_inputMode) {
@@ -1052,10 +1084,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
-                        onRemoveItem: (item) {
-                          item.cancelled = true;
-                          setState(() => _pendingAttachments.remove(item));
-                        },
+                        onPickVideos: () => _pickAttachments(allowedExtensions: _videoExts.toList()),
+                        onPickImages: () => _pickAttachments(allowedExtensions: _imageExts.toList()),
+                        onPickAudios: () => _pickAttachments(allowedExtensions: _audioExts.toList()),
+                        onRemoveItem: _removeAttachment,
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -1069,7 +1101,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                     ),
                     const SizedBox(height: 12),
 
-                    // Optional reference media strip in Script mode
+                    // Extra media & reference files strip in Script mode
                     if (_inputMode == Create2dInputMode.script) ...[
                       _MediaSectionBlock(
                         inputMode: _inputMode,
@@ -1080,10 +1112,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
-                        onRemoveItem: (item) {
-                          item.cancelled = true;
-                          setState(() => _pendingAttachments.remove(item));
-                        },
+                        onPickVideos: () => _pickAttachments(allowedExtensions: _videoExts.toList()),
+                        onPickImages: () => _pickAttachments(allowedExtensions: _imageExts.toList()),
+                        onPickAudios: () => _pickAttachments(allowedExtensions: _audioExts.toList()),
+                        onRemoveItem: _removeAttachment,
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -1368,6 +1400,10 @@ class _ModePillButton extends StatelessWidget {
   }
 }
 
+class _AttachmentsChangeNotifier extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
 class _MediaSectionBlock extends StatelessWidget {
   const _MediaSectionBlock({
     required this.inputMode,
@@ -1378,7 +1414,12 @@ class _MediaSectionBlock extends StatelessWidget {
     required this.textPrimary,
     required this.textSecondary,
     required this.onPickMedia,
+    required this.onPickVideos,
+    required this.onPickImages,
+    required this.onPickAudios,
     required this.onRemoveItem,
+    this.keyPrefix = 'videoAgent',
+    this.titleOverride,
   });
 
   final Create2dInputMode inputMode;
@@ -1389,15 +1430,53 @@ class _MediaSectionBlock extends StatelessWidget {
   final Color textPrimary;
   final Color textSecondary;
   final VoidCallback onPickMedia;
+  final VoidCallback onPickVideos;
+  final VoidCallback onPickImages;
+  final VoidCallback onPickAudios;
   final ValueChanged<_PendingAttachment> onRemoveItem;
+  final String keyPrefix;
+  final String? titleOverride;
+
+  Widget _quickPickChip({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13.5, color: AppTheme.primary),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(color: textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final headerText = switch (inputMode) {
-      Create2dInputMode.video => 'Upload Video (${pendingAttachments.length})',
-      Create2dInputMode.voice => 'Upload Voice / Audio (${pendingAttachments.length})',
-      Create2dInputMode.script => 'Media & Reference (${pendingAttachments.length})',
-    };
+    final headerText = titleOverride ??
+        switch (inputMode) {
+          Create2dInputMode.video => 'Clips, Images & Audio (${pendingAttachments.length})',
+          Create2dInputMode.voice => 'Voice, Clips & Images (${pendingAttachments.length})',
+          Create2dInputMode.script => 'Extra Clips, Images & Audio (${pendingAttachments.length})',
+        };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1407,8 +1486,33 @@ class _MediaSectionBlock extends StatelessWidget {
           style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            _quickPickChip(
+              key: Key('$keyPrefix.addVideoClipBtn'),
+              icon: Icons.videocam_outlined,
+              label: '+ Video',
+              onTap: onPickVideos,
+            ),
+            _quickPickChip(
+              key: Key('$keyPrefix.addImageBtn'),
+              icon: Icons.image_outlined,
+              label: '+ Image',
+              onTap: onPickImages,
+            ),
+            _quickPickChip(
+              key: Key('$keyPrefix.addAudioBtn'),
+              icon: Icons.audiotrack_outlined,
+              label: '+ Audio',
+              onTap: onPickAudios,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         SizedBox(
-          key: const Key('videoAgent.mediaPreviewStrip'),
+          key: Key('$keyPrefix.mediaPreviewStrip'),
           height: 82,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
@@ -1417,12 +1521,9 @@ class _MediaSectionBlock extends StatelessWidget {
             itemBuilder: (_, idx) {
               if (idx == 0) {
                 return _AddMediaTile(
-                  label: inputMode == Create2dInputMode.video
-                      ? '+ Video'
-                      : (inputMode == Create2dInputMode.voice ? '+ Audio' : '+ Add'),
-                  icon: inputMode == Create2dInputMode.voice
-                      ? Icons.audio_file_outlined
-                      : Icons.add_photo_alternate_outlined,
+                  key: Key('$keyPrefix.addMediaTile'),
+                  label: '+ Add',
+                  icon: Icons.add_circle_outline_rounded,
                   onTap: onPickMedia,
                   surface: surface,
                   border: border,
@@ -1431,7 +1532,7 @@ class _MediaSectionBlock extends StatelessWidget {
               }
               final item = pendingAttachments[idx - 1];
               return _AttachmentPreviewTile(
-                key: ValueKey('att_${item.id}'),
+                key: ValueKey('att_${keyPrefix}_${item.id}'),
                 item: item,
                 surface: surface,
                 border: border,
@@ -1466,6 +1567,14 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
     required this.voiceStyleController,
     required this.selectedSkillIds,
     required this.builtInStylePresets,
+    required this.attachmentsNotifier,
+    required this.pendingAttachments,
+    required this.attachmentError,
+    required this.onPickMedia,
+    required this.onPickVideos,
+    required this.onPickImages,
+    required this.onPickAudios,
+    required this.onRemoveAttachment,
     required this.onAspectRatioChanged,
     required this.onDurationChanged,
     required this.onCustomStyleSelected,
@@ -1485,6 +1594,14 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
   final TextEditingController voiceStyleController;
   final Set<String> selectedSkillIds;
   final List<(String, String)> builtInStylePresets;
+  final Listenable attachmentsNotifier;
+  final List<_PendingAttachment> pendingAttachments;
+  final String? Function() attachmentError;
+  final VoidCallback onPickMedia;
+  final VoidCallback onPickVideos;
+  final VoidCallback onPickImages;
+  final VoidCallback onPickAudios;
+  final ValueChanged<_PendingAttachment> onRemoveAttachment;
   final ValueChanged<String> onAspectRatioChanged;
   final ValueChanged<int> onDurationChanged;
   final ValueChanged<VideoAgentEditingStyle> onCustomStyleSelected;
@@ -1818,6 +1935,41 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
                       }).toList(),
                     ),
                   ],
+                  const SizedBox(height: 14),
+                  ListenableBuilder(
+                    listenable: widget.attachmentsNotifier,
+                    builder: (_, _) {
+                      final err = widget.attachmentError();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _MediaSectionBlock(
+                            keyPrefix: 'videoAgent.adv',
+                            titleOverride: 'Extra Files — Videos, Images & Audio (${widget.pendingAttachments.length})',
+                            inputMode: widget.inputMode,
+                            pendingAttachments: widget.pendingAttachments,
+                            helperText: 'Attach up to 12 video clips (1 GB total), 10 images (2 MB ea) or 5 audio files (10 MB ea)',
+                            surface: surface,
+                            border: border,
+                            textPrimary: textPrimary,
+                            textSecondary: textSecondary,
+                            onPickMedia: widget.onPickMedia,
+                            onPickVideos: widget.onPickVideos,
+                            onPickImages: widget.onPickImages,
+                            onPickAudios: widget.onPickAudios,
+                            onRemoveItem: widget.onRemoveAttachment,
+                          ),
+                          if (err != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              err,
+                              style: TextStyle(color: AppTheme.error, fontSize: 12),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -2167,6 +2319,7 @@ class _PendingAttachment {
 
 class _AddMediaTile extends StatelessWidget {
   const _AddMediaTile({
+    super.key,
     required this.onTap,
     required this.surface,
     required this.border,
@@ -2185,7 +2338,6 @@ class _AddMediaTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      key: const Key('videoAgent.addMediaTile'),
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
