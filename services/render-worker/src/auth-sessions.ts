@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
+import { TAR_CREDENTIAL_EXCLUDES } from './adapters/tar-excludes';
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 
@@ -215,8 +216,7 @@ async function packHomeTarB64(homeDir: string): Promise<string> {
                 '--warning=no-file-changed',
                 '-czf',
                 outTar,
-                '--exclude=.cache',
-                '--exclude=.npm',
+                ...TAR_CREDENTIAL_EXCLUDES,
                 '-C',
                 homeDir,
                 '.',

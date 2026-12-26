@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { AgentProviderAdapter, SandboxCredentialMaterial } from './types';
+import { TAR_CREDENTIAL_EXCLUDES } from './tar-excludes';
 
 function extractTarB64(b64: string, destDir: string): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -28,8 +29,7 @@ function packHomeB64(srcDir: string): Promise<string> {
             '--warning=no-file-changed',
             '-czf',
             tmpTar,
-            '--exclude=.cache',
-            '--exclude=.npm',
+            ...TAR_CREDENTIAL_EXCLUDES,
             '-C',
             srcDir,
             '.',

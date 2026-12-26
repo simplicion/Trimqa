@@ -54,6 +54,14 @@ class AppConfig {
     defaultValue: '',
   );
 
+  /// Opt-in flag for native Android/iOS Credential Manager (`google_sign_in`).
+  /// Disabled by default when `google-services.json` has no SHA-1 Android OAuth client so
+  /// Google Sign-In/Up launches direct backend OAuth cleanly without silent cancellation.
+  static const bool googleNativeSignIn = bool.fromEnvironment(
+    'GOOGLE_NATIVE_SIGN_IN',
+    defaultValue: false,
+  );
+
   /// Custom scheme the OS hands back to the app after a browser OAuth hop.
   static const String deepLinkScheme = 'workspace180';
   static String get oauthRedirectUri {

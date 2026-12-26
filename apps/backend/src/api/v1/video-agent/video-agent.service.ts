@@ -23,6 +23,25 @@ export const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const AUTH_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_CONCURRENT_ACTIVE_JOBS_PER_USER = 2;
 const MAX_PENDING_QUEUE_PER_USER = 30;
+const attemptedLabelBackfills = new Set<string>();
+const MAX_INLINE_BUNDLE_INSPECT_BYTES = 2 * 1024 * 1024;
+const PUBLIC_ACCOUNT_SELECT = {
+    id: true,
+    userId: true,
+    projectId: true,
+    provider: true,
+    status: true,
+    authMode: true,
+    accountLabel: true,
+    isDefault: true,
+    tokenExpiresAt: true,
+    lastUsedAt: true,
+    lastError: true,
+    quotaExhaustedAt: true,
+    quotaResetAt: true,
+    lastQuotaMessage: true,
+    updatedAt: true,
+} as const;
 
 export function getProviderDisplayName(provider: VideoAgentProvider): string {
     switch (provider) {
@@ -174,18 +193,52 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
         }),
     ]);
 
-    // Backfill exact logged-in email/ID from encrypted bundles only for connected rows missing a label
+    // Backfill exact logged-in email/ID from encrypted bundles once per updated row for small bundles
+    // (skip already-attempted or oversized blobs so GET /accounts never downloads MB-scale tarballs).
     const needsLabelIds = rows
-        .filter((r) => r.status === 'CONNECTED' && r.id && isGenericOrMaskedAccountLabel(r.accountLabel))
+        .filter((r) => {
+            if (r.status !== 'CONNECTED' || !r.id || !isGenericOrMaskedAccountLabel(r.accountLabel)) {
+                return false;
+            }
+            const cacheKey = `${r.id}:${r.updatedAt ? new Date(r.updatedAt).toISOString() : ''}`;
+            return !attemptedLabelBackfills.has(cacheKey);
+        })
         .map((r) => r.id);
     if (needsLabelIds.length > 0 && isVaultConfigured() && db.userVideoAgentAccount?.findMany) {
+        for (const r of rows) {
+            if (needsLabelIds.includes(r.id)) {
+                attemptedLabelBackfills.add(
+                    `${r.id}:${r.updatedAt ? new Date(r.updatedAt).toISOString() : ''}`
+                );
+                if (attemptedLabelBackfills.size > 5000) {
+                    const first = attemptedLabelBackfills.values().next().value;
+                    if (first) attemptedLabelBackfills.delete(first);
+                }
+            }
+        }
         try {
-            const bundleRows: any[] = await db.userVideoAgentAccount.findMany({
-                where: { id: { in: needsLabelIds }, userId },
-                select: { id: true, provider: true, credentialBundleEnc: true },
-            });
+            let inspectIds = needsLabelIds;
+            if (typeof db.$queryRawUnsafe === 'function') {
+                const lenRows: any[] = await prisma.$queryRawUnsafe(
+                    `SELECT id, octet_length("credentialBundleEnc")::int AS len FROM user_video_agent_accounts WHERE id = ANY($1::text[])`,
+                    needsLabelIds
+                ).catch(() => []);
+                if (lenRows.length > 0) {
+                    inspectIds = lenRows
+                        .filter((lr) => Number(lr.len || 0) > 0 && Number(lr.len || 0) <= MAX_INLINE_BUNDLE_INSPECT_BYTES)
+                        .map((lr) => String(lr.id));
+                }
+            }
+            const bundleRows: any[] = inspectIds.length > 0
+                ? await db.userVideoAgentAccount.findMany({
+                      where: { id: { in: inspectIds }, userId },
+                      select: { id: true, provider: true, credentialBundleEnc: true },
+                  })
+                : [];
             for (const bRow of bundleRows) {
-                if (!bRow?.credentialBundleEnc) continue;
+                if (!bRow?.credentialBundleEnc || String(bRow.credentialBundleEnc).length > MAX_INLINE_BUNDLE_INSPECT_BYTES) {
+                    continue;
+                }
                 try {
                     const bundle = decryptCredentialBundle(bRow.credentialBundleEnc, {
                         userId,
@@ -585,6 +638,7 @@ export async function setDefaultAgentProvider(params: {
             provider: params.provider,
             status: 'CONNECTED',
         },
+        select: PUBLIC_ACCOUNT_SELECT,
     });
     if (!target) {
         throw new VideoAgentError(404, 'AGENT_NOT_CONNECTED', 'Connect this provider before setting it as default.');
@@ -598,6 +652,7 @@ export async function setDefaultAgentProvider(params: {
         db.userVideoAgentAccount.update({
             where: { id: target.id },
             data: { isDefault: true },
+            select: { id: true },
         }),
     ]);
 
@@ -617,6 +672,7 @@ export async function disconnectAgentProvider(params: {
             projectId: scopedProjectId,
             provider: params.provider,
         },
+        select: PUBLIC_ACCOUNT_SELECT,
     });
     if (!existing) {
         return toPublicAccount(params.provider, undefined);
@@ -635,17 +691,20 @@ export async function disconnectAgentProvider(params: {
             quotaResetAt: null,
             lastQuotaMessage: null,
         },
+        select: PUBLIC_ACCOUNT_SELECT,
     });
 
     // If that was the default provider, promote another connected provider in THIS project only.
     if (existing.isDefault) {
         const fallback = await db.userVideoAgentAccount.findFirst({
             where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
+            select: { id: true },
         });
         if (fallback) {
             await db.userVideoAgentAccount.update({
                 where: { id: fallback.id },
                 data: { isDefault: true },
+                select: { id: true },
             });
         }
     }
@@ -738,14 +797,17 @@ export async function createRenderJob(params: {
                 provider: params.provider,
                 status: 'CONNECTED',
             },
+            select: PUBLIC_ACCOUNT_SELECT,
         });
     } else {
         account =
             (await db.userVideoAgentAccount.findFirst({
                 where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED', isDefault: true },
+                select: PUBLIC_ACCOUNT_SELECT,
             })) ||
             (await db.userVideoAgentAccount.findFirst({
                 where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
+                select: PUBLIC_ACCOUNT_SELECT,
             }));
     }
 

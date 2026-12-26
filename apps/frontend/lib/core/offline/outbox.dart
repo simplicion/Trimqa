@@ -236,6 +236,20 @@ class Outbox extends ChangeNotifier {
     if (reachable) unawaited(drain());
   }
 
+  /// Actively checks server reachability even when the outbox queue is empty,
+  /// clearing stale offline state and draining pending items on recovery.
+  Future<bool> checkConnectivity() async {
+    try {
+      await _api.get('/health', auth: false, timeout: const Duration(seconds: 6));
+      reportReachable(true);
+      await drain(force: true);
+      return true;
+    } catch (_) {
+      reportReachable(false);
+      return false;
+    }
+  }
+
   /// After the same user signs in again.
   void resumeAfterAuth() {
     if (state == SyncState.authRequired) state = SyncState.idle;

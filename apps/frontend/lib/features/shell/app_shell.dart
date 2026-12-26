@@ -6,6 +6,8 @@ import '../../core/offline/outbox.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
+import '../projects/project_provider.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 
 /// Bottom navigation: Home (active project), Calendar (AI calendars), Engage (Auto-DM & Automations), Library, Studio.
 class AppShell extends ConsumerStatefulWidget {
@@ -77,7 +79,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        onPressed: () => ref.read(outboxProvider).drain(force: true),
+                        onPressed: () async {
+                          final ok = await ref.read(outboxProvider).checkConnectivity();
+                          if (ok) {
+                            ref.invalidate(allProjectsProvider);
+                            ref.invalidate(activeProjectProvider);
+                            ref.invalidate(videoAgentAccountsProvider);
+                            ref.invalidate(videoRenderJobsProvider);
+                          }
+                        },
                         child: Text(
                           'Retry',
                           style: TextStyle(

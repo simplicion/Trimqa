@@ -205,19 +205,41 @@ void main() {
       expect(find.text('Offline Pack'), findsWidgets);
     });
 
-    appTest('offline mode blocks AI 2D Studio cleanly with internet unavailable message', (tester) async {
-      final h = await pumpApp(tester, seededBackend(), location: '/studio');
+    appTest('offline mode reports error when AI 2D Studio is unreachable and Retry clears offline banner on recovery', (tester) async {
+      final b = seededBackend()
+        ..json('GET', '/health', {'status': 'healthy'})
+        ..networkError('GET', '/api/v1/video-agent/accounts');
+      final h = await pumpApp(tester, b, location: '/studio');
       h.container.read(outboxProvider).reportReachable(false);
       await settle(tester);
-
       expect(find.textContaining('Offline mode'), findsOneWidget);
 
       await tester.tap(find.text('AI 2D Studio').first);
       await settle(tester);
       expect(
-        find.text('Internet connection is not available. Connect to the internet to use AI 2D Studio.'),
+        find.textContaining('You appear to be offline'),
         findsOneWidget,
       );
+
+      // Connection returns: tapping Retry on the Offline banner probes /health and recovers cleanly.
+      b.json('GET', '/api/v1/video-agent/accounts', {
+        'accounts': [
+          {
+            'provider': 'ANTIGRAVITY',
+            'displayName': 'Google Antigravity',
+            'connected': true,
+            'status': 'CONNECTED',
+            'isDefault': true,
+          }
+        ],
+        'hasConnectedAgent': true,
+        'defaultProvider': 'ANTIGRAVITY',
+        'vaultConfigured': true,
+      });
+      await tester.tap(find.text('Retry'));
+      await settle(tester);
+      expect(find.textContaining('Offline mode'), findsNothing);
+      expect(h.container.read(outboxProvider).online, isTrue);
     });
   });
 }

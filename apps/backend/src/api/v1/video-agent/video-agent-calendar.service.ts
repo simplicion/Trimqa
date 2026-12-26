@@ -289,14 +289,17 @@ export async function scheduleCalendarAi2dBatch(
         if (provider) {
             account = await db.userVideoAgentAccount.findFirst({
                 where: { userId: input.userId, projectId: scopedProjectId, provider, status: 'CONNECTED' },
+                select: { id: true, provider: true },
             });
         } else {
             account =
                 (await db.userVideoAgentAccount.findFirst({
                     where: { userId: input.userId, projectId: scopedProjectId, status: 'CONNECTED', isDefault: true },
+                    select: { id: true, provider: true },
                 })) ||
                 (await db.userVideoAgentAccount.findFirst({
                     where: { userId: input.userId, projectId: scopedProjectId, status: 'CONNECTED' },
+                    select: { id: true, provider: true },
                 }));
             provider = account?.provider ?? null;
         }
@@ -820,6 +823,14 @@ async function queueVideoAutomationRender(
 
     const account = await db.userVideoAgentAccount.findFirst({
         where: { userId: row.userId, projectId: scopedProjectId, provider, status: 'CONNECTED' },
+        select: {
+            id: true,
+            provider: true,
+            status: true,
+            quotaExhaustedAt: true,
+            quotaResetAt: true,
+            lastQuotaMessage: true,
+        },
     });
 
     if (!account) {

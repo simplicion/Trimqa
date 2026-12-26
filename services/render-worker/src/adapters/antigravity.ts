@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { AgentProviderAdapter, SandboxCredentialMaterial } from './types';
+import { TAR_CREDENTIAL_EXCLUDES } from './tar-excludes';
 
 function extractTarB64(b64: string, destDir: string): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -23,10 +24,10 @@ function extractTarB64(b64: string, destDir: string): Promise<void> {
 function packHomeB64(srcDir: string): Promise<string> {
     return new Promise((resolve, reject) => {
         const tmpTar = path.join(os.tmpdir(), `agy-save-${Date.now()}-${Math.random().toString(36).slice(2)}.tar.gz`);
-        const tar = spawn('tar', ['-czf', tmpTar, '--exclude=.cache', '--exclude=.npm', '-C', srcDir, '.']);
+        const tar = spawn('tar', ['--ignore-failed-read', '--warning=no-file-changed', '-czf', tmpTar, ...TAR_CREDENTIAL_EXCLUDES, '-C', srcDir, '.']);
         tar.on('close', (c) => {
             try {
-                if (c !== 0) return reject(new Error(`tar pack failed (${c})`));
+                if (c !== 0 && c !== 1) return reject(new Error(`tar pack failed (${c})`));
                 const b64 = fs.readFileSync(tmpTar).toString('base64');
                 resolve(b64);
             } finally {

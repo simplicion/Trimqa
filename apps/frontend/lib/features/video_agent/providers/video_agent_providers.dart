@@ -152,26 +152,63 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   Create2dInputMode? initialInputMode,
 }) async {
   final effectiveProjectId = projectId ?? ref.read(activeVideoAgentProjectIdProvider);
-  if (!ref.read(outboxProvider).online) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Internet connection is not available. Connect to the internet to use AI 2D Studio.',
-          ),
-        ),
-      );
-    }
-    return null;
-  }
   final VideoAgentAccountsSnapshot? cached =
       ref.read(videoAgentAccountsProvider).valueOrNull;
   late VideoAgentAccountsSnapshot snapshot;
   if (cached == null) {
+    var done = false;
+    BuildContext? dialogCtx;
+    final loaderTimer = Timer(const Duration(milliseconds: 120), () {
+      if (done || !context.mounted) return;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (dCtx) {
+          if (done) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (dCtx.mounted) Navigator.of(dCtx).pop();
+            });
+          } else {
+            dialogCtx = dCtx;
+          }
+          return const PopScope(
+            canPop: false,
+            child: Center(
+              child: Card(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4)),
+                      SizedBox(width: 14),
+                      Text('Opening AI 2D Studio...'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    });
+
+    void closeLoader() {
+      done = true;
+      loaderTimer.cancel();
+      final d = dialogCtx;
+      dialogCtx = null;
+      if (d != null && d.mounted) {
+        Navigator.of(d).pop();
+      }
+    }
+
     try {
       // Force a live refresh rather than reading a potentially stale AsyncError future
       snapshot = await ref.refresh(videoAgentAccountsProvider.future);
     } catch (e) {
+      closeLoader();
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Could not open AI 2D Studio: ${errorText(e)}')),
@@ -179,6 +216,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
       }
       return null;
     }
+    closeLoader();
   } else {
     snapshot = cached;
     ref.invalidate(videoAgentAccountsProvider);

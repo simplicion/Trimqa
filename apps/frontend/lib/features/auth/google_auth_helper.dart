@@ -29,38 +29,40 @@ Future<void> _ensureGoogleSignInInitialized(String serverClientId) {
 ///    (`/api/auth/google/start` -> Google consent -> `workspace180://oauth/callback?googleAuthCode=...`)
 ///    when native Play Services / SHA-1 is not bound on the build.
 Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
-  var serverClientId = AppConfig.googleServerClientId;
-  if (serverClientId.isEmpty) {
-    try {
-      final cfg = await ref.read(authRepositoryProvider).fetchAuthConfig();
-      final fromServer = cfg['googleClientId']?.toString().trim() ?? '';
-      if (fromServer.isNotEmpty) serverClientId = fromServer;
-    } catch (_) {}
-  }
-
-  // Try native Google Sign-In only when supported & configured.
+  // Try native Google Sign-In only when explicitly enabled & configured with Android/iOS OAuth clients.
   if (!kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) &&
-      serverClientId.isNotEmpty) {
-    String? nativeIdToken;
-    try {
-      await _ensureGoogleSignInInitialized(serverClientId);
-      final account = await GoogleSignIn.instance.authenticate();
-      nativeIdToken = account.authentication.idToken;
-    } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) {
-        return false;
-      }
-      debugPrint('[GoogleAuth] Native fallback to browser OAuth (${e.code}): ${e.description}');
-    } catch (e) {
-      debugPrint('[GoogleAuth] Native fallback to browser OAuth: $e');
+      AppConfig.googleNativeSignIn &&
+      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS)) {
+    var serverClientId = AppConfig.googleServerClientId;
+    if (serverClientId.isEmpty) {
+      try {
+        final cfg = await ref.read(authRepositoryProvider).fetchAuthConfig();
+        final fromServer = cfg['googleClientId']?.toString().trim() ?? '';
+        if (fromServer.isNotEmpty) serverClientId = fromServer;
+      } catch (_) {}
     }
 
-    // Complete backend session establishment OUTSIDE the native fallback catch so real
-    // server/network errors surface cleanly instead of relaunching Chrome after selection.
-    if (nativeIdToken != null && nativeIdToken.isNotEmpty) {
-      await ref.read(sessionProvider.notifier).loginWithGoogle(nativeIdToken);
-      return true;
+    if (serverClientId.isNotEmpty) {
+      String? nativeIdToken;
+      try {
+        await _ensureGoogleSignInInitialized(serverClientId);
+        final account = await GoogleSignIn.instance.authenticate();
+        nativeIdToken = account.authentication.idToken;
+      } on GoogleSignInException catch (e) {
+        if (e.code == GoogleSignInExceptionCode.canceled) {
+          return false;
+        }
+        debugPrint('[GoogleAuth] Native fallback to browser OAuth (${e.code}): ${e.description}');
+      } catch (e) {
+        debugPrint('[GoogleAuth] Native fallback to browser OAuth: $e');
+      }
+
+      // Complete backend session establishment OUTSIDE the native fallback catch so real
+      // server/network errors surface cleanly instead of relaunching Chrome after selection.
+      if (nativeIdToken != null && nativeIdToken.isNotEmpty) {
+        await ref.read(sessionProvider.notifier).loginWithGoogle(nativeIdToken);
+        return true;
+      }
     }
   }
 

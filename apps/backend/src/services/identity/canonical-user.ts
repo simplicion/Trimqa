@@ -90,13 +90,13 @@ export async function resolveCanonicalUser(
             where: {
                 OR: [{ id: candidateId }, { ssoId: candidateId }],
             },
-        }).catch(() => null);
+        });
     }
 
     if (!user && effectiveEmail) {
         user = await db.user.findFirst({
             where: { email: effectiveEmail },
-        }).catch(() => null);
+        });
 
         if (user && candidateId && candidateId !== user.id && !user.ssoId) {
             try {
@@ -148,23 +148,37 @@ export async function resolveCanonicalUser(
     const grantTrial = input.grantNewAccountTrial === true;
     const now = Date.now();
 
-    const created = await db.user.create({
-        data: {
-            id: newId,
-            email: safeEmail,
-            name: displayName,
-            role: 'user',
-            authProvider: input.authProvider || 'email',
-            ...(input.emailVerifiedAt ? { emailVerifiedAt: input.emailVerifiedAt } : {}),
-            onboardingCompleted: false,
-            ...(input.photoUrl ? { photoUrl: input.photoUrl } : {}),
-            subscriptionStatus: grantTrial ? 'trial' : 'expired',
-            trialEndDate: grantTrial ? new Date(now + FREE_TRIAL_DURATION_MS) : null,
-            billingMetadata: grantTrial
-                ? { trialGrantedAt: new Date(now).toISOString(), trialGrantedOnce: true }
-                : {},
-        },
-    });
+    let created: CanonicalUserRecord;
+    try {
+        created = await db.user.create({
+            data: {
+                id: newId,
+                email: safeEmail,
+                name: displayName,
+                role: 'user',
+                authProvider: input.authProvider || 'email',
+                ...(input.emailVerifiedAt ? { emailVerifiedAt: input.emailVerifiedAt } : {}),
+                onboardingCompleted: false,
+                ...(input.photoUrl ? { photoUrl: input.photoUrl } : {}),
+                subscriptionStatus: grantTrial ? 'trial' : 'expired',
+                trialEndDate: grantTrial ? new Date(now + FREE_TRIAL_DURATION_MS) : null,
+                billingMetadata: grantTrial
+                    ? { trialGrantedAt: new Date(now).toISOString(), trialGrantedOnce: true }
+                    : {},
+            },
+        });
+    } catch (createErr: any) {
+        // Recover cleanly from concurrent signup races while letting real DB outages surface.
+        if (createErr?.code === 'P2002') {
+            const existingAfterRace =
+                (candidateId
+                    ? await db.user.findFirst({ where: { OR: [{ id: candidateId }, { ssoId: candidateId }] } })
+                    : null) ||
+                (effectiveEmail ? await db.user.findFirst({ where: { email: effectiveEmail } }) : null);
+            if (existingAfterRace) return existingAfterRace;
+        }
+        throw createErr;
+    }
 
     if (grantTrial && created?.id) {
         await createFreeTrialWelcomeNotification(String(created.id), db);
