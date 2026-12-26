@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/content_calendar.dart';
@@ -145,6 +146,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(themeModeProvider);
     final calendars = ref.watch(calendarsProvider);
     final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
     if (projectId != _lastProjectId) {

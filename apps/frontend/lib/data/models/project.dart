@@ -236,6 +236,9 @@ class ActivityItem {
     required this.title,
     this.action,
     this.description,
+    this.status,
+    this.targetId,
+    this.route,
     this.timestamp,
   });
 
@@ -244,7 +247,31 @@ class ActivityItem {
   final String title;
   final String? action;
   final String? description;
+  final String? status;
+  final String? targetId;
+  final String? route;
   final DateTime? timestamp;
+
+  /// Resolves the exact destination route even when only legacy fields (`id`, `type`) exist.
+  String? get resolvedRoute {
+    if (route != null && route!.isNotEmpty) return route;
+    if (targetId != null && targetId!.isNotEmpty && type == 'post') {
+      return '/posts/$targetId';
+    }
+    if (type == 'post' && id.startsWith('post-')) {
+      final body = id.substring(5);
+      final lastDash = body.lastIndexOf('-');
+      if (lastDash > 0) {
+        final maybeId = body.substring(0, lastDash);
+        if (maybeId.isNotEmpty) return '/posts/$maybeId';
+      }
+    }
+    if (type == 'video') return '/studio';
+    if (type == 'calendar' && targetId != null && targetId!.isNotEmpty) {
+      return '/planner/$targetId';
+    }
+    return null;
+  }
 
   factory ActivityItem.fromJson(Json j) => ActivityItem(
         id: jStrOr(j['id'], ''),
@@ -252,6 +279,9 @@ class ActivityItem {
         title: jStrOr(j['title'], ''),
         action: jStr(j['action']),
         description: jStr(j['description']),
+        status: jStr(j['status']),
+        targetId: jStr(j['targetId']),
+        route: jStr(j['route']),
         timestamp: jDate(j['timestamp']),
       );
 }

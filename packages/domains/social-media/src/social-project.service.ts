@@ -392,15 +392,109 @@ export class SocialProjectService {
         const events: any[] = [];
 
         posts.forEach((p: any) => {
+            const rawStatus = String(p.status || 'draft');
+            const cleanStatus = rawStatus.replace(/_/g, ' ');
+            const label = cleanStatus.charAt(0).toUpperCase() + cleanStatus.slice(1);
             events.push({
                 id: `post-${p.id}-${p.updatedAt.getTime()}`,
                 type: 'post',
+                targetId: p.id,
+                status: rawStatus,
+                route: `/posts/${p.id}`,
                 title: p.title || 'Untitled Post',
-                action: p.status === 'published' ? 'published' : 'updated',
-                description: `Post is now in ${p.status.replace('_', ' ')} (v${p.versionNumber || 1})`,
-                timestamp: p.updatedAt
+                action: rawStatus === 'published'
+                    ? 'published'
+                    : rawStatus === 'scheduled'
+                      ? 'scheduled'
+                      : rawStatus === 'failed'
+                        ? 'failed'
+                        : 'updated',
+                description: `${label} · v${p.versionNumber || 1}`,
+                timestamp: p.updatedAt,
             });
         });
+
+        // Include recent AI 2D renders, content calendars, and shared links when models are available
+        try {
+            if ((prisma as any).videoRenderJob?.findMany) {
+                const jobs = await (prisma as any).videoRenderJob.findMany({
+                    where: { userId, projectId },
+                    take: Math.min(limit, 10),
+                    orderBy: { updatedAt: 'desc' },
+                    select: { id: true, prompt: true, status: true, provider: true, updatedAt: true },
+                });
+                for (const j of jobs || []) {
+                    const st = String(j.status || '').toUpperCase();
+                    events.push({
+                        id: `video-${j.id}-${new Date(j.updatedAt).getTime()}`,
+                        type: 'video',
+                        targetId: j.id,
+                        status: st.toLowerCase(),
+                        route: '/studio',
+                        title: String(j.prompt || 'AI 2D Video').slice(0, 60),
+                        action: st === 'COMPLETED' ? 'published' : st === 'FAILED' ? 'failed' : 'updated',
+                        description: st === 'COMPLETED' ? '2D video ready' : st === 'FAILED' ? 'Render paused' : 'Rendering in 2D Studio',
+                        timestamp: j.updatedAt,
+                    });
+                }
+            }
+        } catch {
+            // Mock DBs without videoRenderJob table skip safely
+        }
+
+        try {
+            if ((prisma as any).contentCalendar?.findMany) {
+                const cals = await (prisma as any).contentCalendar.findMany({
+                    where: { userId, projectId },
+                    take: Math.min(limit, 8),
+                    orderBy: { updatedAt: 'desc' },
+                    select: { id: true, name: true, status: true, updatedAt: true },
+                });
+                for (const c of cals || []) {
+                    const st = String(c.status || 'active').toLowerCase();
+                    events.push({
+                        id: `cal-${c.id}-${new Date(c.updatedAt).getTime()}`,
+                        type: 'calendar',
+                        targetId: c.id,
+                        status: st,
+                        route: `/planner/${c.id}`,
+                        title: c.name || 'Content Calendar',
+                        action: 'updated',
+                        description: `Calendar · ${st}`,
+                        timestamp: c.updatedAt,
+                    });
+                }
+            }
+        } catch {
+            // Mock DBs without contentCalendar table skip safely
+        }
+
+        try {
+            if ((prisma as any).sharedContentItem?.findMany) {
+                const shared = await (prisma as any).sharedContentItem.findMany({
+                    where: { userId, projectId },
+                    take: Math.min(limit, 8),
+                    orderBy: { updatedAt: 'desc' },
+                    select: { id: true, title: true, sourcePlatform: true, status: true, updatedAt: true },
+                });
+                for (const s of shared || []) {
+                    const st = String(s.status || 'ready').toLowerCase();
+                    events.push({
+                        id: `shared-${s.id}-${new Date(s.updatedAt).getTime()}`,
+                        type: 'shared',
+                        targetId: s.id,
+                        status: st,
+                        route: `/projects/${projectId}/shared_content`,
+                        title: s.title || 'Shared Content',
+                        action: 'updated',
+                        description: `Shared ${String(s.sourcePlatform || 'link')}`,
+                        timestamp: s.updatedAt,
+                    });
+                }
+            }
+        } catch {
+            // Mock DBs without sharedContentItem table skip safely
+        }
 
         events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
         return events.slice(0, limit);

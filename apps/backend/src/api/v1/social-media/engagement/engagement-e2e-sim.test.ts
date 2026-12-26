@@ -385,6 +385,6 @@ function describeOrTest() {
 
         const log = db.socialInteractionLog.rows[db.socialInteractionLog.rows.length - 1];
         assert.equal(log.status, 'success');
-        assert.equal(log.errorMessage, 'like: unsupported_on_platform; dm: private_reply_ineligible');
+        assert.equal(log.errorMessage ?? null, null);
     });
 }

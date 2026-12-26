@@ -331,21 +331,43 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
     if (missingDays(value.slots).length) {
         const initialMissing = missingDays(value.slots);
         deps.log?.('strategist_incomplete', { missingDays: initialMissing });
-        const repair = await callStrategist(initialMissing);
-        const beforeCount = value.slots.length;
-        value.slots = mergeSlots(value.slots, repair.value.slots);
-        if (value.slots.length <= beforeCount && repair.value.slots.length > value.slots.length) {
-            value = repair.value;
-        }
-        // Second focused completion attempt if model returned partial progress
-        const remainingAfterFirst = missingDays(value.slots);
-        if (remainingAfterFirst.length && remainingAfterFirst.length < initialMissing.length) {
-            const repair2 = await callStrategist(remainingAfterFirst);
-            value.slots = mergeSlots(value.slots, repair2.value.slots);
+        const canBackfill = requiredDays.length >= 14 && value.slots.length > 0;
+        try {
+            const repair = await callStrategist(initialMissing);
+            const beforeCount = value.slots.length;
+            value.slots = mergeSlots(value.slots, repair.value.slots);
+            if (value.slots.length <= beforeCount && repair.value.slots.length > value.slots.length) {
+                value = repair.value;
+            }
+            // Second focused completion attempt if model returned partial progress
+            const remainingAfterFirst = missingDays(value.slots);
+            if (remainingAfterFirst.length && remainingAfterFirst.length < initialMissing.length) {
+                const repair2 = await callStrategist(remainingAfterFirst);
+                value.slots = mergeSlots(value.slots, repair2.value.slots);
+            }
+        } catch (err) {
+            if (!canBackfill) throw err;
+            deps.log?.('strategist_repair_skipped_for_backfill', { reason: String((err as any)?.message || err) });
         }
         const still = missingDays(value.slots);
         if (still.length) {
-            throw new AutopilotError('AI_INVALID_OUTPUT', `The strategist left ${still.length} of ${requiredDays.length} days without content`, { errors: [`missing days: ${still.join(', ')}`] });
+            if (
+                requiredDays.length >= 14 &&
+                value.slots.length > 0 &&
+                still.length <= Math.floor(requiredDays.length * 0.4)
+            ) {
+                const backfilled = fillMissingStrategyDays(value, still, {
+                    platforms,
+                    plan,
+                    brand,
+                    campaignName: input.campaignName,
+                    trends: research.digest?.trends || [],
+                });
+                value.slots = mergeSlots(value.slots, backfilled);
+                deps.log?.('strategist_gap_backfilled', { filledDays: still, totalSlots: value.slots.length });
+            } else {
+                throw new AutopilotError('AI_INVALID_OUTPUT', `The strategist left ${still.length} of ${requiredDays.length} days without content`, { errors: [`missing days: ${still.join(', ')}`] });
+            }
         }
     }
 
@@ -367,6 +389,62 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
     assignHookTypes(value.slots);
     attachTrendSources(value.slots, trendMap);
     return value;
+}
+
+/** Deterministic gap-fill backstop for multi-week calendars when an LLM drops trailing days after chunking/repairs. */
+export function fillMissingStrategyDays(
+    strategy: Strategy,
+    missingDaysList: number[],
+    ctx: {
+        platforms: AutopilotPlatform[];
+        plan?: ReturnType<typeof planCadence>;
+        brand: AutopilotBrandContext;
+        campaignName?: string;
+        trends: { id?: string; topic?: string; whyNow?: string; sourceUrls?: string[] }[];
+    },
+): StrategySlot[] {
+    const pillars = strategy.pillars?.length
+        ? strategy.pillars
+        : [{ name: ctx.campaignName || ctx.brand.industry || 'Core Insights', percent: 100, purpose: ctx.brand.positioning || 'Educate the target audience' }];
+    const trendCounts = new Map<string, number>();
+    for (const s of strategy.slots) {
+        if (s.trendId) trendCounts.set(s.trendId, (trendCounts.get(s.trendId) || 0) + 1);
+    }
+
+    const out: StrategySlot[] = [];
+    for (const d of missingDaysList) {
+        const planned = ctx.plan?.filter((p) => p.day === d) || [];
+        const targets = planned.length
+            ? planned
+            : [{ day: d, format: (PLATFORM_RULES[ctx.platforms[0]]?.formats?.[0] || 'reel') as NonNullable<StrategySlot['format']> }];
+
+        targets.forEach((t, idx) => {
+            const pillar = pillars[(d + idx) % pillars.length];
+            const usableTrend = ctx.trends.find((tr) => tr.id && (trendCounts.get(tr.id) || 0) < 3);
+            if (usableTrend?.id) {
+                trendCounts.set(usableTrend.id, (trendCounts.get(usableTrend.id) || 0) + 1);
+            }
+            const supportedPlatforms = ctx.platforms.filter((p) => PLATFORM_RULES[p].formats.includes(t.format));
+            out.push({
+                day: d,
+                platforms: supportedPlatforms.length ? supportedPlatforms : [ctx.platforms[0]],
+                format: t.format,
+                pillar: pillar.name,
+                topic: usableTrend?.topic
+                    ? `${pillar.name}: ${usableTrend.topic}`
+                    : `${pillar.name}: ${ctx.brand.positioning || ctx.campaignName || 'Audience Playbook'} (Day ${d})`,
+                angle: pillar.purpose || strategy.positioningAngle || 'Actionable breakdown grounded in brand voice',
+                hookType: HOOK_TYPES[(d + idx) % HOOK_TYPES.length],
+                psychologicalJob: PSYCHOLOGICAL_JOBS[(d + idx) % PSYCHOLOGICAL_JOBS.length],
+                designSystem: DESIGN_SYSTEMS[(d + idx) % DESIGN_SYSTEMS.length],
+                whatContentDelivers: pillar.purpose || 'Clear practical takeaway tailored to the audience',
+                visualDirection: t.format === 'reel' ? 'Direct-to-camera hook with crisp kinetic visual beats' : 'Clean high-contrast typography matching brand aesthetic',
+                goal: 'save',
+                ...(usableTrend?.id ? { trendId: usableTrend.id } : {}),
+            });
+        });
+    }
+    return out;
 }
 
 /** Keeps the strategist's hook types if all five are used (when there are 5+ slots); otherwise rotates them. */

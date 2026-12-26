@@ -175,8 +175,14 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
         const dedupTarget = mediaKey || event.commentId;
 
         const writeLog = async (status: string, extra: Record<string, any> = {}) => {
-            const notes = (outcome.actions || []).filter((a) => a.status !== 'sent').map((a) => `${a.action}: ${a.reason}`).join('; ');
+            const failureNotes = (outcome.actions || [])
+                .filter((a) => a.status === 'failed')
+                .map((a) => `${a.action}: ${a.reason}`)
+                .join('; ');
             const finalStatus = outcome.followStatus === 'pending' ? 'pending_follow' : status;
+            const cleanError = status === 'success' || status === 'skipped' || status === 'duplicate_skipped'
+                ? null
+                : (outcome.error || failureNotes || null);
             const data = {
                 status: finalStatus,
                 followStatus: outcome.followStatus || (rule.requireFollow ? 'pending' : null),
@@ -184,7 +190,7 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                 commentLiked: outcome.commentLiked,
                 publicReplySent: outcome.publicReplySent || null,
                 dmSent: outcome.dmSent || null,
-                errorMessage: outcome.error || notes || null,
+                errorMessage: cleanError,
                 ...extra,
             };
             try {

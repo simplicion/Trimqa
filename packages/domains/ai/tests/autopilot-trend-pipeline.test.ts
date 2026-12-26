@@ -387,3 +387,22 @@ test('large 30-day calendar chunks strategist calls <=10 days and repairs missin
     }
     assert.ok(f.prompt('strategist').length >= 4, 'expected chunked strategist calls + missing-day completion');
 });
+
+test('30-day calendar deterministically backfills remaining dropped tail days after repair retries', async () => {
+    const day = (d: number) => ({ day: d, platforms: ['instagram'], format: 'reel', pillar: 'Strength', topic: `Day ${d} Topic`, angle: `Day ${d} Angle` });
+    const f = fakeLlm({
+        strategySlots: (prompt) => {
+            const match = prompt.match(/THESE \d+ DAYS:\s*([0-9,\s]+)/i);
+            if (!match) return Array.from({ length: 27 }, (_, i) => day(i + 1));
+            const days = match[1].split(',').map((s) => Number(s.trim())).filter(Boolean);
+            // Model permanently refuses to generate days 28-30 even during repair attempts
+            return days.filter((d) => d <= 27).map(day);
+        },
+    });
+    const res = await runAutopilotPipeline(input({ days: 30 }), { llm: f.llm });
+    assert.equal(res.pieces.length, 30);
+    const coveredDays = new Set(res.pieces.map((p) => p.day));
+    for (let d = 1; d <= 30; d++) {
+        assert.ok(coveredDays.has(d), `expected day ${d} to be covered via backstop`);
+    }
+});

@@ -191,6 +191,19 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   );
 }
 
+final Set<String> _cancelledOptimisticSubmissions = <String>{};
+
+/// Marks an in-flight optimistic `opt_render_...` submission as cancelled so background
+/// upload completion never submits a duplicate `createJob` request to the server.
+void cancelOptimisticVideoSubmission(String tempId) {
+  if (tempId.isNotEmpty) {
+    _cancelledOptimisticSubmissions.add(tempId);
+  }
+}
+
+bool isOptimisticVideoSubmissionCancelled(String tempId) =>
+    _cancelledOptimisticSubmissions.contains(tempId);
+
 /// Captures provider dependencies up front so closing [Create2dVideoSheet] immediately
 /// runs pending media uploads and job creation safely in the background without losing progress.
 VideoRenderJob submit2dVideoOptimisticallyInBackground({
@@ -265,10 +278,21 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
     try {
       final uploaded = <UploadedVideoAsset>[...readyAssets];
       for (final f in pendingUploads) {
+        if (isOptimisticVideoSubmissionCancelled(tempId)) {
+          await sub?.cancel();
+          sub = null;
+          tasksNotifier.dismiss('video:$tempId');
+          return;
+        }
         uploaded.add(await f);
       }
       await sub?.cancel();
       sub = null;
+
+      if (isOptimisticVideoSubmissionCancelled(tempId)) {
+        tasksNotifier.dismiss('video:$tempId');
+        return;
+      }
 
       tempEpoch = overlayNotifier.applyUpsert(
         initialJob.copyWith(
@@ -289,11 +313,19 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
       );
 
       overlayNotifier.rollback(tempId, tempEpoch);
+      if (isOptimisticVideoSubmissionCancelled(tempId)) {
+        tasksNotifier.dismiss('video:$tempId');
+        return;
+      }
       overlayNotifier.applyUpsert(created);
       tasksNotifier.dismiss('video:$tempId');
       invalidateJobs();
     } catch (e) {
       await sub?.cancel();
+      if (isOptimisticVideoSubmissionCancelled(tempId)) {
+        tasksNotifier.dismiss('video:$tempId');
+        return;
+      }
       final msg = errorText(e);
       overlayNotifier.applyUpsert(
         initialJob.copyWith(

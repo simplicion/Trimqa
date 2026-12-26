@@ -893,7 +893,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Upscale Video & Clean Noise',
+                                      'Upscale & Clean Audio',
                                       style: TextStyle(
                                         color: textPrimary,
                                         fontSize: 13,

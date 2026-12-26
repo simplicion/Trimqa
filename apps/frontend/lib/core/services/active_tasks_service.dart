@@ -192,8 +192,10 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
     WidgetsBinding.instance.addPostFrameCallback((_) => _pollOnce());
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!_foreground) return;
+      final project = ref.read(activeProjectProvider).valueOrNull;
       final hasRunning = ref.read(activeTasksProvider).any((t) => t.status == ActiveTaskStatus.running);
-      if (hasRunning) {
+      final hasPendingCalendar = project != null && (ref.read(activeAutopilotJobProvider(project.id))?.isNotEmpty ?? false);
+      if (hasRunning || hasPendingCalendar) {
         _idleTicks = 0;
         _pollOnce();
       } else {
@@ -203,6 +205,11 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
           _idleTicks = 0;
           _pollOnce();
         }
+      }
+    });
+    ref.listenManual(activeProjectProvider, (prev, next) {
+      if (prev?.valueOrNull?.id != next.valueOrNull?.id && next.valueOrNull != null) {
+        unawaited(_pollOnce());
       }
     });
   }

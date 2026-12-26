@@ -27,7 +27,7 @@ class AutopilotGenerator extends ConsumerStatefulWidget {
   final Project project;
   final ContentCalendar? extendFrom;
 
-  /// Test hook; defaults to 2 s.
+  /// Test hook; defaults to 5 s.
   final Duration? pollInterval;
 
   @override
@@ -628,7 +628,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
         ],
         const SizedBox(height: 16),
         Text(
-          'Our 4-agent swarm runs asynchronously on the server. You can leave this screen; the calendar appears in Planner when finished.',
+          'Our 4-agent swarm runs asynchronously on the server. You can leave this screen; the calendar appears in Calendar when finished.',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall,
         ),
@@ -646,14 +646,14 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
             FilledButton.tonalIcon(
               onPressed: () {
                 context.go('/planner');
-                showInfo(context, 'Calendar generation is running in the background. Check your Planner for progress.');
+                showInfo(context, 'Calendar generation is running in the background. Check Calendar or Live Tasks for progress.');
               },
               icon: const Icon(Icons.arrow_downward_rounded, size: 16),
               label: const Text('Run in background'),
             ),
             TextButton(
               onPressed: () => context.go('/planner'),
-              child: const Text('Back to Planner'),
+              child: const Text('Back to Calendar'),
             ),
           ],
         ),

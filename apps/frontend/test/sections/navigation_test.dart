@@ -187,4 +187,17 @@ void main() {
     expect(find.byType(StudioSessionScreen), findsNothing);
     expect(find.text('Timeline Editor is Coming Soon'), findsOneWidget);
   });
+
+  appTest('bottom navigation bar is rounded, minimal, static, and highlights selected tab subtly', (tester) async {
+    await pumpApp(tester, seededBackend());
+    final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(navBar.elevation, 0);
+    expect(navBar.animationDuration, Duration.zero);
+    expect(navBar.surfaceTintColor, Colors.transparent);
+
+    final roundedWrapper = tester.widget<ClipRRect>(
+      find.ancestor(of: find.byType(NavigationBar), matching: find.byType(ClipRRect)).first,
+    );
+    expect(roundedWrapper.borderRadius, BorderRadius.circular(21));
+  });
 }

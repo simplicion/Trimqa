@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
@@ -28,6 +29,7 @@ class StudioScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeModeProvider);
     final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
     final posts = projectId == null ? null : ref.watch(projectPostsProvider(PostQuery(projectId: projectId)));
     final allDrafts = ref.watch(studioDraftsProvider);

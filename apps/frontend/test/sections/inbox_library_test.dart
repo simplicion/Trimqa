@@ -142,5 +142,43 @@ void main() {
       await settle(tester);
       expect(copiedText, 'High converting copy hook');
     });
+
+    appTest('folders display content counts for Videos, Scripts, Notes, Audios, and Images', (tester) async {
+      final h = await pumpApp(tester, seededBackend(), location: '/library');
+      final folder = await h.container.read(vaultFoldersProvider.notifier).createFolder(name: 'Creator Pack');
+      final items = h.container.read(vaultItemsProvider.notifier);
+      await items.addItem(folderId: folder.id, name: 'Clip 1.mp4', type: VaultItemType.video);
+      await items.addItem(folderId: folder.id, name: 'Clip 2.mp4', type: VaultItemType.video);
+      await items.addItem(
+        folderId: folder.id,
+        name: 'Opening Script',
+        type: VaultItemType.note,
+        noteCategory: VaultNoteCategory.script,
+        noteContent: 'Hook line',
+      );
+      await items.addItem(
+        folderId: folder.id,
+        name: 'Idea Note',
+        type: VaultItemType.note,
+        noteCategory: VaultNoteCategory.general,
+        noteContent: 'Reminder',
+      );
+      await items.addItem(
+        folderId: folder.id,
+        name: 'Hook Note',
+        type: VaultItemType.note,
+        noteCategory: VaultNoteCategory.hook,
+        noteContent: 'Stop scrolling',
+      );
+      await items.addItem(folderId: folder.id, name: 'Voiceover.m4a', type: VaultItemType.audio);
+      await settle(tester);
+
+      expect(find.text('Creator Pack'), findsOneWidget);
+      expect(find.text('2 Videos'), findsOneWidget);
+      expect(find.text('1 Scripts'), findsOneWidget);
+      expect(find.text('2 Notes'), findsOneWidget);
+      expect(find.text('1 Audios'), findsOneWidget);
+      expect(find.text('0 Images'), findsOneWidget);
+    });
   });
 }

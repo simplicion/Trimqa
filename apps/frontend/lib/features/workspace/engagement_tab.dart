@@ -848,10 +848,13 @@ class _RuleDetailSheet extends ConsumerWidget {
                                         style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                                       ),
                                     ],
-                                    if (log.errorMessage != null && log.errorMessage!.isNotEmpty) ...[
+                                    if (log.status != 'success' &&
+                                        log.status != 'skipped' &&
+                                        log.errorMessage != null &&
+                                        log.errorMessage!.isNotEmpty) ...[
                                       const SizedBox(height: 4),
                                       Text(
-                                        log.errorMessage!,
+                                        errorText(log.errorMessage!),
                                         style: TextStyle(fontSize: 11.5, color: AppTheme.error),
                                       ),
                                     ],

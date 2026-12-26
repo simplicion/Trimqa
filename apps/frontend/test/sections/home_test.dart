@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/widgets/universal_skeleton.dart';
+import 'package:social_studio_mobile/data/models/vault_item.dart';
+import 'package:social_studio_mobile/features/dashboard/home_upcoming_calendar.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
+import 'package:social_studio_mobile/features/library/vault_provider.dart';
 import 'package:social_studio_mobile/features/posts/post_composer_screen.dart';
+import 'package:social_studio_mobile/features/posts/post_detail_screen.dart';
 import 'package:social_studio_mobile/features/projects/create_project_screen.dart';
 import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
 
@@ -178,5 +182,158 @@ void main() {
   test('fixtures are shaped like the backend (sanity)', () {
     expect(projectJson()['socialSettings'], isA<Map>());
     expect(FakeResponse.error(400, 'x').body, {'success': false, 'error': 'x'});
+  });
+
+  appTest('Home: tapping calendar date opens bottom sheet with posts & Library items that navigate to exact location', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final targetDay = DateTime(now.year, now.month, 15, 14, 30);
+    final b = seededBackend()
+      ..json('GET', '$sm/posts', {
+        'success': true,
+        'posts': [
+          {
+            'id': 'post_cal_15',
+            'projectId': 'p1',
+            'title': 'Day 15 Launch Reel',
+            'content': 'Day 15 Launch Reel',
+            'status': 'scheduled',
+            'scheduledFor': targetDay.toIso8601String(),
+            'variants': [
+              {'id': 'v1', 'platform': 'instagram'},
+            ],
+          },
+        ],
+      })
+      ..json('GET', '$sm/posts/:id', {
+        'success': true,
+        'post': {
+          'id': 'post_cal_15',
+          'projectId': 'p1',
+          'title': 'Day 15 Launch Reel',
+          'content': 'Day 15 Launch Reel',
+          'status': 'scheduled',
+          'scheduledFor': targetDay.toIso8601String(),
+          'variants': [],
+        },
+      });
+
+    final h = await pumpApp(tester, b, location: '/home');
+    await settle(tester);
+
+    // Create a Library folder & item on the 15th if current day is 15 (updatedAt=now) OR add a folder item linked to pieceId,
+    // wait - let's test direct Library navigation via updatedAt matching today cleanly on today's cell!
+    final todayFolder = await h.container.read(vaultFoldersProvider.notifier).createFolder(name: 'Shoot Clips');
+    await h.container.read(vaultItemsProvider.notifier).addItem(
+          folderId: todayFolder.id,
+          name: 'Clip Today.mp4',
+          type: VaultItemType.video,
+        );
+
+    await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+    await settle(tester);
+
+    // 1. Tap day 15 -> Bottom Sheet opens with scheduled post -> tap opens /posts/post_cal_15
+    await tapVisible(tester, find.byKey(const Key('calendarDay.15')));
+    await settle(tester);
+    expect(find.byKey(const Key('calendarDaySheet.addPost')), findsOneWidget);
+    expect(find.text('Day 15 Launch Reel'), findsWidgets);
+
+    await tester.tap(find.text('Day 15 Launch Reel').last);
+    await settle(tester);
+    expect(find.byType(PostDetailScreen), findsOneWidget);
+
+    h.router.pop();
+    await settle(tester);
+
+    // 2. Tap today's date -> Bottom Sheet shows Library item with exact folder -> tap opens that folder in Library
+    await tapVisible(tester, find.byKey(Key('calendarDay.${now.day}')));
+    await settle(tester);
+    expect(find.text('Clip Today.mp4'), findsOneWidget);
+    expect(find.textContaining('Library · Shoot Clips'), findsOneWidget);
+
+    await tester.tap(find.text('Clip Today.mp4'));
+    await settle(tester);
+    expect(find.text('Shoot Clips'), findsOneWidget);
+    expect(find.text('Clip Today.mp4'), findsOneWidget);
+  });
+
+  appTest('Home: Recent activity supports search, filters, exact date/time, appropriate icons & navigation', (
+    tester,
+  ) async {
+    final ts1 = DateTime(2026, 12, 26, 14, 15).toUtc().toIso8601String();
+    final ts2 = DateTime(2026, 12, 25, 9, 5).toUtc().toIso8601String();
+    final b = seededBackend()
+      ..json('GET', '$sm/projects/:id/activity', {
+        'success': true,
+        'activity': [
+          {
+            'id': 'post-p_act_1-1',
+            'type': 'post',
+            'targetId': 'p_act_1',
+            'status': 'partially_published',
+            'route': '/posts/p_act_1',
+            'title': 'Retention Hook Breakdown',
+            'action': 'updated',
+            'description': 'Post is now in partially published (v1)',
+            'timestamp': ts1,
+          },
+          {
+            'id': 'vid-v1-2',
+            'type': 'video',
+            'targetId': 'v1',
+            'status': 'completed',
+            'route': '/studio',
+            'title': '2D SaaS Explainer Render',
+            'action': 'published',
+            'description': '2D video ready',
+            'timestamp': ts2,
+          },
+        ],
+      })
+      ..json('GET', '$sm/posts/:id', {
+        'success': true,
+        'post': {
+          'id': 'p_act_1',
+          'projectId': 'p1',
+          'title': 'Retention Hook Breakdown',
+          'content': 'Retention Hook Breakdown',
+          'status': 'partially_published',
+          'variants': [],
+        },
+      });
+
+    await pumpApp(tester, b, location: '/home');
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('activity.searchInput')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settle(tester);
+
+    expect(find.text('Retention Hook Breakdown'), findsOneWidget);
+    expect(find.text('2D SaaS Explainer Render'), findsOneWidget);
+    expect(find.text('Partially published · v1'), findsOneWidget);
+    expect(find.byIcon(Icons.published_with_changes_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.movie_creation_outlined), findsOneWidget);
+
+    // Filter by Media -> only video render remains
+    await tapVisible(tester, find.byKey(const Key('activity.filter.media')));
+    await settle(tester);
+    expect(find.text('2D SaaS Explainer Render'), findsOneWidget);
+    expect(find.text('Retention Hook Breakdown'), findsNothing);
+
+    // Reset filter + search -> only matching post remains -> tap opens PostDetailScreen
+    await tapVisible(tester, find.byKey(const Key('activity.filter.all')));
+    await settle(tester);
+    await tester.enterText(find.byKey(const Key('activity.searchInput')), 'Retention');
+    await settle(tester);
+    expect(find.text('Retention Hook Breakdown'), findsOneWidget);
+    expect(find.text('2D SaaS Explainer Render'), findsNothing);
+
+    await tapVisible(tester, find.text('Retention Hook Breakdown'));
+    await settle(tester);
+    expect(find.byType(PostDetailScreen), findsOneWidget);
   });
 }

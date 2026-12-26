@@ -98,7 +98,10 @@ export function estimateAutopilotBudget(
         agents.push({ agent, calls: tokens.length, maxOutputTokens: tokens.reduce((a, b) => a + b, 0), conditional });
 
     if (input.researchEnabled) add('research', [C.research]);
-    add('strategist', [Math.min(C.strategistMax, C.strategistBase + pieces * C.strategistPerSlot)]);
+    const strategistTokens = pieces > 20 && input.days > 10
+        ? chunkSizes(input.days, 10).map(() => Math.min(C.strategistMax, C.strategistBase + pieces * C.strategistPerSlot))
+        : [Math.min(C.strategistMax, C.strategistBase + pieces * C.strategistPerSlot)];
+    add('strategist', strategistTokens);
     add('hook_script', weekSizes.flatMap((w) => chunkSizes(w, C.hookChunk).map((n) => Math.min(C.hookMax, C.hookBase + n * C.hookPerSlot))));
     // Up to two rewrite rounds; the second only runs for hooks still weak after the first.
     const hookLab = Math.min(C.hookLabMax, C.hookLabBase + pieces * C.hookLabPerHook);

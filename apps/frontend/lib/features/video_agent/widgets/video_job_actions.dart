@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/media/gallery_saver.dart';
 import '../../../core/providers.dart';
+import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
@@ -362,6 +363,13 @@ Future<void> cancelVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) asy
       final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
       final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
       final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
+      if (job.id.startsWith('opt_render_')) {
+        cancelOptimisticVideoSubmission(job.id);
+        overlay.markDeleted(job.id);
+        ref.read(activeTasksProvider.notifier).dismiss('video:${job.id}');
+        showGlobalSuccess('Upload & render cancelled');
+        return;
+      }
       final epoch = overlay.applyPatch(
         job.id,
         job.copyWith(
@@ -419,6 +427,7 @@ Future<bool> deleteVideoCheckpointOptimistically(WidgetRef ref, VideoRenderJob j
       final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
       final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
       final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
+      if (job.id.startsWith('opt_render_')) return false;
       final epoch = overlay.applyPatch(job.id, job.copyWith(hasSourceBundle: false));
       try {
         await ref.read(videoAgentApiProvider).deleteCheckpoint(job.id, projectId: effectiveProjectId);

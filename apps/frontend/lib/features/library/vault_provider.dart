@@ -298,3 +298,12 @@ final currentViewFoldersProvider = Provider<List<VaultFolder>>((ref) {
     return f.parentId == activeFolderId;
   }).toList();
 });
+
+/// Target folder/item requested when navigating directly from Calendar/Activity into Library.
+class LibraryNavigationTarget {
+  const LibraryNavigationTarget({this.folderId, this.itemId});
+  final String? folderId;
+  final String? itemId;
+}
+
+final pendingLibraryTargetProvider = StateProvider<LibraryNavigationTarget?>((ref) => null);

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:social_studio_mobile/core/services/active_tasks_service.dart';
 import 'package:social_studio_mobile/core/services/push_notifications.dart';
 import 'package:social_studio_mobile/core/widgets/common.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
@@ -15,6 +18,7 @@ import 'package:social_studio_mobile/features/video_agent/widgets/editing_style_
 import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/video_job_actions.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_render_player_screen.dart';
 
 class _FakeVideoAgentApi implements VideoAgentApi {
@@ -596,7 +600,7 @@ void main() {
       expect(find.textContaining('Dark Cyan'), findsNothing);
       expect(find.byKey(const Key('videoAgent.mediaPreviewStrip')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.addMediaTile')), findsOneWidget);
-      expect(find.text('Upscale Video & Clean Noise'), findsOneWidget);
+      expect(find.text('Upscale & Clean Audio'), findsOneWidget);
       expect(find.text('Sharper video & clean voice'), findsOneWidget);
       expect(find.text('Quality:'), findsOneWidget);
 
@@ -680,6 +684,70 @@ void main() {
         overlay.inserted.any((j) => j.id == 'srv_job_1') || overlay.patches.containsKey('srv_job_1'),
         isTrue,
       );
+    });
+
+    testWidgets('cancelling an optimistic in-flight opt_render_ job aborts locally without network cancel call',
+        (tester) async {
+      final completer = Completer<UploadedVideoAsset>();
+      final fakeApi = _FakeVideoAgentApi();
+      late WidgetRef capturedRef;
+      late ProviderContainer rootContainer;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(fakeApi),
+            videoAgentAccountsProvider.overrideWith(
+              (ref) async => VideoAgentAccountsSnapshot(hasConnectedAgent: true, accounts: const []),
+            ),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                capturedRef = ref;
+                rootContainer = ProviderScope.containerOf(context);
+                return const Scaffold(body: SizedBox.shrink());
+              },
+            ),
+          ),
+        ),
+      );
+
+      final optJob = submit2dVideoOptimisticallyInBackground(
+        api: fakeApi,
+        overlayNotifier: rootContainer.read(optimisticVideoJobsOverlayForProjectProvider('').notifier),
+        tasksNotifier: rootContainer.read(activeTasksProvider.notifier),
+        invalidateJobs: () {},
+        prompt: 'Cancel test animation',
+        provider: VideoAgentProvider.antigravity,
+        projectId: null,
+        calendarPieceId: null,
+        styleId: null,
+        skillIds: const [],
+        instructions: const {},
+        readyAssets: const [],
+        pendingUploads: [completer.future],
+        uploadProgressStream: null,
+      );
+      await tester.pump();
+      expect(optJob.id.startsWith('opt_render_'), isTrue);
+
+      await cancelVideoJobOptimistically(capturedRef, optJob);
+      expect(isOptimisticVideoSubmissionCancelled(optJob.id), isTrue);
+
+      completer.complete(const UploadedVideoAsset(
+        key: 'k1',
+        url: 'https://cdn.test/a.mp4',
+        category: 'video',
+        filename: 'a.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: 123,
+      ));
+      await tester.pumpAndSettle();
+
+      final jobsAfter = rootContainer.read(optimisticVideoRenderJobsProvider).valueOrNull ?? const [];
+      expect(jobsAfter.any((j) => j.id == optJob.id), isFalse);
     });
 
     testWidgets('RenderJobsSection shows compact Antigravity & Claude progress bars and hides failed/cancelled cards',

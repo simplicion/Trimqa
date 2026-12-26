@@ -474,11 +474,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
-  void _openFolderFullScreen(BuildContext context, WidgetRef ref, VaultFolder folder) {
+  void _openFolderFullScreen(
+    BuildContext context,
+    WidgetRef ref,
+    VaultFolder folder, {
+    String? highlightItemId,
+  }) {
     Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => _FullScreenFolderView(
           folderId: folder.id,
+          highlightItemId: highlightItemId,
           onOpenItem: (item) {
             if (item.type == VaultItemType.note) {
               _showNoteModal(context, ref, item);
@@ -491,6 +497,41 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ),
       ),
     );
+  }
+
+  bool _handlingTarget = false;
+
+  void _consumePendingTargetIfReady(List<VaultFolder> folders, List<VaultItem> allItems) {
+    if (_handlingTarget || !mounted) return;
+    final target = ref.read(pendingLibraryTargetProvider);
+    if (target == null) return;
+    _handlingTarget = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handlingTarget = false;
+      if (!mounted) return;
+      final current = ref.read(pendingLibraryTargetProvider);
+      if (current == null) return;
+      ref.read(pendingLibraryTargetProvider.notifier).state = null;
+
+      final matchedItem = current.itemId == null
+          ? null
+          : allItems.where((it) => it.id == current.itemId).firstOrNull;
+      final targetFolderId = current.folderId ?? matchedItem?.folderId;
+      if (targetFolderId != null) {
+        final folder = folders.where((f) => f.id == targetFolderId).firstOrNull;
+        if (folder != null) {
+          _openFolderFullScreen(context, ref, folder, highlightItemId: matchedItem?.id);
+          return;
+        }
+      }
+      if (matchedItem != null) {
+        if (matchedItem.type == VaultItemType.note) {
+          _showNoteModal(context, ref, matchedItem);
+        } else {
+          _showFileActionsSheet(context, ref, matchedItem);
+        }
+      }
+    });
   }
 
   Future<void> _deleteSelectedFolders(List<VaultFolder> folders) async {
@@ -536,19 +577,36 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final activeFolderId = ref.watch(activeFolderIdProvider);
+    final foldersAsync = ref.watch(vaultFoldersProvider);
+    final itemsAsync = ref.watch(vaultItemsProvider);
     final folders = ref.watch(currentViewFoldersProvider);
     final items = ref.watch(filteredVaultItemsProvider);
-    final allItems = ref.watch(vaultItemsProvider).valueOrNull ?? [];
+    final allFolders = foldersAsync.valueOrNull ?? [];
+    final allItems = itemsAsync.valueOrNull ?? [];
     final search = ref.watch(vaultSearchQueryProvider);
     final activeFilter = ref.watch(vaultTypeFilterProvider);
+
+    final pendingTarget = ref.watch(pendingLibraryTargetProvider);
+    if (pendingTarget != null && !foldersAsync.isLoading && !itemsAsync.isLoading) {
+      _consumePendingTargetIfReady(allFolders, allItems);
+    }
 
     return Scaffold(
       appBar: workspaceAppBar(context, ref),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'library.vault.fab',
-        icon: const Icon(Icons.add_rounded, size: 22),
-        label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w700)),
+        elevation: 0,
+        highlightElevation: 0,
+        focusElevation: 0,
+        hoverElevation: 0,
+        icon: const Icon(Icons.add_rounded, size: 20),
+        label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
         backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+        ),
         onPressed: () => showVaultActionSheet(context, ref),
       ),
       body: RefreshIndicator(
@@ -567,28 +625,31 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   children: [
                     TextField(
                       onChanged: (v) => ref.read(vaultSearchQueryProvider.notifier).state = v,
+                      style: TextStyle(fontSize: 13.5, color: AppTheme.textPrimary),
                       decoration: InputDecoration(
+                        isDense: true,
                         hintText: 'Search clips, folders, scripts...',
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        hintStyle: TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
+                        prefixIcon: Icon(Icons.search_rounded, size: 19, color: AppTheme.textMuted),
                         suffixIcon: search.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.close_rounded, size: 18),
+                                icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
                                 onPressed: () => ref.read(vaultSearchQueryProvider.notifier).state = '',
                               )
                             : null,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                         filled: true,
-                        fillColor: AppTheme.surfaceElevated,
+                        fillColor: AppTheme.surface,
                         border: OutlineInputBorder(
-                          borderRadius: AppRadius.mdAll,
+                          borderRadius: BorderRadius.circular(12),
                           borderSide: BorderSide(color: AppTheme.border),
                         ),
                         enabledBorder: OutlineInputBorder(
-                          borderRadius: AppRadius.mdAll,
+                          borderRadius: BorderRadius.circular(12),
                           borderSide: BorderSide(color: AppTheme.border),
                         ),
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: AppRadius.mdAll,
+                          borderRadius: BorderRadius.circular(12),
                           borderSide: BorderSide(color: AppTheme.primary),
                         ),
                       ),
@@ -600,43 +661,43 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         children: [
                           _FilterChip(
                             label: 'All',
-                            icon: Icons.dashboard_rounded,
+                            icon: Icons.grid_view_rounded,
                             selected: activeFilter == 'all',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'all',
                           ),
                           _FilterChip(
                             label: 'Folders',
-                            icon: Icons.folder_rounded,
+                            icon: Icons.folder_outlined,
                             selected: activeFilter == 'folder',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'folder',
                           ),
                           _FilterChip(
                             label: 'Videos',
-                            icon: Icons.videocam_rounded,
+                            icon: Icons.videocam_outlined,
                             selected: activeFilter == 'video',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'video',
                           ),
                           _FilterChip(
                             label: 'Audio',
-                            icon: Icons.audiotrack_rounded,
+                            icon: Icons.audiotrack_outlined,
                             selected: activeFilter == 'audio',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'audio',
                           ),
                           _FilterChip(
                             label: 'Scripts',
-                            icon: Icons.edit_note_rounded,
+                            icon: Icons.description_outlined,
                             selected: activeFilter == 'note',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'note',
                           ),
                           _FilterChip(
                             label: 'Photos',
-                            icon: Icons.image_rounded,
+                            icon: Icons.image_outlined,
                             selected: activeFilter == 'image',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'image',
                           ),
                           _FilterChip(
                             label: 'Docs',
-                            icon: Icons.description_rounded,
+                            icon: Icons.article_outlined,
                             selected: activeFilter == 'document',
                             onTap: () => ref.read(vaultTypeFilterProvider.notifier).state = 'document',
                           ),
@@ -648,11 +709,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
 
-            // ── Folders List (Folder Icon, Name, Created Date, Updated Date) ──
+            // ── Folders List (with 5-type content breakdown) ──
             if (folders.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, 4),
+                  padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.md, AppSpacing.md, 4),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -662,15 +723,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              '${folders.length}',
-                              style: AppTextStyles.caption(AppTheme.textMuted),
-                            ),
-                            const SizedBox(width: 8),
+                            _CountBadge(count: folders.length),
+                            const SizedBox(width: 6),
                             TextButton(
                               key: const Key('library.folders.selectBtn'),
                               style: TextButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
+                                foregroundColor: AppTheme.accent,
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                 minimumSize: const Size(0, 28),
                               ),
@@ -678,7 +737,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 _selectingFolders = !_selectingFolders;
                                 if (!_selectingFolders) _selectedFolderIds.clear();
                               }),
-                              child: Text(_selectingFolders ? 'Done' : 'Select'),
+                              child: Text(
+                                _selectingFolders ? 'Done' : 'Select',
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                              ),
                             ),
                           ],
                         ),
@@ -712,14 +774,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   delegate: SliverChildBuilderDelegate(
                     (ctx, i) {
                       final folder = folders[i];
-                      final folderItemCount = allItems.where((it) => it.folderId == folder.id).length;
+                      final counts = _FolderContentCounts.fromItems(
+                        allItems.where((it) => it.folderId == folder.id),
+                      );
                       final isSelected = _selectedFolderIds.contains(folder.id);
 
                       return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.only(bottom: 10),
                         child: _FolderCard(
                           folder: folder,
-                          itemCount: folderItemCount,
+                          counts: counts,
                           selecting: _selectingFolders,
                           selected: isSelected,
                           onTap: () {
@@ -758,16 +822,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              '${items.length}',
-                              style: AppTextStyles.caption(AppTheme.textMuted),
-                            ),
+                            _CountBadge(count: items.length),
                             if (items.isNotEmpty) ...[
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               TextButton(
                                 key: const Key('library.items.selectBtn'),
                                 style: TextButton.styleFrom(
                                   visualDensity: VisualDensity.compact,
+                                  foregroundColor: AppTheme.accent,
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                   minimumSize: const Size(0, 28),
                                 ),
@@ -775,7 +837,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                   _selectingItems = !_selectingItems;
                                   if (!_selectingItems) _selectedItemIds.clear();
                                 }),
-                                child: Text(_selectingItems ? 'Done' : 'Select'),
+                                child: Text(
+                                  _selectingItems ? 'Done' : 'Select',
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
                               ),
                             ],
                           ],
@@ -947,12 +1012,14 @@ class _FullScreenFolderView extends ConsumerStatefulWidget {
     required this.onOpenItem,
     required this.onHoldItem,
     required this.onShootFolder,
+    this.highlightItemId,
   });
 
   final String folderId;
   final void Function(VaultItem item) onOpenItem;
   final void Function(VaultItem item) onHoldItem;
   final void Function(VaultFolder folder) onShootFolder;
+  final String? highlightItemId;
 
   @override
   ConsumerState<_FullScreenFolderView> createState() => _FullScreenFolderViewState();
@@ -1055,7 +1122,7 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
                       return _VaultItemTile(
                         item: item,
                         selecting: _selecting,
-                        selected: isSelected,
+                        selected: isSelected || item.id == widget.highlightItemId,
                         onTap: () {
                           if (_selecting) {
                             setState(() {
@@ -1095,25 +1162,40 @@ class _FilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final activeBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
     return Padding(
       padding: const EdgeInsets.only(right: 8),
-      child: FilterChip(
-        avatar: Icon(icon, size: 14, color: selected ? AppTheme.primary : AppTheme.textSecondary),
-        label: Text(label),
-        selected: selected,
-        onSelected: (_) => onTap(),
-        selectedColor: AppTheme.primary.withValues(alpha: 0.18),
-        checkmarkColor: AppTheme.primary,
-        labelStyle: TextStyle(
-          color: selected ? AppTheme.primary : AppTheme.textSecondary,
-          fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-          fontSize: 12,
-        ),
-        backgroundColor: AppTheme.surfaceElevated,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(
-            color: selected ? AppTheme.primary.withValues(alpha: 0.4) : AppTheme.border,
+      child: Material(
+        color: selected ? AppTheme.primary.withValues(alpha: 0.14) : AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: selected ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.border,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: selected ? activeBlue : AppTheme.textSecondary),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: selected ? activeBlue : AppTheme.textSecondary,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1121,10 +1203,90 @@ class _FilterChip extends StatelessWidget {
   }
 }
 
+class _CountBadge extends StatelessWidget {
+  const _CountBadge({required this.count});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Text(
+        '$count',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: AppTheme.textSecondary,
+        ),
+      ),
+    );
+  }
+}
+
+class _FolderContentCounts {
+  const _FolderContentCounts({
+    this.videos = 0,
+    this.scripts = 0,
+    this.notes = 0,
+    this.audios = 0,
+    this.images = 0,
+    this.documents = 0,
+  });
+
+  final int videos;
+  final int scripts;
+  final int notes;
+  final int audios;
+  final int images;
+  final int documents;
+
+  int get total => videos + scripts + notes + audios + images + documents;
+
+  factory _FolderContentCounts.fromItems(Iterable<VaultItem> items) {
+    var videos = 0;
+    var scripts = 0;
+    var notes = 0;
+    var audios = 0;
+    var images = 0;
+    var documents = 0;
+    for (final it in items) {
+      switch (it.type) {
+        case VaultItemType.video:
+          videos++;
+        case VaultItemType.note:
+          if (it.noteCategory == VaultNoteCategory.script) {
+            scripts++;
+          } else {
+            notes++;
+          }
+        case VaultItemType.audio:
+          audios++;
+        case VaultItemType.image:
+          images++;
+        case VaultItemType.document:
+          documents++;
+      }
+    }
+    return _FolderContentCounts(
+      videos: videos,
+      scripts: scripts,
+      notes: notes,
+      audios: audios,
+      images: images,
+      documents: documents,
+    );
+  }
+}
+
 class _FolderCard extends StatelessWidget {
   const _FolderCard({
     required this.folder,
-    required this.itemCount,
+    required this.counts,
     required this.onTap,
     required this.onLongPress,
     this.selecting = false,
@@ -1132,7 +1294,7 @@ class _FolderCard extends StatelessWidget {
   });
 
   final VaultFolder folder;
-  final int itemCount;
+  final _FolderContentCounts counts;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final bool selecting;
@@ -1140,71 +1302,138 @@ class _FolderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final created = DateFormat('MMM d, yyyy').format(folder.createdAt);
-    final updated = DateFormat('MMM d, yyyy').format(folder.updatedAt);
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final activeBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
+    final updated = DateFormat('MMM d').format(folder.updatedAt);
 
-    return InkWell(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        decoration: AppDecorations.monochromeFolderTile(),
-        child: Row(
-          children: [
-            if (selecting) ...[
-              Icon(
-                selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                color: selected ? AppTheme.primary : AppTheme.textMuted,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-            ],
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: AppTheme.primary.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(Icons.folder_rounded, color: AppTheme.primary, size: 22),
+    return Material(
+      color: selected ? AppTheme.primary.withValues(alpha: 0.08) : AppTheme.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.border,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Text(
-                    folder.name.length > 15 ? folder.name.substring(0, 15) : folder.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                      color: AppTheme.textPrimary,
+                  if (selecting) ...[
+                    Icon(
+                      selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                      color: selected ? activeBlue : AppTheme.textMuted,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
+                    ),
+                    child: Icon(Icons.folder_rounded, color: activeBlue, size: 19),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          folder.name.length > 15 ? folder.name.substring(0, 15) : folder.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Updated $updated',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    'Created $created · Updated $updated',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                  ),
+                  _CountBadge(count: counts.total),
+                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
                 ],
               ),
-            ),
-            if (itemCount > 0)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Text(
-                  '$itemCount',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
-                ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _FolderTypeStat(icon: Icons.videocam_outlined, label: 'Videos', count: counts.videos),
+                  _FolderTypeStat(icon: Icons.description_outlined, label: 'Scripts', count: counts.scripts),
+                  _FolderTypeStat(icon: Icons.sticky_note_2_outlined, label: 'Notes', count: counts.notes),
+                  _FolderTypeStat(icon: Icons.audiotrack_outlined, label: 'Audios', count: counts.audios),
+                  _FolderTypeStat(icon: Icons.image_outlined, label: 'Images', count: counts.images),
+                ],
               ),
-            Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
-          ],
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _FolderTypeStat extends StatelessWidget {
+  const _FolderTypeStat({
+    required this.icon,
+    required this.label,
+    required this.count,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = count > 0;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final activeBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: active ? AppTheme.surfaceElevated : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: active ? AppTheme.border : AppTheme.borderSubtle,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: active ? activeBlue : AppTheme.textMuted),
+          const SizedBox(width: 4),
+          Text(
+            '$count $label',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              color: active ? AppTheme.textPrimary : AppTheme.textMuted,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1240,75 +1469,91 @@ class _VaultItemTile extends StatelessWidget {
                 : isNote
                     ? item.noteCategory.label
                     : 'Document';
-    final dateLabel = DateFormat('MMM d, yyyy').format(item.updatedAt);
+    final dateLabel = DateFormat('MMM d').format(item.updatedAt);
     final sizeLabel = item.fileSizeBytes > 0
         ? item.formattedSize
         : (isNote ? '${(item.noteContent?.length ?? 0)} chars' : '0 B');
 
-    return GestureDetector(
-      onLongPress: onLongPress,
-      child: SectionCard(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    return Material(
+      color: selected ? AppTheme.primary.withValues(alpha: 0.08) : AppTheme.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
         onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (selecting) ...[
-                  Icon(
-                    selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                    color: selected ? AppTheme.primary : AppTheme.textMuted,
-                    size: 20,
+        onLongPress: onLongPress,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.border,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (selecting) ...[
+                    Icon(
+                      selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                      color: selected ? AppTheme.primary : AppTheme.textMuted,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  _VaultMediaLeading(item: item),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13.5,
+                            color: AppTheme.textPrimary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '$sizeLabel · $dateLabel · $fileTypeLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 10),
                 ],
-                // Media Thumbnail (Video frame / Image preview) or Script/Doc Icon
-                _VaultMediaLeading(item: item),
-                const SizedBox(width: 12),
-
-                // File Name, File Size, Last Updated Date & File Type
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.name,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '$sizeLabel · $dateLabel · $fileTypeLabel',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(fontSize: 11, color: AppTheme.textMuted),
-                      ),
-                    ],
+              ),
+              if (isNote && item.noteContent != null && item.noteContent!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppTheme.borderSubtle),
+                  ),
+                  child: Text(
+                    item.noteContent!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                      height: 1.35,
+                    ),
                   ),
                 ),
               ],
-            ),
-            if (isNote && item.noteContent != null && item.noteContent!.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(8),
-                decoration: AppDecorations.card(color: AppTheme.background, radius: 8),
-                child: Text(
-                  item.noteContent!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: AppTheme.textSecondary,
-                        fontSize: 12,
-                        height: 1.3,
-                      ),
-                ),
-              ),
             ],
-          ],
+          ),
         ),
       ),
     );

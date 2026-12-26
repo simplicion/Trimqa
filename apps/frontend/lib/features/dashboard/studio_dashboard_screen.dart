@@ -701,6 +701,7 @@ class _OverviewState extends ConsumerState<_Overview> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(themeModeProvider);
     final project = widget.project;
     final dashboard = ref.watch(projectDashboardProvider(project.id));
     final activity = ref.watch(projectActivityProvider(project.id));
@@ -976,45 +977,14 @@ class _OverviewState extends ConsumerState<_Overview> {
           SectionHeader('Recent activity'),
           activity.when(
             loading: () =>
-                Padding(padding: EdgeInsets.all(16), child: LoadingView()),
+                const Padding(padding: EdgeInsets.all(16), child: LoadingView()),
             error: (e, _) => ErrorView(
               error: e,
               compact: true,
               onRetry: () =>
                   ref.invalidate(projectActivityProvider(project.id)),
             ),
-            data: (items) => items.isEmpty
-                ? SectionCard(child: Text('No activity yet.'))
-                : SectionCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        for (final a in items)
-                          ListTile(
-                            dense: true,
-                            leading: Icon(
-                              a.type == 'task'
-                                  ? Icons.assignment_rounded
-                                  : a.type == 'approval'
-                                  ? Icons.verified_rounded
-                                  : Icons.article_rounded,
-                              color: AppTheme.textSecondary,
-                            ),
-                            title: Text(a.title),
-                            subtitle: Text(
-                              [
-                                a.action,
-                                a.description,
-                              ].whereType<String>().join(' · '),
-                            ),
-                            trailing: Text(
-                              timeAgo(a.timestamp),
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+            data: (items) => _RecentActivitySection(items: items),
           ),
         ],
       ),
@@ -1898,6 +1868,294 @@ class _HomeRadialFabMenuState extends State<_HomeRadialFabMenu>
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _RecentActivitySection extends StatefulWidget {
+  const _RecentActivitySection({required this.items});
+  final List<ActivityItem> items;
+
+  @override
+  State<_RecentActivitySection> createState() => _RecentActivitySectionState();
+}
+
+class _RecentActivitySectionState extends State<_RecentActivitySection> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+  String _filter = 'all';
+
+  static const _filters = [
+    ('all', 'All'),
+    ('published', 'Published'),
+    ('scheduled', 'Scheduled'),
+    ('updated', 'Updated'),
+    ('media', 'Media'),
+  ];
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  String _normalizedStatus(ActivityItem a) {
+    final s = (a.status ?? '').toLowerCase();
+    final desc = (a.description ?? '').toLowerCase();
+    final act = (a.action ?? '').toLowerCase();
+    if (s.contains('partially') || desc.contains('partially published')) return 'partially_published';
+    if (s == 'published' || act == 'published') return 'published';
+    if (s == 'scheduled' || act == 'scheduled' || desc.contains('scheduled')) return 'scheduled';
+    if (s == 'failed' || act == 'failed' || desc.contains('failed')) return 'failed';
+    return 'updated';
+  }
+
+  bool _matchesFilter(ActivityItem a) {
+    if (_filter == 'all') return true;
+    final norm = _normalizedStatus(a);
+    return switch (_filter) {
+      'published' => norm == 'published' || norm == 'partially_published',
+      'scheduled' => norm == 'scheduled',
+      'updated' => norm == 'updated' || norm == 'failed',
+      'media' => a.type == 'video' || a.type == 'calendar' || a.type == 'shared',
+      _ => true,
+    };
+  }
+
+  bool _matchesQuery(ActivityItem a) {
+    if (_query.isEmpty) return true;
+    final q = _query.toLowerCase();
+    return a.title.toLowerCase().contains(q) ||
+        (a.description?.toLowerCase().contains(q) ?? false) ||
+        (a.action?.toLowerCase().contains(q) ?? false);
+  }
+
+  String _summaryText(ActivityItem a) {
+    final raw = (a.description ?? '').trim();
+    if (raw.isEmpty) {
+      final act = (a.action ?? a.type).replaceAll('_', ' ').trim();
+      return act.isEmpty ? 'Updated' : act[0].toUpperCase() + act.substring(1);
+    }
+    var clean = raw.replaceFirst(RegExp(r'^Post is now in\s+', caseSensitive: false), '').trim();
+    clean = clean.replaceAll(RegExp(r'\s*\((v\d+)\)$'), r' · $1');
+    if (clean.isEmpty) return 'Updated';
+    return clean[0].toUpperCase() + clean.substring(1);
+  }
+
+  (IconData, Color) _iconFor(ActivityItem a) {
+    final norm = _normalizedStatus(a);
+    if (a.type == 'video') {
+      return norm == 'failed'
+          ? (Icons.error_outline_rounded, AppTheme.error)
+          : (Icons.movie_creation_outlined, AppTheme.primary);
+    }
+    if (a.type == 'calendar') return (Icons.calendar_month_outlined, AppTheme.accent);
+    if (a.type == 'shared') return (Icons.share_outlined, AppTheme.primary);
+    if (a.type == 'approval') return (Icons.verified_outlined, AppTheme.success);
+    if (a.type == 'task') return (Icons.task_alt_rounded, AppTheme.accent);
+
+    return switch (norm) {
+      'published' => (Icons.check_circle_outline_rounded, AppTheme.success),
+      'partially_published' => (Icons.published_with_changes_rounded, AppTheme.warning),
+      'scheduled' => (Icons.schedule_rounded, AppTheme.accent),
+      'failed' => (Icons.error_outline_rounded, AppTheme.error),
+      _ => (Icons.edit_note_rounded, AppTheme.textSecondary),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.items.isEmpty) {
+      return const SectionCard(child: Text('No activity yet.'));
+    }
+
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final activeBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
+    final filtered = widget.items.where((a) => _matchesFilter(a) && _matchesQuery(a)).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: AppDecorations.card(radius: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const Key('activity.searchInput'),
+            controller: _searchController,
+            onChanged: (v) => setState(() => _query = v.trim()),
+            style: TextStyle(fontSize: 13, color: AppTheme.textPrimary),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search activity...',
+              hintStyle: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+              prefixIcon: Icon(Icons.search_rounded, size: 17, color: AppTheme.textMuted),
+              prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              suffixIcon: _query.isNotEmpty
+                  ? IconButton(
+                      icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                    )
+                  : null,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              filled: true,
+              fillColor: AppTheme.surfaceElevated,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: AppTheme.borderSubtle),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: AppTheme.borderSubtle),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: AppTheme.primary),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (id, label) in _filters)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      key: Key('activity.filter.$id'),
+                      onTap: () => setState(() => _filter = id),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        height: 28,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _filter == id ? AppTheme.primary.withValues(alpha: 0.14) : AppTheme.surfaceElevated,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _filter == id ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.borderSubtle,
+                          ),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: _filter == id ? FontWeight.w600 : FontWeight.w500,
+                            color: _filter == id ? activeBlue : AppTheme.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Divider(color: AppTheme.borderSubtle, height: 1),
+          if (filtered.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: Text(
+                  'No matching activity.',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                ),
+              ),
+            )
+          else
+            for (var i = 0; i < filtered.length; i++) ...[
+              _ActivityRowTile(
+                item: filtered[i],
+                summary: _summaryText(filtered[i]),
+                iconData: _iconFor(filtered[i]),
+                onTap: filtered[i].resolvedRoute == null
+                    ? null
+                    : () => context.push(filtered[i].resolvedRoute!),
+              ),
+              if (i < filtered.length - 1)
+                Divider(color: AppTheme.borderSubtle, height: 1, indent: 46),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ActivityRowTile extends StatelessWidget {
+  const _ActivityRowTile({
+    required this.item,
+    required this.summary,
+    required this.iconData,
+    this.onTap,
+  });
+
+  final ActivityItem item;
+  final String summary;
+  final (IconData, Color) iconData;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color) = iconData;
+    final exactDate = item.timestamp != null
+        ? DateFormat('MMM d, HH:mm').format(item.timestamp!.toLocal())
+        : '';
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: AppDecorations.iconBadge(color, radius: 9),
+              child: Icon(icon, size: 17, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    summary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            if (exactDate.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Text(
+                exactDate,
+                style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+              ),
+            ],
+            if (onTap != null) ...[
+              const SizedBox(width: 2),
+              Icon(Icons.chevron_right_rounded, size: 16, color: AppTheme.textMuted),
+            ],
+          ],
+        ),
       ),
     );
   }
