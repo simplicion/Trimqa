@@ -1,14 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:go_router/go_router.dart';
+import 'package:social_studio_mobile/core/network/api_client.dart';
 import 'package:social_studio_mobile/core/native_engine/media_engine_service.dart';
 import 'package:social_studio_mobile/core/services/active_tasks_service.dart';
 import 'package:social_studio_mobile/core/services/push_notifications.dart';
+import 'package:social_studio_mobile/core/storage/key_value_store.dart';
+import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/core/widgets/common.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
 import 'package:social_studio_mobile/features/posts/post_composer_screen.dart';
@@ -1288,7 +1293,130 @@ void main() {
         tmp.deleteSync(recursive: true);
       }
     });
+
+    test('VideoAgentApi splits files >20 MB into multipart chunks with ETag tracking and complete', () async {
+      final tmp = Directory.systemTemp.createTempSync('trimqa_chunk_api_');
+      try {
+        final file = File('${tmp.path}/chunked_shoot.mp4');
+        const totalBytes = 35 * 1024 * 1024; // 35 MB -> 3 parts at 16 MB partSize (16 + 16 + 3)
+        final raf = file.openSync(mode: FileMode.write);
+        raf.truncateSync(totalBytes);
+        raf.closeSync();
+
+        final apiCalls = <(String method, String path, dynamic body)>[];
+        final chunkSizes = <int>[];
+        final kv = InMemoryKeyValueStore(const {
+          'auth.accessToken': 'tok_1',
+          'auth.refreshToken': 'ref_1',
+        });
+
+        final controlAdapter = _LambdaHttpAdapter((opts, stream) async {
+          dynamic decodedBody;
+          if (stream != null) {
+            final collected = <int>[];
+            await for (final c in stream) {
+              collected.addAll(c);
+            }
+            if (collected.isNotEmpty) {
+              decodedBody = jsonDecode(utf8.decode(collected));
+            }
+          } else {
+            decodedBody = opts.data;
+          }
+          apiCalls.add((opts.method, opts.path, decodedBody));
+          if (opts.path.endsWith('/uploads/multipart/start')) {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'success': true,
+                'key': 'video-agent-uploads/u1/mp1/chunked_shoot.mp4',
+                'uploadId': 'up_live_1',
+                'partSizeBytes': 16 * 1024 * 1024,
+                'parts': [
+                  {'partNumber': 1, 'uploadUrl': 'https://r2.test/part1'},
+                  {'partNumber': 2, 'uploadUrl': 'https://r2.test/part2'},
+                  {'partNumber': 3, 'uploadUrl': 'https://r2.test/part3'},
+                ],
+                'asset': {
+                  'key': 'video-agent-uploads/u1/mp1/chunked_shoot.mp4',
+                  'url': 'https://cdn.test/chunked_shoot.mp4',
+                  'category': 'video',
+                  'filename': 'chunked_shoot.mp4',
+                  'mimeType': 'video/mp4',
+                  'sizeBytes': totalBytes,
+                },
+              }),
+              201,
+              headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            );
+          }
+          if (opts.path.endsWith('/uploads/multipart/complete')) {
+            return ResponseBody.fromString(
+              jsonEncode({'success': true, 'key': 'video-agent-uploads/u1/mp1/chunked_shoot.mp4'}),
+              200,
+              headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            );
+          }
+          return ResponseBody.fromString('{}', 200);
+        });
+
+        final directDio = Dio()..httpClientAdapter = _LambdaHttpAdapter((opts, stream) async {
+          int byteLen = 0;
+          if (stream != null) {
+            await for (final c in stream) {
+              byteLen += c.length;
+            }
+          } else if (opts.data is List<int>) {
+            byteLen = (opts.data as List<int>).length;
+          }
+          chunkSizes.add(byteLen);
+          final idx = chunkSizes.length;
+          return ResponseBody.fromString(
+            '',
+            200,
+            headers: {
+              'etag': ['"etag_part_$idx"'],
+            },
+          );
+        });
+
+        final client = ApiClient(baseUrl: 'https://api.test', tokens: TokenStore(kv), adapter: controlAdapter);
+        final api = VideoAgentApi(client, directDio);
+        int lastSent = 0;
+
+        final asset = await api.uploadAttachment(
+          filePath: file.path,
+          filename: 'chunked_shoot.mp4',
+          onProgress: (sent, total) => lastSent = sent,
+        );
+
+        expect(asset.key, 'video-agent-uploads/u1/mp1/chunked_shoot.mp4');
+        expect(chunkSizes, [16 * 1024 * 1024, 16 * 1024 * 1024, 3 * 1024 * 1024]);
+        expect(lastSent, totalBytes);
+        final completeCall = apiCalls.firstWhere((c) => c.$2.endsWith('/uploads/multipart/complete'));
+        final partsSent = (completeCall.$3 as Map)['parts'] as List;
+        expect(partsSent, hasLength(3));
+        expect(partsSent[0]['etag'], '"etag_part_1"');
+      } finally {
+        tmp.deleteSync(recursive: true);
+      }
+    });
   });
+}
+
+class _LambdaHttpAdapter implements HttpClientAdapter {
+  _LambdaHttpAdapter(this._handler);
+  final Future<ResponseBody> Function(RequestOptions options, Stream<List<int>>? requestStream) _handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) =>
+      _handler(options, requestStream);
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _CapturingVideoAgentApi extends _FakeVideoAgentApi {

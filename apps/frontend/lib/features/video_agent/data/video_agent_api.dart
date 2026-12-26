@@ -7,9 +7,10 @@ import '../../../core/network/api_client.dart';
 import '../models/video_agent_models.dart';
 
 class VideoAgentApi {
-  VideoAgentApi(this._client);
+  VideoAgentApi(this._client, [this._directDioOverride]);
 
   final ApiClient _client;
+  final Dio? _directDioOverride;
   static const _base = '/api/v1/video-agent';
 
   Future<VideoAgentAccountsSnapshot> fetchAccounts({String? projectId}) async {
@@ -186,13 +187,14 @@ class VideoAgentApi {
               headers[entry.key.toString()] = entry.value;
             }
           }
-          final directDio = Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 30),
-              sendTimeout: const Duration(minutes: 20),
-              receiveTimeout: const Duration(minutes: 5),
-            ),
-          );
+          final directDio = _directDioOverride ??
+              Dio(
+                BaseOptions(
+                  connectTimeout: const Duration(seconds: 30),
+                  sendTimeout: const Duration(minutes: 20),
+                  receiveTimeout: const Duration(minutes: 5),
+                ),
+              );
           final Object payload = (!kIsWeb && filePath.isNotEmpty)
               ? File(filePath).openRead()
               : (fileBytes ?? const <int>[]);
@@ -253,13 +255,14 @@ class VideoAgentApi {
       return null;
     }
 
-    final chunkDio = Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 30),
-        sendTimeout: const Duration(minutes: 10),
-        receiveTimeout: const Duration(minutes: 3),
-      ),
-    );
+    final chunkDio = _directDioOverride ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 30),
+            sendTimeout: const Duration(minutes: 10),
+            receiveTimeout: const Duration(minutes: 3),
+          ),
+        );
 
     final raf = await File(filePath).open();
     final completedParts = <Map<String, dynamic>>[];
