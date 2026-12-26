@@ -58,6 +58,8 @@ RUN npm install -g \
     && curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh \
     && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python uv tool install --python 3.12 mistral-vibe \
     && chmod -R a+rX /opt/uv-tools /opt/uv-python \
+    && npm cache clean --force \
+    && rm -rf /root/.npm /root/.cache /tmp/* \
     && claude --version \
     && agy --version \
     && devin --version \

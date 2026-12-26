@@ -29,6 +29,7 @@ import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
 import '../shared_content/shared_content_screen.dart';
 import '../trend_lab/trend_lab_sheet.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/cli_agents_sheet.dart';
 import 'home_upcoming_calendar.dart';
 
@@ -540,16 +541,27 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         },
                       ),
                     ],
-                    _ProfileSheetTile(
-                      key: const Key('profile.configureCliAgents'),
-                      icon: Icons.hub_rounded,
-                      iconColor: AppTheme.primary,
-                      title: 'Configure CLI Agents',
-                      subtitle:
-                          'Connect & search AI engines (Antigravity, Claude, Codex, Kilo, Copilot...)',
-                      onTap: () {
-                        Navigator.of(sheetContext).pop();
-                        CliAgentsManagerSheet.showManager(context, projectId: project?.id);
+                    Consumer(
+                      builder: (ctx, tileRef, _) {
+                        final cliSnap = tileRef.watch(videoAgentAccountsProvider).valueOrNull;
+                        final totalCount = cliSnap?.accounts.length ?? 9;
+                        final connectedCount = cliSnap?.accounts.where((a) => a.connected).length ?? 0;
+                        final cliSub = cliSnap == null
+                            ? 'Connect & search AI engines (Antigravity, Claude, Codex, Kilo, Copilot...)'
+                            : (connectedCount == 0
+                                ? '0 of $totalCount connected · Tap to link free AI CLI'
+                                : '$connectedCount of $totalCount connected · Auto-failover on');
+                        return _ProfileSheetTile(
+                          key: const Key('profile.configureCliAgents'),
+                          icon: Icons.hub_rounded,
+                          iconColor: AppTheme.primary,
+                          title: 'Configure CLI Agents',
+                          subtitle: cliSub,
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            CliAgentsManagerSheet.showManager(context, projectId: project?.id);
+                          },
+                        );
                       },
                     ),
                     _ProfileSheetTile(

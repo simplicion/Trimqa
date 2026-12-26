@@ -180,6 +180,23 @@ router.post('/accounts/:provider/auth/complete', async (req: AuthenticatedReques
     }
 });
 
+router.get('/auth-sessions/:sessionId/status', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const provider = req.query.provider ? normalizeProvider(String(req.query.provider)) : undefined;
+        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const status = await getAgentAuthSessionStatus({
+            userId,
+            provider,
+            sessionId: String(req.params.sessionId || ''),
+            projectId,
+        });
+        return res.json({ success: true, ...status });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
 router.get('/accounts/:provider/auth/:sessionId/status', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);

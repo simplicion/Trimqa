@@ -330,10 +330,15 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
             { apiKey: 'sk-proj-codex-test' },
             'api_key'
         );
+        assert.equal(codexMat.env.AGENT_PROVIDER, 'CODEX_CLI');
+        assert.equal(codexMat.env.HOME, '/home/renderuser');
+        assert.equal(codexMat.env.CODEX_HOME, '/home/renderuser/.codex');
         assert.equal(codexMat.env.OPENAI_API_KEY, 'sk-proj-codex-test');
         assert.equal(codexMat.env.CODEX_API_KEY, 'sk-proj-codex-test');
 
         const kiloMat = await kiloCodeAdapter.prepareCredentials(tmpRoot, { mode: 'free_tier' }, 'free_tier');
+        assert.equal(kiloMat.env.AGENT_PROVIDER, 'KILO_CODE');
+        assert.equal(kiloMat.env.HOME, '/home/renderuser');
         assert.equal(typeof kiloMat.captureUpdatedBundle, 'function');
 
         const copilotMat = await githubCopilotAdapter.prepareCredentials(
@@ -341,6 +346,9 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
             { apiKey: 'gho_copilot_token' },
             'api_key'
         );
+        assert.equal(copilotMat.env.AGENT_PROVIDER, 'GITHUB_COPILOT');
+        assert.equal(copilotMat.env.HOME, '/home/renderuser');
+        assert.equal(copilotMat.env.COPILOT_HOME, '/home/renderuser/.copilot');
         assert.equal(copilotMat.env.COPILOT_GITHUB_TOKEN, 'gho_copilot_token');
         assert.equal(copilotMat.env.GH_TOKEN, 'gho_copilot_token');
 
@@ -349,9 +357,17 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
             { apiKey: 'AIzaTestGeminiCliKey' },
             'api_key'
         );
+        assert.equal(geminiMat.env.AGENT_PROVIDER, 'GEMINI_CLI');
+        assert.equal(geminiMat.env.HOME, '/home/renderuser');
         assert.equal(geminiMat.env.GEMINI_API_KEY, 'AIzaTestGeminiCliKey');
+        const geminiTrust = JSON.parse(
+            await fs.promises.readFile(path.join(tmpRoot, '.gemini', 'trustedFolders.json'), 'utf8')
+        );
+        assert.equal(geminiTrust['/workspace/project'], 'TRUST_FOLDER');
 
         const opencodeFree = await opencodeAdapter.prepareCredentials(tmpRoot, { mode: 'free_tier' }, 'free_tier');
+        assert.equal(opencodeFree.env.AGENT_PROVIDER, 'OPENCODE');
+        assert.equal(opencodeFree.env.HOME, '/home/renderuser');
         assert.equal(opencodeFree.env.OPENCODE_DISABLE_AUTOUPDATE, '1');
 
         const opencodeOr = await opencodeAdapter.prepareCredentials(
@@ -366,6 +382,8 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
             { apiKey: 'mistral_key_test' },
             'api_key'
         );
+        assert.equal(vibeMat.env.AGENT_PROVIDER, 'MISTRAL_VIBE');
+        assert.equal(vibeMat.env.HOME, '/home/renderuser');
         assert.equal(vibeMat.env.MISTRAL_API_KEY, 'mistral_key_test');
     } finally {
         await fs.promises.rm(tmpRoot, { recursive: true, force: true });

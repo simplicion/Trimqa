@@ -508,7 +508,7 @@ export async function startAgentAuthSession(params: {
 
 export async function getAgentAuthSessionStatus(params: {
     userId: string;
-    provider: VideoAgentProvider;
+    provider?: VideoAgentProvider;
     sessionId: string;
     projectId?: string | null;
 }) {
@@ -518,7 +518,7 @@ export async function getAgentAuthSessionStatus(params: {
         where: {
             id: params.sessionId,
             userId: params.userId,
-            provider: params.provider,
+            ...(params.provider ? { provider: params.provider } : {}),
             ...(requestedProjectId ? { projectId: requestedProjectId } : {}),
         },
     });
@@ -526,6 +526,7 @@ export async function getAgentAuthSessionStatus(params: {
         throw new VideoAgentError(404, 'AUTH_SESSION_NOT_FOUND', 'Authorization session not found.');
     }
 
+    const resolvedProvider = normalizeProvider(String(params.provider || session.provider));
     const deviceCode = extractDeviceCodeFromError(session.error);
     const errorMessage = deviceCode ? null : session.error || null;
     let account: PublicAgentAccount | null = null;
@@ -536,17 +537,17 @@ export async function getAgentAuthSessionStatus(params: {
                 userId_projectId_provider: {
                     userId: params.userId,
                     projectId: scopedProjectId,
-                    provider: params.provider,
+                    provider: resolvedProvider,
                 },
             },
             select: PUBLIC_ACCOUNT_SELECT,
         });
-        if (row) account = toPublicAccount(params.provider, row);
+        if (row) account = toPublicAccount(resolvedProvider, row);
     }
 
     return {
         sessionId: session.id,
-        provider: params.provider,
+        provider: resolvedProvider,
         status: String(session.status),
         authUrl: session.authUrl || null,
         deviceCode,

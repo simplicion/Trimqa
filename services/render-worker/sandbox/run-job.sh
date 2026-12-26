@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Expected environment (passed strictly per-job by host render-worker):
-#   AGENT_PROVIDER   = CLAUDE_CODE | ANTIGRAVITY | DEVIN
+#   AGENT_PROVIDER   = ANTIGRAVITY | CLAUDE_CODE | DEVIN | CODEX_CLI | KILO_CODE | GITHUB_COPILOT | GEMINI_CLI | OPENCODE | MISTRAL_VIBE
 #   JOB_ID           = uuid
 #   REQUEST_JSON     = /workspace/REQUEST.json
 #   OUT_DIR          = /workspace/out
@@ -163,6 +163,10 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   GEMINI_CLI)
     if command -v gemini >/dev/null 2>&1; then
+      mkdir -p "${HOME:-/home/renderuser}/.gemini"
+      if [ ! -f "${HOME:-/home/renderuser}/.gemini/trustedFolders.json" ]; then
+        printf '{"/workspace/project":"TRUST_FOLDER"}\n' > "${HOME:-/home/renderuser}/.gemini/trustedFolders.json"
+      fi
       gemini -p "$(cat "$PROMPT_FILE")" --approval-mode=yolo </dev/null
       AGENT_EXIT=$?
     else
@@ -172,7 +176,7 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   OPENCODE)
     if command -v opencode >/dev/null 2>&1; then
-      opencode run --auto "$(cat "$PROMPT_FILE")" </dev/null
+      opencode run --standalone --auto "$(cat "$PROMPT_FILE")" </dev/null
       AGENT_EXIT=$?
     else
       echo "ERROR: opencode CLI is not installed in sandbox image." >&2

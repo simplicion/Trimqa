@@ -23,9 +23,19 @@ function createCliAdapter(spec: ExtraCliAdapterSpec): AgentProviderAdapter {
             authMode: string
         ): Promise<SandboxCredentialMaterial> {
             const normalizedMode = String(authMode || '').toLowerCase();
-            const env: Record<string, string> = { ...(spec.staticEnv || {}) };
+            const env: Record<string, string> = {
+                AGENT_PROVIDER: spec.provider,
+                HOME: '/home/renderuser',
+                XDG_DATA_HOME: '/home/renderuser/.local/share',
+                XDG_CONFIG_HOME: '/home/renderuser/.config',
+                ...(spec.staticEnv || {}),
+            };
             const apiKey = typeof bundle.apiKey === 'string' ? bundle.apiKey.trim() : '';
             const homeTarB64 = typeof bundle.homeTarB64 === 'string' ? bundle.homeTarB64.trim() : '';
+
+            if (spec.seedHomeFiles) {
+                spec.seedHomeFiles(homeDir, bundle);
+            }
 
             if (normalizedMode === 'api_key' && apiKey) {
                 for (const keyName of spec.apiKeyEnvNames) {
@@ -82,7 +92,7 @@ export const codexCliAdapter = createCliAdapter({
     provider: 'CODEX_CLI',
     tarPrefix: 'codex',
     apiKeyEnvNames: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
-    staticEnv: { CODEX_HOME: '/root/.codex' },
+    staticEnv: { CODEX_HOME: '/home/renderuser/.codex' },
     captureTarOnHomeAuth: true,
     seedHomeFiles: (homeDir, bundle) => {
         if (typeof bundle.authJson === 'string' && bundle.authJson.trim()) {
@@ -105,6 +115,7 @@ export const githubCopilotAdapter = createCliAdapter({
     provider: 'GITHUB_COPILOT',
     tarPrefix: 'copilot',
     apiKeyEnvNames: ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'],
+    staticEnv: { COPILOT_HOME: '/home/renderuser/.copilot' },
     captureTarOnHomeAuth: true,
 });
 
@@ -113,6 +124,21 @@ export const geminiCliAdapter = createCliAdapter({
     tarPrefix: 'gemini',
     apiKeyEnvNames: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     captureTarOnHomeAuth: true,
+    seedHomeFiles: (homeDir) => {
+        const geminiDir = path.join(homeDir, '.gemini');
+        fs.mkdirSync(geminiDir, { recursive: true });
+        const trustPath = path.join(geminiDir, 'trustedFolders.json');
+        let existing: Record<string, string> = {};
+        try {
+            if (fs.existsSync(trustPath)) {
+                existing = JSON.parse(fs.readFileSync(trustPath, 'utf8'));
+            }
+        } catch {
+            existing = {};
+        }
+        existing['/workspace/project'] = 'TRUST_FOLDER';
+        fs.writeFileSync(trustPath, JSON.stringify(existing), { mode: 0o600 });
+    },
 });
 
 export const opencodeAdapter = createCliAdapter({

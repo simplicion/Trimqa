@@ -42,10 +42,20 @@ pnpm install --frozen-lockfile || pnpm install
 pnpm db:generate
 (cd services/render-worker && npm install --no-audit --no-fund)
 
-echo "=== [4/5] Building pre-warmed sandbox image (trimqa/render-sandbox:latest) ==="
+echo "=== [4/5] Reclaiming Docker/APT space & building sandbox image (trimqa/render-sandbox:latest) ==="
+sudo apt-get clean || true
+sudo rm -rf /var/lib/apt/lists/* /tmp/trimqa-render-* /tmp/trimqa-auth-* || true
+sudo docker container prune -f || true
+sudo docker image prune -af || true
+sudo docker builder prune -af || true
+df -h /
+
 sudo docker build -t trimqa/render-sandbox:latest \
   -f services/render-worker/sandbox/Dockerfile.sandbox \
   services/render-worker/sandbox
+
+sudo docker builder prune -af || true
+df -h /
 
 echo "=== [5/5] Starting render-worker via PM2 ==="
 if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
