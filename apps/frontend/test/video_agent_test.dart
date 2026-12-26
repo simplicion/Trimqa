@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:go_router/go_router.dart';
 import 'package:social_studio_mobile/core/services/active_tasks_service.dart';
 import 'package:social_studio_mobile/core/services/push_notifications.dart';
 import 'package:social_studio_mobile/core/widgets/common.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
+import 'package:social_studio_mobile/features/posts/post_composer_screen.dart';
+import 'package:social_studio_mobile/features/projects/project_provider.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
 import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
@@ -912,11 +915,16 @@ void main() {
         status: 'COMPLETED',
         progressPercent: 100,
         outputVideoUrl: 'https://cdn.example.com/final.mp4',
+        socialTitle: 'Ready Title',
+        socialCaption: 'Ready Caption #reels',
       );
 
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(_CapturingVideoAgentApi()),
+          ],
+          child: const MaterialApp(
             home: VideoRenderPlayerScreen(job: job),
           ),
         ),
@@ -1001,6 +1009,150 @@ void main() {
       expect(find.text('creator.claude@gmail.com'), findsOneWidget);
       expect(find.text('creator.devin@company.io'), findsOneWidget);
     });
+
+    testWidgets('Create2dVideoSheet shows Auto Volume Stabilization toggle ON by default and submits stabilizeVolume flag',
+        (tester) async {
+      final snap = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            accountLabel: 'creator@trimqa.app',
+          ),
+        ],
+      );
+
+      final api = _CapturingVideoAgentApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(api),
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+            videoAgentStylesProvider.overrideWith((ref) async => const []),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+          ],
+          child: MaterialApp(
+            home: Scaffold(body: Create2dVideoSheet(snapshot: snap, projectId: 'p1')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final toggleFinder = find.byKey(const Key('videoAgent.stabilizeVolumeToggle'));
+      await tester.ensureVisible(toggleFinder);
+      expect(tester.widget<Switch>(toggleFinder).value, isTrue);
+
+      await tester.tap(toggleFinder);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggleFinder).value, isFalse);
+
+      await tester.enterText(find.byType(TextField).first, 'Animate a 30s tutorial video');
+      await tester.tap(find.text('Create Video'));
+      await tester.pumpAndSettle();
+
+      expect(api.lastInstructions?['stabilizeVolume'], isFalse);
+    });
+
+    testWidgets('Post button from VideoRenderPlayerScreen generates AI Title & Caption instead of pasting raw render prompt',
+        (tester) async {
+      final api = _CapturingVideoAgentApi();
+      const rawPrompt =
+          'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, synchronized high-contrast captions, and subtle background pulse while keeping my spoken voice clear.';
+
+      expect(looksLikeRenderDirectivePrompt(rawPrompt), isTrue);
+
+      const job = VideoRenderJob(
+        id: 'job_post_1',
+        provider: VideoAgentProvider.antigravity,
+        prompt: rawPrompt,
+        status: 'COMPLETED',
+        progressPercent: 100,
+        outputVideoUrl: 'https://cdn.example.com/final.mp4',
+      );
+
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (ctx, _) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => openSocialPostWithVideo(ctx, job),
+                child: const Text('Go Post'),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/posts/new',
+            builder: (_, s) {
+              final extra = s.extra is Map ? (s.extra as Map).cast<String, dynamic>() : const <String, dynamic>{};
+              return PostComposerScreen(
+                projectId: s.uri.queryParameters['projectId'],
+                prefill: extra,
+              );
+            },
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(api),
+            activeProjectProvider.overrideWithValue(const AsyncData(null)),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.tap(find.text('Go Post'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Enhance my attached video clip'), findsNothing);
+      expect(find.text('Why Viewers Drop in 3 Seconds'), findsOneWidget);
+      expect(find.textContaining('Fix your opening 3 seconds'), findsOneWidget);
+    });
   });
+}
+
+class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
+  Map<String, dynamic>? lastInstructions;
+
+  @override
+  Future<VideoRenderJob> createJob({
+    required String prompt,
+    VideoAgentProvider? provider = VideoAgentProvider.claudeCode,
+    String? projectId,
+    String? calendarPieceId,
+    String? styleId,
+    List<String>? skillIds = const [],
+    List<UploadedVideoAsset>? sourceAssets = const [],
+    Map<String, dynamic>? instructions = const {},
+  }) async {
+    lastInstructions = instructions;
+    return VideoRenderJob(
+      id: 'job_created_1',
+      projectId: projectId,
+      provider: provider ?? VideoAgentProvider.antigravity,
+      prompt: prompt,
+      status: 'QUEUED',
+      progressPercent: 10,
+    );
+  }
+
+  @override
+  Future<({String title, String caption})> generateSocialCopy(
+    String jobId, {
+    String? projectId,
+    bool force = false,
+  }) async {
+    return (
+      title: 'Why Viewers Drop in 3 Seconds',
+      caption: 'Fix your opening 3 seconds to stop the swipe.\n\nSave this & follow for more. #creators',
+    );
+  }
 }
 

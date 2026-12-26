@@ -26,6 +26,7 @@ import {
     deleteUserRenderJob,
     disconnectAgentProvider,
     getUserRenderJob,
+    generateSocialCopyForJob,
     listUserAgentAccounts,
     listUserRenderJobs,
     normalizeProvider,
@@ -663,6 +664,24 @@ router.get('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
         const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
         const job = await getUserRenderJob({ userId, jobId: String(req.params.id), projectId });
         return res.json({ success: true, job });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/jobs/:id/social-copy', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const projectId = (req.body?.projectId ?? req.query.projectId)
+            ? String(req.body?.projectId ?? req.query.projectId)
+            : undefined;
+        const copy = await generateSocialCopyForJob({
+            userId,
+            jobId: String(req.params.id),
+            projectId,
+            force: req.body?.force === true,
+        });
+        return res.json({ success: true, ...copy });
     } catch (err) {
         return handleError(res, err);
     }

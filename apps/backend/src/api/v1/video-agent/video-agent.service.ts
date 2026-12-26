@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '@workspace/db';
-import { deleteObjectFromR2, isR2Configured } from '../../../services/storage/r2-storage';
+import { deleteObjectFromR2, getR2ObjectStream, isR2Configured } from '../../../services/storage/r2-storage';
 import { sendPushToUser } from '../../../services/push/fcm.service';
 import { redis } from '../../../config/redis';
 import {
@@ -805,6 +805,8 @@ export async function createRenderJob(params: {
 }
 
 export function toPublicJob(row: any) {
+    const ins = row?.instructions && typeof row.instructions === 'object' ? (row.instructions as Record<string, any>) : {};
+    const socialCopy = ins.generatedSocialCopy && typeof ins.generatedSocialCopy === 'object' ? ins.generatedSocialCopy : null;
     return {
         id: row.id,
         provider: row.provider,
@@ -814,6 +816,8 @@ export function toPublicJob(row: any) {
         calendarPieceId: row.calendarPieceId || null,
         prompt: row.prompt,
         instructions: row.instructions || {},
+        socialTitle: typeof socialCopy?.title === 'string' && socialCopy.title.trim() ? socialCopy.title.trim() : null,
+        socialCaption: typeof socialCopy?.caption === 'string' && socialCopy.caption.trim() ? socialCopy.caption.trim() : null,
         status: row.status,
         progressPercent: Number(row.progressPercent || 0),
         progressMessage: row.progressMessage || null,
@@ -1232,6 +1236,342 @@ export async function reviseRenderJob(params: {
     });
 }
 
+export function isRenderDirectiveText(raw: string): boolean {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return true;
+    const markers = [
+        'enhance my attached video clip',
+        'crisp 2d motion graphics',
+        'dynamic hook framing',
+        'animated visual callout cards',
+        'synchronized high-contrast captions',
+        'while keeping my spoken voice clear',
+        'render this 2d motion video',
+        'use remotion',
+        'render-final',
+    ];
+    let hits = 0;
+    for (const m of markers) {
+        if (s.includes(m)) hits++;
+    }
+    return hits >= 2 || s.startsWith('enhance my attached');
+}
+
+function buildDeterministicSocialCopy(params: {
+    transcriptText?: string | null;
+    prompt?: string | null;
+    piece?: any;
+    brandVoice?: any;
+    project?: any;
+}): { title: string; caption: string } {
+    const transcript = String(params.transcriptText || '').replace(/\s+/g, ' ').trim();
+    const pieceHeadline = String(params.piece?.headline || '').trim();
+    const pieceHook = String(params.piece?.videoScriptOrHooks || '').trim();
+    const pieceBody = String(params.piece?.adCopyFull || '').trim();
+    const cleanPrompt = isRenderDirectiveText(String(params.prompt || '')) ? '' : String(params.prompt || '').trim();
+
+    let title = pieceHeadline;
+    if (!title && transcript) {
+        const firstSentence = transcript.split(/[.!?\n]/).map((s) => s.trim()).find((s) => s.length >= 6) || transcript;
+        title = firstSentence.slice(0, 68).trim();
+    }
+    if (!title && pieceHook) {
+        title = pieceHook.split(/[.!?\n]/)[0].slice(0, 68).trim();
+    }
+    if (!title && cleanPrompt) {
+        title = cleanPrompt.split(/[.!?\n]/)[0].slice(0, 68).trim();
+    }
+    if (!title) {
+        const brandName = String(params.project?.name || '').trim();
+        title = brandName ? `${brandName} — Key Takeaways` : 'Quick Insights Worth Watching';
+    }
+    if (title.length > 72) title = title.slice(0, 69).trim() + '...';
+
+    const hashtags: string[] = Array.isArray(params.brandVoice?.defaultHashtags)
+        ? params.brandVoice.defaultHashtags.map((h: any) => String(h).trim()).filter(Boolean).slice(0, 4)
+        : [];
+    const pieceTags = String(params.piece?.hashtagsResearched || '')
+        .split(/\s+/)
+        .filter((t) => t.startsWith('#'))
+        .slice(0, 4);
+    const mergedTags = Array.from(new Set([...pieceTags, ...hashtags, '#reels', '#shorts', '#creators'])).slice(0, 5);
+
+    const cta =
+        String(params.piece?.callToAction || '').trim() ||
+        (Array.isArray(params.brandVoice?.standardCtas) && params.brandVoice.standardCtas[0]
+            ? String(params.brandVoice.standardCtas[0]).trim()
+            : 'Save this for later & follow for more.');
+
+    const coreLine = pieceBody || transcript.slice(0, 320).trim() || cleanPrompt || title;
+    const caption = [title, '', coreLine !== title ? coreLine : '', '', cta, '', mergedTags.join(' ')]
+        .filter((l, idx, arr) => l !== '' || (idx > 0 && arr[idx - 1] !== ''))
+        .join('\n')
+        .trim();
+
+    return { title, caption };
+}
+
+async function readStreamUpTo(stream: NodeJS.ReadableStream, maxBytes: number): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    return new Promise((resolve, reject) => {
+        stream.on('data', (chunk: Buffer | string) => {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            if (total + buf.length > maxBytes) {
+                const remain = Math.max(0, maxBytes - total);
+                if (remain > 0) chunks.push(buf.subarray(0, remain));
+                (stream as any).destroy?.();
+                resolve(Buffer.concat(chunks));
+                return;
+            }
+            chunks.push(buf);
+            total += buf.length;
+        });
+        stream.on('end', () => resolve(Buffer.concat(chunks)));
+        stream.on('error', reject);
+    });
+}
+
+async function fetchJobVideoSampleBuffer(row: any): Promise<Buffer | null> {
+    const MAX_SAMPLE_BYTES = 16 * 1024 * 1024;
+    try {
+        if (row?.outputVideoKey && isR2Configured()) {
+            const obj = await getR2ObjectStream(String(row.outputVideoKey));
+            if (obj?.Body) {
+                const buf = await readStreamUpTo(obj.Body as NodeJS.ReadableStream, MAX_SAMPLE_BYTES);
+                if (buf.length > 2048) return buf;
+            }
+        }
+    } catch {}
+    try {
+        if (row?.outputVideoUrl) {
+            const res = await fetch(String(row.outputVideoUrl), { signal: AbortSignal.timeout(12_000) });
+            if (res.ok) {
+                const ab = await res.arrayBuffer();
+                if (ab.byteLength > 2048 && ab.byteLength <= MAX_SAMPLE_BYTES) {
+                    return Buffer.from(ab);
+                }
+            }
+        }
+    } catch {}
+    return null;
+}
+
+async function transcribeVideoSampleIfNeeded(row: any, existingTranscript: string): Promise<string> {
+    if (existingTranscript && existingTranscript.length >= 20) return existingTranscript;
+    if (process.env.NODE_ENV === 'test') return existingTranscript;
+
+    const openaiKey = (process.env.OPENAI_API_KEY || '').trim();
+    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!openaiKey && !geminiKey) return existingTranscript;
+
+    const buf = await fetchJobVideoSampleBuffer(row);
+    if (!buf) return existingTranscript;
+
+    if (openaiKey && buf.length <= 24 * 1024 * 1024) {
+        try {
+            const fd = new FormData();
+            fd.append('file', new Blob([new Uint8Array(buf)], { type: 'video/mp4' }), 'video.mp4');
+            fd.append('model', 'whisper-1');
+            fd.append('response_format', 'json');
+            const wRes = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${openaiKey}` },
+                body: fd,
+                signal: AbortSignal.timeout(20_000),
+            });
+            if (wRes.ok) {
+                const wJson: any = await wRes.json().catch(() => null);
+                const t = String(wJson?.text || '').replace(/\s+/g, ' ').trim();
+                if (t.length >= 12) return t.slice(0, 2500);
+            }
+        } catch {}
+    }
+
+    if (geminiKey && buf.length <= 14 * 1024 * 1024) {
+        try {
+            const gRes = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [
+                            {
+                                parts: [
+                                    { inlineData: { mimeType: 'video/mp4', data: buf.toString('base64') } },
+                                    { text: 'Extract all spoken speech and main on-screen headline text from this video as concise plain text.' },
+                                ],
+                            },
+                        ],
+                    }),
+                    signal: AbortSignal.timeout(20_000),
+                },
+            );
+            if (gRes.ok) {
+                const gJson: any = await gRes.json().catch(() => null);
+                const t = String(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').replace(/\s+/g, ' ').trim();
+                if (t.length >= 12) return t.slice(0, 2500);
+            }
+        } catch {}
+    }
+
+    return existingTranscript;
+}
+
+export async function generateSocialCopyForJob(params: {
+    userId: string;
+    jobId: string;
+    projectId?: string | null;
+    force?: boolean;
+}): Promise<{ title: string; caption: string }> {
+    const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
+    const row = await db.videoRenderJob.findFirst({
+        where: {
+            id: params.jobId,
+            userId: params.userId,
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        },
+    });
+    if (!row) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
+    }
+
+    const ins: Record<string, any> =
+        row.instructions && typeof row.instructions === 'object' ? { ...(row.instructions as Record<string, any>) } : {};
+
+    const cached = ins.generatedSocialCopy;
+    if (
+        !params.force &&
+        cached &&
+        typeof cached.title === 'string' &&
+        typeof cached.caption === 'string' &&
+        cached.title.trim().length > 2 &&
+        cached.caption.trim().length > 10 &&
+        !isRenderDirectiveText(cached.caption)
+    ) {
+        return { title: cached.title.trim(), caption: cached.caption.trim() };
+    }
+
+    const [piece, project, brandVoice] = await Promise.all([
+        row.calendarPieceId
+            ? db.calendarContentPiece?.findUnique?.({ where: { id: row.calendarPieceId } }).catch(() => null)
+            : Promise.resolve(null),
+        row.projectId
+            ? db.project?.findUnique?.({ where: { id: row.projectId }, select: { id: true, name: true, description: true } }).catch(() => null)
+            : Promise.resolve(null),
+        row.projectId
+            ? db.brandVoiceProfile?.findFirst?.({ where: { projectId: row.projectId } }).catch(() => null)
+            : Promise.resolve(null),
+    ]);
+
+    let transcriptText = String(ins.transcriptText || ins.videoScript || ins.voiceoverScript || '').trim();
+    if (!transcriptText && row.status === 'COMPLETED') {
+        transcriptText = await transcribeVideoSampleIfNeeded(row, transcriptText);
+        if (transcriptText) {
+            ins.transcriptText = transcriptText;
+        }
+    }
+
+    const cleanTopic = isRenderDirectiveText(String(row.prompt || '')) ? '' : String(row.prompt || '').trim();
+    const systemPrompt = [
+        'You write high-converting social video titles and captions for Instagram Reels, YouTube Shorts, Facebook Reels, and LinkedIn.',
+        'CRITICAL: NEVER echo, paraphrase, or mention video editing/rendering instructions (such as "Enhance my attached video clip", "2D motion graphics", "callout cards", or camera/render directives).',
+        'Return strictly JSON with two keys: "title" (4-10 punchy words, max 72 chars, no surrounding quotes) and "caption" (scroll-stopping opening hook, 2-3 concise value sentences based strictly on what the video says, clear CTA, and 3-5 relevant hashtags at the end).',
+    ].join('\n');
+
+    const userContext = JSON.stringify({
+        spokenTranscript: transcriptText || null,
+        plannedHeadline: piece?.headline || null,
+        plannedScriptOrHook: piece?.videoScriptOrHooks || null,
+        plannedCopy: piece?.adCopyFull || null,
+        creatorTopic: cleanTopic || null,
+        brandName: project?.name || null,
+        brandDescription: project?.description || null,
+        tone: brandVoice?.tone || null,
+        targetAudience: brandVoice?.targetAudience || null,
+        defaultHashtags: brandVoice?.defaultHashtags || [],
+        standardCtas: brandVoice?.standardCtas || [],
+        forbiddenWords: brandVoice?.forbiddenWords || [],
+    });
+
+    let generated: { title: string; caption: string } | null = null;
+    const openaiKey = (process.env.OPENAI_API_KEY || '').trim();
+    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+
+    if (openaiKey && process.env.NODE_ENV !== 'test') {
+        try {
+            const res = await fetch('https://api.openai.com/v1/chat/completions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openaiKey}` },
+                body: JSON.stringify({
+                    model: 'gpt-4o-mini',
+                    response_format: { type: 'json_object' },
+                    temperature: 0.55,
+                    messages: [
+                        { role: 'system', content: systemPrompt },
+                        { role: 'user', content: userContext },
+                    ],
+                }),
+                signal: AbortSignal.timeout(15_000),
+            });
+            if (res.ok) {
+                const j: any = await res.json();
+                const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+                if (parsed?.title && parsed?.caption && !isRenderDirectiveText(parsed.caption)) {
+                    generated = {
+                        title: String(parsed.title).trim().slice(0, 90),
+                        caption: String(parsed.caption).trim().slice(0, 2200),
+                    };
+                }
+            }
+        } catch {}
+    }
+
+    if (!generated && geminiKey && process.env.NODE_ENV !== 'test') {
+        try {
+            const res = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        generationConfig: { responseMimeType: 'application/json', temperature: 0.55 },
+                        contents: [{ parts: [{ text: `${systemPrompt}\n\nContext:\n${userContext}` }] }],
+                    }),
+                    signal: AbortSignal.timeout(15_000),
+                },
+            );
+            if (res.ok) {
+                const j: any = await res.json();
+                const parsed = JSON.parse(j?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+                if (parsed?.title && parsed?.caption && !isRenderDirectiveText(parsed.caption)) {
+                    generated = {
+                        title: String(parsed.title).trim().slice(0, 90),
+                        caption: String(parsed.caption).trim().slice(0, 2200),
+                    };
+                }
+            }
+        } catch {}
+    }
+
+    if (!generated) {
+        generated = buildDeterministicSocialCopy({ transcriptText, prompt: row.prompt, piece, brandVoice, project });
+    }
+
+    ins.generatedSocialCopy = {
+        ...generated,
+        generatedAt: new Date().toISOString(),
+    };
+    await db.videoRenderJob.update({
+        where: { id: row.id },
+        data: { instructions: ins },
+    }).catch(() => {});
+
+    return generated;
+}
+
 export async function notifyJobOutcome(job: {
     id: string;
     userId: string;
@@ -1255,6 +1595,10 @@ export async function notifyJobOutcome(job: {
     }
 
     if (job.status === 'COMPLETED') {
+        await generateSocialCopyForJob({
+            userId: job.userId,
+            jobId: job.id,
+        }).catch(() => {});
         if (handledByCalendarAuto) return; // Calendar automation already sent rich auto-scheduled/published push
         await sendPushToUser({
             userId: job.userId,

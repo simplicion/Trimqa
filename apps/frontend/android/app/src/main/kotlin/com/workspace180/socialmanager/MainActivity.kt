@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import com.workspace180.socialmanager.mediaengine.MediaEnginePlugin
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 import android.content.ContentValues
@@ -114,11 +115,43 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/video_downloads")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    VideoDownloadService.attachEventSink(events)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    VideoDownloadService.attachEventSink(null)
+                }
+            })
+
         // Stable install key for device-slot reuse after a reinstall. ANDROID_ID (API 26+) is scoped to this app's
         // signing key + user + device and survives uninstall/reinstall; the server stores it only hashed per user.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "startBackgroundVideoDownload" -> {
+                        val jobId = call.argument<String>("jobId").orEmpty()
+                        if (jobId.isBlank()) {
+                            result.error("INVALID_ARGS", "jobId is required", null)
+                            return@setMethodCallHandler
+                        }
+                        VideoDownloadService.startDownload(
+                            context = applicationContext,
+                            jobId = jobId,
+                            primaryUrl = call.argument<String>("primaryUrl"),
+                            fallbackUrl = call.argument<String>("fallbackUrl"),
+                            authToken = call.argument<String>("authToken"),
+                            fileName = call.argument<String>("fileName") ?: "trimqa_video.mp4",
+                            title = call.argument<String>("title") ?: "Trimqa Video",
+                        )
+                        result.success(true)
+                    }
+                    "getDownloadStatus" -> {
+                        val jobId = call.argument<String>("jobId").orEmpty()
+                        result.success(VideoDownloadService.getSnapshot(jobId))
+                    }
                     "installKey" -> {
                         @SuppressLint("HardwareIds")
                         val id = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)

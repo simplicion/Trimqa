@@ -7,6 +7,8 @@ import { prisma } from '@workspace/db';
 import * as SocialMediaModule from '@workspace/social-media';
 import authRoutes from './routes/auth.routes';
 import billingRouter, { socialBillingWebhookHandler } from './api/v1/social-media/billing/social-billing.routes';
+import videoAgentRouter from './api/v1/video-agent/video-agent.routes';
+import { isRenderDirectiveText } from './api/v1/video-agent/video-agent.service';
 import {
     calculatePlanAmountInr,
     MONTHLY_PRICE_INR,
@@ -478,5 +480,97 @@ test('Stress Simulation: 25 concurrent user signups, Google OAuth code replay ra
         (prisma as any).project = orig.project;
         process.env.GOOGLE_CLIENT_ID = orig.googleClientId;
         process.env.GOOGLE_CLIENT_SECRET = orig.googleClientSecret;
+    }
+});
+
+test('POST /api/v1/video-agent/jobs/:id/social-copy never leaks render prompts and writes Title & Caption from transcript/context', async () => {
+    const orig = {
+        user: (prisma as any).user,
+        job: (prisma as any).videoRenderJob,
+        piece: (prisma as any).calendarContentPiece,
+        project: (prisma as any).project,
+        brandVoice: (prisma as any).brandVoiceProfile,
+    };
+
+    const renderPrompt =
+        'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, synchronized high-contrast captions, and subtle background pulse while keeping my spoken voice clear.';
+    assert.equal(isRenderDirectiveText(renderPrompt), true);
+    assert.equal(isRenderDirectiveText('Why viewers drop off in the first 3 seconds of your reel.'), false);
+
+    const jobRow: any = {
+        id: 'job_copy_1',
+        userId: 'creator_copy_1',
+        provider: 'ANTIGRAVITY',
+        projectId: 'proj_copy_1',
+        calendarPieceId: null,
+        prompt: renderPrompt,
+        instructions: {
+            transcriptText: 'Most viewers swipe away in 3 seconds because your hook has no clear tension. Fix the opening frame and watch retention jump.',
+            stabilizeVolume: true,
+        },
+        status: 'COMPLETED',
+        progressPercent: 100,
+        outputVideoUrl: 'https://cdn.example.com/final.mp4',
+        queuedAt: new Date(),
+    };
+
+    (prisma as any).user = {
+        findFirst: async () => ({ id: 'creator_copy_1', email: 'c@trimqa.app', role: 'user' }),
+    };
+    (prisma as any).project = {
+        findUnique: async () => ({ id: 'proj_copy_1', name: 'Person Branding', description: 'Creator growth' }),
+    };
+    (prisma as any).brandVoiceProfile = {
+        findFirst: async () => ({
+            defaultHashtags: ['#creatorgrowth', '#videomarketing'],
+            standardCtas: ['Follow for daily retention tips.'],
+        }),
+    };
+    (prisma as any).videoRenderJob = {
+        findFirst: async () => jobRow,
+        update: async ({ data }: any) => {
+            Object.assign(jobRow, data);
+            return jobRow;
+        },
+    };
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/video-agent',
+        (req: any, _res, next) => {
+            req.user = { id: 'creator_copy_1', email: 'c@trimqa.app', role: 'user' };
+            next();
+        },
+        videoAgentRouter,
+    );
+
+    try {
+        await withServer(app, async (base) => {
+            const res = await fetch(`${base}/api/v1/video-agent/jobs/job_copy_1/social-copy`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ projectId: 'proj_copy_1' }),
+            });
+            assert.equal(res.status, 200);
+            const json: any = await res.json();
+            assert.equal(json.success, true);
+            assert.ok(json.title.length > 5);
+            assert.ok(json.caption.includes('Most viewers swipe away in 3 seconds'));
+            assert.equal(isRenderDirectiveText(json.caption), false);
+            assert.equal(json.caption.includes('Enhance my attached video clip'), false);
+            assert.ok(json.caption.includes('#creatorgrowth'));
+
+            // Subsequent GET /jobs/:id returns cached socialTitle & socialCaption immediately
+            const getRes: any = await (await fetch(`${base}/api/v1/video-agent/jobs/job_copy_1`)).json();
+            assert.equal(getRes.job.socialTitle, json.title);
+            assert.equal(getRes.job.socialCaption, json.caption);
+        });
+    } finally {
+        (prisma as any).user = orig.user;
+        (prisma as any).videoRenderJob = orig.job;
+        (prisma as any).calendarContentPiece = orig.piece;
+        (prisma as any).project = orig.project;
+        (prisma as any).brandVoiceProfile = orig.brandVoice;
     }
 });

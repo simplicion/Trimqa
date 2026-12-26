@@ -86,6 +86,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _voiceMode = 'ai_voice';
   String _voiceId = 'ryan';
   bool _enhanceMedia = true;
+  bool _stabilizeVolume = true;
   String _upscaleQuality = 'hd_1080';
   final _voiceStyleController = TextEditingController();
   Set<String> _selectedSkillIds = {
@@ -439,6 +440,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         'enhanceMedia': _enhanceMedia,
         'denoiseVoice': _enhanceMedia,
         'enhanceBeauty': _enhanceMedia,
+        'stabilizeVolume': _stabilizeVolume,
         'upscaleQuality': _upscaleQuality,
         if (_voiceMode == 'ai_voice' &&
             _voiceId.startsWith('gemini_') &&
@@ -960,6 +962,45 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                               ],
                             ),
                           ],
+                          const SizedBox(height: 6),
+                          Divider(height: 12, color: border),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.graphic_eq_rounded,
+                                size: 18,
+                                color: _stabilizeVolume ? AppTheme.primary : textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Auto Volume Stabilization',
+                                      style: TextStyle(
+                                        color: textPrimary,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      _stabilizeVolume
+                                          ? 'Boosts quiet & tames loud audio to human level (-14 LUFS)'
+                                          : 'Keep original clip volume levels',
+                                      style: TextStyle(color: textSecondary, fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch.adaptive(
+                                key: const Key('videoAgent.stabilizeVolumeToggle'),
+                                value: _stabilizeVolume,
+                                activeTrackColor: AppTheme.primary,
+                                onChanged: (val) => setState(() => _stabilizeVolume = val),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
@@ -1194,18 +1235,32 @@ class _SameScreenJobTracker extends ConsumerWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => downloadVideoToGallery(context, job, ref: ref),
-                        icon: const Icon(Icons.download_rounded, size: 17),
-                        label: const FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('Download', maxLines: 1, softWrap: false),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: textPrimary,
-                          minimumSize: const Size(0, 42),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        ),
+                      child: ValueListenableBuilder<Map<String, VideoDownloadState>>(
+                        valueListenable: VideoDownloadManager.states,
+                        builder: (_, map, _) {
+                          final dl = map[job.id];
+                          final isDl = dl?.isDownloading == true;
+                          final pctText = dl != null && dl.progress > 0 ? ' ${(dl.progress * 100).round()}%' : '';
+                          return OutlinedButton.icon(
+                            onPressed: isDl ? null : () => downloadVideoToGallery(context, job, ref: ref),
+                            icon: isDl
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.download_rounded, size: 17),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(isDl ? 'Downloading$pctText' : 'Download', maxLines: 1, softWrap: false),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: textPrimary,
+                              minimumSize: const Size(0, 42),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            ),
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(width: 8),

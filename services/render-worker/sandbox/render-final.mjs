@@ -140,10 +140,14 @@ async function main() {
   }
 
   let shouldEnhancePost = true;
+  let shouldStabilizeVolume = true;
   try {
     const reqJson = JSON.parse(fs.readFileSync('/workspace/REQUEST.json', 'utf8'));
     if (reqJson?.instructions?.enhanceMedia === false) {
       shouldEnhancePost = false;
+    }
+    if (reqJson?.instructions?.stabilizeVolume === false) {
+      shouldStabilizeVolume = false;
     }
   } catch {
     // Default ON
@@ -152,11 +156,13 @@ async function main() {
   writeProgress(
     84,
     'RENDERING',
-    shouldEnhancePost ? 'Upscaling video, enhancing clarity & mastering audio...' : 'Finalizing faststart MP4 & thumbnail...'
+    shouldEnhancePost
+      ? 'Upscaling video, stabilizing volume & mastering clarity...'
+      : (shouldStabilizeVolume ? 'Stabilizing audio volume & finalizing MP4...' : 'Finalizing faststart MP4 & thumbnail...')
   );
 
   let fastCode = 1;
-  if (shouldEnhancePost && fs.existsSync('/usr/local/bin/enhance-media')) {
+  if ((shouldEnhancePost || shouldStabilizeVolume) && fs.existsSync('/usr/local/bin/enhance-media')) {
     fastCode = await runCommand(
       '/usr/local/bin/enhance-media',
       ['--post', '--input', RAW_MP4, '--output', FINAL_MP4, '--request', '/workspace/REQUEST.json'],

@@ -61,6 +61,7 @@ export interface RunRenderJobOutput {
     fileSizeBytes: number;
     logsSnippet: string;
     learnedStyleNotes?: string | null;
+    transcriptText?: string | null;
 }
 
 export class SandboxRenderError extends Error {
@@ -678,6 +679,50 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             }
         }
 
+        let transcriptText: string | null = null;
+        const transcriptCandidates = [
+            path.join(outDir, 'transcript.json'),
+            path.join(outDir, 'captions.json'),
+            path.join(projectDir, 'public', 'transcript.json'),
+            path.join(projectDir, 'public', 'captions.json'),
+            path.join(outDir, 'subtitles.srt'),
+        ];
+        for (const cand of transcriptCandidates) {
+            if (!fs.existsSync(cand)) continue;
+            try {
+                const rawTxt = await fs.promises.readFile(cand, 'utf8');
+                if (cand.endsWith('.json')) {
+                    const parsed: any = JSON.parse(rawTxt);
+                    const text =
+                        typeof parsed?.text === 'string'
+                            ? parsed.text
+                            : Array.isArray(parsed)
+                              ? parsed.map((x: any) => x?.text || x?.word || '').join(' ')
+                              : Array.isArray(parsed?.segments)
+                                ? parsed.segments.map((s: any) => s?.text || '').join(' ')
+                                : Array.isArray(parsed?.words)
+                                  ? parsed.words.map((w: any) => w?.word || w?.text || '').join(' ')
+                                  : '';
+                    if (text.trim().length > 10) {
+                        transcriptText = text.replace(/\s+/g, ' ').trim().slice(0, 2500);
+                        break;
+                    }
+                } else {
+                    const cleaned = rawTxt
+                        .replace(/^\d+\s*$/gm, '')
+                        .replace(/\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}/g, '')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                    if (cleaned.length > 10) {
+                        transcriptText = cleaned.slice(0, 2500);
+                        break;
+                    }
+                }
+            } catch {
+                // Ignore malformed optional transcript file
+            }
+        }
+
         return {
             outputVideoKey: uploadedVideo.key,
             outputVideoUrl: uploadedVideo.url,
@@ -688,6 +733,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             fileSizeBytes: uploadedVideo.sizeBytes,
             logsSnippet: result.logs.slice(-2000),
             learnedStyleNotes,
+            transcriptText,
         };
     } finally {
         if (ttsProxy) {

@@ -208,13 +208,15 @@ test('defaults auto-enhance/upscale/voice-clean ON and disables sub-flags cleanl
     assert.equal(def.instructions.enhanceMedia, true);
     assert.equal(def.instructions.denoiseVoice, true);
     assert.equal(def.instructions.enhanceBeauty, true);
+    assert.equal(def.instructions.stabilizeVolume, true);
     assert.equal(def.instructions.upscaleQuality, 'hd_1080');
 
     const uhd = validateJobInstructionsAndAssets({
         userId: 'u1',
-        instructions: { durationSec: 60, enhanceMedia: true, upscaleQuality: 'uhd_2k' },
+        instructions: { durationSec: 60, enhanceMedia: true, stabilizeVolume: false, upscaleQuality: 'uhd_2k' },
     });
     assert.equal(uhd.instructions.upscaleQuality, 'uhd_2k');
+    assert.equal(uhd.instructions.stabilizeVolume, false);
 
     const off = validateJobInstructionsAndAssets({
         userId: 'u1',
@@ -223,6 +225,13 @@ test('defaults auto-enhance/upscale/voice-clean ON and disables sub-flags cleanl
     assert.equal(off.instructions.enhanceMedia, false);
     assert.equal(off.instructions.denoiseVoice, false);
     assert.equal(off.instructions.enhanceBeauty, false);
+    assert.equal(off.instructions.stabilizeVolume, true);
+
+    const allOff = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { durationSec: 30, enhanceMedia: false, stabilizeVolume: false },
+    });
+    assert.equal(allOff.instructions.stabilizeVolume, false);
 
     assert.throws(
         () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { upscaleQuality: '8k_ultra' } }),

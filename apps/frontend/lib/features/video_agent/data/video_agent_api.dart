@@ -377,6 +377,24 @@ class VideoAgentApi {
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
 
+  Future<({String title, String caption})> generateSocialCopy(
+    String jobId, {
+    String? projectId,
+    bool force = false,
+  }) async {
+    final json = await _client.post(
+      '$_base/jobs/$jobId/social-copy',
+      body: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        if (force) 'force': true,
+      },
+    );
+    return (
+      title: json['title']?.toString().trim() ?? '',
+      caption: json['caption']?.toString().trim() ?? '',
+    );
+  }
+
   Future<VideoRenderJob> cancelJob(String jobId, {String? projectId}) async {
     final json = await _client.post(
       '$_base/jobs/$jobId/cancel',

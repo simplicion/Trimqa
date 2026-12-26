@@ -39,6 +39,7 @@ def load_request_flags(request_path: Optional[str]) -> Dict[str, Any]:
         "enhanceMedia": True,
         "denoiseVoice": True,
         "enhanceBeauty": True,
+        "stabilizeVolume": True,
         "upscaleQuality": "hd_1080",
         "aspectRatio": "9:16",
     }
@@ -50,6 +51,7 @@ def load_request_flags(request_path: Optional[str]) -> Dict[str, Any]:
         enhance = ins.get("enhanceMedia", True) is not False
         denoise = enhance and (ins.get("denoiseVoice", True) is not False)
         beauty = enhance and (ins.get("enhanceBeauty", True) is not False)
+        stabilize_volume = ins.get("stabilizeVolume", True) is not False
         upscale_raw = str(ins.get("upscaleQuality") or "hd_1080").lower().strip()
         upscale_quality = "uhd_2k" if upscale_raw in {"uhd_2k", "2k", "1440p", "4k"} else "hd_1080"
         aspect = str(ins.get("aspectRatio") or "9:16").strip()
@@ -57,6 +59,7 @@ def load_request_flags(request_path: Optional[str]) -> Dict[str, Any]:
             "enhanceMedia": enhance,
             "denoiseVoice": denoise,
             "enhanceBeauty": beauty,
+            "stabilizeVolume": stabilize_volume,
             "upscaleQuality": upscale_quality,
             "aspectRatio": aspect,
         }
@@ -180,8 +183,86 @@ def analyze_audio_noise(path: Path) -> Dict[str, Any]:
     }
 
 
-def denoise_and_master_wav(src_media: Path, out_wav: Path, precision: bool = True) -> Dict[str, Any]:
-    """Extracts 48kHz audio, runs DeepFilterNet3 precision noise cancellation + studio EQ/loudnorm."""
+def measure_loudness_lufs(src_media: Path) -> Dict[str, Any]:
+    """Measures EBU R128 integrated loudness (LUFS), true peak, and LRA for human-level stabilization."""
+    rc, _, err = run_cmd(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-i",
+            str(src_media),
+            "-vn",
+            "-af",
+            "loudnorm=I=-14:TP=-1.5:LRA=7:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+        timeout=120,
+    )
+    m = re.search(r"\{[\s\S]*?\"input_i\"[\s\S]*?\}", err)
+    if rc != 0 or not m:
+        return {"valid": False}
+    try:
+        stats = json.loads(m.group(0))
+        def fnum(k: str, fallback: float) -> float:
+            raw = stats.get(k)
+            val = float(raw) if raw is not None else fallback
+            return fallback if (val != val or abs(val) > 120.0) else val
+
+        input_i = fnum("input_i", -24.0)
+        input_tp = fnum("input_tp", -3.0)
+        input_lra = fnum("input_lra", 7.0)
+        input_thresh = fnum("input_thresh", -34.0)
+        offset = fnum("target_offset", 0.0)
+        return {
+            "valid": True,
+            "input_i": round(input_i, 2),
+            "input_tp": round(input_tp, 2),
+            "input_lra": round(input_lra, 2),
+            "input_thresh": round(input_thresh, 2),
+            "target_offset": round(offset, 2),
+            "tooQuiet": input_i < -17.5,
+            "tooLoud": input_i > -11.5 or input_tp > -1.0,
+            "wideDynamicRange": input_lra > 9.0,
+        }
+    except Exception:
+        return {"valid": False}
+
+
+def build_stabilize_audio_chain(loudness: Dict[str, Any], stabilize: bool = True) -> str:
+    """Builds transparent EBU R128 volume stabilization filter chain (-14 LUFS comfortable human level)."""
+    if not stabilize:
+        return "alimiter=limit=-1.0dB"
+    parts: List[str] = []
+    if loudness.get("wideDynamicRange") or loudness.get("tooQuiet") or loudness.get("tooLoud"):
+        parts.append("acompressor=threshold=-20dB:ratio=2.6:attack=10:release=140:knee=4:makeup=1.5")
+    if loudness.get("wideDynamicRange"):
+        parts.append("dynaudnorm=f=180:g=11:p=0.90:m=6.0")
+    if loudness.get("valid"):
+        parts.append(
+            f"loudnorm=I=-14:TP=-1.5:LRA=7"
+            f":measured_I={loudness['input_i']}"
+            f":measured_LRA={loudness['input_lra']}"
+            f":measured_TP={loudness['input_tp']}"
+            f":measured_thresh={loudness['input_thresh']}"
+            f":offset={loudness['target_offset']}"
+            f":linear=true"
+        )
+    else:
+        parts.append("loudnorm=I=-14:TP=-1.5:LRA=7")
+    parts.append("alimiter=limit=-1.2dB")
+    return ",".join(parts)
+
+
+def denoise_and_master_wav(
+    src_media: Path,
+    out_wav: Path,
+    precision: bool = True,
+    denoise: bool = True,
+    stabilize: bool = True,
+) -> Dict[str, Any]:
+    """Extracts 48kHz audio, optionally runs DeepFilterNet3 precision voice denoise, and stabilizes volume to -14 LUFS."""
     info = analyze_audio_noise(src_media)
     if info["silent"]:
         shutil.copyfile(src_media, out_wav) if src_media.suffix.lower() == ".wav" else run_cmd(
@@ -203,9 +284,9 @@ def denoise_and_master_wav(src_media: Path, out_wav: Path, precision: bool = Tru
             return {"applied": False, "reason": "extract_failed", **info}
 
         denoised_wav = raw_48k
-        engine_used = "ffmpeg_afftdn"
+        engine_used = "ffmpeg_stabilize_only"
         df_bin = shutil.which("deep-filter") or "/usr/local/bin/deep-filter"
-        if precision and Path(df_bin).exists():
+        if denoise and precision and Path(df_bin).exists():
             rc_df, _, _ = run_cmd(
                 [df_bin, "--compensate-delay", "--pf", "--pf-beta", "0.02", str(raw_48k), "-o", str(cleaned_dir)],
                 timeout=600,
@@ -214,18 +295,25 @@ def denoise_and_master_wav(src_media: Path, out_wav: Path, precision: bool = Tru
             if rc_df == 0 and df_candidate.exists() and df_candidate.stat().st_size > 1024:
                 denoised_wav = df_candidate
                 engine_used = "deepfilternet3"
+        elif denoise:
+            engine_used = "ffmpeg_afftdn"
 
-        # Precision broadcast speech clarity EQ + smooth compression + EBU R128 loudness
-        pre_eq = "" if engine_used == "deepfilternet3" else "afftdn=nr=12:nf=-25:tn=1,"
-        af_chain = (
-            f"{pre_eq}"
-            "highpass=f=75,"
-            "equalizer=f=280:t=q:w=1.4:g=-2.0,"
-            "equalizer=f=3200:t=q:w=1.5:g=2.5,"
-            "equalizer=f=8500:t=q:w=1.2:g=1.5,"
-            "acompressor=threshold=-18dB:ratio=2.4:attack=12:release=140:makeup=2,"
-            "loudnorm=I=-14:TP=-1.0:LRA=7"
-        )
+        loudness = measure_loudness_lufs(denoised_wav) if stabilize else {"valid": False}
+        stabilize_chain = build_stabilize_audio_chain(loudness, stabilize=stabilize)
+
+        if denoise:
+            pre_eq = "" if engine_used == "deepfilternet3" else "afftdn=nr=12:nf=-25:tn=1,"
+            af_chain = (
+                f"{pre_eq}"
+                "highpass=f=75,"
+                "equalizer=f=280:t=q:w=1.4:g=-2.0,"
+                "equalizer=f=3200:t=q:w=1.5:g=2.5,"
+                "equalizer=f=8500:t=q:w=1.2:g=1.5,"
+                f"{stabilize_chain}"
+            )
+        else:
+            af_chain = stabilize_chain
+
         rc_m, _, err_m = run_cmd(
             ["ffmpeg", "-y", "-i", str(denoised_wav), "-af", af_chain, "-ar", "48000", "-ac", "2", str(out_wav)],
             timeout=300,
@@ -234,7 +322,14 @@ def denoise_and_master_wav(src_media: Path, out_wav: Path, precision: bool = Tru
             shutil.copyfile(denoised_wav, out_wav)
             return {"applied": engine_used == "deepfilternet3", "engine": engine_used, "masterError": err_m[-200:], **info}
 
-        return {"applied": True, "engine": engine_used, "lufs": -14.0, **info}
+        return {
+            "applied": True,
+            "engine": engine_used,
+            "stabilized": stabilize,
+            "targetLufs": -14.0 if stabilize else None,
+            "measuredLufsBefore": loudness.get("input_i"),
+            **info,
+        }
 
 
 def compute_upscale_dims(w: int, h: int, target_short_side: int) -> Tuple[int, int, bool]:
@@ -299,14 +394,15 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
         "upscaleQuality": flags["upscaleQuality"],
         "denoiseVoice": flags["denoiseVoice"],
         "enhanceBeauty": flags["enhanceBeauty"],
+        "stabilizeVolume": flags["stabilizeVolume"],
         "assets": [],
     }
 
-    if not flags["enhanceMedia"]:
+    if not flags["enhanceMedia"] and not flags["stabilizeVolume"]:
         report["skipped"] = True
-        report["reason"] = "enhanceMedia toggle is disabled by user"
+        report["reason"] = "enhanceMedia and stabilizeVolume toggles are disabled by user"
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        print("[enhance-media] Auto-enhance disabled by user; skipping pre-processing.", flush=True)
+        print("[enhance-media] Auto-enhance & volume stabilization disabled by user; skipping pre-processing.", flush=True)
         return report
 
     if not manifest_path.exists():
@@ -328,6 +424,34 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
 
         if cat == "video" or ext in VIDEO_EXTS:
             probe = ffprobe_media(src)
+            if not flags["enhanceMedia"] and flags["stabilizeVolume"] and probe.get("hasAudio"):
+                # Volume-only stabilization path: inspect loudness and stabilize to -14 LUFS while keeping video untouched
+                loud = measure_loudness_lufs(src)
+                if loud.get("tooQuiet") or loud.get("tooLoud") or loud.get("wideDynamicRange") or loud.get("valid"):
+                    out_name = f"stabilized_{idx:02d}_{stem}.mp4"
+                    out_video = public_dir / out_name
+                    with tempfile.TemporaryDirectory(prefix="stab-vid-") as tmp:
+                        clean_wav = Path(tmp) / "stabilized.wav"
+                        audio_report = denoise_and_master_wav(src, clean_wav, precision=False, denoise=False, stabilize=True)
+                        if clean_wav.exists() and clean_wav.stat().st_size > 1024:
+                            rc, _, _ = run_cmd(
+                                [
+                                    "ffmpeg", "-y", "-i", str(src), "-i", str(clean_wav),
+                                    "-map", "0:v:0", "-map", "1:a:0",
+                                    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
+                                    "-movflags", "+faststart", str(out_video),
+                                ],
+                                timeout=600,
+                            )
+                            if rc == 0 and out_video.exists() and out_video.stat().st_size > 2048:
+                                entry["enhancedPath"] = str(out_video)
+                                entry["publicFile"] = out_name
+                                entry["enhancement"] = {"upscaled": False, "beautyApplied": False, "audio": audio_report}
+                                report["assets"].append({"filename": src.name, "category": "video", **entry["enhancement"]})
+                continue
+            if not flags["enhanceMedia"]:
+                continue
+
             sig = analyze_video_signal(src) if probe.get("hasVideo") else {"avgLuma": 118.0}
             vf, tw, th, upscaled = build_video_filter_chain(
                 w=probe.get("width", 1080),
@@ -345,8 +469,14 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
             with tempfile.TemporaryDirectory(prefix="enc-vid-") as tmp:
                 clean_wav = Path(tmp) / "voice_clean.wav"
                 cmd = ["ffmpeg", "-y", "-i", str(src)]
-                if probe.get("hasAudio") and flags["denoiseVoice"]:
-                    audio_report = denoise_and_master_wav(src, clean_wav, precision=True)
+                if probe.get("hasAudio") and (flags["denoiseVoice"] or flags["stabilizeVolume"]):
+                    audio_report = denoise_and_master_wav(
+                        src,
+                        clean_wav,
+                        precision=True,
+                        denoise=flags["denoiseVoice"],
+                        stabilize=flags["stabilizeVolume"],
+                    )
                     if clean_wav.exists() and clean_wav.stat().st_size > 1024:
                         cmd.extend(["-i", str(clean_wav), "-map", "0:v:0", "-map", "1:a:0"])
                 cmd.extend([
@@ -392,18 +522,24 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
                     report["assets"].append({"filename": src.name, "category": "video", "error": err[-240:]})
 
         elif cat == "audio" or ext in AUDIO_EXTS:
-            if not flags["denoiseVoice"]:
+            if not flags["denoiseVoice"] and not flags["stabilizeVolume"]:
                 continue
             out_name = f"enhanced_{idx:02d}_{stem}.wav"
             out_wav = public_dir / out_name
-            audio_report = denoise_and_master_wav(src, out_wav, precision=True)
+            audio_report = denoise_and_master_wav(
+                src,
+                out_wav,
+                precision=True,
+                denoise=flags["denoiseVoice"],
+                stabilize=flags["stabilizeVolume"],
+            )
             if out_wav.exists() and out_wav.stat().st_size > 1024:
                 entry["enhancedPath"] = str(out_wav)
                 entry["publicFile"] = out_name
                 entry["enhancement"] = {"audio": audio_report}
                 report["assets"].append({"filename": src.name, "category": "audio", "audio": audio_report})
 
-        elif cat == "image" or ext in IMAGE_EXTS:
+        elif (cat == "image" or ext in IMAGE_EXTS) and flags["enhanceMedia"]:
             probe = ffprobe_media(src)
             w, h = probe.get("width", 1080), probe.get("height", 1080)
             tw, th, upscaled = compute_upscale_dims(w, h, target_short)
@@ -434,13 +570,34 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
 
 
 def enhance_post_render(input_mp4: Path, output_mp4: Path, flags: Dict[str, Any]) -> None:
-    if not flags["enhanceMedia"]:
+    if not flags["enhanceMedia"] and not flags["stabilizeVolume"]:
         rc, _, _ = run_cmd(["ffmpeg", "-y", "-i", str(input_mp4), "-c", "copy", "-movflags", "+faststart", str(output_mp4)])
         if rc != 0 or not output_mp4.exists():
             shutil.copyfile(input_mp4, output_mp4)
         return
 
     probe = ffprobe_media(input_mp4)
+    if not flags["enhanceMedia"] and flags["stabilizeVolume"]:
+        if probe.get("hasAudio"):
+            loud = measure_loudness_lufs(input_mp4)
+            af_stab = build_stabilize_audio_chain(loud, stabilize=True)
+            rc, _, _ = run_cmd(
+                [
+                    "ffmpeg", "-y", "-i", str(input_mp4),
+                    "-c:v", "copy", "-af", af_stab,
+                    "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
+                    "-movflags", "+faststart", str(output_mp4),
+                ],
+                timeout=900,
+            )
+            if rc == 0 and output_mp4.exists() and output_mp4.stat().st_size > 2048:
+                print(f"[enhance-media] Post-render audio volume stabilized (LUFS {loud.get('input_i')} -> -14.0).", flush=True)
+                return
+        run_cmd(["ffmpeg", "-y", "-i", str(input_mp4), "-c", "copy", "-movflags", "+faststart", str(output_mp4)])
+        if not output_mp4.exists():
+            shutil.copyfile(input_mp4, output_mp4)
+        return
+
     w, h = probe.get("width", 1080), probe.get("height", 1920)
     target_short = 1440 if flags["upscaleQuality"] == "uhd_2k" else 1080
     tw, th, did_upscale = compute_upscale_dims(w, h, target_short)
@@ -473,7 +630,10 @@ def enhance_post_render(input_mp4: Path, output_mp4: Path, flags: Dict[str, Any]
         "+faststart",
     ]
     if probe.get("hasAudio"):
-        cmd.extend(["-af", "loudnorm=I=-14:TP=-1.0:LRA=7", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"])
+        if flags["stabilizeVolume"]:
+            loud = measure_loudness_lufs(input_mp4)
+            cmd.extend(["-af", build_stabilize_audio_chain(loud, stabilize=True)])
+        cmd.extend(["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"])
     cmd.append(str(output_mp4))
 
     print(

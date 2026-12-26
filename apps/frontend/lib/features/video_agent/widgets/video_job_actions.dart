@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/media/gallery_saver.dart';
@@ -22,129 +26,419 @@ String jobCancelActionKey(String jobId) => 'video_job:cancel:$jobId';
 String jobDeleteActionKey(String jobId) => 'video_job:delete:$jobId';
 String jobCheckpointDeleteActionKey(String jobId) => 'video_job:checkpoint:$jobId';
 
-/// Downloads a rendered MP4 (trying direct CDN first, then falling back to the authenticated
-/// backend stream endpoint if CDN is blocked/throttled by the mobile carrier) and saves it into
-/// the device gallery via [GallerySaver].
-Future<bool> downloadVideoToGallery(
-  BuildContext context,
-  VideoRenderJob job, {
-  WidgetRef? ref,
-  void Function(double fraction)? onProgress,
-}) async {
-  final url = job.outputVideoUrl;
-  final hasFallback = job.id.isNotEmpty;
-  if ((url == null || url.isEmpty) && !hasFallback) return false;
+class VideoDownloadState {
+  const VideoDownloadState({
+    required this.jobId,
+    required this.status,
+    required this.progress,
+    this.receivedBytes = 0,
+    this.totalBytes = 0,
+    this.savedPath,
+    this.error,
+  });
 
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  messenger?.showSnackBar(const SnackBar(content: Text('Downloading video to device...')));
+  final String jobId;
+  final String status; // 'downloading' | 'completed' | 'failed'
+  final double progress;
+  final int receivedBytes;
+  final int totalBytes;
+  final String? savedPath;
+  final String? error;
 
-  File? tempFile;
-  try {
-    final dir = await getTemporaryDirectory();
+  bool get isDownloading => status == 'downloading';
+}
+
+/// Manages resilient background video downloads across screens & app switches:
+/// - On Android: hands off to [VideoDownloadService] (Foreground Service with live OS
+///   notification progress bar, CDN -> API fallback, and MediaStore Gallery save).
+/// - On other platforms: downloads via Dio into [GallerySaver] and tracks progress in [ActiveTasksNotifier].
+class VideoDownloadManager {
+  VideoDownloadManager._();
+
+  static const _deviceChannel = MethodChannel('com.workspace180.socialmanager/device');
+  static const _eventsChannel = EventChannel('com.workspace180.socialmanager/video_downloads');
+
+  static final ValueNotifier<Map<String, VideoDownloadState>> states =
+      ValueNotifier<Map<String, VideoDownloadState>>(const {});
+
+  static StreamSubscription<dynamic>? _eventSub;
+  static ActiveTasksNotifier? _tasksNotifier;
+  static final Map<String, Completer<bool>> _pendingCompleters = {};
+  static final Map<String, void Function(double)> _progressCallbacks = {};
+
+  static bool get _isAndroidNative {
+    if (kIsWeb) return false;
+    try {
+      return Platform.isAndroid;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void _ensureListening() {
+    if (_eventSub != null || !_isAndroidNative) return;
+    try {
+      _eventSub = _eventsChannel.receiveBroadcastStream().listen(
+        (raw) {
+          if (raw is! Map) return;
+          final map = Map<String, dynamic>.from(raw);
+          final jobId = map['jobId']?.toString() ?? '';
+          if (jobId.isEmpty) return;
+          final status = map['status']?.toString() ?? 'downloading';
+          final progress = ((map['progress'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
+          final received = (map['receivedBytes'] as num?)?.toInt() ?? 0;
+          final total = (map['totalBytes'] as num?)?.toInt() ?? 0;
+          final title = map['title']?.toString() ?? 'Trimqa Video';
+          final savedPath = map['savedPath']?.toString();
+          final error = map['error']?.toString();
+
+          final next = VideoDownloadState(
+            jobId: jobId,
+            status: status,
+            progress: progress,
+            receivedBytes: received,
+            totalBytes: total,
+            savedPath: savedPath,
+            error: error,
+          );
+          _updateState(next, title: title);
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  static void _updateState(VideoDownloadState next, {String title = 'Trimqa Video'}) {
+    states.value = {...states.value, next.jobId: next};
+    _progressCallbacks[next.jobId]?.call(next.progress);
+
+    final pct = (next.progress * 100).round().clamp(0, 100);
+    final notifier = _tasksNotifier;
+    if (notifier != null) {
+      if (next.status == 'downloading') {
+        final mbRecv = next.receivedBytes > 0 ? (next.receivedBytes / (1024 * 1024)).toStringAsFixed(1) : null;
+        final mbTot = next.totalBytes > 0 ? (next.totalBytes / (1024 * 1024)).toStringAsFixed(1) : null;
+        final stage = (mbRecv != null && mbTot != null)
+            ? 'Downloading ($pct% · $mbRecv / $mbTot MB)'
+            : (pct > 0 ? 'Downloading ($pct%)...' : 'Downloading video...');
+        notifier.upsert(
+          ActiveTaskItem(
+            id: 'download:${next.jobId}',
+            kind: 'video_export',
+            title: title,
+            stage: stage,
+            progress: pct,
+            status: ActiveTaskStatus.running,
+            updatedAt: DateTime.now(),
+            route: '/video-agent/${next.jobId}',
+          ),
+          notify: false,
+        );
+      } else if (next.status == 'completed') {
+        notifier.complete(
+          'download:${next.jobId}',
+          stage: 'Saved to Gallery (Movies/Trimqa)',
+          route: '/video-agent/${next.jobId}',
+        );
+        _progressCallbacks.remove(next.jobId);
+        _pendingCompleters.remove(next.jobId)?.complete(true);
+      } else if (next.status == 'failed') {
+        notifier.fail(
+          'download:${next.jobId}',
+          next.error ?? 'Could not download video.',
+        );
+        _progressCallbacks.remove(next.jobId);
+        _pendingCompleters.remove(next.jobId)?.complete(false);
+      }
+    } else if (next.status != 'downloading') {
+      _progressCallbacks.remove(next.jobId);
+      _pendingCompleters.remove(next.jobId)?.complete(next.status == 'completed');
+    }
+  }
+
+  static Future<void> _ensureNotificationPermission() async {
+    if (!_isAndroidNative) return;
+    try {
+      final st = await Permission.notification.status;
+      if (!st.isGranted) {
+        await Permission.notification.request();
+      }
+    } catch (_) {
+      // Safe no-op in widget tests / unsupported OS versions
+    }
+  }
+
+  static Future<bool> download(
+    BuildContext context,
+    VideoRenderJob job, {
+    WidgetRef? ref,
+    void Function(double fraction)? onProgress,
+  }) async {
+    final url = job.outputVideoUrl;
+    final hasFallback = job.id.isNotEmpty;
+    if ((url == null || url.isEmpty) && !hasFallback) return false;
+
+    if (ref != null) {
+      _tasksNotifier = ref.read(activeTasksProvider.notifier);
+    }
+    if (onProgress != null) {
+      _progressCallbacks[job.id] = onProgress;
+    }
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final existing = states.value[job.id];
+    if (existing?.isDownloading == true) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Download already in progress — track live progress in notifications.')),
+      );
+      return _pendingCompleters[job.id]?.future ?? Future.value(true);
+    }
+
     final shortId = job.id.length >= 8 ? job.id.substring(0, 8) : job.id;
     final fileName = 'trimqa_2d_${shortId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
-    final savePath = '${dir.path}/$fileName';
-    tempFile = File(savePath);
+    final displayTitle = (job.socialTitle != null && job.socialTitle!.trim().isNotEmpty)
+        ? job.socialTitle!.trim()
+        : 'Trimqa 2D Video';
 
-    final cdnDio = Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 6),
-        receiveTimeout: const Duration(seconds: 25),
-        followRedirects: true,
-      ),
-    );
-    final apiDio = Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(minutes: 10),
-        followRedirects: true,
-      ),
-    );
+    final token = ref != null ? await ref.read(tokenStoreProvider).accessToken : null;
+    final fallbackUrl = hasFallback ? '${AppConfig.apiBaseUrl}/api/v1/video-agent/jobs/${job.id}/media' : null;
 
-    bool downloaded = false;
-    Object? lastErr;
+    if (_isAndroidNative) {
+      await _ensureNotificationPermission();
+      _ensureListening();
+      final completer = Completer<bool>();
+      _pendingCompleters[job.id] = completer;
 
-    if (url != null && url.isNotEmpty) {
+      _updateState(
+        VideoDownloadState(jobId: job.id, status: 'downloading', progress: 0.0),
+        title: displayTitle,
+      );
+
       try {
-        await cdnDio.download(
-          url,
+        final started = await _deviceChannel.invokeMethod<bool>('startBackgroundVideoDownload', {
+          'jobId': job.id,
+          'primaryUrl': url ?? '',
+          'fallbackUrl': fallbackUrl ?? '',
+          'authToken': token ?? '',
+          'fileName': fileName,
+          'title': displayTitle,
+        });
+        if (started == true) {
+          messenger?.showSnackBar(
+            const SnackBar(
+              content: Text('Downloading in background — see notification bar for live progress.'),
+            ),
+          );
+          return await completer.future;
+        }
+      } catch (_) {
+        _pendingCompleters.remove(job.id);
+        // Fall through to in-process Dio download
+      }
+    }
+
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('Downloading video to device...')),
+    );
+    return _downloadViaDio(
+      messenger: messenger,
+      jobId: job.id,
+      url: url,
+      fallbackUrl: fallbackUrl,
+      token: token,
+      fileName: fileName,
+      displayTitle: displayTitle,
+    );
+  }
+
+  static Future<bool> _downloadViaDio({
+    ScaffoldMessengerState? messenger,
+    required String jobId,
+    required String? url,
+    required String? fallbackUrl,
+    required String? token,
+    required String fileName,
+    required String displayTitle,
+  }) async {
+    _updateState(
+      VideoDownloadState(jobId: jobId, status: 'downloading', progress: 0.0),
+      title: displayTitle,
+    );
+    File? tempFile;
+    try {
+      final dir = await getTemporaryDirectory();
+      final savePath = '${dir.path}/$fileName';
+      tempFile = File(savePath);
+
+      final cdnDio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 30),
+          followRedirects: true,
+        ),
+      );
+      final apiDio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(minutes: 10),
+          followRedirects: true,
+        ),
+      );
+
+      bool downloaded = false;
+      Object? lastErr;
+
+      if (url != null && url.isNotEmpty) {
+        try {
+          await cdnDio.download(
+            url,
+            savePath,
+            onReceiveProgress: (received, total) {
+              final frac = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+              _updateState(
+                VideoDownloadState(
+                  jobId: jobId,
+                  status: 'downloading',
+                  progress: frac,
+                  receivedBytes: received,
+                  totalBytes: total,
+                ),
+                title: displayTitle,
+              );
+            },
+          );
+          if (await tempFile.exists() && await tempFile.length() > 1024) {
+            downloaded = true;
+          }
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+
+      if (!downloaded && fallbackUrl != null && fallbackUrl.isNotEmpty) {
+        await apiDio.download(
+          fallbackUrl,
           savePath,
+          options: Options(
+            headers: {
+              if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+          ),
           onReceiveProgress: (received, total) {
-            if (total > 0) onProgress?.call((received / total).clamp(0.0, 1.0));
+            final frac = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+            _updateState(
+              VideoDownloadState(
+                jobId: jobId,
+                status: 'downloading',
+                progress: frac,
+                receivedBytes: received,
+                totalBytes: total,
+              ),
+              title: displayTitle,
+            );
           },
         );
         if (await tempFile.exists() && await tempFile.length() > 1024) {
           downloaded = true;
         }
-      } catch (e) {
-        lastErr = e;
       }
-    }
 
-    if (!downloaded && hasFallback) {
-      final token = ref != null
-          ? await ref.read(tokenStoreProvider).accessToken
-          : null;
-      final proxyUrl = '${AppConfig.apiBaseUrl}/api/v1/video-agent/jobs/${job.id}/media';
-      await apiDio.download(
-        proxyUrl,
-        savePath,
-        options: Options(
-          headers: {
-            if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-          },
-        ),
-        onReceiveProgress: (received, total) {
-          if (total > 0) onProgress?.call((received / total).clamp(0.0, 1.0));
-        },
-      );
-      if (await tempFile.exists() && await tempFile.length() > 1024) {
-        downloaded = true;
+      if (!downloaded) {
+        throw lastErr ?? Exception('Video file download returned empty data.');
       }
-    }
 
-    if (!downloaded) {
-      throw lastErr ?? Exception('Video file download returned empty data.');
-    }
-
-    final ok = await GallerySaver.saveVideo(savePath, name: fileName);
-    if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(ok ? 'Saved to your phone gallery (Movies/Trimqa)!' : 'Saved to device storage.'),
-        ),
+      final ok = await GallerySaver.saveVideo(savePath, name: fileName);
+      _updateState(
+        VideoDownloadState(jobId: jobId, status: ok ? 'completed' : 'failed', progress: 1.0),
+        title: displayTitle,
       );
-    }
-    return ok;
-  } catch (e) {
-    if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not download video: ${errorText(e)}')),
-      );
-    }
-    return false;
-  } finally {
-    try {
-      if (tempFile != null && await tempFile.exists()) {
-        await tempFile.delete();
+      if (messenger != null && messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(ok ? 'Saved to your phone gallery (Movies/Trimqa)!' : 'Saved to device storage.'),
+          ),
+        );
       }
-    } catch (_) {}
+      return ok;
+    } catch (e) {
+      _updateState(
+        VideoDownloadState(jobId: jobId, status: 'failed', progress: 0.0, error: errorText(e)),
+        title: displayTitle,
+      );
+      if (messenger != null && messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not download video: ${errorText(e)}')),
+        );
+      }
+      return false;
+    } finally {
+      try {
+        if (tempFile != null && await tempFile.exists()) {
+          await tempFile.delete();
+        }
+      } catch (_) {}
+    }
   }
 }
 
+/// Downloads a rendered MP4 using [VideoDownloadManager] (with OS background notification progress
+/// on Android and gallery saving into Movies/Trimqa).
+Future<bool> downloadVideoToGallery(
+  BuildContext context,
+  VideoRenderJob job, {
+  WidgetRef? ref,
+  void Function(double fraction)? onProgress,
+}) =>
+    VideoDownloadManager.download(context, job, ref: ref, onProgress: onProgress);
+
+/// Returns true when text looks like an internal video generation prompt rather than social post copy.
+bool looksLikeRenderDirectivePrompt(String? raw) {
+  final s = (raw ?? '').trim().toLowerCase();
+  if (s.isEmpty) return true;
+  const markers = [
+    'enhance my attached video clip',
+    'crisp 2d motion graphics',
+    'dynamic hook framing',
+    'animated visual callout cards',
+    'synchronized high-contrast captions',
+    'while keeping my spoken voice clear',
+    'render this 2d motion video',
+  ];
+  var hits = 0;
+  for (final m in markers) {
+    if (s.contains(m)) hits++;
+  }
+  return hits >= 2 || s.startsWith('enhance my attached');
+}
+
 /// Navigates straight to the multi-platform post composer (Instagram, YouTube, Facebook, LinkedIn)
-/// prefilled with the rendered R2 MP4.
+/// prefilled with the rendered R2 MP4 and AI-generated Title & Caption (never leaking raw render prompts).
 void openSocialPostWithVideo(BuildContext context, VideoRenderJob job, {String? projectId}) {
   final url = job.outputVideoUrl;
   if (url == null || url.isEmpty) return;
 
-  final query = projectId != null && projectId.isNotEmpty ? '?projectId=${Uri.encodeComponent(projectId)}' : '';
+  final effectiveProjectId = (projectId != null && projectId.isNotEmpty) ? projectId : job.projectId;
+  final query = effectiveProjectId != null && effectiveProjectId.isNotEmpty
+      ? '?projectId=${Uri.encodeComponent(effectiveProjectId)}'
+      : '';
+  final cleanCaption = (job.socialCaption != null &&
+          job.socialCaption!.trim().isNotEmpty &&
+          !looksLikeRenderDirectivePrompt(job.socialCaption))
+      ? job.socialCaption!.trim()
+      : null;
+  final cleanTitle = (job.socialTitle != null && job.socialTitle!.trim().isNotEmpty)
+      ? job.socialTitle!.trim()
+      : null;
+
   context.push(
     '/posts/new$query',
     extra: <String, dynamic>{
       'mediaUrls': <String>[url],
       'mediaType': 'video',
-      'content': job.prompt,
+      'videoJobId': job.id,
+      'projectId': ?effectiveProjectId,
+      'title': ?cleanTitle,
+      'content': ?cleanCaption,
       if (job.outputThumbnailUrl != null) 'thumbnailUrl': job.outputThumbnailUrl,
     },
   );

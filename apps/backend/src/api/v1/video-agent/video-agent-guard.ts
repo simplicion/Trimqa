@@ -172,6 +172,8 @@ export function validateJobInstructionsAndAssets(params: {
     raw.enhanceMedia = enhanceMedia;
     raw.denoiseVoice = enhanceMedia ? raw.denoiseVoice !== false : false;
     raw.enhanceBeauty = enhanceMedia ? raw.enhanceBeauty !== false : false;
+    // Auto Volume Stabilization (-14 LUFS) defaults to ON unless explicitly disabled by user
+    raw.stabilizeVolume = raw.stabilizeVolume !== false;
 
     const rawUpscale = String(raw.upscaleQuality || 'hd_1080').toLowerCase().trim();
     if (!['hd_1080', 'uhd_2k'].includes(rawUpscale)) {

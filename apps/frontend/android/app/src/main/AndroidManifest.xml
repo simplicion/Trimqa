@@ -90,6 +90,10 @@
             android:name="com.workspace180.socialmanager.mediaengine.RenderForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
+        <service
+            android:name="com.workspace180.socialmanager.VideoDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Direct File Sharing Provider for Native App Handoff -->
         <provider

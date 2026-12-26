@@ -17,6 +17,8 @@ import '../../data/models/project.dart';
 import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
 import '../projects/project_provider.dart';
+import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/video_job_actions.dart';
 import 'platform_post_preview.dart';
 import 'post_providers.dart';
 
@@ -115,10 +117,19 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   late final SocialPost? _p = widget.existing;
 
   late final _title = TextEditingController(text: _p?.title ?? jStr(widget.prefill['title']) ?? '');
-  late final _content = TextEditingController(text: _p?.content ?? jStr(widget.prefill['content']) ?? '');
+  late final _content = TextEditingController(
+    text: _p?.content ??
+        (() {
+          final pre = jStr(widget.prefill['content']) ?? '';
+          return looksLikeRenderDirectivePrompt(pre) ? '' : pre;
+        })(),
+  );
   late final _hook = TextEditingController(text: _p?.hook ?? jStr(widget.prefill['hook']) ?? '');
   late final _firstComment = TextEditingController(text: _p?.firstComment ?? '');
   Map<String, String>? _prevCaptionBackup;
+  bool _generatingSocialCopy = false;
+  bool _userEditedTitle = false;
+  bool _userEditedCaption = false;
   late DateTime? _scheduledFor = _p?.scheduledFor ?? widget.date;
   static const String _visibility = 'public';
 
@@ -257,6 +268,15 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
     super.initState();
     if (_p != null) _loadExistingFunnel(_p.id);
     _loadProjectRules();
+    final videoJobId = jStr(widget.prefill['videoJobId']);
+    if (_p == null &&
+        videoJobId != null &&
+        videoJobId.isNotEmpty &&
+        (_title.text.trim().isEmpty || _content.text.trim().isEmpty)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _generateVideoSocialCopy(videoJobId);
+      });
+    }
     // Opened from a Studio export or Shared Content Carousel slide generator.
     final multiLocal = jStrList(widget.prefill['localMediaPaths']);
     final singleLocal = jStr(widget.prefill['localMediaPath']);
@@ -275,6 +295,32 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
           lockedAspect ??= uploaded?.aspectRatio;
         }
       });
+    }
+  }
+
+  Future<void> _generateVideoSocialCopy(String videoJobId, {bool force = false}) async {
+    if (!mounted || _generatingSocialCopy) return;
+    setState(() => _generatingSocialCopy = true);
+    try {
+      final pid = widget.project?.id ?? jStr(widget.prefill['projectId']);
+      final copy = await ref.read(videoAgentApiProvider).generateSocialCopy(
+            videoJobId,
+            projectId: pid,
+            force: force,
+          );
+      if (!mounted) return;
+      setState(() {
+        if ((force || (!_userEditedTitle && _title.text.trim().isEmpty)) && copy.title.isNotEmpty) {
+          _title.text = copy.title;
+        }
+        if ((force || (!_userEditedCaption && _content.text.trim().isEmpty)) && copy.caption.isNotEmpty) {
+          _content.text = copy.caption;
+        }
+      });
+    } catch (_) {
+      // Non-fatal: creator can type or tap AI bar manually
+    } finally {
+      if (mounted) setState(() => _generatingSocialCopy = false);
     }
   }
 
@@ -903,9 +949,38 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                   ),
                 ),
 
+                if (_generatingSocialCopy) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Analyzing your video & writing SEO title + caption...',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
                 // Post Title (Universal)
                 TextField(
                   controller: _title,
+                  onChanged: (_) => _userEditedTitle = true,
                   decoration: fieldDecoration(
                     'Title (internal & video title)',
                     hint: 'e.g. 5 AI Video Tricks That Tripled My Engagement',
@@ -918,7 +993,10 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                   controller: _content,
                   minLines: 5,
                   maxLines: 12,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) {
+                    _userEditedCaption = true;
+                    setState(() {});
+                  },
                   decoration: fieldDecoration(
                     'Caption *',
                     hint: 'Write your post caption or video description...',

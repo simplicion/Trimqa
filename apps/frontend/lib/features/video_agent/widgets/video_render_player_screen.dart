@@ -38,8 +38,8 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
   VideoPlayerController? _controller;
   String? _loadError;
   bool _busy = false;
-  bool _downloading = false;
-  double _downloadProgress = 0.0;
+  String? _prefetchedTitle;
+  String? _prefetchedCaption;
   bool _showChrome = true;
   bool _fillScreen = false;
   bool _muted = false;
@@ -50,8 +50,32 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
   @override
   void initState() {
     super.initState();
+    _prefetchedTitle = widget.job.socialTitle;
+    _prefetchedCaption = widget.job.socialCaption;
     if (widget.job.isCompleted) {
       _initPlayer();
+      unawaited(_prefetchSocialCopyIfNeeded());
+    }
+  }
+
+  Future<void> _prefetchSocialCopyIfNeeded() async {
+    final hasTitle = _prefetchedTitle != null && _prefetchedTitle!.trim().isNotEmpty;
+    final hasCaption = _prefetchedCaption != null &&
+        _prefetchedCaption!.trim().isNotEmpty &&
+        !looksLikeRenderDirectivePrompt(_prefetchedCaption);
+    if (hasTitle && hasCaption) return;
+    try {
+      final res = await ref.read(videoAgentApiProvider).generateSocialCopy(
+            widget.job.id,
+            projectId: widget.job.projectId,
+          );
+      if (!mounted) return;
+      setState(() {
+        if (res.title.isNotEmpty) _prefetchedTitle = res.title;
+        if (res.caption.isNotEmpty) _prefetchedCaption = res.caption;
+      });
+    } catch (_) {
+      // PostComposerScreen also generates on demand if needed
     }
   }
 
@@ -193,28 +217,20 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
   }
 
   Future<void> _download() async {
-    if (_downloading || _busy) return;
-    setState(() {
-      _downloading = true;
-      _downloadProgress = 0.0;
-    });
-    try {
-      await downloadVideoToGallery(
-        context,
-        widget.job,
-        ref: ref,
-        onProgress: (p) {
-          if (mounted) setState(() => _downloadProgress = p);
-        },
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _downloading = false;
-          _downloadProgress = 0.0;
-        });
-      }
-    }
+    if (_busy) return;
+    await downloadVideoToGallery(
+      context,
+      widget.job.copyWith(socialTitle: _prefetchedTitle, socialCaption: _prefetchedCaption),
+      ref: ref,
+    );
+  }
+
+  void _openPostComposer() {
+    final jobWithCopy = widget.job.copyWith(
+      socialTitle: _prefetchedTitle,
+      socialCaption: _prefetchedCaption,
+    );
+    openSocialPostWithVideo(context, jobWithCopy, projectId: widget.job.projectId);
   }
 
   Future<void> _revise() async {
@@ -667,42 +683,51 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                               Row(
                                 children: [
                                   Expanded(
-                                    child: OutlinedButton.icon(
-                                      key: const Key('player.downloadBtn'),
-                                      onPressed: (_busy || _downloading) ? null : _download,
-                                      icon: _downloading
-                                          ? const SizedBox(
-                                              width: 15,
-                                              height: 15,
-                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                            )
-                                          : const Icon(Icons.download_rounded, size: 17),
-                                      label: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          _downloading
-                                              ? (_downloadProgress > 0
-                                                  ? '${(_downloadProgress * 100).round()}%'
-                                                  : 'Saving...')
-                                              : 'Download',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                        ),
-                                      ),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: Colors.white,
-                                        side: const BorderSide(color: Colors.white30),
-                                        backgroundColor: Colors.white.withValues(alpha: 0.08),
-                                        minimumSize: const Size(0, 42),
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                      ),
+                                    child: ValueListenableBuilder<Map<String, VideoDownloadState>>(
+                                      valueListenable: VideoDownloadManager.states,
+                                      builder: (_, dlMap, _) {
+                                        final dl = dlMap[widget.job.id];
+                                        final isDownloading = dl?.isDownloading == true;
+                                        final dlProgress = dl?.progress ?? 0.0;
+                                        return OutlinedButton.icon(
+                                          key: const Key('player.downloadBtn'),
+                                          onPressed: (_busy || isDownloading) ? null : _download,
+                                          icon: isDownloading
+                                              ? const SizedBox(
+                                                  width: 15,
+                                                  height: 15,
+                                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                                )
+                                              : const Icon(Icons.download_rounded, size: 17),
+                                          label: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              isDownloading
+                                                  ? (dlProgress > 0
+                                                      ? '${(dlProgress * 100).round()}%'
+                                                      : 'Downloading...')
+                                                  : 'Download',
+                                              maxLines: 1,
+                                              softWrap: false,
+                                            ),
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: Colors.white,
+                                            side: const BorderSide(color: Colors.white30),
+                                            backgroundColor: Colors.white.withValues(alpha: 0.08),
+                                            minimumSize: const Size(0, 42),
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                          ),
+                                        );
+                                      },
                                     ),
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: ElevatedButton.icon(
-                                      onPressed: _busy ? null : () => openSocialPostWithVideo(context, widget.job),
+                                      key: const Key('player.postBtn'),
+                                      onPressed: _busy ? null : _openPostComposer,
                                       icon: const Icon(Icons.send_rounded, size: 16),
                                       label: const FittedBox(
                                         fit: BoxFit.scaleDown,

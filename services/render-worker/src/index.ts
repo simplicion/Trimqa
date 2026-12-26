@@ -111,12 +111,21 @@ async function processJob(job: any): Promise<void> {
             },
         });
 
+        const instBeforeUpdate =
+            job.instructions && typeof job.instructions === 'object'
+                ? { ...(job.instructions as Record<string, unknown>) }
+                : {};
+        if (out.transcriptText) {
+            instBeforeUpdate.transcriptText = out.transcriptText;
+        }
+
         await prisma.videoRenderJob.update({
             where: { id: job.id },
             data: {
                 status: 'COMPLETED',
                 progressPercent: 100,
                 progressMessage: 'Your 2D video is ready!',
+                instructions: instBeforeUpdate,
                 outputVideoKey: out.outputVideoKey,
                 outputVideoUrl: out.outputVideoUrl,
                 outputThumbnailKey: out.outputThumbnailKey,

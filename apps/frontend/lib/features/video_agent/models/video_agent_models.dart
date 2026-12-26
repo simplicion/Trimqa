@@ -266,6 +266,8 @@ class VideoRenderJob {
     this.errorMessage,
     this.outputVideoUrl,
     this.outputThumbnailUrl,
+    this.socialTitle,
+    this.socialCaption,
     this.hasSourceBundle = false,
     this.durationMs,
     this.computeDurationMs,
@@ -286,6 +288,8 @@ class VideoRenderJob {
   final String? errorMessage;
   final String? outputVideoUrl;
   final String? outputThumbnailUrl;
+  final String? socialTitle;
+  final String? socialCaption;
   final bool hasSourceBundle;
   final int? durationMs;
   final int? computeDurationMs;
@@ -314,6 +318,8 @@ class VideoRenderJob {
     bool clearError = false,
     String? outputVideoUrl,
     String? outputThumbnailUrl,
+    String? socialTitle,
+    String? socialCaption,
     bool? hasSourceBundle,
     int? durationMs,
     int? computeDurationMs,
@@ -334,6 +340,8 @@ class VideoRenderJob {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       outputVideoUrl: outputVideoUrl ?? this.outputVideoUrl,
       outputThumbnailUrl: outputThumbnailUrl ?? this.outputThumbnailUrl,
+      socialTitle: socialTitle ?? this.socialTitle,
+      socialCaption: socialCaption ?? this.socialCaption,
       hasSourceBundle: hasSourceBundle ?? this.hasSourceBundle,
       durationMs: durationMs ?? this.durationMs,
       computeDurationMs: computeDurationMs ?? this.computeDurationMs,
@@ -382,6 +390,8 @@ class VideoRenderJob {
       errorMessage: json['errorMessage']?.toString(),
       outputVideoUrl: json['outputVideoUrl']?.toString(),
       outputThumbnailUrl: json['outputThumbnailUrl']?.toString(),
+      socialTitle: json['socialTitle']?.toString(),
+      socialCaption: json['socialCaption']?.toString(),
       hasSourceBundle: json['hasSourceBundle'] == true,
       durationMs: (json['durationMs'] as num?)?.toInt(),
       computeDurationMs: (json['computeDurationMs'] as num?)?.toInt(),
