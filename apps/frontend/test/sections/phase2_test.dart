@@ -143,8 +143,11 @@ void main() {
       await settle(tester);
       expect(find.byType(PieceSheet), findsOneWidget);
       expect(find.text('Shoot'), findsNothing);
-      expect(find.text('To Post'), findsOneWidget);
-      expect(find.text('Preview'), findsOneWidget);
+      expect(find.text('Shoot with Camera'), findsNothing);
+      expect(find.text('To Post'), findsNothing);
+      expect(find.text('Preview'), findsNothing);
+      expect(find.text('Edit in Trimqa Studio'), findsNothing);
+      expect(find.text('AI Rewrite'), findsOneWidget);
       expect(find.text('HOOK (SAY THIS)'), findsOneWidget);
       expect(find.textContaining('1. Most people use water'), findsOneWidget);
       expect(find.textContaining('"schema"'), findsNothing);

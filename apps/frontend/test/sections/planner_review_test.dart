@@ -101,9 +101,40 @@ void main() {
       await tester.tap(find.text('2').first);
       await settle(tester);
       expect(find.text('Full script'), findsOneWidget);
+      expect(find.text('Shoot with Teleprompter'), findsOneWidget);
+      expect(find.text('Create with 2D Studio'), findsOneWidget);
       await tester.tap(find.text('Full script'));
       await settle(tester);
       expect(find.byType(DetailedScriptScreen), findsOneWidget);
+    });
+
+    appTest('day sheet "Create with 2D Studio" opens Create2dVideoSheet prefilled with calendar piece script', (tester) async {
+      final b = seededBackend()
+        ..json('GET', '/api/v1/video-agent/accounts', {
+          'success': true,
+          'defaultProvider': 'ANTIGRAVITY',
+          'hasConnectedAgent': true,
+          'accounts': [
+            {
+              'provider': 'ANTIGRAVITY',
+              'connected': true,
+              'status': 'CONNECTED',
+              'isDefault': true,
+              'accountLabel': 'creator@trimqa.app',
+            },
+          ],
+        });
+      await pumpApp(tester, b, location: '/planner/cal1');
+      await tester.tap(find.text('2').first);
+      await settle(tester);
+
+      await tester.tap(find.text('Create with 2D Studio'));
+      await settle(tester);
+
+      expect(find.text('AI 2D Studio'), findsOneWidget);
+      final promptField = tester.widget<TextField>(find.byKey(const Key('videoAgent.promptField')));
+      expect(promptField.controller?.text, contains('Hook: you have been lied to'));
+      expect(promptField.controller?.text, contains('3 myths about shipping'));
     });
   });
 }

@@ -74,6 +74,6 @@ jobs:
             unset VAULT_B64 WORKER_SEC_B64
             chmod 600 apps/backend/.env
 
-            bash services/render-worker/scripts/bootstrap-worker.sh
+            SKIP_GIT_SYNC=1 bash services/render-worker/scripts/bootstrap-worker.sh
           EOF
           } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i ~/.ssh/worker_key "$USER@$HOST" "bash -l -s"

@@ -23,14 +23,19 @@ fi
 sudo npm install -g pnpm@9 pm2 tsx
 
 echo "=== [2/5] Ensuring Trimqa repository is present ==="
-if [ ! -d "${APP_DIR}/.git" ]; then
-  git clone --branch "${BRANCH}" https://github.com/simplicion/Trimqa.git "${APP_DIR}"
-fi
+if [ "${SKIP_GIT_SYNC:-0}" != "1" ]; then
+  if [ ! -d "${APP_DIR}/.git" ]; then
+    git clone --branch "${BRANCH}" https://github.com/simplicion/Trimqa.git "${APP_DIR}"
+  fi
 
-cd "${APP_DIR}"
-git fetch origin "${BRANCH}"
-git checkout "${BRANCH}"
-git reset --hard "origin/${BRANCH}"
+  cd "${APP_DIR}"
+  git fetch origin "${BRANCH}"
+  git checkout "${BRANCH}"
+  git reset --hard "origin/${BRANCH}"
+else
+  cd "${APP_DIR}"
+  echo "Skipping git sync (SKIP_GIT_SYNC=1, synced at $(git rev-parse --short HEAD))."
+fi
 
 echo "=== [3/5] Installing workspace dependencies & generating Prisma client ==="
 pnpm install --frozen-lockfile || pnpm install

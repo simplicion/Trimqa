@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -15,16 +14,14 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/autopilot.dart';
 import '../../data/models/content_calendar.dart';
-import '../posts/platform_post_preview.dart';
 import '../projects/project_provider.dart';
 import 'carousel_sheet.dart';
 import 'piece_clips_section.dart';
 import 'planner_providers.dart';
-import 'raw_footage_upload.dart';
 import '../video_agent/models/video_agent_models.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/calendar_ai_automation_sheet.dart';
-import '../video_agent/widgets/edit_destination_sheet.dart';
+import '../video_agent/widgets/create_2d_video_sheet.dart';
 
 /// Calendar detail (web `content-calendar/[id]`):
 /// Interactive Date Grid view, stats, goals, pillars, and Master SOP production sheets.
@@ -276,6 +273,35 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
           ..addAll(updated);
       });
     }
+  }
+
+  Future<void> _openPieceIn2dStudio(ContentCalendar calendar, CalendarPiece piece) async {
+    final brief = PieceBrief.parse(piece.videoScriptOrHooks);
+    final scriptSeed = (brief?.teleprompterText ?? '').trim().isNotEmpty
+        ? brief!.teleprompterText.trim()
+        : (piece.videoScriptOrHooks.trim().isNotEmpty
+            ? piece.videoScriptOrHooks.trim()
+            : piece.adCopyFull.trim());
+    final visualNote = (brief?.visualBrief ?? piece.visualAssetsBrief).trim();
+    final extraNotes = <String>[
+      if (piece.headline.trim().isNotEmpty) 'Title/Topic: ${piece.headline.trim()}',
+      if (visualNote.isNotEmpty) 'Visual Direction: $visualNote',
+      if (piece.callToAction.trim().isNotEmpty) 'CTA: ${piece.callToAction.trim()}',
+    ];
+    final initialPrompt = [
+      if (scriptSeed.isNotEmpty) scriptSeed,
+      if (extraNotes.isNotEmpty) '\n---\n${extraNotes.join('\n')}',
+    ].join('\n').trim();
+
+    await open2dAnimationFlow(
+      context,
+      ref,
+      projectId: calendar.projectId,
+      calendarPieceId: piece.id,
+      initialInputMode: Create2dInputMode.script,
+      initialPrompt: initialPrompt.isNotEmpty ? initialPrompt : piece.headline,
+      initialDurationSec: brief?.durationSec,
+    );
   }
 
   Future<void> _openAddContentSheet(ContentCalendar c, {DateTime? initialDate}) async {
@@ -697,6 +723,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                 onToggleDayPieces: _toggleDayPieces,
                 onAddOnDate: (d) => _openAddContentSheet(c, initialDate: d),
                 onOpenMoreForDate: (d, _) => _showDateItemsSheet(d, c.pieces, autoOverview),
+                onCreate2dForPiece: (p) => _openPieceIn2dStudio(c, p),
               ),
             ],
           ],
@@ -739,6 +766,7 @@ class _CalendarDateGrid extends StatelessWidget {
     this.onToggleDayPieces,
     this.onAddOnDate,
     this.onOpenMoreForDate,
+    this.onCreate2dForPiece,
   });
 
   final ContentCalendar calendar;
@@ -753,6 +781,7 @@ class _CalendarDateGrid extends StatelessWidget {
   final ValueChanged<List<CalendarPiece>>? onToggleDayPieces;
   final ValueChanged<DateTime>? onAddOnDate;
   final void Function(DateTime date, List<CalendarPiece> pieces)? onOpenMoreForDate;
+  final ValueChanged<CalendarPiece>? onCreate2dForPiece;
 
   static const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -882,7 +911,12 @@ class _CalendarDateGrid extends StatelessWidget {
                     useRootNavigator: true,
                     isScrollControlled: true,
                     backgroundColor: AppTheme.surface,
-                    builder: (_) => DayScheduleSheet(calendar: calendar, date: date, pieces: piecesOnDay),
+                    builder: (_) => DayScheduleSheet(
+                      calendar: calendar,
+                      date: date,
+                      pieces: piecesOnDay,
+                      onCreate2dForPiece: onCreate2dForPiece,
+                    ),
                   );
                 } else {
                   onAddOnDate?.call(date);
@@ -1022,11 +1056,13 @@ class DayScheduleSheet extends ConsumerWidget {
     required this.calendar,
     required this.date,
     required this.pieces,
+    this.onCreate2dForPiece,
   });
 
   final ContentCalendar calendar;
   final DateTime date;
   final List<CalendarPiece> pieces;
+  final ValueChanged<CalendarPiece>? onCreate2dForPiece;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1095,6 +1131,7 @@ class DayScheduleSheet extends ConsumerWidget {
               piece: p,
               automation: automationByPieceId[p.id],
               autoOverview: autoOverview,
+              onCreate2dForPiece: onCreate2dForPiece,
             ),
             SizedBox(height: 10),
           ],
@@ -1110,11 +1147,13 @@ class _DayPieceCard extends StatelessWidget {
     required this.piece,
     this.automation,
     this.autoOverview,
+    this.onCreate2dForPiece,
   });
   final ContentCalendar calendar;
   final CalendarPiece piece;
   final VideoCalendarAutomation? automation;
   final CalendarAutomationOverview? autoOverview;
+  final ValueChanged<CalendarPiece>? onCreate2dForPiece;
 
   @override
   Widget build(BuildContext context) {
@@ -1332,36 +1371,62 @@ class _DayPieceCard extends StatelessWidget {
         ]),
         if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
           const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                minimumSize: const Size(0, 42),
-                backgroundColor: AppTheme.accent,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                Navigator.pop(context);
-                context.push('/camera', extra: {
-                  'hook': hook ?? piece.headline,
-                  'script': brief?.teleprompterText ?? piece.videoScriptOrHooks,
-                  'projectId': calendar.projectId,
-                  'pieceId': piece.id,
-                });
-              },
-              icon: const Icon(Icons.videocam_rounded, size: 17),
-              label: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  'Shoot with Camera',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  minimumSize: const Size(0, 42),
+                  backgroundColor: AppTheme.accent,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () {
+                  Navigator.pop(context);
+                  context.push('/camera', extra: {
+                    'hook': hook ?? piece.headline,
+                    'script': brief?.teleprompterText ?? piece.videoScriptOrHooks,
+                    'projectId': calendar.projectId,
+                    'pieceId': piece.id,
+                  });
+                },
+                icon: const Icon(Icons.videocam_rounded, size: 16),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Shoot with Teleprompter',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  minimumSize: const Size(0, 42),
+                  backgroundColor: AppTheme.primary.withValues(alpha: 0.16),
+                  foregroundColor: AppTheme.primary,
+                ),
+                onPressed: () {
+                  Navigator.pop(context);
+                  onCreate2dForPiece?.call(piece);
+                },
+                icon: const Icon(Icons.auto_awesome_motion_rounded, size: 16),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Create with 2D Studio',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ),
+          ]),
         ],
       ]),
     );
@@ -1713,64 +1778,16 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
     }
   }
 
-  void _showPreview() {
-    showModalBottomSheet<void>(
-      context: context,
-    useRootNavigator: true,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.surface,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.85,
-        maxChildSize: 0.95,
-        builder: (_, scroll) => SingleChildScrollView(
-          controller: scroll,
-          padding: EdgeInsets.only(bottom: 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 8, 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.devices_rounded, color: AppTheme.primary),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text('Post Preview', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    ),
-                    IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
-                  ],
-                ),
-              ),
-              PlatformPostPreview(
-                caption: '${_adCopy.text}\n\n${_cta.text}\n\n${_hashtags.text}'.trim(),
-                title: _headline.text.isNotEmpty ? _headline.text : null,
-                hook: _hookLine,
-                mediaType: _currentPiece.contentType.toLowerCase().contains('carousel')
-                    ? 'carousel'
-                    : _currentPiece.contentType.toLowerCase().contains('reel') ||
-                            _currentPiece.contentType.toLowerCase().contains('video')
-                        ? 'video'
-                        : 'text',
-                accountName: widget.calendar.displayName,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _block(String label, String text) => text.trim().isEmpty
-      ? SizedBox.shrink()
+      ? const SizedBox.shrink()
       : Padding(
-          padding: EdgeInsets.only(top: 14),
+          padding: const EdgeInsets.only(top: 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Expanded(child: Text(label.toUpperCase(), style: Theme.of(context).textTheme.labelSmall)),
               IconButton(
                 tooltip: 'Copy',
-                icon: Icon(Icons.copy_rounded, size: 16),
+                icon: const Icon(Icons.copy_rounded, size: 16),
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: text));
                   if (mounted) showInfo(context, '$label copied');
@@ -1786,19 +1803,6 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
     final p = _currentPiece;
     final b = _brief;
     final projectId = widget.calendar.projectId ?? ref.watch(activeProjectProvider).valueOrNull?.id;
-    final pieceQuery = 'projectId=${projectId ?? ''}&calendarId=${widget.calendar.id}&pieceId=${p.id}'
-        '${p.dateScheduled == null ? '' : '&date=${Uri.encodeQueryComponent(p.dateScheduled!.toIso8601String())}'}';
-    final prefill = {
-      'title': _headline.text,
-      'hook': _hookLine,
-      'content': [_adCopy.text, if (_cta.text.isNotEmpty) _cta.text, if (_hashtags.text.isNotEmpty) _hashtags.text].join('\n\n'),
-      'platforms': [p.platform],
-      'mediaType': p.contentType.toLowerCase().contains('carousel')
-          ? 'carousel'
-          : p.contentType.toLowerCase().contains('reel') || p.contentType.toLowerCase().contains('video')
-              ? 'video'
-              : 'text',
-    };
 
     final psychJob = p.psychologicalJob ?? b?.psychologicalJob;
     final designSys = p.designSystem ?? b?.designSystem;
@@ -1911,97 +1915,24 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
             piece: p,
             status: _status,
             projectId: projectId,
-            hook: prefill['hook']?.toString() ?? p.headline,
+            hook: _hookLine ?? p.headline,
             script: _prompterScript,
             onStatusChanged: (s) => setState(() => _status = s),
           ),
-          SizedBox(height: 12),
+          const SizedBox(height: 12),
         ],
 
-        // Action Toolbar (max 2 roomy buttons per row so labels never wrap or clip)
-        Row(children: [
-          Expanded(
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                minimumSize: const Size(0, 42),
-              ),
-              onPressed: () {
-                Navigator.pop(context);
-                context.push('/posts/new?$pieceQuery', extra: prefill);
-              },
-              icon: const Icon(Icons.send_rounded, size: 16),
-              label: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  'To Post',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                minimumSize: const Size(0, 42),
-              ),
-              onPressed: _showPreview,
-              icon: const Icon(Icons.remove_red_eye_rounded, size: 16),
-              label: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  'Preview',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ),
-        ]),
-        if (_isVideoPiece) ...[
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                minimumSize: const Size(0, 42),
-              ),
-              // The camera opens on top of this sheet and its takes are linked to the piece (listed under Clips).
-              onPressed: () => context.push('/camera', extra: {
-                'hook': prefill['hook'] ?? p.headline,
-                'script': _prompterScript,
-                'projectId': projectId,
-                'pieceId': p.id,
-              }),
-              icon: const Icon(Icons.videocam_rounded, size: 17),
-              label: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  'Shoot with Camera',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ),
-        ],
         if (!_isCarousel &&
             (p.contentType.toLowerCase().contains('video') ||
                 p.contentType.toLowerCase().contains('reel') ||
-                p.contentType.toLowerCase().contains('short'))) ...[
-          SizedBox(height: 10),
+                p.contentType.toLowerCase().contains('short') ||
+                _prompterScript.trim().isNotEmpty ||
+                b?.hasScript == true)) ...[
           FilledButton.tonalIcon(
             style: FilledButton.styleFrom(
               backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
               foregroundColor: AppTheme.primary,
-              padding: EdgeInsets.symmetric(vertical: 12),
+              padding: const EdgeInsets.symmetric(vertical: 12),
             ),
             onPressed: () {
               Navigator.pop(context);
@@ -2013,122 +1944,32 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                 },
               );
             },
-            icon: Icon(Icons.menu_book_rounded, size: 18),
-            label: Text('View detailed script'),
+            icon: const Icon(Icons.menu_book_rounded, size: 18),
+            label: const Text('View detailed script'),
           ),
-          SizedBox(height: 10),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.accent,
-              foregroundColor: Colors.white,
-              padding: EdgeInsets.symmetric(vertical: 12),
-            ),
-            onPressed: () async {
-              Navigator.pop(context);
-              final picker = ImagePicker();
-              final choice = await showModalBottomSheet<String>(
-                context: context,
-    useRootNavigator: true,
-                backgroundColor: AppTheme.surfaceElevated,
-                builder: (ctx) => SafeArea(
-                  child: Wrap(children: [
-                    ListTile(
-                      leading: Icon(Icons.auto_awesome_motion_rounded, color: AppTheme.accent),
-                      title: Text('Build AI 2D Video from Script (Cloud CLI)'),
-                      subtitle: Text('Claude Code or Google Antigravity renders the 2D animation on server'),
-                      onTap: () => Navigator.pop(ctx, 'ai_2d'),
-                    ),
-                    ListTile(
-                      leading: Icon(Icons.video_library_rounded, color: AppTheme.primary),
-                      title: Text('Pick Raw Footage from Gallery'),
-                      subtitle: Text('Enhance with AI 2D Motion Studio (Timeline Editor coming soon)'),
-                      onTap: () => Navigator.pop(ctx, 'gallery'),
-                    ),
-                    ListTile(
-                      leading: Icon(Icons.videocam_rounded, color: AppTheme.accent),
-                      title: Text('Record with Teleprompter Camera'),
-                      onTap: () => Navigator.pop(ctx, 'camera'),
-                    ),
-                    ListTile(
-                      leading: Icon(Icons.cloud_upload_rounded),
-                      title: Text('Send raw footage to my editor'),
-                      subtitle: Text('Uploads it to this piece for editing in the studio'),
-                      onTap: () => Navigator.pop(ctx, 'upload'),
-                    ),
-                  ]),
-                ),
-              );
-
-              if (choice == 'ai_2d' && context.mounted) {
-                final scriptSeed = _prompterScript.trim().isNotEmpty
-                    ? _prompterScript.trim()
-                    : p.adCopyFull.trim();
-                await open2dAnimationFlow(
-                  context,
-                  ref,
-                  projectId: projectId,
-                  calendarPieceId: p.id,
-                  initialPrompt:
-                      'Create a high-retention 2D animated video for "${p.headline}".'
-                      '${scriptSeed.isNotEmpty ? '\n\nScript:\n$scriptSeed' : ''}',
-                  initialDurationSec: _brief?.durationSec ?? 60,
-                );
-              } else if (choice == 'camera' && context.mounted) {
-                context.push('/camera', extra: {
-                  'hook': prefill['hook'] ?? p.headline,
-                  'script': _prompterScript,
-                  'projectId': projectId,
-                  'pieceId': p.id,
-                });
-              } else if (choice == 'upload') {
-                final vid = await picker.pickVideo(source: ImageSource.gallery);
-                if (vid != null && context.mounted) await uploadRawFootage(context, ref, p.id, vid.path);
-              } else if (choice == 'gallery') {
-                final vid = await picker.pickVideo(source: ImageSource.gallery);
-                if (vid != null && context.mounted) {
-                  await showEditDestinationSheet(
-                    context,
-                    ref,
-                    localVideoPath: vid.path,
-                    projectId: projectId,
-                    pieceId: p.id,
-                    initialDurationSec: _brief?.durationSec ?? 60,
-                    onOpenTimelineEditor: () => context.push('/studio/session', extra: {
-                      'sourcePath': vid.path,
-                      'projectId': projectId,
-                      'pieceId': p.id,
-                      'hook': prefill['hook'] ?? p.headline,
-                      'script': _prompterScript,
-                    }),
-                  );
-                }
-              }
-            },
-            icon: Icon(Icons.movie_creation_rounded, size: 18),
-            label: Text('Edit in Trimqa Studio'),
-          ),
+          const SizedBox(height: 10),
         ],
         if (_isCarousel && projectId != null) ...[
-          SizedBox(height: 10),
           FilledButton.tonalIcon(
             style: FilledButton.styleFrom(
               backgroundColor: AppTheme.success.withValues(alpha: 0.15),
               foregroundColor: AppTheme.success,
+              padding: const EdgeInsets.symmetric(vertical: 12),
             ),
             onPressed: () => showCarouselSheet(context, projectId: projectId, pieceId: p.id, title: p.headline),
-            icon: Icon(Icons.view_carousel_rounded, size: 18),
-            label: Text('Design carousel slides'),
+            icon: const Icon(Icons.view_carousel_rounded, size: 18),
+            label: const Text('Design carousel slides'),
           ),
+          const SizedBox(height: 10),
         ],
-        SizedBox(height: 10),
 
-        // AI Autopilot Rewrite Button
+        // AI Rewrite Button
         FilledButton.tonalIcon(
           onPressed: _regenerating ? null : _regenerateWithAi,
           icon: _regenerating
-              ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
               : Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.primary),
-          label: Text(_regenerating ? 'AI Autopilot Writing…' : 'AI Autopilot Rewrite Piece'),
+          label: Text(_regenerating ? 'AI Rewriting…' : 'AI Rewrite'),
         ),
         const SizedBox(height: 10),
         AiCommandEditBar(
