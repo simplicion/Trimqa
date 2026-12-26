@@ -845,6 +845,12 @@ enum VideoAgentProvider {
   CLAUDE_CODE
   ANTIGRAVITY
   DEVIN
+  CODEX_CLI
+  KILO_CODE
+  GITHUB_COPILOT
+  GEMINI_CLI
+  OPENCODE
+  MISTRAL_VIBE
 }
 
 enum VideoAgentAuthStatus {

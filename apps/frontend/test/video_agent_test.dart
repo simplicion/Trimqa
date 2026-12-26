@@ -23,6 +23,7 @@ import 'package:social_studio_mobile/features/video_agent/providers/video_agent_
 import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/calendar_ai_automation_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/cli_agents_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/editing_style_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
@@ -129,20 +130,31 @@ void main() {
   });
 
   group('VideoAgent Widgets', () {
-    testWidgets('AgentProviderSheet shows Claude Code, Google Antigravity, Devin, and isolation note', (tester) async {
+    testWidgets('AgentProviderSheet opens CliAgentsManagerSheet with all engines & search', (tester) async {
+      final snap = VideoAgentAccountsSnapshot(
+        accounts: [
+          for (final p in VideoAgentProvider.values)
+            VideoAgentAccount(provider: p, connected: false, status: 'DISCONNECTED', isDefault: false),
+        ],
+        hasConnectedAgent: false,
+      );
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+          ],
+          child: const MaterialApp(
             home: Scaffold(body: AgentProviderSheet()),
           ),
         ),
       );
+      await tester.pumpAndSettle();
 
-      expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
-      expect(find.text('Claude Code'), findsOneWidget);
+      expect(find.text('Configure CLI Agents'), findsOneWidget);
       expect(find.text('Google Antigravity'), findsOneWidget);
+      expect(find.text('Claude Code'), findsOneWidget);
       expect(find.text('Devin'), findsOneWidget);
-      expect(find.textContaining('Strict account isolation'), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.searchInput')), findsOneWidget);
     });
 
     testWidgets('SkillsPickerSheet searches, filters categories, and selects checkboxes', (tester) async {
@@ -608,14 +620,12 @@ void main() {
       expect(find.byKey(const Key('videoAgent.mode.video')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.script')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.voice')), findsOneWidget);
-      // Single horizontal row for Claude / Antigravity / Devin
-      expect(find.byKey(const Key('videoAgent.providerRow')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.provider.CLAUDE_CODE')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.provider.ANTIGRAVITY')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.provider.DEVIN')), findsOneWidget);
+      // Searchable AI engine selector replaces the cramped 3-card row
+      expect(find.byKey(const Key('videoAgent.providerRow')), findsNothing);
+      expect(find.byKey(const Key('videoAgent.engineSelector')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.advancedSettingsButton')), findsOneWidget);
       expect(find.textContaining('White & Orange (Default)'), findsOneWidget);
-      expect(find.textContaining('Auto'), findsOneWidget);
+      expect(find.textContaining('· Auto ·'), findsOneWidget);
       expect(find.textContaining('Dark Cyan'), findsNothing);
       // Unified + Add media strip with NO + Video / + Image / + Audio tag pills
       expect(find.byKey(const Key('videoAgent.mediaPreviewStrip')), findsOneWidget);
@@ -792,7 +802,7 @@ void main() {
       expect(jobsAfter.any((j) => j.id == optJob.id), isFalse);
     });
 
-    testWidgets('RenderJobsSection shows compact Antigravity & Claude progress bars and hides failed/cancelled cards',
+    testWidgets('RenderJobsSection shows active progress cards without engine strip cards and hides failed/cancelled cards',
         (tester) async {
       final mockAccounts = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
@@ -854,19 +864,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('studio.providerStrip')), findsOneWidget);
-      expect(find.text('Antigravity'), findsOneWidget);
-      expect(find.text('Claude'), findsOneWidget);
-      expect(find.text('Devin'), findsOneWidget);
-      expect(find.text('Connect'), findsNWidgets(2));
-      expect(find.text('Disconnect'), findsNothing);
+      expect(find.byKey(const Key('studio.providerStrip')), findsNothing);
       expect(find.text('64%'), findsOneWidget);
       expect(find.text('Active render job prompt'), findsOneWidget);
       expect(find.text('Old failed render should stay hidden'), findsNothing);
       expect(find.text('Old cancelled render should stay hidden'), findsNothing);
     });
 
-    testWidgets('RenderJobsSection orders connected providers first and disconnected providers last in horizontal scroll',
+    testWidgets('CliAgentsManagerSheet orders connected providers first and disconnected providers last',
         (tester) async {
       final devinConnected = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
@@ -900,19 +905,17 @@ void main() {
             videoRenderJobsProvider.overrideWith((ref) async => const []),
           ],
           child: const MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(child: RenderJobsSection()),
-            ),
+            home: Scaffold(body: CliAgentsManagerSheet()),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      final devinDx = tester.getTopLeft(find.text('Devin')).dx;
-      final antigravityDx = tester.getTopLeft(find.text('Antigravity')).dx;
-      final claudeDx = tester.getTopLeft(find.text('Claude')).dx;
-      expect(devinDx, lessThan(antigravityDx));
-      expect(devinDx, lessThan(claudeDx));
+      final devinDy = tester.getTopLeft(find.text('Devin')).dy;
+      final antigravityDy = tester.getTopLeft(find.text('Google Antigravity')).dy;
+      final claudeDy = tester.getTopLeft(find.text('Claude Code')).dy;
+      expect(devinDy, lessThan(antigravityDy));
+      expect(devinDy, lessThan(claudeDy));
     });
 
     test('humanizeTechnicalText strips technical jargon, HTTP codes, and raw engine errors', () {
@@ -978,7 +981,7 @@ void main() {
       expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
     });
 
-    testWidgets('VideoAgentSettingsScreen and RenderJobsSection show exact Logged in ID for Antigravity, Claude & Devin',
+    testWidgets('VideoAgentSettingsScreen and CliAgentsManagerSheet show exact Logged in ID for Antigravity, Claude & Devin',
         (tester) async {
       final snap = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
@@ -1029,16 +1032,14 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          key: const ValueKey('renderJobsScope'),
+          key: const ValueKey('cliAgentsManagerScope'),
           overrides: [
             videoAgentAccountsProvider.overrideWith((ref) async => snap),
             videoRenderJobsProvider.overrideWith((ref) async => const []),
             videoAgentStylesProvider.overrideWith((ref) async => const []),
           ],
           child: const MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(child: RenderJobsSection()),
-            ),
+            home: Scaffold(body: CliAgentsManagerSheet()),
           ),
         ),
       );
@@ -1601,8 +1602,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Attempt 1 failed -> RenderJobsSection visibly prompts user to reload instead of silently hiding strip
-      expect(find.textContaining('Tap to reload status'), findsOneWidget);
+      // Engine strip was moved out of Studio into Profile -> Configure CLI Agents & Engine Selector
+      expect(find.byKey(const Key('studio.providerStrip')), findsNothing);
 
       // Tapping AI 2D Studio forces ref.refresh (attempt 2) instead of re-throwing cached AsyncError
       await tester.tap(find.text('AI 2D Studio'));
@@ -1717,6 +1718,127 @@ void main() {
       } finally {
         tmp.deleteSync(recursive: true);
       }
+    });
+
+    test('bestAvailableProvider prioritizes Antigravity -> Claude -> Devin -> Codex -> Kilo -> Copilot -> Gemini -> OpenCode -> Vibe and fails over on quota', () {
+      final resetFuture = DateTime.now().add(const Duration(hours: 2));
+      final snapA = VideoAgentAccountsSnapshot(
+        accounts: [
+          VideoAgentAccount(provider: VideoAgentProvider.opencode, connected: true, status: 'CONNECTED', isDefault: false),
+          VideoAgentAccount(provider: VideoAgentProvider.codexCli, connected: true, status: 'CONNECTED', isDefault: false),
+          VideoAgentAccount(provider: VideoAgentProvider.antigravity, connected: true, status: 'CONNECTED', isDefault: true, quotaExhausted: true, quotaResetAt: resetFuture),
+        ],
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+      );
+      // ANTIGRAVITY is quota exhausted -> automatically selects CODEX_CLI ahead of OPENCODE
+      expect(snapA.bestAvailableProvider, VideoAgentProvider.codexCli);
+
+      expect(VideoAgentProvider.fromApi('codex'), VideoAgentProvider.codexCli);
+      expect(VideoAgentProvider.fromApi('kilo'), VideoAgentProvider.kiloCode);
+      expect(VideoAgentProvider.fromApi('copilot'), VideoAgentProvider.githubCopilot);
+      expect(VideoAgentProvider.fromApi('gemini_cli'), VideoAgentProvider.geminiCli);
+      expect(VideoAgentProvider.fromApi('opencode'), VideoAgentProvider.opencode);
+      expect(VideoAgentProvider.fromApi('mistral_vibe'), VideoAgentProvider.mistralVibe);
+    });
+
+    testWidgets('RenderJobsSection hides engine strip cards while keeping jobs section clean', (tester) async {
+      final snap = VideoAgentAccountsSnapshot(
+        accounts: [
+          VideoAgentAccount(provider: VideoAgentProvider.antigravity, connected: true, status: 'CONNECTED', isDefault: true),
+        ],
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            videoRenderJobsProvider.overrideWith((ref) async => const <VideoRenderJob>[]),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: RenderJobsSection()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('studio.providerStrip')), findsNothing);
+    });
+
+    testWidgets('Create2dVideoSheet auto-selects highest-priority non-exhausted CLI & switches via searchable CliAgentsManagerSheet', (tester) async {
+      final fakeApi = _CapturingVideoAgentApi();
+      final futureReset = DateTime.now().add(const Duration(hours: 3));
+      final snap = VideoAgentAccountsSnapshot(
+        accounts: [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            quotaExhausted: true,
+            quotaResetAt: futureReset,
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.codexCli,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: false,
+            accountLabel: 'codex@creator.dev',
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.opencode,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: false,
+            accountLabel: r'OpenCode Free Models ($0)',
+          ),
+        ],
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(fakeApi),
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(categories: [], skills: [])),
+            videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[]),
+            activeVideoAgentProjectIdProvider.overrideWithValue('proj_cli'),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => Create2dVideoSheet.show(ctx, snapshot: snap, projectId: 'proj_cli'),
+                    child: const Text('Open 2D'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open 2D'));
+      await tester.pumpAndSettle();
+
+      // Card row removed; searchable engine selector auto-picks CODEX_CLI because ANTIGRAVITY is exhausted
+      expect(find.byKey(const Key('videoAgent.providerRow')), findsNothing);
+      final selectorFinder = find.byKey(const Key('videoAgent.engineSelector'));
+      expect(selectorFinder, findsOneWidget);
+      expect(find.descendant(of: selectorFinder, matching: find.text('OpenAI Codex CLI')), findsOneWidget);
+
+      // Open searchable CLI Agents sheet & search for OpenCode
+      await tester.tap(selectorFinder);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cliAgents.searchInput')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('cliAgents.searchInput')), 'OpenCode');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cliAgents.item.OPENCODE')));
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: selectorFinder, matching: find.text('OpenCode')), findsOneWidget);
     });
   });
 }

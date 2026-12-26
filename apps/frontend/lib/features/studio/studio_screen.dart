@@ -29,13 +29,14 @@ class StudioScreen extends ConsumerWidget {
 
   String _aiStudioSubtitle(WidgetRef ref) {
     final snap = ref.watch(videoAgentAccountsProvider).valueOrNull;
-    if (snap == null) return 'Claude & Antigravity';
+    if (snap == null) return 'Auto AI · 9 CLI engines';
     final connectedNames = snap.accounts
         .where((a) => a.connected)
         .map((a) => a.provider.shortLabel)
         .toList();
     if (connectedNames.isEmpty) return 'Tap to connect AI';
-    return connectedNames.join(' · ');
+    if (connectedNames.length <= 2) return connectedNames.join(' · ');
+    return '${connectedNames.take(2).join(' · ')} +${connectedNames.length - 2}';
   }
 
   @override

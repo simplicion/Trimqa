@@ -25,9 +25,15 @@ const kVideoAgentVoices = <VideoAgentVoiceOption>[
 final kAllowedVideoVoiceIds = {for (final v in kVideoAgentVoices) v.id};
 
 enum VideoAgentProvider {
-  claudeCode('CLAUDE_CODE', 'Claude Code', 'Sign in with your Anthropic / Claude account'),
-  antigravity('ANTIGRAVITY', 'Google Antigravity', 'Sign in with your Google account'),
-  devin('DEVIN', 'Devin', 'Sign in with your Devin account');
+  antigravity('ANTIGRAVITY', 'Google Antigravity', 'Google OAuth & Gemini free tier'),
+  claudeCode('CLAUDE_CODE', 'Claude Code', 'Anthropic Claude subscription or API key'),
+  devin('DEVIN', 'Devin', 'Cognition Devin CLI (ACU trial & teams)'),
+  codexCli('CODEX_CLI', 'OpenAI Codex CLI', 'ChatGPT OAuth device code or OpenAI key'),
+  kiloCode('KILO_CODE', 'Kilo Code', 'Free rotating gateway models & Kilo auth'),
+  githubCopilot('GITHUB_COPILOT', 'GitHub Copilot CLI', 'GitHub Copilot Free or Pro device sign-in'),
+  geminiCli('GEMINI_CLI', 'Gemini CLI', 'Google AI Studio free tier API key'),
+  opencode('OPENCODE', 'OpenCode', r'$0 built-in free coding models + BYOK'),
+  mistralVibe('MISTRAL_VIBE', 'Mistral Vibe', 'Mistral Devstral free developer tier');
 
   const VideoAgentProvider(this.apiValue, this.displayName, this.subtitle);
   final String apiValue;
@@ -35,28 +41,94 @@ enum VideoAgentProvider {
   final String subtitle;
 
   String get shortLabel => switch (this) {
-        VideoAgentProvider.claudeCode => 'Claude',
         VideoAgentProvider.antigravity => 'Antigravity',
+        VideoAgentProvider.claudeCode => 'Claude',
         VideoAgentProvider.devin => 'Devin',
+        VideoAgentProvider.codexCli => 'Codex',
+        VideoAgentProvider.kiloCode => 'Kilo',
+        VideoAgentProvider.githubCopilot => 'Copilot',
+        VideoAgentProvider.geminiCli => 'Gemini CLI',
+        VideoAgentProvider.opencode => 'OpenCode',
+        VideoAgentProvider.mistralVibe => 'Mistral Vibe',
+      };
+
+  String get badgeLabel => switch (this) {
+        VideoAgentProvider.antigravity => 'Free Tier',
+        VideoAgentProvider.claudeCode => 'Subscription / Key',
+        VideoAgentProvider.devin => 'Free Trial',
+        VideoAgentProvider.codexCli => 'ChatGPT OAuth',
+        VideoAgentProvider.kiloCode => 'Free Credits',
+        VideoAgentProvider.githubCopilot => 'Free Tier · GitHub',
+        VideoAgentProvider.geminiCli => 'Free Tier · AI Studio',
+        VideoAgentProvider.opencode => r'$0 Instant Free',
+        VideoAgentProvider.mistralVibe => 'Free Tier · Devstral',
+      };
+
+  bool get supportsOAuth => switch (this) {
+        VideoAgentProvider.antigravity ||
+        VideoAgentProvider.claudeCode ||
+        VideoAgentProvider.devin ||
+        VideoAgentProvider.codexCli ||
+        VideoAgentProvider.kiloCode ||
+        VideoAgentProvider.githubCopilot =>
+          true,
+        VideoAgentProvider.geminiCli ||
+        VideoAgentProvider.opencode ||
+        VideoAgentProvider.mistralVibe =>
+          false,
+      };
+
+  bool get supportsDeviceCode => switch (this) {
+        VideoAgentProvider.codexCli ||
+        VideoAgentProvider.kiloCode ||
+        VideoAgentProvider.githubCopilot =>
+          true,
+        _ => false,
+      };
+
+  bool get supportsFreeInstant => switch (this) {
+        VideoAgentProvider.opencode || VideoAgentProvider.kiloCode => true,
+        _ => false,
       };
 
   Color get accentColor => switch (this) {
-        VideoAgentProvider.claudeCode => const Color(0xFFD97757),
         VideoAgentProvider.antigravity => AppTheme.primary,
+        VideoAgentProvider.claudeCode => const Color(0xFFD97757),
         VideoAgentProvider.devin => const Color(0xFF10B981),
+        VideoAgentProvider.codexCli => const Color(0xFF0EA5E9),
+        VideoAgentProvider.kiloCode => const Color(0xFFF59E0B),
+        VideoAgentProvider.githubCopilot => const Color(0xFF8B5CF6),
+        VideoAgentProvider.geminiCli => const Color(0xFF3B82F6),
+        VideoAgentProvider.opencode => const Color(0xFF14B8A6),
+        VideoAgentProvider.mistralVibe => const Color(0xFFF97316),
       };
 
   IconData get icon => switch (this) {
-        VideoAgentProvider.claudeCode => Icons.terminal_rounded,
         VideoAgentProvider.antigravity => Icons.rocket_launch_rounded,
+        VideoAgentProvider.claudeCode => Icons.terminal_rounded,
         VideoAgentProvider.devin => Icons.memory_rounded,
+        VideoAgentProvider.codexCli => Icons.code_rounded,
+        VideoAgentProvider.kiloCode => Icons.bolt_rounded,
+        VideoAgentProvider.githubCopilot => Icons.hub_rounded,
+        VideoAgentProvider.geminiCli => Icons.auto_awesome_rounded,
+        VideoAgentProvider.opencode => Icons.developer_board_rounded,
+        VideoAgentProvider.mistralVibe => Icons.air_rounded,
       };
 
   static VideoAgentProvider fromApi(String? raw) {
     final upper = (raw ?? '').trim().toUpperCase().replaceAll('-', '_');
-    if (upper == 'ANTIGRAVITY' || upper == 'AGY') return VideoAgentProvider.antigravity;
-    if (upper == 'DEVIN' || upper == 'COGNITION' || upper == 'DEVIN_CLI') return VideoAgentProvider.devin;
-    return VideoAgentProvider.claudeCode;
+    return switch (upper) {
+      'ANTIGRAVITY' || 'AGY' || 'GOOGLE_ANTIGRAVITY' => VideoAgentProvider.antigravity,
+      'CLAUDE_CODE' || 'CLAUDE' => VideoAgentProvider.claudeCode,
+      'DEVIN' || 'COGNITION' || 'DEVIN_CLI' => VideoAgentProvider.devin,
+      'CODEX_CLI' || 'CODEX' || 'OPENAI_CODEX' => VideoAgentProvider.codexCli,
+      'KILO_CODE' || 'KILO' || 'KILOCODE' => VideoAgentProvider.kiloCode,
+      'GITHUB_COPILOT' || 'COPILOT' || 'GH_COPILOT' => VideoAgentProvider.githubCopilot,
+      'GEMINI_CLI' || 'GEMINI' => VideoAgentProvider.geminiCli,
+      'OPENCODE' || 'OPEN_CODE' => VideoAgentProvider.opencode,
+      'MISTRAL_VIBE' || 'VIBE' || 'MISTRAL' => VideoAgentProvider.mistralVibe,
+      _ => VideoAgentProvider.claudeCode,
+    };
   }
 }
 
@@ -205,6 +277,23 @@ class VideoAgentAccountsSnapshot {
     );
   }
 
+  VideoAgentAccount? get bestAvailableAccount {
+    final connected = accounts.where((a) => a.connected).toList();
+    if (connected.isEmpty) return null;
+    final healthy = connected.where((a) => !a.isQuotaActivelyExhausted).toList();
+    final pool = healthy.isNotEmpty ? healthy : connected;
+    if (defaultProvider != null) {
+      for (final acc in pool) {
+        if (acc.provider == defaultProvider) return acc;
+      }
+    }
+    final sorted = [...pool]
+      ..sort((a, b) => a.provider.index.compareTo(b.provider.index));
+    return sorted.first;
+  }
+
+  VideoAgentProvider? get bestAvailableProvider => bestAvailableAccount?.provider;
+
   factory VideoAgentAccountsSnapshot.fromJson(Map<String, dynamic> json) {
     final rawList = (json['accounts'] as List?) ?? const [];
     final defaultRaw = json['defaultProvider']?.toString();
@@ -232,6 +321,8 @@ class VideoAgentAuthSession {
     required this.authUrl,
     required this.instructions,
     required this.expiresAt,
+    this.deviceCode,
+    this.authFlowType = 'oauth_code',
   });
 
   final String sessionId;
@@ -239,8 +330,14 @@ class VideoAgentAuthSession {
   final String authUrl;
   final String instructions;
   final DateTime expiresAt;
+  final String? deviceCode;
+  final String authFlowType;
+
+  bool get isDeviceCode =>
+      authFlowType == 'device_code' || (deviceCode != null && deviceCode!.trim().isNotEmpty);
 
   factory VideoAgentAuthSession.fromJson(Map<String, dynamic> json) {
+    final rawCode = json['deviceCode']?.toString().trim();
     return VideoAgentAuthSession(
       sessionId: json['sessionId']?.toString() ?? '',
       provider: VideoAgentProvider.fromApi(json['provider']?.toString()),
@@ -248,6 +345,46 @@ class VideoAgentAuthSession {
       instructions: json['instructions']?.toString() ?? '',
       expiresAt: DateTime.tryParse(json['expiresAt']?.toString() ?? '') ??
           DateTime.now().add(const Duration(minutes: 15)),
+      deviceCode: rawCode != null && rawCode.isNotEmpty ? rawCode : null,
+      authFlowType: json['authFlowType']?.toString() ?? 'oauth_code',
+    );
+  }
+}
+
+class VideoAgentAuthStatus {
+  const VideoAgentAuthStatus({
+    required this.sessionId,
+    required this.provider,
+    required this.status,
+    required this.completed,
+    this.authUrl,
+    this.deviceCode,
+    this.error,
+    this.account,
+  });
+
+  final String sessionId;
+  final VideoAgentProvider provider;
+  final String status;
+  final bool completed;
+  final String? authUrl;
+  final String? deviceCode;
+  final String? error;
+  final VideoAgentAccount? account;
+
+  factory VideoAgentAuthStatus.fromJson(Map<String, dynamic> json) {
+    final rawCode = json['deviceCode']?.toString().trim();
+    return VideoAgentAuthStatus(
+      sessionId: json['sessionId']?.toString() ?? '',
+      provider: VideoAgentProvider.fromApi(json['provider']?.toString()),
+      status: json['status']?.toString() ?? 'pending',
+      completed: json['completed'] == true,
+      authUrl: json['authUrl']?.toString(),
+      deviceCode: rawCode != null && rawCode.isNotEmpty ? rawCode : null,
+      error: json['error']?.toString(),
+      account: json['account'] is Map
+          ? VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map))
+          : null,
     );
   }
 }

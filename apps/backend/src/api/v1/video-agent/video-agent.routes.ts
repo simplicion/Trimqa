@@ -31,10 +31,12 @@ import {
     cancelUserRenderJob,
     completeAgentAuthSession,
     connectAgentApiKey,
+    connectFreeTierAgent,
     createRenderJob,
     deleteUserJobCheckpoint,
     deleteUserRenderJob,
     disconnectAgentProvider,
+    getAgentAuthSessionStatus,
     getUserRenderJob,
     generateSocialCopyForJob,
     listUserAgentAccounts,
@@ -171,6 +173,40 @@ router.post('/accounts/:provider/auth/complete', async (req: AuthenticatedReques
             sessionBundle: sessionBundle && typeof sessionBundle === 'object' ? sessionBundle : undefined,
             accountLabel: accountLabel ? String(accountLabel) : undefined,
             tokenExpiresAt: tokenExpiresAt ? String(tokenExpiresAt) : undefined,
+        });
+        return res.json({ success: true, account });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.get('/accounts/:provider/auth/:sessionId/status', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const provider = normalizeProvider(req.params.provider);
+        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const status = await getAgentAuthSessionStatus({
+            userId,
+            provider,
+            sessionId: String(req.params.sessionId || ''),
+            projectId,
+        });
+        return res.json({ success: true, ...status });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/accounts/:provider/free-tier', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const provider = normalizeProvider(req.params.provider);
+        const { accountLabel, projectId } = req.body || {};
+        const account = await connectFreeTierAgent({
+            userId,
+            provider,
+            projectId: projectId ? String(projectId) : undefined,
+            accountLabel: accountLabel ? String(accountLabel) : undefined,
         });
         return res.json({ success: true, account });
     } catch (err) {

@@ -38,7 +38,13 @@ export function parseWorkerQuotaError(rawMessage: string, now: Date = new Date()
         lower.includes('rate limit') ||
         lower.includes('credit balance is too low') ||
         lower.includes('credits exhausted') ||
-        lower.includes('usage limit reached');
+        lower.includes('usage limit reached') ||
+        lower.includes('usage_limit_reached') ||
+        lower.includes('free limit reached') ||
+        lower.includes('monthly limit reached') ||
+        lower.includes('daily limit reached') ||
+        lower.includes('balance is exhausted') ||
+        lower.includes('no remaining quota');
 
     if (!isQuotaError) {
         return { isQuotaError: false, resetInMs: null, resetAt: null, humanWaitLabel: null };

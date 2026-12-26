@@ -8,6 +8,20 @@ const GENERIC_LABELS = new Set([
     'claude',
     'devin',
     'devin cli',
+    'openai codex cli',
+    'codex cli',
+    'codex',
+    'kilo code',
+    'kilo',
+    'github copilot cli',
+    'github copilot',
+    'copilot',
+    'gemini cli',
+    'gemini',
+    'opencode',
+    'opencode free models ($0)',
+    'mistral vibe',
+    'vibe',
     'connected',
     'api key',
 ]);
@@ -19,7 +33,7 @@ const IGNORED_EMAIL_DOMAINS = new Set([
     'cognition.ai',
 ]);
 
-const SECRET_PREFIX_RE = /^(sk-|AIza|cog_|apk_|dvn_)[A-Za-z0-9_-]{8,}/;
+const SECRET_PREFIX_RE = /^(sk-|AIza|cog_|apk_|dvn_|gho_|ghu_|github_pat_|ksk_|opencode_)[A-Za-z0-9_-]{8,}/;
 
 export function isGenericOrMaskedAccountLabel(label?: string | null): boolean {
     if (!label) return true;

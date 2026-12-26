@@ -5,6 +5,7 @@ import { SandboxRenderError, runIsolatedRenderJob } from './sandbox-runner';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
 import { parseWorkerQuotaError } from './quota-parser';
+import { getProviderDisplayName, providerPriorityRank } from './adapters/types';
 
 const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
@@ -22,16 +23,7 @@ let scheduleTickRef: (() => void) | null = null;
 let redisPubClient: Redis | null = null;
 
 function providerDisplayName(provider: string): string {
-    switch (String(provider || '').toUpperCase()) {
-        case 'CLAUDE_CODE':
-            return 'Claude Code';
-        case 'ANTIGRAVITY':
-            return 'Google Antigravity';
-        case 'DEVIN':
-            return 'Devin';
-        default:
-            return String(provider || 'AI Engine');
-    }
+    return getProviderDisplayName(provider);
 }
 
 function projectScopeKey(userId: string, projectId?: string | null): string {
@@ -66,8 +58,7 @@ function pickBestConnectedFallback(
         const bNeverExhausted = !b.quotaExhaustedAt ? 0 : 1;
         if (aNeverExhausted !== bNeverExhausted) return aNeverExhausted - bNeverExhausted;
         if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
-        const rank = (p: string) => (p === 'ANTIGRAVITY' ? 0 : p === 'CLAUDE_CODE' ? 1 : 2);
-        return rank(String(a.provider)) - rank(String(b.provider));
+        return providerPriorityRank(String(a.provider)) - providerPriorityRank(String(b.provider));
     });
     return eligible[0];
 }

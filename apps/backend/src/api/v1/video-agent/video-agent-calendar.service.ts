@@ -18,6 +18,7 @@ import {
     VideoAgentProvider,
     createRenderJob,
     normalizeProvider,
+    selectBestProjectAgentAccount,
 } from './video-agent.service';
 import { ALLOWED_VOICE_IDS } from './video-agent-guard';
 import { getAccountQuotaStatus } from './video-agent-quota';
@@ -812,16 +813,17 @@ async function queueVideoAutomationRender(
         return { queued: false, quotaPaused: false, deferredConcurrency: true };
     }
 
-    // 2. Resolve exact provider account WITHOUT silently falling back to another provider or another project
+    // 2. Resolve exact provider account strictly inside this project using priority order
     const scopedProjectId = String(row.projectId || '').trim();
     const provider: VideoAgentProvider = row.provider
         ? normalizeProvider(String(row.provider))
         : (
-              await db.userVideoAgentAccount.findFirst({
-                  where: { userId: row.userId, projectId: scopedProjectId, status: 'CONNECTED', isDefault: true },
-                  select: { provider: true },
-              })
-          )?.provider || 'ANTIGRAVITY';
+              await selectBestProjectAgentAccount(db, {
+                  userId: row.userId,
+                  projectId: scopedProjectId,
+                  now,
+              }).catch(() => null)
+          )?.account?.provider || 'ANTIGRAVITY';
 
     const account = await db.userVideoAgentAccount.findFirst({
         where: { userId: row.userId, projectId: scopedProjectId, provider, status: 'CONNECTED' },
@@ -1141,6 +1143,7 @@ export async function handleCalendarVideoOutcome(
     job: {
         id: string;
         userId: string;
+        projectId?: string | null;
         status: string;
         errorCode?: string | null;
         errorMessage?: string | null;

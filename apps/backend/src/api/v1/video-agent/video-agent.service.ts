@@ -16,9 +16,55 @@ import {
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 
-export type VideoAgentProvider = 'CLAUDE_CODE' | 'ANTIGRAVITY' | 'DEVIN';
+export type VideoAgentProvider =
+    | 'ANTIGRAVITY'
+    | 'CLAUDE_CODE'
+    | 'DEVIN'
+    | 'CODEX_CLI'
+    | 'KILO_CODE'
+    | 'GITHUB_COPILOT'
+    | 'GEMINI_CLI'
+    | 'OPENCODE'
+    | 'MISTRAL_VIBE';
 
-export const SUPPORTED_PROVIDERS: VideoAgentProvider[] = ['CLAUDE_CODE', 'ANTIGRAVITY', 'DEVIN'];
+export const PROVIDER_PRIORITY_ORDER: VideoAgentProvider[] = [
+    'ANTIGRAVITY',
+    'CLAUDE_CODE',
+    'DEVIN',
+    'CODEX_CLI',
+    'KILO_CODE',
+    'GITHUB_COPILOT',
+    'GEMINI_CLI',
+    'OPENCODE',
+    'MISTRAL_VIBE',
+];
+
+export const SUPPORTED_PROVIDERS: VideoAgentProvider[] = [...PROVIDER_PRIORITY_ORDER];
+
+const LIVE_INTERACTIVE_PROVIDERS = new Set<VideoAgentProvider>([
+    'ANTIGRAVITY',
+    'CLAUDE_CODE',
+    'DEVIN',
+    'CODEX_CLI',
+    'KILO_CODE',
+    'GITHUB_COPILOT',
+]);
+
+const DEVICE_CODE_PROVIDERS = new Set<VideoAgentProvider>([
+    'CODEX_CLI',
+    'KILO_CODE',
+    'GITHUB_COPILOT',
+]);
+
+const FREE_TIER_INSTANT_PROVIDERS = new Set<VideoAgentProvider>([
+    'OPENCODE',
+    'KILO_CODE',
+]);
+
+export function providerPriorityRank(provider: string): number {
+    const idx = PROVIDER_PRIORITY_ORDER.indexOf(String(provider || '').toUpperCase() as VideoAgentProvider);
+    return idx === -1 ? 999 : idx;
+}
 export const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const AUTH_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_CONCURRENT_ACTIVE_JOBS_PER_USER = 2;
@@ -45,12 +91,24 @@ const PUBLIC_ACCOUNT_SELECT = {
 
 export function getProviderDisplayName(provider: VideoAgentProvider): string {
     switch (provider) {
-        case 'CLAUDE_CODE':
-            return 'Claude Code';
         case 'ANTIGRAVITY':
             return 'Google Antigravity';
+        case 'CLAUDE_CODE':
+            return 'Claude Code';
         case 'DEVIN':
             return 'Devin';
+        case 'CODEX_CLI':
+            return 'OpenAI Codex CLI';
+        case 'KILO_CODE':
+            return 'Kilo Code';
+        case 'GITHUB_COPILOT':
+            return 'GitHub Copilot CLI';
+        case 'GEMINI_CLI':
+            return 'Gemini CLI';
+        case 'OPENCODE':
+            return 'OpenCode';
+        case 'MISTRAL_VIBE':
+            return 'Mistral Vibe';
     }
 }
 
@@ -71,10 +129,20 @@ export function normalizeProjectId(projectId?: string | null): string {
 
 export function normalizeProvider(input: string): VideoAgentProvider {
     const upper = String(input || '').trim().toUpperCase().replace(/-/g, '_');
+    if (upper === 'ANTIGRAVITY' || upper === 'AGY' || upper === 'GOOGLE_ANTIGRAVITY') return 'ANTIGRAVITY';
     if (upper === 'CLAUDE_CODE' || upper === 'CLAUDE') return 'CLAUDE_CODE';
-    if (upper === 'ANTIGRAVITY' || upper === 'AGY') return 'ANTIGRAVITY';
     if (upper === 'DEVIN' || upper === 'COGNITION' || upper === 'DEVIN_CLI') return 'DEVIN';
-    throw new VideoAgentError(400, 'INVALID_PROVIDER', `Unsupported provider "${input}". Use CLAUDE_CODE, ANTIGRAVITY, or DEVIN.`);
+    if (upper === 'CODEX_CLI' || upper === 'CODEX' || upper === 'OPENAI_CODEX') return 'CODEX_CLI';
+    if (upper === 'KILO_CODE' || upper === 'KILO' || upper === 'KILOCODE') return 'KILO_CODE';
+    if (upper === 'GITHUB_COPILOT' || upper === 'COPILOT' || upper === 'GH_COPILOT') return 'GITHUB_COPILOT';
+    if (upper === 'GEMINI_CLI' || upper === 'GEMINI') return 'GEMINI_CLI';
+    if (upper === 'OPENCODE' || upper === 'OPEN_CODE') return 'OPENCODE';
+    if (upper === 'MISTRAL_VIBE' || upper === 'VIBE' || upper === 'MISTRAL') return 'MISTRAL_VIBE';
+    throw new VideoAgentError(
+        400,
+        'INVALID_PROVIDER',
+        `Unsupported provider "${input}". Supported engines: ${SUPPORTED_PROVIDERS.join(', ')}.`
+    );
 }
 
 export interface AccountUsageStats {
@@ -219,10 +287,12 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
         try {
             let inspectIds = needsLabelIds;
             if (typeof db.$queryRawUnsafe === 'function') {
-                const lenRows: any[] = await prisma.$queryRawUnsafe(
-                    `SELECT id, octet_length("credentialBundleEnc")::int AS len FROM user_video_agent_accounts WHERE id = ANY($1::text[])`,
-                    needsLabelIds
-                ).catch(() => []);
+                const lenRows = (await prisma
+                    .$queryRawUnsafe(
+                        `SELECT id, octet_length("credentialBundleEnc")::int AS len FROM user_video_agent_accounts WHERE id = ANY($1::text[])`,
+                        needsLabelIds
+                    )
+                    .catch(() => [])) as any[];
                 if (lenRows.length > 0) {
                     inspectIds = lenRows
                         .filter((lr) => Number(lr.len || 0) > 0 && Number(lr.len || 0) <= MAX_INLINE_BUNDLE_INSPECT_BYTES)
@@ -336,6 +406,31 @@ function buildAuthInstructions(provider: VideoAgentProvider, stateNonce: string)
     };
 }
 
+function extractDeviceCodeFromError(errText?: string | null): string | null {
+    const raw = String(errText || '');
+    if (raw.startsWith('DEVICE_CODE:')) {
+        return raw.slice('DEVICE_CODE:'.length).trim() || null;
+    }
+    return null;
+}
+
+function buildLiveAuthInstructions(provider: VideoAgentProvider): string {
+    switch (provider) {
+        case 'CLAUDE_CODE':
+            return 'Open the Claude sign-in link, authorize your Claude subscription, then copy the authorization code shown (code#state) and paste it below.';
+        case 'DEVIN':
+            return 'Open the Devin sign-in link, authorize your Devin account, then copy the token shown and paste it below.';
+        case 'CODEX_CLI':
+            return 'Open the OpenAI verification link, enter the one-time code shown below, and approve access. Trimqa will finish linking automatically.';
+        case 'KILO_CODE':
+            return 'Open the Kilo verification link, enter the device code shown below, and authorize Kilo Code. Trimqa will finish linking automatically.';
+        case 'GITHUB_COPILOT':
+            return 'Open GitHub Device Activation, enter the device code shown below, and approve GitHub Copilot. Trimqa will finish linking automatically.';
+        default:
+            return 'Open the Google sign-in link, authorize Antigravity CLI, then copy the authorization code (or full callback URL) and paste it below.';
+    }
+}
+
 export async function startAgentAuthSession(params: {
     userId: string;
     provider: VideoAgentProvider;
@@ -346,7 +441,7 @@ export async function startAgentAuthSession(params: {
     const stateNonce = crypto.randomBytes(24).toString('base64url');
     const expiresAt = new Date(Date.now() + AUTH_SESSION_TTL_MS);
 
-    if (params.provider === 'ANTIGRAVITY' || params.provider === 'CLAUDE_CODE' || params.provider === 'DEVIN') {
+    if (LIVE_INTERACTIVE_PROVIDERS.has(params.provider)) {
         const session = await db.userVideoAgentAuthSession.create({
             data: {
                 userId: params.userId,
@@ -359,8 +454,8 @@ export async function startAgentAuthSession(params: {
         });
 
         const providerName = getProviderDisplayName(params.provider);
-        // Wait up to 14s for the live render-worker to spawn the CLI OAuth flow and store the real URL
-        const deadline = Date.now() + 14_000;
+        const isDeviceCode = DEVICE_CODE_PROVIDERS.has(params.provider);
+        const deadline = Date.now() + 18_000;
         while (Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 400));
             const latest = await db.userVideoAgentAuthSession.findUnique({ where: { id: session.id } });
@@ -370,12 +465,9 @@ export async function startAgentAuthSession(params: {
                     sessionId: latest.id,
                     provider: params.provider,
                     authUrl: latest.authUrl,
-                    instructions:
-                        params.provider === 'CLAUDE_CODE'
-                            ? 'Open the Claude sign-in link, authorize your Claude subscription, then copy the authorization code shown (code#state) and paste it below.'
-                            : params.provider === 'DEVIN'
-                              ? 'Open the Devin sign-in link, authorize your Devin account, then copy the token shown and paste it below.'
-                              : 'Open the Google sign-in link, authorize Antigravity CLI, then copy the authorization code (or full callback URL) and paste it below.',
+                    deviceCode: extractDeviceCodeFromError(latest.error),
+                    authFlowType: isDeviceCode ? 'device_code' : 'oauth_code',
+                    instructions: buildLiveAuthInstructions(params.provider),
                     expiresAt: expiresAt.toISOString(),
                 };
             }
@@ -407,9 +499,123 @@ export async function startAgentAuthSession(params: {
         sessionId: session.id,
         provider: params.provider,
         authUrl,
+        deviceCode: null,
+        authFlowType: 'oauth_code',
         instructions,
         expiresAt: expiresAt.toISOString(),
     };
+}
+
+export async function getAgentAuthSessionStatus(params: {
+    userId: string;
+    provider: VideoAgentProvider;
+    sessionId: string;
+    projectId?: string | null;
+}) {
+    const db = prisma as any;
+    const requestedProjectId = normalizeProjectId(params.projectId);
+    const session = await db.userVideoAgentAuthSession.findFirst({
+        where: {
+            id: params.sessionId,
+            userId: params.userId,
+            provider: params.provider,
+            ...(requestedProjectId ? { projectId: requestedProjectId } : {}),
+        },
+    });
+    if (!session) {
+        throw new VideoAgentError(404, 'AUTH_SESSION_NOT_FOUND', 'Authorization session not found.');
+    }
+
+    const deviceCode = extractDeviceCodeFromError(session.error);
+    const errorMessage = deviceCode ? null : session.error || null;
+    let account: PublicAgentAccount | null = null;
+    if (session.status === 'completed') {
+        const scopedProjectId = normalizeProjectId(session.projectId || requestedProjectId);
+        const row = await db.userVideoAgentAccount.findUnique({
+            where: {
+                userId_projectId_provider: {
+                    userId: params.userId,
+                    projectId: scopedProjectId,
+                    provider: params.provider,
+                },
+            },
+            select: PUBLIC_ACCOUNT_SELECT,
+        });
+        if (row) account = toPublicAccount(params.provider, row);
+    }
+
+    return {
+        sessionId: session.id,
+        provider: params.provider,
+        status: String(session.status),
+        authUrl: session.authUrl || null,
+        deviceCode,
+        error: errorMessage,
+        completed: session.status === 'completed',
+        account,
+    };
+}
+
+export async function connectFreeTierAgent(params: {
+    userId: string;
+    provider: VideoAgentProvider;
+    projectId?: string | null;
+    accountLabel?: string;
+}) {
+    if (!FREE_TIER_INSTANT_PROVIDERS.has(params.provider)) {
+        throw new VideoAgentError(
+            400,
+            'FREE_TIER_NOT_DIRECT',
+            `${getProviderDisplayName(params.provider)} requires sign-in or an API key.`
+        );
+    }
+    const scopedProjectId = normalizeProjectId(params.projectId);
+    const defaultFreeLabel =
+        params.provider === 'OPENCODE' ? 'OpenCode Free Models ($0)' : 'Kilo Free Tier ($0)';
+    const resolvedLabel = sanitizeAccountLabel(params.accountLabel) || defaultFreeLabel;
+    const { encrypted, keyId } = encryptCredentialBundle(
+        { mode: 'free_tier', linkedAt: new Date().toISOString() },
+        { userId: params.userId, provider: params.provider }
+    );
+
+    const db = prisma as any;
+    const existingCount = await db.userVideoAgentAccount.count({
+        where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
+    });
+    const account = await db.userVideoAgentAccount.upsert({
+        where: {
+            userId_projectId_provider: {
+                userId: params.userId,
+                projectId: scopedProjectId,
+                provider: params.provider,
+            },
+        },
+        update: {
+            authMode: 'free_tier',
+            accountLabel: resolvedLabel,
+            status: 'CONNECTED',
+            credentialBundleEnc: encrypted,
+            credentialKeyId: keyId,
+            tokenExpiresAt: null,
+            lastError: null,
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+            lastQuotaMessage: null,
+            ...(existingCount === 0 ? { isDefault: true } : {}),
+        },
+        create: {
+            userId: params.userId,
+            projectId: scopedProjectId,
+            provider: params.provider,
+            authMode: 'free_tier',
+            accountLabel: resolvedLabel,
+            status: 'CONNECTED',
+            credentialBundleEnc: encrypted,
+            credentialKeyId: keyId,
+            isDefault: existingCount === 0,
+        },
+    });
+    return toPublicAccount(params.provider, account);
 }
 
 export async function completeAgentAuthSession(params: {
@@ -767,7 +973,7 @@ export async function selectBestProjectAgentAccount(
         throw new VideoAgentError(
             409,
             'AGENT_NOT_CONNECTED',
-            'Please connect Claude Code, Google Antigravity, or Devin in this project before creating a 2D animation video.'
+            'Please connect an AI CLI engine in this project (Configure CLI Agents or AI 2D Studio) before creating a 2D animation video.'
         );
     }
 
@@ -785,9 +991,15 @@ export async function selectBestProjectAgentAccount(
         throw new VideoAgentError(
             429,
             'AGENT_QUOTA_REACHED',
-            `${providerName} credits are exhausted for this linked account.${waitText} Connect another account in AI 2D Studio or try again once quota resets.`
+            `${providerName} credits are exhausted for this linked account.${waitText} Connect another CLI engine or try again once quota resets.`
         );
     }
+
+    const sortByPriority = (list: any[]) =>
+        [...list].sort((a, b) => {
+            if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
+            return providerPriorityRank(String(a.provider)) - providerPriorityRank(String(b.provider));
+        });
 
     if (params.preferredProvider) {
         const exact = healthy.find((a) => a.provider === params.preferredProvider);
@@ -795,19 +1007,11 @@ export async function selectBestProjectAgentAccount(
             return { account: exact, switchedFrom: null };
         }
         // Preferred provider is exhausted or disconnected — automatically switch to best healthy connected provider in this project.
-        const fallback = [...healthy].sort((a, b) => {
-            if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
-            const rank = (p: string) => (p === 'ANTIGRAVITY' ? 0 : p === 'CLAUDE_CODE' ? 1 : 2);
-            return rank(String(a.provider)) - rank(String(b.provider));
-        })[0];
+        const fallback = sortByPriority(healthy)[0];
         return { account: fallback, switchedFrom: params.preferredProvider };
     }
 
-    const best = [...healthy].sort((a, b) => {
-        if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
-        const rank = (p: string) => (p === 'ANTIGRAVITY' ? 0 : p === 'CLAUDE_CODE' ? 1 : 2);
-        return rank(String(a.provider)) - rank(String(b.provider));
-    })[0];
+    const best = sortByPriority(healthy)[0];
     return { account: best, switchedFrom: null };
 }
 

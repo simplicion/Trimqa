@@ -17,6 +17,7 @@ import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
+import 'cli_agents_sheet.dart';
 import 'editing_style_sheet.dart';
 import 'skills_picker_sheet.dart';
 import 'video_agent_settings_screen.dart';
@@ -188,7 +189,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   @override
   void initState() {
     super.initState();
-    _selectedProvider = widget.snapshot.defaultProvider ?? VideoAgentProvider.claudeCode;
+    _selectedProvider = widget.snapshot.bestAvailableProvider ?? VideoAgentProvider.antigravity;
     final normalizedVoice = widget.initialVoiceMode != null ? _normalizeVoiceMode(widget.initialVoiceMode) : null;
     _inputMode = _inferInitialMode(
       explicit: widget.initialInputMode,
@@ -632,21 +633,17 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     });
   }
 
-  Future<void> _switchOrConnect(VideoAgentProvider provider) async {
-    final acc = widget.snapshot.accountFor(provider);
-    if (!acc.connected) {
-      final linked = await AgentConnectFlowSheet.show(
-        context,
-        provider: provider,
-        projectId: widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
-      );
-      if (linked == true) {
-        ref.invalidate(videoAgentAccountsProvider);
-        setState(() => _selectedProvider = provider);
-      }
-      return;
+  Future<void> _openEngineSelector() async {
+    final effectiveProjectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
+    final picked = await CliAgentsManagerSheet.showSelector(
+      context,
+      projectId: effectiveProjectId,
+      selectedProvider: _selectedProvider,
+    );
+    if (picked != null && mounted) {
+      ref.invalidate(videoAgentAccountsProvider);
+      setState(() => _selectedProvider = picked);
     }
-    setState(() => _selectedProvider = provider);
   }
 
   Future<void> _pickAttachments({List<String>? allowedExtensions}) async {
@@ -1041,95 +1038,126 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       },
                     ),
 
-                    Row(
-                      key: const Key('videoAgent.providerRow'),
-                      children: [
-                        for (int idx = 0; idx < VideoAgentProvider.values.length; idx++) ...[
-                          if (idx > 0) const SizedBox(width: 8),
-                          Expanded(
-                            child: Builder(builder: (_) {
-                              final p = VideoAgentProvider.values[idx];
-                              final selected = p == _selectedProvider;
-                              final acc = widget.snapshot.accountFor(p);
-                              final statusSub = !acc.connected
-                                  ? 'Link'
-                                  : (acc.isQuotaActivelyExhausted ? 'Quota Out' : 'Ready');
-                              final activeColor = acc.isQuotaActivelyExhausted ? AppTheme.warning : AppTheme.primary;
-                              return InkWell(
-                                key: Key('videoAgent.provider.${p.apiValue}'),
-                                onTap: () => _switchOrConnect(p),
-                                borderRadius: BorderRadius.circular(12),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 160),
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                                  decoration: BoxDecoration(
-                                    color: selected ? activeColor.withValues(alpha: 0.16) : surface,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: selected ? activeColor : border,
-                                      width: selected ? 1.4 : 1,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Container(
-                                        width: 24,
-                                        height: 24,
-                                        decoration: BoxDecoration(
-                                          color: selected ? activeColor : p.accentColor.withValues(alpha: 0.16),
-                                          borderRadius: BorderRadius.circular(7),
-                                        ),
-                                        child: Icon(
-                                          p.icon,
-                                          size: 14,
-                                          color: selected ? Colors.white : p.accentColor,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              p.shortLabel,
-                                              maxLines: 1,
-                                              softWrap: false,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: textPrimary,
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                            Text(
-                                              statusSub,
-                                              maxLines: 1,
-                                              softWrap: false,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: !acc.connected
-                                                    ? textSecondary
-                                                    : (acc.isQuotaActivelyExhausted
-                                                        ? AppTheme.warning
-                                                        : AppTheme.success),
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            }),
+                    Builder(builder: (_) {
+                      final liveSnap = ref.watch(videoAgentAccountsProvider).valueOrNull ?? widget.snapshot;
+                      final acc = liveSnap.accountFor(_selectedProvider);
+                      final connectedCount = liveSnap.accounts.where((a) => a.connected).length;
+                      final isExhausted = acc.connected && acc.isQuotaActivelyExhausted;
+                      final statusColor = !acc.connected
+                          ? textSecondary
+                          : (isExhausted ? AppTheme.warning : AppTheme.success);
+                      final subtitleText = !acc.connected
+                          ? 'Tap to search & connect an AI CLI engine'
+                          : isExhausted
+                              ? 'Credits exhausted · Auto-failover or switch ($connectedCount linked)'
+                              : '${acc.accountLabel?.trim().isNotEmpty == true ? acc.accountLabel!.trim() : "Ready"} · Auto-failover ($connectedCount linked)';
+
+                      return InkWell(
+                        key: const Key('videoAgent.engineSelector'),
+                        onTap: _openEngineSelector,
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isExhausted ? AppTheme.warning.withValues(alpha: 0.65) : border,
+                            ),
                           ),
-                        ],
-                      ],
-                    ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: _selectedProvider.accentColor.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Icon(
+                                  _selectedProvider.icon,
+                                  size: 18,
+                                  color: _selectedProvider.accentColor,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            _selectedProvider.displayName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: textPrimary,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: statusColor.withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            !acc.connected
+                                                ? 'Link'
+                                                : (isExhausted ? 'Quota Out' : (acc.isDefault ? 'Primary' : 'Auto')),
+                                            style: TextStyle(
+                                              color: statusColor,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      subtitleText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: textSecondary, fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.search_rounded, size: 14, color: AppTheme.primary),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Switch',
+                                      style: TextStyle(
+                                        color: AppTheme.primary,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
                     if (widget.snapshot.accountFor(_selectedProvider).isQuotaActivelyExhausted) ...[
                       const SizedBox(height: 10),
                       _QuotaWarningBanner(

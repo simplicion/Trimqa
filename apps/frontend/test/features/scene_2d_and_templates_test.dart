@@ -257,20 +257,20 @@ void main() {
     await tester.tap(find.text('AI 2D Studio').first);
     await settle(tester);
 
-    expect(find.text('Choose your 2D Video Engine'), findsOneWidget);
-    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('Configure CLI Agents'), findsOneWidget);
     expect(find.text('Google Antigravity'), findsOneWidget);
+    expect(find.text('Claude Code'), findsOneWidget);
     expect(
       find.descendant(
-        of: find.text('Choose your 2D Video Engine').evaluate().isNotEmpty
-            ? find.byWidgetPredicate((w) => w.runtimeType.toString() == 'AgentProviderSheet')
+        of: find.text('Configure CLI Agents').evaluate().isNotEmpty
+            ? find.byWidgetPredicate((w) => w.runtimeType.toString() == 'CliAgentsManagerSheet')
             : find.byType(Scaffold),
         matching: find.text('Devin'),
       ),
       findsOneWidget,
     );
 
-    Navigator.of(tester.element(find.text('Choose your 2D Video Engine'))).pop();
+    Navigator.of(tester.element(find.text('Configure CLI Agents'))).pop();
     await settle(tester);
 
     showAi2dCreatorSheet(tester.element(find.text('AI 2D Studio').first));

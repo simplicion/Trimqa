@@ -134,6 +134,60 @@ case "${AGENT_PROVIDER:-}" in
       AGENT_EXIT=127
     fi
     ;;
+  CODEX_CLI)
+    if command -v codex >/dev/null 2>&1; then
+      codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check "$(cat "$PROMPT_FILE")" </dev/null
+      AGENT_EXIT=$?
+    else
+      echo "ERROR: codex CLI is not installed in sandbox image." >&2
+      AGENT_EXIT=127
+    fi
+    ;;
+  KILO_CODE)
+    if command -v kilo >/dev/null 2>&1; then
+      kilo run --auto "$(cat "$PROMPT_FILE")" </dev/null
+      AGENT_EXIT=$?
+    else
+      echo "ERROR: kilo CLI is not installed in sandbox image." >&2
+      AGENT_EXIT=127
+    fi
+    ;;
+  GITHUB_COPILOT)
+    if command -v copilot >/dev/null 2>&1; then
+      copilot -p "$(cat "$PROMPT_FILE")" --allow-all-tools </dev/null
+      AGENT_EXIT=$?
+    else
+      echo "ERROR: copilot CLI is not installed in sandbox image." >&2
+      AGENT_EXIT=127
+    fi
+    ;;
+  GEMINI_CLI)
+    if command -v gemini >/dev/null 2>&1; then
+      gemini -p "$(cat "$PROMPT_FILE")" --approval-mode=yolo </dev/null
+      AGENT_EXIT=$?
+    else
+      echo "ERROR: gemini CLI is not installed in sandbox image." >&2
+      AGENT_EXIT=127
+    fi
+    ;;
+  OPENCODE)
+    if command -v opencode >/dev/null 2>&1; then
+      opencode run --auto "$(cat "$PROMPT_FILE")" </dev/null
+      AGENT_EXIT=$?
+    else
+      echo "ERROR: opencode CLI is not installed in sandbox image." >&2
+      AGENT_EXIT=127
+    fi
+    ;;
+  MISTRAL_VIBE)
+    if command -v vibe >/dev/null 2>&1; then
+      vibe --prompt "$(cat "$PROMPT_FILE")" --yolo </dev/null
+      AGENT_EXIT=$?
+    else
+      echo "ERROR: vibe CLI is not installed in sandbox image." >&2
+      AGENT_EXIT=127
+    fi
+    ;;
   *)
     echo "ERROR: Unsupported AGENT_PROVIDER=${AGENT_PROVIDER:-unset}" >&2
     AGENT_EXIT=2

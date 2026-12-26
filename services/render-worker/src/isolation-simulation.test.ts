@@ -15,6 +15,15 @@ import {
 import { claudeCodeAdapter } from './adapters/claude-code';
 import { antigravityAdapter } from './adapters/antigravity';
 import { devinAdapter } from './adapters/devin';
+import {
+    codexCliAdapter,
+    kiloCodeAdapter,
+    githubCopilotAdapter,
+    geminiCliAdapter,
+    opencodeAdapter,
+    mistralVibeAdapter,
+} from './adapters/extra-cli-adapters';
+import { parseWorkerQuotaError } from './quota-parser';
 import { parseStageFromLogs, runIsolatedRenderJob } from './sandbox-runner';
 import {
     claimNextEligibleJob,
@@ -311,4 +320,129 @@ test('mid-render quota exhaustion auto-switches within SAME project preserving c
     assert.equal(woke, true);
     assert.equal(jobs.find((j) => j.id === 'job_stuck')?.status, 'FAILED');
     assert.equal(jobs.find((j) => j.id === 'job_fresh')?.status, 'PREPARING_SANDBOX');
+});
+
+test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 free mode needs no API key', async () => {
+    const tmpRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'sim-extra-clis-'));
+    try {
+        const codexMat = await codexCliAdapter.prepareCredentials(
+            tmpRoot,
+            { apiKey: 'sk-proj-codex-test' },
+            'api_key'
+        );
+        assert.equal(codexMat.env.OPENAI_API_KEY, 'sk-proj-codex-test');
+        assert.equal(codexMat.env.CODEX_API_KEY, 'sk-proj-codex-test');
+
+        const kiloMat = await kiloCodeAdapter.prepareCredentials(tmpRoot, { mode: 'free_tier' }, 'free_tier');
+        assert.equal(typeof kiloMat.captureUpdatedBundle, 'function');
+
+        const copilotMat = await githubCopilotAdapter.prepareCredentials(
+            tmpRoot,
+            { apiKey: 'gho_copilot_token' },
+            'api_key'
+        );
+        assert.equal(copilotMat.env.COPILOT_GITHUB_TOKEN, 'gho_copilot_token');
+        assert.equal(copilotMat.env.GH_TOKEN, 'gho_copilot_token');
+
+        const geminiMat = await geminiCliAdapter.prepareCredentials(
+            tmpRoot,
+            { apiKey: 'AIzaTestGeminiCliKey' },
+            'api_key'
+        );
+        assert.equal(geminiMat.env.GEMINI_API_KEY, 'AIzaTestGeminiCliKey');
+
+        const opencodeFree = await opencodeAdapter.prepareCredentials(tmpRoot, { mode: 'free_tier' }, 'free_tier');
+        assert.equal(opencodeFree.env.OPENCODE_DISABLE_AUTOUPDATE, '1');
+
+        const opencodeOr = await opencodeAdapter.prepareCredentials(
+            tmpRoot,
+            { apiKey: 'sk-or-openrouter-test' },
+            'api_key'
+        );
+        assert.equal(opencodeOr.env.OPENROUTER_API_KEY, 'sk-or-openrouter-test');
+
+        const vibeMat = await mistralVibeAdapter.prepareCredentials(
+            tmpRoot,
+            { apiKey: 'mistral_key_test' },
+            'api_key'
+        );
+        assert.equal(vibeMat.env.MISTRAL_API_KEY, 'mistral_key_test');
+    } finally {
+        await fs.promises.rm(tmpRoot, { recursive: true, force: true });
+    }
+});
+
+test('worker cascades priority failover across expanded CLI engines on quota exhaustion inside same project', async () => {
+    const now = new Date('2026-12-27T02:00:00.000Z');
+    const resetAt = new Date(now.getTime() + 3600_000);
+    const accounts: any[] = [
+        { id: 'acc_agy', userId: 'u_9', projectId: 'proj_9', provider: 'ANTIGRAVITY', status: 'CONNECTED', isDefault: true, quotaExhaustedAt: null, quotaResetAt: null },
+        { id: 'acc_codex', userId: 'u_9', projectId: 'proj_9', provider: 'CODEX_CLI', status: 'CONNECTED', isDefault: false, quotaExhaustedAt: null, quotaResetAt: null },
+        { id: 'acc_opencode', userId: 'u_9', projectId: 'proj_9', provider: 'OPENCODE', status: 'CONNECTED', isDefault: false, quotaExhaustedAt: null, quotaResetAt: null },
+    ];
+    const jobs: any[] = [
+        {
+            id: 'job_cascade',
+            userId: 'u_9',
+            projectId: 'proj_9',
+            agentAccountId: 'acc_agy',
+            provider: 'ANTIGRAVITY',
+            status: 'RENDERING',
+            progressPercent: 70,
+            sourceBundleKey: 'video-agent/u_9/job_cascade/source.tar.gz',
+            instructions: {},
+            queuedAt: now,
+        },
+    ];
+    const db: any = {
+        userVideoAgentAccount: {
+            findUnique: async ({ where }: any) => accounts.find((a) => a.id === where.id) || null,
+            findMany: async ({ where }: any) =>
+                accounts.filter((a) => a.userId === where.userId && a.projectId === where.projectId && a.status === where.status),
+            update: async ({ where, data }: any) => {
+                const r = accounts.find((a) => a.id === where.id);
+                if (r) Object.assign(r, data);
+                return r;
+            },
+        },
+        videoRenderJob: {
+            findUnique: async ({ where }: any) => jobs.find((j) => j.id === where.id) || null,
+            updateMany: async ({ where, data }: any) => {
+                const j = jobs.find((x) => x.id === where.id && where.status.in.includes(x.status));
+                if (!j) return { count: 0 };
+                Object.assign(j, data);
+                return { count: 1 };
+            },
+            update: async ({ where, data }: any) => {
+                const j = jobs.find((x) => x.id === where.id);
+                if (j) Object.assign(j, data);
+                return j;
+            },
+        },
+    };
+
+    const qParsed = parseWorkerQuotaError('usage_limit_reached: free limit reached, resets in 2h 15m', now);
+    assert.equal(qParsed.isQuotaError, true);
+    assert.equal(qParsed.humanWaitLabel, '2h 15m');
+
+    // Step 1: ANTIGRAVITY -> CODEX_CLI (higher priority than OPENCODE)
+    const f1 = await tryFailoverProjectJobOnQuota(db, jobs[0], {
+        resetAt,
+        exhaustedMessage: 'Quota exceeded',
+        partialBundleKey: 'video-agent/u_9/job_cascade/source.tar.gz',
+        now,
+    });
+    assert.equal(f1.switched, true);
+    assert.equal(f1.nextProvider, 'CODEX_CLI');
+    assert.equal(jobs[0].sourceBundleKey, 'video-agent/u_9/job_cascade/source.tar.gz');
+
+    // Simulate worker re-claiming job under CODEX_CLI then exhausting CODEX_CLI -> OPENCODE
+    jobs[0].status = 'RENDERING';
+    const f2 = await tryFailoverProjectJobOnQuota(db, jobs[0], {
+        resetAt,
+        exhaustedMessage: 'usage_limit_reached',
+        now,
+    });
+    assert.equal(f2.switched, true);
+    assert.equal(f2.nextProvider, 'OPENCODE');
 });

@@ -6,7 +6,14 @@ import {
     handleCalendarVideoOutcome,
 } from './video-agent-calendar.service';
 import { getAccountQuotaStatus } from './video-agent-quota';
-import { createRenderJob } from './video-agent.service';
+import {
+    PROVIDER_PRIORITY_ORDER,
+    connectFreeTierAgent,
+    createRenderJob,
+    getAgentAuthSessionStatus,
+    normalizeProvider,
+    selectBestProjectAgentAccount,
+} from './video-agent.service';
 
 test('quota-paused video resumes automatically only after quota resets (never silently falls back to another provider)', async () => {
     let now = new Date('2026-12-25T10:00:00.000Z');
@@ -392,6 +399,118 @@ test('createRenderJob queues 3rd+ render as Pending (QUEUED) instead of throwing
         db.videoRenderJob = origJob;
         db.userVideoAgentAccount = origAcc;
         db.videoAgentStyle = origStyle;
+    }
+});
+
+test('expanded 9 CLI providers normalize aliases, prioritize Antigravity -> Claude -> Devin -> Codex -> Kilo -> Copilot -> Gemini -> OpenCode -> Vibe, and support free-tier + device status', async () => {
+    assert.deepEqual(PROVIDER_PRIORITY_ORDER, [
+        'ANTIGRAVITY',
+        'CLAUDE_CODE',
+        'DEVIN',
+        'CODEX_CLI',
+        'KILO_CODE',
+        'GITHUB_COPILOT',
+        'GEMINI_CLI',
+        'OPENCODE',
+        'MISTRAL_VIBE',
+    ]);
+    assert.equal(normalizeProvider('codex'), 'CODEX_CLI');
+    assert.equal(normalizeProvider('kilo'), 'KILO_CODE');
+    assert.equal(normalizeProvider('copilot'), 'GITHUB_COPILOT');
+    assert.equal(normalizeProvider('gemini'), 'GEMINI_CLI');
+    assert.equal(normalizeProvider('opencode'), 'OPENCODE');
+    assert.equal(normalizeProvider('vibe'), 'MISTRAL_VIBE');
+
+    const db = prisma as any;
+    const origAcc = db.userVideoAgentAccount;
+    const origAuth = db.userVideoAgentAuthSession;
+    const storedAccounts: any[] = [];
+
+    db.userVideoAgentAccount = {
+        count: async () => storedAccounts.filter((a) => a.status === 'CONNECTED').length,
+        findMany: async ({ where }: any) =>
+            storedAccounts.filter(
+                (a) =>
+                    a.userId === where.userId &&
+                    a.projectId === where.projectId &&
+                    (!where.status || a.status === where.status)
+            ),
+        upsert: async ({ where, update, create }: any) => {
+            const key = where.userId_projectId_provider;
+            let row = storedAccounts.find(
+                (a) => a.userId === key.userId && a.projectId === key.projectId && a.provider === key.provider
+            );
+            if (row) {
+                Object.assign(row, update);
+            } else {
+                row = { id: `acc_${storedAccounts.length + 1}`, ...create };
+                storedAccounts.push(row);
+            }
+            return row;
+        },
+    };
+    db.userVideoAgentAuthSession = {
+        findFirst: async ({ where }: any) =>
+            where.id === 'sess_dev_1'
+                ? {
+                      id: 'sess_dev_1',
+                      userId: where.userId,
+                      projectId: 'proj_x',
+                      provider: 'CODEX_CLI',
+                      status: 'awaiting_code',
+                      authUrl: 'https://auth.openai.com/codex/device',
+                      error: 'DEVICE_CODE:ABCD-9876',
+                  }
+                : null,
+    };
+
+    try {
+        process.env.VIDEO_AGENT_VAULT_KEY =
+            process.env.VIDEO_AGENT_VAULT_KEY ||
+            '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+        const opencodeAcc = await connectFreeTierAgent({
+            userId: 'u_9cli',
+            provider: 'OPENCODE',
+            projectId: 'proj_x',
+        });
+        assert.equal(opencodeAcc.connected, true);
+        assert.equal(opencodeAcc.authMode, 'free_tier');
+
+        storedAccounts.push({
+            id: 'acc_kilo',
+            userId: 'u_9cli',
+            projectId: 'proj_x',
+            provider: 'KILO_CODE',
+            status: 'CONNECTED',
+            isDefault: false,
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+        });
+        const best = await selectBestProjectAgentAccount(db, {
+            userId: 'u_9cli',
+            projectId: 'proj_x',
+        });
+        // OPENCODE was connected first so isDefault=true, check explicit priority pick when isDefault=false
+        storedAccounts[0].isDefault = false;
+        const prioritized = await selectBestProjectAgentAccount(db, {
+            userId: 'u_9cli',
+            projectId: 'proj_x',
+        });
+        assert.equal(prioritized.account.provider, 'KILO_CODE');
+        assert.ok(best.account);
+
+        const devStatus = await getAgentAuthSessionStatus({
+            userId: 'u_9cli',
+            provider: 'CODEX_CLI',
+            sessionId: 'sess_dev_1',
+            projectId: 'proj_x',
+        });
+        assert.equal(devStatus.deviceCode, 'ABCD-9876');
+        assert.equal(devStatus.error, null);
+        assert.equal(devStatus.completed, false);
+    } finally {
+        db.userVideoAgentAccount = origAcc;
+        db.userVideoAgentAuthSession = origAuth;
     }
 });
 

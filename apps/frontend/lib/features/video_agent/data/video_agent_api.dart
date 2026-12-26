@@ -48,6 +48,33 @@ class VideoAgentApi {
     return VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map));
   }
 
+  Future<VideoAgentAuthStatus> getAuthStatus(
+    VideoAgentProvider provider,
+    String sessionId, {
+    String? projectId,
+  }) async {
+    final json = await _client.get(
+      '$_base/accounts/${provider.apiValue}/auth/$sessionId/status',
+      query: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
+    return VideoAgentAuthStatus.fromJson(json);
+  }
+
+  Future<VideoAgentAccount> connectFreeTier(
+    VideoAgentProvider provider, {
+    String? accountLabel,
+    String? projectId,
+  }) async {
+    final json = await _client.post(
+      '$_base/accounts/${provider.apiValue}/free-tier',
+      body: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        if (accountLabel != null && accountLabel.trim().isNotEmpty) 'accountLabel': accountLabel.trim(),
+      },
+    );
+    return VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map));
+  }
+
   Future<VideoAgentAccount> connectApiKey({
     required VideoAgentProvider provider,
     required String apiKey,

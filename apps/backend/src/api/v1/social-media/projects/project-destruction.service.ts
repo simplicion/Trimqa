@@ -1,6 +1,6 @@
 import { prisma } from '@workspace/db';
 import { SocialTokenVault } from '@workspace/social-media';
-import { deleteR2Object, isR2Configured } from '../../../../services/storage/r2-storage';
+import { deleteObjectFromR2, isR2Configured } from '../../../../services/storage/r2-storage';
 
 export interface ProjectDestructionResult {
     deleted: true;
@@ -257,7 +257,7 @@ export async function destroyProjectCompletely(params: {
     if (isR2Configured() && r2Targets.size > 0) {
         const results = await Promise.allSettled(
             Array.from(r2Targets).map(async (keyOrUrl) => {
-                await deleteR2Object(keyOrUrl);
+                await deleteObjectFromR2(keyOrUrl);
             }),
         );
         deletedR2Objects = results.filter((r) => r.status === 'fulfilled').length;

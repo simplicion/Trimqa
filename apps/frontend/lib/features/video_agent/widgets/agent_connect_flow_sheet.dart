@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,8 +10,10 @@ import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 
-/// Connects the current user's Claude Code or Google Antigravity account
-/// via browser OAuth code-relay (or optional BYOK API key).
+/// Connects any of the supported autonomous AI CLI engines via:
+/// 1. Instant Free Tier ($0 OpenCode / Kilo models)
+/// 2. Live OAuth / Device-Code Sign-In (with auto-polling completion)
+/// 3. Encrypted BYOK API Key (Gemini CLI, Mistral Vibe, OpenAI, Anthropic, etc.)
 class AgentConnectFlowSheet extends ConsumerStatefulWidget {
   const AgentConnectFlowSheet({super.key, required this.provider, this.projectId});
 
@@ -41,12 +46,22 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
   final _apiKeyController = TextEditingController();
 
   VideoAgentAuthSession? _session;
-  bool _useApiKey = false;
+  Timer? _devicePollTimer;
+  late bool _useApiKey;
+  late bool _useFreeInstant;
   bool _busy = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _useFreeInstant = widget.provider.supportsFreeInstant && !widget.provider.supportsOAuth;
+    _useApiKey = !widget.provider.supportsOAuth && !_useFreeInstant;
+  }
+
+  @override
   void dispose() {
+    _devicePollTimer?.cancel();
     _codeController.dispose();
     _labelController.dispose();
     _apiKeyController.dispose();
@@ -56,7 +71,51 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
   String? get _effectiveProjectId =>
       widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
 
+  void _startDevicePolling(VideoAgentAuthSession session) {
+    _devicePollTimer?.cancel();
+    _devicePollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (!mounted) return;
+      try {
+        final status = await ref.read(videoAgentApiProvider).getAuthStatus(
+              widget.provider,
+              session.sessionId,
+              projectId: _effectiveProjectId,
+            );
+        if (!mounted) return;
+        if (status.completed) {
+          _devicePollTimer?.cancel();
+          Navigator.of(context).pop(true);
+          return;
+        }
+        if (status.status == 'failed' && status.error != null) {
+          _devicePollTimer?.cancel();
+          setState(() => _error = status.error);
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _connectFreeTier() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(videoAgentApiProvider).connectFreeTier(
+            widget.provider,
+            accountLabel: _labelController.text.trim(),
+            projectId: _effectiveProjectId,
+          );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _startOAuth() async {
+    _devicePollTimer?.cancel();
     setState(() {
       _busy = true;
       _error = null;
@@ -65,6 +124,9 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
       final api = ref.read(videoAgentApiProvider);
       final session = await api.startAuth(widget.provider, projectId: _effectiveProjectId);
       setState(() => _session = session);
+      if (session.isDeviceCode) {
+        _startDevicePolling(session);
+      }
       final uri = Uri.tryParse(session.authUrl);
       if (uri != null) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -146,21 +208,35 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
       VideoAgentProvider.claudeCode => 'Authorization Code',
       VideoAgentProvider.antigravity => 'Authorization Code (or link)',
       VideoAgentProvider.devin => 'Devin Token / Authorization Code',
+      _ => 'Authorization Code',
     };
     final codeHint = switch (provider) {
       VideoAgentProvider.claudeCode => 'e.g. abc123#state or sk-ant-oat01-...',
       VideoAgentProvider.antigravity => 'e.g. 4/0A... or full redirect link',
       VideoAgentProvider.devin => 'e.g. cog_... / apk_... or sign-in code',
+      _ => 'Paste authorization code',
     };
     final apiKeyFieldLabel = switch (provider) {
       VideoAgentProvider.claudeCode => 'Anthropic API Key',
       VideoAgentProvider.antigravity => 'Gemini / Antigravity API Key',
       VideoAgentProvider.devin => 'Devin API Key / Personal Token',
+      VideoAgentProvider.codexCli => 'OpenAI API Key',
+      VideoAgentProvider.kiloCode => 'Kilo Code API Key',
+      VideoAgentProvider.githubCopilot => 'GitHub Fine-Grained Token (Copilot)',
+      VideoAgentProvider.geminiCli => 'Google AI Studio Gemini Key',
+      VideoAgentProvider.opencode => 'OpenCode / OpenRouter / LLM Key',
+      VideoAgentProvider.mistralVibe => 'Mistral API Key',
     };
     final apiKeyHint = switch (provider) {
       VideoAgentProvider.claudeCode => 'sk-ant-...',
       VideoAgentProvider.antigravity => 'AIza...',
       VideoAgentProvider.devin => 'cog_... or apk_...',
+      VideoAgentProvider.codexCli => 'sk-proj-... or sk-...',
+      VideoAgentProvider.kiloCode => 'ksk_...',
+      VideoAgentProvider.githubCopilot => 'github_pat_... or gho_...',
+      VideoAgentProvider.geminiCli => 'AIza...',
+      VideoAgentProvider.opencode => 'opencode_... or sk-or-...',
+      VideoAgentProvider.mistralVibe => 'Paste Mistral Console API key',
     };
 
     InputDecoration fieldDeco(String hint) => InputDecoration(
@@ -219,44 +295,66 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
               ],
             ),
             const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: border),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _ModeTabButton(
-                      label: 'Account Sign-In',
-                      selected: !_useApiKey,
-                      accent: accent,
-                      textSecondary: textSecondary,
-                      onTap: () => setState(() {
-                        _useApiKey = false;
-                        _error = null;
-                      }),
+            if (provider.supportsOAuth || provider.supportsFreeInstant) ...[
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: border),
+                ),
+                child: Row(
+                  children: [
+                    if (provider.supportsFreeInstant) ...[
+                      Expanded(
+                        child: _ModeTabButton(
+                          label: r'$0 Free Tier',
+                          selected: _useFreeInstant,
+                          accent: accent,
+                          textSecondary: textSecondary,
+                          onTap: () => setState(() {
+                            _useFreeInstant = true;
+                            _useApiKey = false;
+                            _error = null;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    if (provider.supportsOAuth) ...[
+                      Expanded(
+                        child: _ModeTabButton(
+                          label: provider.supportsDeviceCode ? 'Device Sign-In' : 'Account Sign-In',
+                          selected: !_useApiKey && !_useFreeInstant,
+                          accent: accent,
+                          textSecondary: textSecondary,
+                          onTap: () => setState(() {
+                            _useFreeInstant = false;
+                            _useApiKey = false;
+                            _error = null;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Expanded(
+                      child: _ModeTabButton(
+                        label: 'API Key',
+                        selected: _useApiKey,
+                        accent: accent,
+                        textSecondary: textSecondary,
+                        onTap: () => setState(() {
+                          _useFreeInstant = false;
+                          _useApiKey = true;
+                          _error = null;
+                        }),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: _ModeTabButton(
-                      label: 'API Key',
-                      selected: _useApiKey,
-                      accent: accent,
-                      textSecondary: textSecondary,
-                      onTap: () => setState(() {
-                        _useApiKey = true;
-                        _error = null;
-                      }),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
+            ],
             Text(
               'Account Email or Label (optional)',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
@@ -268,10 +366,39 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
               decoration: fieldDeco('e.g. you@gmail.com or Work ID'),
             ),
             const SizedBox(height: 14),
-            if (!_useApiKey) ...[
+            if (_useFreeInstant) ...[
+              Text(
+                'Uses ${provider.displayName} built-in \$0 free coding models immediately — no card or API key required.',
+                style: TextStyle(fontSize: 13, color: textSecondary, height: 1.45),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: _busy ? null : _connectFreeTier,
+                  icon: const Icon(Icons.bolt_rounded, size: 18),
+                  label: _busy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : Text('Enable ${provider.shortLabel} Free Tier',
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+            ] else if (!_useApiKey) ...[
               Text(
                 _session?.instructions ??
-                    '1. Tap "Open Sign-In" to sign in securely.\n2. Copy the authorization code and paste it below.',
+                    (provider.supportsDeviceCode
+                        ? '1. Tap "Open Device Sign-In" to generate your one-time code.\n2. Approve in browser — Trimqa links automatically.'
+                        : '1. Tap "Open Sign-In" to sign in securely.\n2. Copy the authorization code and paste it below.'),
                 style: TextStyle(fontSize: 13, color: textSecondary, height: 1.45),
               ),
               const SizedBox(height: 14),
@@ -282,7 +409,9 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                   onPressed: _busy ? null : _startOAuth,
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: Text(
-                    _session == null ? 'Open Sign-In' : 'Reopen Sign-In Page',
+                    _session == null
+                        ? (provider.supportsDeviceCode ? 'Open Device Sign-In' : 'Open Sign-In')
+                        : 'Reopen Sign-In Page',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -293,7 +422,72 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
                   ),
                 ),
               ),
-              if (_session != null) ...[
+              if (_session != null && _session!.isDeviceCode) ...[
+                if (_session!.deviceCode != null) ...[
+                  const SizedBox(height: 14),
+                  InkWell(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: _session!.deviceCode!));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Copied code ${_session!.deviceCode!}')),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: accent.withValues(alpha: 0.6)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'ONE-TIME DEVICE CODE (TAP TO COPY)',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: textSecondary),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _session!.deviceCode!,
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    letterSpacing: 3,
+                                    fontWeight: FontWeight.w800,
+                                    color: textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.copy_rounded, color: accent),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Waiting for browser authorization... this closes automatically.',
+                        style: TextStyle(fontSize: 12.5, color: textSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (_session != null) ...[
                 const SizedBox(height: 14),
                 Text(
                   codeFieldLabel,
