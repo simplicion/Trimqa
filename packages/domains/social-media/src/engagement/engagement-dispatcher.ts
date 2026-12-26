@@ -295,7 +295,27 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                     outcome.actions!.push({ action, status: 'sent' });
                     return true;
                 } catch (err: any) {
-                    outcome.actions!.push({ action, status: 'failed', reason: String(err?.message || err).slice(0, 300) });
+                    const msg = String(err?.message || err);
+                    // Instagram Graph API does not support liking comments on many endpoints ("Unsupported post request"),
+                    // and Private Replies cannot be sent to nested replies, >7d comments, or already-replied comments.
+                    // Classify those permanent Meta platform rejections cleanly as skipped rather than bogus partial errors.
+                    if (
+                        action === 'like' &&
+                        event.platform === 'instagram' &&
+                        /unsupported post request|does not support this operation|does not exist, cannot be loaded/i.test(msg)
+                    ) {
+                        outcome.actions!.push({ action, status: 'skipped', reason: 'unsupported_on_platform' });
+                        return false;
+                    }
+                    if (
+                        action === 'dm' &&
+                        event.platform === 'instagram' &&
+                        /invalid for a private reply|outside.*window|private reply.*not allowed/i.test(msg)
+                    ) {
+                        outcome.actions!.push({ action, status: 'skipped', reason: 'private_reply_ineligible' });
+                        return false;
+                    }
+                    outcome.actions!.push({ action, status: 'failed', reason: msg.slice(0, 300) });
                     return false;
                 }
             };

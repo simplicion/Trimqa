@@ -7,6 +7,7 @@ import 'package:social_studio_mobile/core/widgets/common.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
+import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/calendar_ai_automation_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
@@ -15,6 +16,33 @@ import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_se
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_render_player_screen.dart';
+
+class _FakeVideoAgentApi implements VideoAgentApi {
+  @override
+  Future<VideoRenderJob> createJob({
+    required String prompt,
+    VideoAgentProvider? provider = VideoAgentProvider.claudeCode,
+    String? projectId,
+    String? calendarPieceId,
+    String? styleId,
+    List<String>? skillIds = const [],
+    List<UploadedVideoAsset>? sourceAssets = const [],
+    Map<String, dynamic>? instructions = const {},
+  }) async {
+    return VideoRenderJob(
+      id: 'srv_job_1',
+      projectId: projectId,
+      provider: provider ?? VideoAgentProvider.claudeCode,
+      prompt: prompt,
+      status: 'QUEUED',
+      progressPercent: 10,
+      progressMessage: 'Queued on server',
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   group('VideoAgentModels', () {
@@ -566,8 +594,13 @@ void main() {
       expect(find.text('White & Orange (Default)'), findsOneWidget);
       expect(find.text('6 Base + 2'), findsOneWidget);
       expect(find.textContaining('Dark Cyan'), findsNothing);
+      expect(find.byKey(const Key('videoAgent.mediaPreviewStrip')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.addMediaTile')), findsOneWidget);
+      expect(find.text('Upscale Video & Clean Noise'), findsOneWidget);
+      expect(find.text('Sharper video & clean voice'), findsOneWidget);
+      expect(find.text('Quality:'), findsOneWidget);
 
-      // Auto Enhance, Upscale & Voice Clean toggle starts ON with 1080p HD / 2K QHD chips
+      // Upscale toggle starts ON with 1080p HD / 2K QHD chips
       final enhanceSwitch = find.byKey(const Key('videoAgent.enhanceToggle'));
       expect(enhanceSwitch, findsOneWidget);
       expect(tester.widget<Switch>(enhanceSwitch).value, isTrue);
@@ -579,6 +612,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(enhanceSwitch).value, isFalse);
       expect(find.byKey(const Key('videoAgent.upscale1080p')), findsNothing);
+    });
+
+    testWidgets('Create2dVideoSheet pops immediately and queues optimistic render job in background', (tester) async {
+      final mockAccounts = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+          ),
+        ],
+      );
+      final fakeApi = _FakeVideoAgentApi();
+      VideoRenderJob? poppedResult;
+      late ProviderContainer rootContainer;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(fakeApi),
+            videoAgentAccountsProvider.overrideWith((ref) async => mockAccounts),
+            videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[]),
+            videoAgentSkillsProvider.overrideWith(
+              (ref) async => const VideoSkillsCatalog(categories: [], skills: []),
+            ),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                rootContainer = ProviderScope.containerOf(context);
+                return Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () async {
+                      poppedResult = await Create2dVideoSheet.show(
+                        context,
+                        snapshot: mockAccounts,
+                        projectId: 'p1',
+                      );
+                    },
+                    child: const Text('Open Studio Sheet'),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Studio Sheet'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'Animate a clean white & orange SaaS explainer');
+      await tester.tap(find.text('Create Video'));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI 2D Motion Studio'), findsNothing);
+      expect(poppedResult, isNotNull);
+      expect(poppedResult!.status, 'QUEUED');
+
+      final overlay = rootContainer.read(optimisticVideoJobsOverlayForProjectProvider('p1'));
+      expect(
+        overlay.inserted.any((j) => j.id == 'srv_job_1') || overlay.patches.containsKey('srv_job_1'),
+        isTrue,
+      );
     });
 
     testWidgets('RenderJobsSection shows compact Antigravity & Claude progress bars and hides failed/cancelled cards',

@@ -297,7 +297,7 @@ export const brandPatchSchema = z
         industry: optText(120),
         country: countryCode,
         language: languageTag,
-        positioning: optText(500),
+        positioning: optText(1000),
         tagline: optText(160),
         description: optText(2000),
         ideation: optText(2000),

@@ -96,6 +96,10 @@ test('validation: normalizes colours, fonts, platform aliases, hashtags and lega
     assert.equal(p.positioning, 'Third-wave coffee for home baristas');
     assert.equal(p.audience, 'Home baristas');
     assert.equal(p.tagline, null, 'blank string clears');
+
+    const longPos = 'A'.repeat(1000);
+    assert.equal(parseBrandPatch({ positioning: longPos }).positioning, longPos);
+    assert.throws(() => parseBrandPatch({ positioning: 'A'.repeat(1001) }), isErr(400, 'VALIDATION_FAILED'));
 });
 
 // ─── No fabricated defaults ──────────────────────────────────────────────────

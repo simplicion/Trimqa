@@ -1160,6 +1160,7 @@ class SocialApi {
     String? title,
     int? targetCount,
     int? currentCount,
+    bool? isPinned,
     bool? completed,
   }) async {
     final r = await _api.patch(
@@ -1168,6 +1169,7 @@ class SocialApi {
         'title': title,
         'targetCount': targetCount,
         'currentCount': currentCount,
+        'isPinned': isPinned,
         'completed': completed,
       }),
     );

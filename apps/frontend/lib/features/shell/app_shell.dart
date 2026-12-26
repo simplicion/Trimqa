@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/theme_provider.dart';
 
 /// Bottom navigation: Home (active project), Calendar (AI calendars), Engage (Auto-DM & Automations), Library, Studio.
 class AppShell extends ConsumerStatefulWidget {
@@ -25,6 +26,11 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   Widget build(BuildContext context) {
     final shell = widget.shell;
+    ref.watch(themeModeProvider);
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final barSurface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final barBorder = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final inactiveIcon = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
     int getBadgeCount(String label) {
       return 0;
@@ -49,20 +55,21 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: shell,
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
-          color: AppTheme.surface,
-          border: Border(top: BorderSide(color: AppTheme.border)),
+          color: barSurface,
+          border: Border(top: BorderSide(color: barBorder)),
         ),
         child: NavigationBar(
           selectedIndex: shell.currentIndex,
-          backgroundColor: Colors.transparent,
-          indicatorColor: AppTheme.primary.withValues(alpha: 0.25),
+          backgroundColor: barSurface,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: AppTheme.primary.withValues(alpha: 0.22),
           onDestinationSelected: (i) => shell.goBranch(i, initialLocation: i == shell.currentIndex),
           destinations: [
             for (final (icon, label) in _destinations)
               NavigationDestination(
                 icon: buildNavIcon(
                   icon,
-                  AppTheme.textSecondary,
+                  inactiveIcon,
                   getBadgeCount(label),
                   getBadgeColor(label),
                 ),

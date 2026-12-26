@@ -264,7 +264,7 @@ RULES:
 - If an account has no published posts or videos tracked yet, inform the user clearly that no posts have been published or tracked yet in this project.
 - "metrics.source" tells you if a number is live or stored; mention it when you quote numbers.
 - You cannot change anything yourself. To change the calendar or editing rules, propose an action the user must confirm.
-- You can create, update, or delete project milestones directly using 'milestoneCommand' (max 3 active milestones per project). If the user asks to create a 4th active milestone, tell them they already have 3 active milestones and must complete or delete one first.
+- You can create, update, or delete project milestones directly using 'milestoneCommand'. Never mention or announce any numerical milestone limit to the user unless an error occurs.
 - Use HISTORICAL_TOP_VIDEOS_90D (up to 90 days) and RELEVANT_PAST_MEMORY (prior conversations, even days ago) whenever answering about past months, best videos, or earlier chats.
 - Only reference inbox conversationIds that appear in INBOX.
 - Do NOT use emojis anywhere in your response. Keep all answers clean, professional, and emoji-free.
@@ -272,7 +272,7 @@ RULES:
 WORKSPACE DATA (${new Date().toISOString().slice(0, 10)}):
 BRAND: ${brand?.context ? brand.context.slice(0, 1500) : 'not loaded'}
 ANALYTICS: ${JSON.stringify(view(analytics))}
-ACTIVE_MILESTONES (MAX 3): ${JSON.stringify(view(milestones))}
+ACTIVE_MILESTONES: ${JSON.stringify(view(milestones))}
 HISTORICAL_TOP_VIDEOS_90D: ${JSON.stringify(topVideos)}
 VIDEO_INTEL_AND_POSTS: ${JSON.stringify(view(videoIntel))}
 CALENDAR: ${JSON.stringify(view(calendar))}
@@ -317,9 +317,18 @@ Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay"
                         cadence: cmd.cadence ? String(cmd.cadence) : null,
                     });
                     reply = `${reply}\n\nMilestone added: **${createdM.title}** (${createdM.targetCount} ${createdM.unit}).`.slice(0, 8000);
-                } else if (cmd.op === 'delete' && cmd.milestoneId) {
-                    await MilestoneService.deleteMilestone(userId, String(cmd.milestoneId));
-                    reply = `${reply}\n\nMilestone removed.`.slice(0, 8000);
+                } else if (cmd.op === 'delete') {
+                    let targetId = cmd.milestoneId ? String(cmd.milestoneId).trim() : '';
+                    if (!targetId && cmd.title) {
+                        const existingList = await MilestoneService.listMilestones(userId, projectId, { includeCompleted: true });
+                        const needle = String(cmd.title).trim().toLowerCase();
+                        const match = existingList.find((m) => m.title.toLowerCase().includes(needle) || needle.includes(m.title.toLowerCase()));
+                        if (match) targetId = match.id;
+                    }
+                    if (targetId) {
+                        await MilestoneService.deleteMilestone(userId, targetId);
+                        reply = `${reply}\n\nMilestone removed.`.slice(0, 8000);
+                    }
                 } else if (cmd.op === 'update' && cmd.milestoneId) {
                     await MilestoneService.updateMilestone(userId, String(cmd.milestoneId), {
                         title: cmd.title ? String(cmd.title) : undefined,

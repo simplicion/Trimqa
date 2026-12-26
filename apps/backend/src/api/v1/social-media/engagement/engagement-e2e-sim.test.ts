@@ -319,4 +319,72 @@ function describeOrTest() {
             (globalThis as any).fetch = prevGlobalFetch;
         });
     });
+
+    test('Instagram unsupported comment-like & ineligible private-reply classify as skipped instead of partial/failed', async () => {
+        await db.socialAccount.create({
+            data: {
+                id: 'acc-ig-skip',
+                userId: 'u-1',
+                platform: 'instagram',
+                platformAccountId: '1784000999',
+                accountName: 'Creator',
+                username: 'creator',
+                isActive: true,
+                reauthRequired: false,
+            },
+        });
+        await SocialTokenVault.saveTokens('acc-ig-skip', 'u-1', { accessToken: 'tok-fb-ig' } as any);
+
+        const rule = {
+            id: 'r-ig-skip',
+            userId: 'u-1',
+            socialAccountId: 'acc-ig-skip',
+            name: 'Skip Test',
+            status: 'active',
+            triggerType: 'comment_keyword',
+            triggerKeywords: ['INFO'],
+            matchMode: 'contains',
+            actionAutoLike: true,
+            actionPublicReplies: ['Sent you a note @{handle}!'],
+            actionSendDm: true,
+            actionDmTemplate: 'Hi {name}',
+            actionEnableAiAgent: false,
+        };
+        await db.socialEngagementRule.create({ data: rule });
+
+        fetchMock.restore();
+        fetchMock = new FetchMock((c) => {
+            if (c.url.includes('/likes')) {
+                return json(400, { error: { message: 'Unsupported post request. Object with ID \'28205\' does not support this operation', code: 100 } });
+            }
+            if (c.url.includes('/messages')) {
+                return json(400, { error: { message: 'The comment is invalid for a private reply', code: 100 } });
+            }
+            return json(200, { id: 'reply-ok-1' });
+        }).install();
+
+        const out = await EngagementDispatcher.executeEngagement(rule, {
+            userId: 'u-1',
+            socialAccountId: 'acc-ig-skip',
+            platform: 'instagram',
+            eventType: 'comment',
+            commentId: '28205',
+            mediaId: 'm-skip-1',
+            senderId: 'prince-1',
+            senderHandle: 'prince_gupta_here',
+            senderName: 'Prince',
+            text: 'INFO please',
+        });
+
+        const byAction = Object.fromEntries((out.actions || []).map((a) => [a.action, a]));
+        assert.equal(byAction.reply?.status, 'sent');
+        assert.equal(byAction.like?.status, 'skipped');
+        assert.equal(byAction.like?.reason, 'unsupported_on_platform');
+        assert.equal(byAction.dm?.status, 'skipped');
+        assert.equal(byAction.dm?.reason, 'private_reply_ineligible');
+
+        const log = db.socialInteractionLog.rows[db.socialInteractionLog.rows.length - 1];
+        assert.equal(log.status, 'success');
+        assert.equal(log.errorMessage, 'like: unsupported_on_platform; dm: private_reply_ineligible');
+    });
 }

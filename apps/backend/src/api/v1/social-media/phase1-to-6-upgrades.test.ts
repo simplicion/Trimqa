@@ -277,17 +277,21 @@ test('V2 Phase 1: ClientReviewService removed from @workspace/social-media expor
     assert.equal((SocialMediaPkg as any).ClientReviewService, undefined);
 });
 
-test('V2 Phase 3: MilestoneService enforces max 3 active milestones & auto-counts progress', async () => {
+test('V2 Phase 3: MilestoneService enforces hidden 10-milestone cap, supports pinning & auto-counts progress', async () => {
     const origDb = {
         project: (prisma as any).project,
         milestone: (prisma as any).milestone,
         socialPost: (prisma as any).socialPost,
     };
-    const rows: any[] = [
-        { id: 'm1', userId: 'co_1', projectId: 'p1', title: 'M1', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
-        { id: 'm2', userId: 'co_1', projectId: 'p1', title: 'M2', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
-        { id: 'm3', userId: 'co_1', projectId: 'p1', title: 'M3', description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos' }), completed: false, createdAt: new Date() },
-    ];
+    const rows: any[] = Array.from({ length: 10 }, (_, idx) => ({
+        id: `m${idx + 1}`,
+        userId: 'co_1',
+        projectId: 'p1',
+        title: `M${idx + 1}`,
+        description: JSON.stringify({ targetCount: 10, currentCount: 0, unit: 'videos', isPinned: idx === 0 }),
+        completed: false,
+        createdAt: new Date(Date.now() + idx * 1000),
+    }));
     (prisma as any).project = {
         findFirst: async () => ({ id: 'p1', userId: 'co_1' }),
     };
@@ -300,6 +304,12 @@ test('V2 Phase 3: MilestoneService enforces max 3 active milestones & auto-count
             return item;
         },
         findFirst: async ({ where }: any) => rows.find((r) => r.id === where.id && r.userId === where.userId) || null,
+        update: async ({ where, data }: any) => {
+            const row = rows.find((r) => r.id === where.id);
+            if (!row) throw new Error('not found');
+            Object.assign(row, data);
+            return row;
+        },
         delete: async ({ where }: any) => {
             const idx = rows.findIndex((r) => r.id === where.id);
             if (idx >= 0) rows.splice(idx, 1);
@@ -310,26 +320,35 @@ test('V2 Phase 3: MilestoneService enforces max 3 active milestones & auto-count
     };
 
     try {
-        // 4th active milestone rejected with MILESTONE_LIMIT_REACHED
+        // 11th active milestone rejected with MILESTONE_LIMIT_REACHED without exposing numeric cap in message
         await assert.rejects(
             MilestoneService.createMilestone('co_1', 'p1', { title: '30 Videos in a Month', targetCount: 30, unit: 'videos' }),
-            (e: any) => e?.code === 'MILESTONE_LIMIT_REACHED' && e?.statusCode === 409,
+            (e: any) => e?.code === 'MILESTONE_LIMIT_REACHED' && e?.statusCode === 409 && !/\b10\b/.test(String(e?.message)),
         );
 
-        // Deleting one allows creating a new milestone
-        await MilestoneService.deleteMilestone('co_1', 'm3');
+        // Deleting one allows creating a new pinned milestone and sorting it first
+        await MilestoneService.deleteMilestone('co_1', 'm10');
         const created = await MilestoneService.createMilestone('co_1', 'p1', {
             title: '30 Videos in a Month',
             targetCount: 30,
             unit: 'videos',
             cadence: '1 video per day',
+            isPinned: true,
         });
         assert.equal(created.title, '30 Videos in a Month');
         assert.equal(created.targetCount, 30);
+        assert.equal(created.isPinned, true);
 
         const listed = await MilestoneService.listMilestones('co_1', 'p1');
-        assert.equal(listed.length, 3);
+        assert.equal(listed.length, 10);
+        assert.equal(listed[0].id, created.id, 'pinned milestone sorts first');
         assert.equal(listed[0].currentCount, 4);
+
+        // Re-pinning an existing milestone unpins the previous one
+        await MilestoneService.updateMilestone('co_1', 'm2', { isPinned: true });
+        const resorted = await MilestoneService.listMilestones('co_1', 'p1');
+        assert.equal(resorted[0].id, 'm2');
+        assert.equal(resorted.filter((m) => m.isPinned).length, 1);
     } finally {
         (prisma as any).project = origDb.project;
         (prisma as any).milestone = origDb.milestone;

@@ -64,7 +64,7 @@ export const NeuromarketingOutcomeSchema = z.object({
         objections: z.array(z.string().min(1).max(200)).max(6).default([]),
         triggers: z.array(z.string().min(1).max(200)).max(6).default([]),
     }),
-    positioningAngle: z.string().min(1).max(500),
+    positioningAngle: z.string().min(1).max(1000),
     neutralizedThemes: z.array(z.object({
         topic: z.string().min(1).max(200),
         audienceTension: z.string().min(1).max(300),

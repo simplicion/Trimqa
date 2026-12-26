@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
@@ -653,13 +654,24 @@ class StudioDashboardScreen extends ConsumerWidget {
       ),
       floatingActionButton: active.valueOrNull == null
           ? null
-          : FloatingActionButton.extended(
-              heroTag: 'home.content',
-              onPressed: () => context.push(
+          : _HomeRadialFabMenu(
+              projectId: active.valueOrNull!.id,
+              sharedBadgeCount: ref
+                      .watch(
+                        sharedContentBadgeCountProvider(active.valueOrNull!.id),
+                      )
+                      .valueOrNull ??
+                  0,
+              onOpenContent: () => context.push(
                 '/projects/${active.valueOrNull!.id}/content',
               ),
-              icon: const Icon(Icons.view_list_rounded),
-              label: const Text('Content'),
+              onOpenTrendLab: () => showTrendLabSheet(
+                context,
+                projectId: active.valueOrNull!.id,
+              ),
+              onOpenSharedContent: () => context.push(
+                '/projects/${active.valueOrNull!.id}/shared_content',
+              ),
             ),
     );
   }
@@ -703,45 +715,6 @@ class _OverviewState extends ConsumerState<_Overview> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         children: [
-          // Horizontally scrollable workspace tools (zero top spacer or redundant Workspace label).
-          SizedBox(
-            height: 76,
-            child: ListView(
-              key: const Key('workspace-tiles'),
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              children: [
-                _WorkspaceTile(
-                  icon: Icons.local_fire_department_rounded,
-                  label: 'Trend Lab',
-                  color: AppTheme.accent,
-                  isNew: true,
-                  onTap: () =>
-                      showTrendLabSheet(context, projectId: project.id),
-                ),
-                for (final s in ProjectSection.all)
-                  _WorkspaceTile(
-                    icon: s.icon,
-                    label: s.label,
-                    color: s.tab == 'auto_clipper'
-                        ? AppTheme.textMuted
-                        : AppTheme.primary,
-                    badgeText: s.tab == 'auto_clipper' ? 'SOON' : null,
-                    badgeCount: s.tab == 'shared_content'
-                        ? (ref
-                                  .watch(
-                                    sharedContentBadgeCountProvider(project.id),
-                                  )
-                                  .valueOrNull ??
-                              0)
-                        : 0,
-                    onTap: () =>
-                        context.push('/projects/${project.id}/${s.tab}'),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
           dashboard.when(
             loading: () =>
                 Padding(padding: EdgeInsets.all(32), child: LoadingView()),
@@ -984,15 +957,10 @@ class _OverviewState extends ConsumerState<_Overview> {
                   ),
                   const SizedBox(height: 10),
 
-                  // 3. AI-Managed Milestones Box (Max 3 Active, directly below Cadence strip)
+                  // 3. Single Pinned AI Milestone Box (hidden when user has zero active milestones)
                   _buildMilestonesBox(context, ref, project),
-                  const SizedBox(height: 10),
 
-                  // 4. Leads Capture Card -> Dedicated Leads Screen
-                  _buildLeadsCard(context, ref, project),
-                  const SizedBox(height: 10),
-
-                  // 5. Upcoming Content Section (inline month calendar + next 3 upcoming posts only)
+                  // 4. Upcoming Content Section (inline month calendar + next 3 upcoming posts only)
                   const SectionHeader('Upcoming content'),
                   HomeUpcomingCalendar(
                     key: _upcomingKey,
@@ -1061,225 +1029,324 @@ class _OverviewState extends ConsumerState<_Overview> {
     final milestones =
         ref.watch(projectMilestonesProvider(project.id)).valueOrNull ??
         const [];
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: AppDecorations.card(
-        color: AppTheme.surfaceElevated,
-        borderColor: AppTheme.borderSubtle,
-        radius: AppRadius.md,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    if (milestones.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final featured =
+        milestones.where((m) => m['isPinned'] == true).firstOrNull ??
+        milestones.first;
+    final title = '${featured['title'] ?? 'Milestone'}';
+    final current = (featured['currentCount'] as num?)?.toInt() ?? 0;
+    final target =
+        ((featured['targetCount'] as num?)?.toInt() ?? 1).clamp(1, 999999);
+    final unit = '${featured['unit'] ?? 'videos'}';
+    final cadence = featured['cadence'] as String?;
+    final pct = (current / target).clamp(0.0, 1.0);
+    final isPinned = featured['isPinned'] == true;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        key: const Key('home.milestoneCard'),
+        onTap: () => _showMilestonesManagerSheet(context, ref, project),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: AppDecorations.card(
+            color: AppTheme.surfaceElevated,
+            borderColor: AppTheme.borderSubtle,
+            radius: AppRadius.md,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.flag_rounded, size: 17, color: AppTheme.accent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Milestones',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                          color: AppTheme.textPrimary,
-                        ),
+              Row(
+                children: [
+                  Icon(
+                    isPinned ? Icons.push_pin_rounded : Icons.flag_rounded,
+                    size: 16,
+                    color: AppTheme.accent,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Milestone',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: AppTheme.textPrimary,
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '${milestones.length}/3',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: AppTheme.textMuted,
+                  ),
+                  Text(
+                    milestones.length > 1
+                        ? 'View all (${milestones.length})'
+                        : 'Manage',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 4),
-              TextButton(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
                   ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () =>
-                    show180ManagerCopilot(context, projectId: project.id),
-                child: Text(
-                  milestones.isEmpty ? 'Set via AI' : 'Manage',
+                  const SizedBox(width: 8),
+                  Text(
+                    '$current / $target $unit',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              if (cadence != null && cadence.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  cadence,
                   style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.primary,
+                    fontSize: 10.5,
+                    color: AppTheme.textMuted,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: pct,
+                  minHeight: 5,
+                  backgroundColor: AppTheme.surface,
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    pct >= 1.0 ? AppTheme.success : AppTheme.primary,
                   ),
                 ),
               ),
             ],
           ),
-          if (milestones.isEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              'No active milestones. Command Trimqa Manager AI to set up to 3 goals (e.g. "30 videos in a month, 1 video per day").',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: AppTheme.textSecondary,
-                height: 1.35,
-              ),
-            ),
-          ] else ...[
-            const SizedBox(height: 8),
-            for (final m in milestones.take(3)) ...[
-              Builder(
-                builder: (_) {
-                  final title = '${m['title'] ?? 'Milestone'}';
-                  final current = (m['currentCount'] as num?)?.toInt() ?? 0;
-                  final target = ((m['targetCount'] as num?)?.toInt() ?? 1)
-                      .clamp(1, 999999);
-                  final unit = '${m['unit'] ?? 'videos'}';
-                  final cadence = m['cadence'] as String?;
-                  final pct = (current / target).clamp(0.0, 1.0);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '$current / $target $unit',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (cadence != null && cadence.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            cadence,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: AppTheme.textMuted,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 5),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
-                            value: pct,
-                            minHeight: 5,
-                            backgroundColor: AppTheme.surface,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              pct >= 1.0 ? AppTheme.success : AppTheme.primary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ],
-          ],
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildLeadsCard(BuildContext context, WidgetRef ref, Project project) {
-    final leads =
-        ref.watch(projectLeadsProvider(project.id)).valueOrNull ?? const [];
-    final latest = leads.firstOrNull;
-    return SectionCard(
-      padding: const EdgeInsets.all(14),
-      onTap: () => context.push('/projects/${project.id}/leads'),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: AppDecorations.iconBadge(AppTheme.success, radius: 10),
-            child: Icon(
-              Icons.person_pin_rounded,
-              color: AppTheme.success,
-              size: 20,
+  void _showMilestonesManagerSheet(
+    BuildContext context,
+    WidgetRef ref,
+    Project project,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => Consumer(
+        builder: (_, sheetRef, _) {
+          final milestonesAsync = sheetRef.watch(projectMilestonesProvider(project.id));
+          final items = milestonesAsync.valueOrNull ?? const [];
+          final isLight = Theme.of(sheetCtx).brightness == Brightness.light;
+          final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF18181B);
+          final cardBg = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF121214);
+          final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+          final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+          final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
+          return Container(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetCtx).size.height * 0.78),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+              border: Border(top: BorderSide(color: border)),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Leads Captured',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    color: AppTheme.textPrimary,
-                  ),
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Icon(Icons.flag_rounded, color: AppTheme.accent, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Project Milestones (${items.length})',
+                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: textPrimary),
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.close_rounded, color: textSecondary),
+                          onPressed: () => Navigator.of(sheetCtx).pop(),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      'Pin your top goal to show it on Home, or delete goals you no longer need.',
+                      style: TextStyle(fontSize: 12, color: textSecondary),
+                    ),
+                    const SizedBox(height: 12),
+                    if (items.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Text(
+                          'No active milestones. Ask Trimqa Manager AI to add a goal anytime.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13, color: textSecondary),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: items.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (_, idx) {
+                            final m = items[idx];
+                            final id = '${m['id'] ?? ''}';
+                            final title = '${m['title'] ?? 'Milestone'}';
+                            final current = (m['currentCount'] as num?)?.toInt() ?? 0;
+                            final target = ((m['targetCount'] as num?)?.toInt() ?? 1).clamp(1, 999999);
+                            final unit = '${m['unit'] ?? 'videos'}';
+                            final cadence = m['cadence'] as String?;
+                            final pinned = m['isPinned'] == true || (items.every((x) => x['isPinned'] != true) && idx == 0);
+                            final pct = (current / target).clamp(0.0, 1.0);
+
+                            return Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: cardBg,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: pinned ? AppTheme.primary.withValues(alpha: 0.5) : border,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: textPrimary),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: pinned ? 'Pinned to Home' : 'Pin to Home',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: pinned || id.isEmpty
+                                            ? null
+                                            : () async {
+                                                await sheetRef.read(socialApiProvider).updateMilestone(
+                                                      project.id,
+                                                      id,
+                                                      isPinned: true,
+                                                    );
+                                                sheetRef.invalidate(projectMilestonesProvider(project.id));
+                                              },
+                                        icon: Icon(
+                                          pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                                          size: 18,
+                                          color: pinned ? AppTheme.primary : textSecondary,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Delete milestone',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: id.isEmpty
+                                            ? null
+                                            : () async {
+                                                final ok = await confirm(
+                                                  sheetCtx,
+                                                  title: 'Delete milestone?',
+                                                  message: 'Remove "$title" from this project?',
+                                                  action: 'Delete',
+                                                  destructive: true,
+                                                );
+                                                if (!ok) return;
+                                                await sheetRef.read(socialApiProvider).deleteMilestone(project.id, id);
+                                                sheetRef.invalidate(projectMilestonesProvider(project.id));
+                                              },
+                                        icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.error),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          cadence?.isNotEmpty == true ? cadence! : '$target $unit goal',
+                                          style: TextStyle(fontSize: 11, color: textSecondary),
+                                        ),
+                                      ),
+                                      Text(
+                                        '$current / $target $unit',
+                                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: LinearProgressIndicator(
+                                      value: pct,
+                                      minHeight: 5,
+                                      backgroundColor: bg,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        pct >= 1.0 ? AppTheme.success : AppTheme.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        show180ManagerCopilot(context, projectId: project.id);
+                      },
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                      label: const Text('Ask AI to Set or Delete Milestone'),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  latest == null
-                      ? 'Tap to view customer contact leads & inquiries'
-                      : 'Latest: ${latest['handle'] ?? latest['name'] ?? 'Lead'} · ${latest['email'] ?? latest['phone'] ?? latest['need'] ?? 'View details'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-            decoration: AppDecorations.statusBanner(
-              AppTheme.success,
-              radius: 999,
-            ),
-            child: Text(
-              '${leads.length}',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.success,
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          Icon(
-            Icons.chevron_right_rounded,
-            size: 18,
-            color: AppTheme.textMuted,
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -1643,129 +1710,196 @@ class PostTile extends StatelessWidget {
   );
 }
 
-/// Fixed-width workspace tile for the scrollable home row.
-class _WorkspaceTile extends StatelessWidget {
-  const _WorkspaceTile({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-    this.isNew = false,
-    this.badgeCount = 0,
-    this.badgeText,
+/// Icon-only expandable floating radial menu ("pizza arc") anchored at bottom-right of Home.
+/// Reveals Content, Trend Lab, and Shared Content icon buttons cleanly without text labels.
+class _HomeRadialFabMenu extends StatefulWidget {
+  const _HomeRadialFabMenu({
+    required this.projectId,
+    required this.sharedBadgeCount,
+    required this.onOpenContent,
+    required this.onOpenTrendLab,
+    required this.onOpenSharedContent,
   });
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-  final bool isNew;
-  final int badgeCount;
-  final String? badgeText;
+
+  final String projectId;
+  final int sharedBadgeCount;
+  final VoidCallback onOpenContent;
+  final VoidCallback onOpenTrendLab;
+  final VoidCallback onOpenSharedContent;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 10),
-    child: SizedBox(
-      width: 112,
-      child: SectionCard(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        borderColor: isNew ? color.withValues(alpha: 0.6) : null,
-        onTap: onTap,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            if (badgeText != null && badgeText!.isNotEmpty)
-              Positioned(
-                right: 0,
-                top: -2,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warning.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: AppTheme.warning.withValues(alpha: 0.55),
-                    ),
-                  ),
-                  child: Text(
-                    badgeText!,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: TextStyle(
-                      color: AppTheme.warning,
-                      fontSize: 8,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.3,
-                    ),
-                  ),
-                ),
-              )
-            else if (badgeCount > 0)
-              Positioned(
-                right: 0,
-                top: -2,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    badgeCount > 99 ? '99+' : '$badgeCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, color: color, size: 20),
-                  const SizedBox(height: 6),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        height: 1.15,
-                      ),
-                    ),
-                  ),
-                ],
+  State<_HomeRadialFabMenu> createState() => _HomeRadialFabMenuState();
+}
+
+class _HomeRadialFabMenuState extends State<_HomeRadialFabMenu>
+    with SingleTickerProviderStateMixin {
+  bool _open = false;
+  late final AnimationController _ctl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final Animation<double> _curve = CurvedAnimation(
+    parent: _ctl,
+    curve: Curves.easeOutBack,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _toggle() {
+    setState(() {
+      _open = !_open;
+      if (_open) {
+        _ctl.forward();
+      } else {
+        _ctl.reverse();
+      }
+    });
+  }
+
+  void _runAndClose(VoidCallback fn) {
+    if (_open) _toggle();
+    fn();
+  }
+
+  Widget _radialButton({
+    required Key key,
+    required IconData icon,
+    required Color color,
+    required String tooltip,
+    required Offset targetOffset,
+    required VoidCallback onTap,
+    int badgeCount = 0,
+  }) {
+    return AnimatedBuilder(
+      animation: _curve,
+      builder: (_, child) {
+        final t = _curve.value.clamp(0.0, 1.15);
+        return Positioned(
+          right: 4 + (-targetOffset.dx) * t,
+          bottom: 4 + (-targetOffset.dy) * t,
+          child: IgnorePointer(
+            ignoring: !_open,
+            child: Opacity(
+              opacity: _curve.value.clamp(0.0, 1.0),
+              child: Transform.scale(
+                scale: 0.4 + 0.6 * _curve.value.clamp(0.0, 1.0),
+                child: child,
               ),
             ),
-            if (isNew)
-              Positioned(
-                top: -1,
-                right: -1,
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                  ),
+          ),
+        );
+      },
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Tooltip(
+            message: tooltip,
+            child: Material(
+              color: color,
+              elevation: 5,
+              shape: const CircleBorder(),
+              child: InkWell(
+                key: key,
+                customBorder: const CircleBorder(),
+                onTap: () => _runAndClose(onTap),
+                child: SizedBox(
+                  width: 46,
+                  height: 46,
+                  child: Icon(icon, color: Colors.white, size: 22),
                 ),
               ),
-          ],
-        ),
+            ),
+          ),
+          if (badgeCount > 0)
+            Positioned(
+              right: -2,
+              top: -2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: AppTheme.error,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  badgeCount > 99 ? '99+' : '$badgeCount',
+                  style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+        ],
       ),
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = _open ? 160.0 : 56.0;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.bottomRight,
+        children: [
+          _radialButton(
+            key: const Key('home.fab.content'),
+            icon: Icons.view_list_rounded,
+            color: AppTheme.primary,
+            tooltip: 'Content & Publishing',
+            targetOffset: const Offset(0, -86),
+            onTap: widget.onOpenContent,
+          ),
+          _radialButton(
+            key: const Key('home.fab.trendLab'),
+            icon: Icons.local_fire_department_rounded,
+            color: AppTheme.accent,
+            tooltip: 'Trend Lab',
+            targetOffset: const Offset(-61, -61),
+            onTap: widget.onOpenTrendLab,
+          ),
+          _radialButton(
+            key: const Key('home.fab.sharedContent'),
+            icon: Icons.share_rounded,
+            color: AppTheme.success,
+            tooltip: 'Shared Content',
+            targetOffset: const Offset(-86, 0),
+            badgeCount: widget.sharedBadgeCount,
+            onTap: widget.onOpenSharedContent,
+          ),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              FloatingActionButton(
+                key: const Key('home.radialFab'),
+                heroTag: 'home.radial.main',
+                tooltip: _open ? 'Close shortcuts' : 'Content, Trend Lab & Shared Content',
+                onPressed: _toggle,
+                child: Icon(_open ? Icons.close_rounded : Icons.grid_view_rounded),
+              ),
+              if (!_open && widget.sharedBadgeCount > 0)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: AppTheme.success,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 

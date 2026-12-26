@@ -216,12 +216,12 @@ void main() {
     expect(b.last('GET', '$sm/inbox/conversations')!.query['projectId'], 'p1');
   });
 
-  appTest('Home removes Engagement tile and Profile sheet removes AI 2D Studio', (tester) async {
+  appTest('Home removes top tile strip and Profile sheet removes AI 2D Studio', (tester) async {
     final b = seededBackend();
     await pumpApp(tester, b, location: '/home');
-    expect(find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text('Engagement')), findsNothing);
-    expect(find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text('Auto Clipper')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text('Shared Content')), findsOneWidget);
+    expect(find.byKey(const Key('workspace-tiles')), findsNothing);
+    expect(find.text('Leads Captured'), findsNothing);
+    expect(find.byKey(const Key('home.radialFab')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('header.profileAvatar')));
     await settle(tester);

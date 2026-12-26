@@ -75,14 +75,36 @@ class StudioScreen extends ConsumerWidget {
                 ),
               ]),
               const SizedBox(height: 10),
-              _TimelineComingSoonBanner(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Timeline Editor (On-Device) is coming soon. Use AI 2D Motion Studio above.'),
+              Row(
+                children: [
+                  Expanded(
+                    child: _ComingSoonToolCard(
+                      icon: Icons.movie_edit,
+                      label: 'Timeline Editor',
+                      onTap: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Timeline Editor is coming soon. Use AI 2D Motion Studio above.'),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ComingSoonToolCard(
+                      icon: Icons.movie_filter_rounded,
+                      label: 'Auto Clipper',
+                      onTap: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Auto Clipper is coming soon.'),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
               const RenderJobsSection(),
 
@@ -456,70 +478,69 @@ class _Action extends StatelessWidget {
       );
 }
 
-class _TimelineComingSoonBanner extends StatelessWidget {
-  const _TimelineComingSoonBanner({required this.onTap});
+class _ComingSoonToolCard extends StatelessWidget {
+  const _ComingSoonToolCard({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return SectionCard(
       onTap: onTap,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       child: Row(
         children: [
           Container(
-            width: 38,
-            height: 38,
+            width: 34,
+            height: 34,
             decoration: BoxDecoration(
               color: AppTheme.textMuted.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(Icons.movie_edit, color: AppTheme.textMuted, size: 20),
+            child: Icon(icon, color: AppTheme.textMuted, size: 18),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Timeline Editor (On-Device)',
+                  label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    fontSize: 14,
+                    fontSize: 13.5,
                     color: AppTheme.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'Multi-track trim cuts, captions & local device export',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall,
+                const SizedBox(height: 3),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warning.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.55)),
+                  ),
+                  child: Text(
+                    'Coming Soon',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: AppTheme.warning,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
               ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: AppTheme.warning.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.55)),
-            ),
-            child: Text(
-              'Coming Soon',
-              maxLines: 1,
-              softWrap: false,
-              style: TextStyle(
-                color: AppTheme.warning,
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.2,
-              ),
             ),
           ),
         ],

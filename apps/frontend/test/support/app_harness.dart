@@ -10,6 +10,7 @@ import 'package:social_studio_mobile/core/offline/outbox.dart';
 import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/core/routing/app_router.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
+import 'package:social_studio_mobile/core/theme/theme_provider.dart';
 
 import 'fake_backend.dart';
 
@@ -83,7 +84,9 @@ Future<AppHarness> pumpApp(
     container: container,
     child: Consumer(
       builder: (context, ref, _) => MaterialApp.router(
-        theme: ThemeData.dark(useMaterial3: true),
+        theme: ThemeData.light(useMaterial3: true),
+        darkTheme: ThemeData.dark(useMaterial3: true),
+        themeMode: ref.watch(themeModeProvider),
         routerConfig: ref.watch(routerProvider),
       ),
     ),

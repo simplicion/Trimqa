@@ -354,4 +354,61 @@ void main() {
     expect(find.text('COMING SOON'), findsOneWidget);
     expect(find.text('Auto Clipper'), findsOneWidget);
   });
+
+  testWidgets('SharedContentDetailSheet locks repurpose actions until status is ready', (tester) async {
+    SharedContentItem makeItem(String status) => SharedContentItem.fromJson({
+          'id': 's_lock_$status',
+          'projectId': 'p1',
+          'sourcePlatform': 'instagram',
+          'sourceFormat': 'reel',
+          'status': status,
+          'stage': status == 'ready' ? 'done' : 'extracting',
+          'progress': status == 'ready' ? 100 : 35,
+          'title': 'Sample Shared Reel',
+          'outputs': const [],
+        });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SharedContentDetailSheet(
+              initialItem: makeItem('extracting'),
+              onChanged: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('shared.action.textPost')),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+
+    ButtonStyleButton actionBtn(Key k) => tester.widget<ButtonStyleButton>(find.byKey(k));
+
+    expect(actionBtn(const Key('shared.action.script')).onPressed, isNull);
+    expect(actionBtn(const Key('shared.action.carousel')).onPressed, isNull);
+    expect(actionBtn(const Key('shared.action.textPost')).onPressed, isNull);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SharedContentDetailSheet(
+              initialItem: makeItem('ready'),
+              onChanged: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(actionBtn(const Key('shared.action.script')).onPressed, isNotNull);
+    expect(actionBtn(const Key('shared.action.carousel')).onPressed, isNotNull);
+    expect(actionBtn(const Key('shared.action.textPost')).onPressed, isNotNull);
+  });
 }

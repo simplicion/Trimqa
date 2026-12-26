@@ -110,7 +110,9 @@ void main() {
       });
 
     await pumpApp(tester, b);
-    await tester.tap(find.text('Trend Lab'));
+    await tester.tap(find.byKey(const Key('home.radialFab')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('home.fab.trendLab')));
     await settle(tester);
     expect(find.byType(TrendLabSheet), findsOneWidget);
 
@@ -138,7 +140,9 @@ void main() {
     await settle(tester);
 
     // 2. Check My Content -> Bottom Sheet -> Score & Improve Hook Before/After
-    await tester.tap(find.text('Trend Lab'));
+    await tester.tap(find.byKey(const Key('home.radialFab')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('home.fab.trendLab')));
     await settle(tester);
     await tester.tap(find.text('Check My Content'));
     await settle(tester);
@@ -166,7 +170,9 @@ void main() {
 
   appTest('DraftPostSheet uses clean 1m-10m video slider (no duplicate chip boxes) and Text Post sliders', (tester) async {
     await pumpApp(tester, seededBackend());
-    await tester.tap(find.text('Trend Lab'));
+    await tester.tap(find.byKey(const Key('home.radialFab')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('home.fab.trendLab')));
     await settle(tester);
     await tester.tap(find.text('Draft from Idea'));
     await settle(tester);
@@ -205,7 +211,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  appTest('V2 Phase 3: Home hides Workspace header/pulse card & shows Milestones + Leads box', (tester) async {
+  appTest('V2 Phase 3: Home hides Workspace header/Leads box & shows single featured Milestone with sheet manager', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/projects/:id/milestones', {
         'success': true,
@@ -217,39 +223,35 @@ void main() {
             'currentCount': 6,
             'unit': 'videos',
             'cadence': '1 video per day',
+            'isPinned': true,
             'isCompleted': false,
           },
-        ],
-      })
-      ..json('GET', '$sm/engagement/leads', {
-        'success': true,
-        'leads': [
           {
-            'id': 'l1',
-            'conversationId': 'conv1',
-            'platform': 'instagram',
-            'name': 'Rohan',
-            'handle': 'rohan_dev',
-            'profileUrl': 'https://instagram.com/rohan_dev',
-            'phone': '9876543210',
-            'need': 'Editing workflow',
-            'leadStage': 'qualified',
+            'id': 'ms2',
+            'title': 'Reach 10K Followers',
+            'targetCount': 10000,
+            'currentCount': 1200,
+            'unit': 'followers',
+            'isPinned': false,
+            'isCompleted': false,
           },
         ],
       });
 
     await pumpApp(tester, b);
     expect(find.text('Workspace'), findsNothing);
+    expect(find.text('Leads Captured'), findsNothing);
+    expect(find.byKey(const Key('home.milestoneCard')), findsOneWidget);
     expect(find.text('30 Videos in 30 Days'), findsOneWidget);
-    expect(find.text('Leads Captured'), findsOneWidget);
+    expect(find.text('Reach 10K Followers'), findsNothing);
+    expect(find.textContaining('/3'), findsNothing);
+    expect(find.textContaining('/10'), findsNothing);
 
-    await tapVisible(tester, find.text('Leads Captured'));
+    await tapVisible(tester, find.byKey(const Key('home.milestoneCard')));
     await settle(tester);
-    expect(find.text('rohan_dev'), findsNothing); // formatted with @
-    expect(find.text('@rohan_dev'), findsOneWidget);
-    expect(find.text('9876543210'), findsOneWidget);
-    expect(find.text('Profile'), findsNothing);
-    expect(find.byTooltip('Open Profile'), findsNothing);
+    expect(find.text('Project Milestones (2)'), findsOneWidget);
+    expect(find.text('30 Videos in 30 Days'), findsWidgets);
+    expect(find.text('Reach 10K Followers'), findsOneWidget);
   });
 
   appTest('V3 Phase 5: Analytics page is completely deleted & Home shows elongated platform cards', (tester) async {

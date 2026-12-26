@@ -6,8 +6,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
+import '../../core/services/active_tasks_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/autopilot.dart';
 import '../../data/models/content_calendar.dart';
@@ -34,7 +34,7 @@ class AutopilotGenerator extends ConsumerStatefulWidget {
   ConsumerState<AutopilotGenerator> createState() => _AutopilotGeneratorState();
 }
 
-class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
+class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with WidgetsBindingObserver {
   static const _platformIds = BrandConsciousness.platforms;
 
   late final _name = TextEditingController(
@@ -71,11 +71,11 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
   AutopilotJob? _job;
   Object? _pollError;
   Timer? _timer;
-  int _polls = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final active = ref.read(activeAutopilotJobProvider(widget.project.id));
@@ -86,7 +86,15 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _jobId != null) {
+      unawaited(_poll());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _name.dispose();
     _creativeDirection.dispose();
@@ -156,6 +164,19 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
 
   void _follow(String jobId) {
     ref.read(activeAutopilotJobProvider(widget.project.id).notifier).setActiveJob(jobId);
+    ref.read(activeTasksProvider.notifier).upsert(
+          ActiveTaskItem(
+            id: 'swarm:$jobId',
+            kind: 'calendar_swarm',
+            title: _name.text.trim().isNotEmpty ? _name.text.trim() : 'Content Calendar Sprint',
+            stage: 'Queued on server…',
+            progress: 2,
+            status: ActiveTaskStatus.running,
+            updatedAt: DateTime.now(),
+            route: '/planner',
+          ),
+          notify: false,
+        );
     setState(() {
       _jobId = jobId;
       _job = null;
@@ -171,6 +192,23 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
     try {
       final job = await ref.read(socialApiProvider).getAutopilotJob(widget.project.id, id);
       if (!mounted) return;
+      ref.read(activeTasksProvider.notifier).upsert(
+            ActiveTaskItem(
+              id: 'swarm:$id',
+              kind: 'calendar_swarm',
+              title: _name.text.trim().isNotEmpty ? _name.text.trim() : 'Content Calendar Sprint',
+              stage: job.stageLabel,
+              progress: job.progress,
+              status: job.isDone
+                  ? ActiveTaskStatus.completed
+                  : job.isFailed
+                      ? ActiveTaskStatus.failed
+                      : ActiveTaskStatus.running,
+              updatedAt: DateTime.now(),
+              route: '/planner',
+              errorMessage: job.errorMessage,
+            ),
+          );
       setState(() {
         _job = job;
         _pollError = null;
@@ -191,7 +229,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> {
       setState(() => _pollError = e);
       if (e is ApiException && !e.isTransient) return;
     }
-    _timer = Timer(pollDelay(_polls++, override: widget.pollInterval), _poll);
+    _timer = Timer(widget.pollInterval ?? const Duration(seconds: 5), _poll);
   }
 
   @override

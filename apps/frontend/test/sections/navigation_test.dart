@@ -41,23 +41,34 @@ void main() {
     }
   });
 
-  appTest('every Home "Workspace" tile opens a real project section', (tester) async {
+  appTest('Home radial FAB menu opens Content, Trend Lab, and Shared Content cleanly', (tester) async {
     final h = await pumpApp(tester, seededBackend());
-    for (final s in ProjectSection.all) {
-      final tile = find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text(s.label));
-      await tapVisible(tester, tile);
-      expect(find.byType(ProjectWorkspaceScreen), findsOneWidget, reason: s.tab);
-      expect(find.descendant(of: find.byType(AppBar), matching: find.text(s.label)), findsOneWidget, reason: s.tab);
+    expect(find.byKey(const Key('workspace-tiles')), findsNothing);
+
+    final destinations = <(Key, String)>[
+      (const Key('home.fab.content'), 'Content & Publishing'),
+      (const Key('home.fab.sharedContent'), 'Shared Content'),
+    ];
+    for (final (key, title) in destinations) {
+      await tester.tap(find.byKey(const Key('home.radialFab')));
+      await settle(tester);
+      await tester.tap(find.byKey(key));
+      await settle(tester);
+      expect(find.byType(ProjectWorkspaceScreen), findsOneWidget, reason: title);
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text(title)), findsOneWidget, reason: title);
       expectNoRoutingError();
-      expect(tester.takeException(), isNull, reason: s.tab);
+      expect(tester.takeException(), isNull, reason: title);
       h.router.pop();
       await settle(tester);
     }
   });
 
-  appTest('the Trend Lab tile opens Create from Trends / Check My Content', (tester) async {
+  appTest('the Trend Lab radial action opens Create from Trends / Check My Content', (tester) async {
     await pumpApp(tester, seededBackend());
-    await tapVisible(tester, find.descendant(of: find.byKey(const Key('workspace-tiles')), matching: find.text('Trend Lab')));
+    await tester.tap(find.byKey(const Key('home.radialFab')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('home.fab.trendLab')));
+    await settle(tester);
     expect(find.text('Create from Trends'), findsOneWidget);
     expect(find.text('Check My Content'), findsOneWidget);
     expect(find.text('Draft from Idea'), findsOneWidget);
@@ -65,6 +76,15 @@ void main() {
     await settle(tester);
     expect(find.text('Score your hook'), findsOneWidget);
     expectNoRoutingError();
+  });
+
+  appTest('Studio tab renders Timeline Editor and Auto Clipper Coming Soon cards side by side', (tester) async {
+    await pumpApp(tester, seededBackend());
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Studio')));
+    await settle(tester);
+    expect(find.byType(StudioScreen), findsOneWidget);
+    expect(find.text('Timeline Editor'), findsOneWidget);
+    expect(find.text('Auto Clipper'), findsOneWidget);
   });
 
   appTest('an expired access token is refreshed once and the request retried', (tester) async {
@@ -146,7 +166,6 @@ void main() {
     expect(find.descendant(of: navBar, matching: find.text('26')), findsNothing);
     expect(find.descendant(of: navBar, matching: find.text('Inbox')), findsNothing);
     expect(find.descendant(of: navBar, matching: find.text('Engage')), findsOneWidget);
-    expect(find.text('SOON'), findsOneWidget);
 
     await tester.tap(find.descendant(of: navBar, matching: find.text('Engage')));
     await settle(tester);

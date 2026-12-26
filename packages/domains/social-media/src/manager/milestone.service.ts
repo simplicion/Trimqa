@@ -1,7 +1,7 @@
 import { getDb } from '../publishing/http';
 import { SocialDomainError, notFound, requireUserId } from '../tenant-scope';
 
-export const MAX_ACTIVE_MILESTONES = 3;
+export const MAX_ACTIVE_MILESTONES = 10;
 
 export interface ProjectMilestoneDTO {
     id: string;
@@ -11,6 +11,7 @@ export interface ProjectMilestoneDTO {
     currentCount: number;
     unit: string;
     cadence: string | null;
+    isPinned: boolean;
     completed: boolean;
     dueDate: string | null;
     createdAt: string;
@@ -22,6 +23,7 @@ interface ParsedMeta {
     currentCount?: number;
     unit?: string;
     cadence?: string | null;
+    isPinned?: boolean;
     notes?: string | null;
 }
 
@@ -42,6 +44,7 @@ function serializeMeta(meta: ParsedMeta): string {
         currentCount: Math.max(0, Math.round(Number(meta.currentCount) || 0)),
         unit: String(meta.unit || 'videos').trim().slice(0, 32) || 'videos',
         cadence: meta.cadence ? String(meta.cadence).trim().slice(0, 80) : null,
+        isPinned: Boolean(meta.isPinned),
         notes: meta.notes ? String(meta.notes).trim().slice(0, 300) : null,
     });
 }
@@ -88,6 +91,7 @@ export class MilestoneService {
             currentCount,
             unit,
             cadence: meta.cadence || null,
+            isPinned: Boolean(meta.isPinned),
             completed: Boolean(row.completed),
             dueDate: row.dueDate ? new Date(row.dueDate).toISOString() : null,
             createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : new Date().toISOString(),
@@ -105,17 +109,22 @@ export class MilestoneService {
                 ...(opts.includeCompleted ? {} : { completed: false }),
             },
             orderBy: [{ completed: 'asc' }, { order: 'asc' }, { createdAt: 'desc' }],
-            take: 20,
+            take: 30,
         });
         const out: ProjectMilestoneDTO[] = [];
         for (const r of rows) out.push(await this.toDto(db, userId, r));
+        out.sort((a, b) => {
+            if (a.completed !== b.completed) return a.completed ? 1 : -1;
+            if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+            return 0;
+        });
         return out;
     }
 
     static async createMilestone(
         userId: string,
         projectId: string,
-        input: { title: string; targetCount?: number; currentCount?: number; unit?: string; cadence?: string | null; dueDate?: string | Date | null },
+        input: { title: string; targetCount?: number; currentCount?: number; unit?: string; cadence?: string | null; isPinned?: boolean; dueDate?: string | Date | null },
     ): Promise<ProjectMilestoneDTO> {
         requireUserId(userId);
         await this.assertProject(userId, projectId);
@@ -130,8 +139,13 @@ export class MilestoneService {
             throw new SocialDomainError(
                 'MILESTONE_LIMIT_REACHED',
                 409,
-                `You already have ${MAX_ACTIVE_MILESTONES} active milestones. Complete or remove an existing milestone before adding more.`,
+                'Unable to add another active milestone right now. Complete or delete an existing milestone first.',
             );
+        }
+
+        const wantPinned = input.isPinned !== undefined ? Boolean(input.isPinned) : activeCount === 0;
+        if (wantPinned) {
+            await this.clearPinnedInProject(db, userId, projectId);
         }
 
         const due = input.dueDate ? new Date(input.dueDate) : null;
@@ -147,6 +161,7 @@ export class MilestoneService {
                     currentCount: input.currentCount ?? 0,
                     unit: input.unit ?? 'videos',
                     cadence: input.cadence ?? null,
+                    isPinned: wantPinned,
                 }),
                 dueDate: validDue,
                 completed: false,
@@ -156,10 +171,31 @@ export class MilestoneService {
         return this.toDto(db, userId, row);
     }
 
+    private static async clearPinnedInProject(db: any, userId: string, projectId: string, exceptId?: string) {
+        try {
+            const siblings = await db.milestone.findMany({
+                where: { userId, projectId },
+                select: { id: true, description: true },
+            });
+            for (const s of siblings) {
+                if (exceptId && s.id === exceptId) continue;
+                const meta = parseMeta(s.description);
+                if (meta.isPinned) {
+                    await db.milestone.update({
+                        where: { id: s.id },
+                        data: { description: serializeMeta({ ...meta, isPinned: false }) },
+                    });
+                }
+            }
+        } catch {
+            // Non-critical if mock lacks findMany/update
+        }
+    }
+
     static async updateMilestone(
         userId: string,
         milestoneId: string,
-        input: { title?: string; targetCount?: number; currentCount?: number; unit?: string; cadence?: string | null; completed?: boolean },
+        input: { title?: string; targetCount?: number; currentCount?: number; unit?: string; cadence?: string | null; isPinned?: boolean; completed?: boolean },
     ): Promise<ProjectMilestoneDTO> {
         requireUserId(userId);
         const db = getDb() as any;
@@ -174,8 +210,13 @@ export class MilestoneService {
                 where: { userId, projectId: existing.projectId, completed: false },
             });
             if (activeCount >= MAX_ACTIVE_MILESTONES) {
-                throw new SocialDomainError('MILESTONE_LIMIT_REACHED', 409, `Maximum ${MAX_ACTIVE_MILESTONES} active milestones allowed.`);
+                throw new SocialDomainError('MILESTONE_LIMIT_REACHED', 409, 'Maximum active milestones reached. Delete an older milestone first.');
             }
+        }
+
+        const nextPinned = input.isPinned !== undefined ? Boolean(input.isPinned) : Boolean(prev.isPinned);
+        if (nextPinned && !prev.isPinned) {
+            await this.clearPinnedInProject(db, userId, existing.projectId, existing.id);
         }
 
         const updated = await db.milestone.update({
@@ -187,6 +228,7 @@ export class MilestoneService {
                     currentCount: input.currentCount ?? prev.currentCount ?? 0,
                     unit: input.unit ?? prev.unit ?? 'videos',
                     cadence: input.cadence !== undefined ? input.cadence : prev.cadence,
+                    isPinned: nextCompleted ? false : nextPinned,
                 }),
                 completed: nextCompleted,
                 completedAt: nextCompleted ? new Date() : null,

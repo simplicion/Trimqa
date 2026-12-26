@@ -180,7 +180,9 @@ void main() {
         });
 
       await pumpApp(tester, b, location: '/home');
-      await tester.tap(find.text('Trend Lab'));
+      await tester.tap(find.byKey(const Key('home.radialFab')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('home.fab.trendLab')));
       await settle(tester);
 
       expect(find.byType(TrendLabSheet), findsOneWidget);

@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../studio/video_thumbnails.dart';
+import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
@@ -88,10 +92,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     'builtin:reel-caption-sync-engine',
     'builtin:2d-animation',
   };
-  final List<UploadedVideoAsset> _attachments = [];
-  bool _uploading = false;
-  double _uploadFraction = 0.0;
-  bool _submitting = false;
+  final List<_PendingAttachment> _pendingAttachments = [];
+  final StreamController<double> _uploadProgressController = StreamController<double>.broadcast();
+  bool _handedOffToBackground = false;
   String? _error;
   VideoRenderJob? _activeJob;
   Timer? _pollTimer;
@@ -134,54 +137,128 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     final preAttachments = widget.initialAttachmentPaths;
     if (preAttachments != null && preAttachments.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _uploadLocalPaths(preAttachments);
+        _enqueueLocalPaths(preAttachments);
       });
     }
   }
 
-  Future<void> _uploadLocalPaths(List<String> paths) async {
-    if (!mounted) return;
-    setState(() {
-      _uploading = true;
-      _uploadFraction = 0.0;
-      _error = null;
-    });
-    try {
-      for (final p in paths) {
-        final file = File(p);
-        if (!await file.exists()) continue;
-        final filename = p.split(Platform.pathSeparator).last.split('/').last;
-        final size = await file.length();
-        final ext = filename.split('.').last.toLowerCase();
-        final maxBytes = _videoExts.contains(ext)
-            ? _maxVideoBytes
-            : (_audioExts.contains(ext) ? _maxAudioBytes : _maxImageBytes);
-        if (size <= 0 || size > maxBytes) {
-          throw Exception('"$filename" exceeds the attachment size limit.');
-        }
-        final uploaded = await ref.read(videoAgentApiProvider).uploadAttachment(
-              filePath: p,
-              filename: filename,
-              onProgress: (sent, total) {
-                if (mounted && total > 0) {
-                  setState(() => _uploadFraction = (sent / total).clamp(0.0, 1.0));
-                }
-              },
-            );
-        if (mounted) {
-          setState(() => _attachments.add(uploaded));
-        }
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = errorText(e));
-    } finally {
-      if (mounted) {
-        setState(() {
-          _uploading = false;
-          _uploadFraction = 0.0;
-        });
-      }
+  void _emitAggregateUploadProgress() {
+    if (_uploadProgressController.isClosed) return;
+    final active = _pendingAttachments.where((a) => !a.cancelled && a.error == null).toList();
+    if (active.isEmpty) {
+      _uploadProgressController.add(1.0);
+      return;
     }
+    final avg = active.fold<double>(0.0, (sum, a) => sum + (a.uploaded != null ? 1.0 : a.progress)) /
+        active.length;
+    _uploadProgressController.add(avg.clamp(0.0, 1.0));
+  }
+
+  Future<void> _enqueueLocalPaths(List<String> paths) async {
+    if (!mounted) return;
+    int vCount = _pendingAttachments.where((a) => a.category == 'video').length;
+    int iCount = _pendingAttachments.where((a) => a.category == 'image').length;
+    int aCount = _pendingAttachments.where((a) => a.category == 'audio').length;
+    final api = ref.read(videoAgentApiProvider);
+
+    for (final p in paths) {
+      final file = File(p);
+      if (!await file.exists()) continue;
+      final filename = p.split(Platform.pathSeparator).last.split('/').last;
+      final size = await file.length();
+      final ext = filename.split('.').last.toLowerCase();
+      final String cat;
+      final int maxBytes;
+      if (_videoExts.contains(ext)) {
+        if (vCount >= _maxVideos) {
+          if (mounted) setState(() => _error = 'Max $_maxVideos videos allowed.');
+          break;
+        }
+        cat = 'video';
+        maxBytes = _maxVideoBytes;
+        vCount++;
+      } else if (_audioExts.contains(ext)) {
+        if (aCount >= _maxAudios) {
+          if (mounted) setState(() => _error = 'Max $_maxAudios audio files allowed.');
+          break;
+        }
+        cat = 'audio';
+        maxBytes = _maxAudioBytes;
+        aCount++;
+      } else {
+        if (iCount >= _maxImages) {
+          if (mounted) setState(() => _error = 'Max $_maxImages images allowed.');
+          break;
+        }
+        cat = 'image';
+        maxBytes = _maxImageBytes;
+        iCount++;
+      }
+      if (size <= 0 || size > maxBytes) {
+        final maxMb = maxBytes ~/ (1024 * 1024);
+        if (mounted) setState(() => _error = '"$filename" exceeds $maxMb MB limit for $cat files.');
+        continue;
+      }
+      _startBackgroundUpload(
+        api: api,
+        category: cat,
+        filename: filename,
+        sizeBytes: size,
+        localPath: p,
+      );
+    }
+  }
+
+  _PendingAttachment _startBackgroundUpload({
+    required VideoAgentApi api,
+    required String category,
+    required String filename,
+    required int sizeBytes,
+    String? localPath,
+    Uint8List? bytes,
+  }) {
+    late final _PendingAttachment item;
+    final completer = Completer<UploadedVideoAsset>();
+    item = _PendingAttachment(
+      id: '${DateTime.now().microsecondsSinceEpoch}_${_pendingAttachments.length}',
+      category: category,
+      filename: filename,
+      sizeBytes: sizeBytes,
+      localPath: localPath,
+      bytes: bytes,
+      uploadFuture: completer.future,
+    );
+    if (mounted) {
+      setState(() {
+        _error = null;
+        _pendingAttachments.add(item);
+      });
+    }
+    unawaited(() async {
+      try {
+        final uploaded = await api.uploadAttachment(
+          filePath: localPath ?? '',
+          fileBytes: bytes,
+          filename: filename,
+          onProgress: (sent, total) {
+            if (item.cancelled || total <= 0) return;
+            item.progress = (sent / total).clamp(0.0, 1.0);
+            _emitAggregateUploadProgress();
+            if (mounted) setState(() {});
+          },
+        );
+        item.progress = 1.0;
+        item.uploaded = uploaded;
+        _emitAggregateUploadProgress();
+        if (!completer.isCompleted) completer.complete(uploaded);
+        if (mounted) setState(() {});
+      } catch (e) {
+        item.error = errorText(e);
+        if (!completer.isCompleted) completer.completeError(e);
+        if (mounted) setState(() {});
+      }
+    }());
+    return item;
   }
 
   void _applyCustomStyle(VideoAgentEditingStyle style) {
@@ -214,6 +291,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    if (!_handedOffToBackground && !_uploadProgressController.isClosed) {
+      unawaited(_uploadProgressController.close());
+    }
     _promptController.dispose();
     _voiceStyleController.dispose();
     super.dispose();
@@ -260,15 +340,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     );
     if (files.isEmpty) return;
 
-    int vCount = _attachments.where((a) => a.category == 'video').length;
-    int iCount = _attachments.where((a) => a.category == 'image').length;
-    int aCount = _attachments.where((a) => a.category == 'audio').length;
-
-    setState(() {
-      _uploading = true;
-      _uploadFraction = 0.0;
-      _error = null;
-    });
+    int vCount = _pendingAttachments.where((a) => a.category == 'video').length;
+    int iCount = _pendingAttachments.where((a) => a.category == 'image').length;
+    int aCount = _pendingAttachments.where((a) => a.category == 'audio').length;
+    final api = ref.read(videoAgentApiProvider);
 
     try {
       for (final f in files) {
@@ -302,85 +377,90 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
         final localPath = f.path;
         final fileBytes = localPath == null ? await f.readAsBytes() : null;
-        final uploaded = await ref.read(videoAgentApiProvider).uploadAttachment(
-              filePath: localPath ?? '',
-              fileBytes: fileBytes,
-              filename: f.name,
-              onProgress: (sent, total) {
-                if (mounted && total > 0) {
-                  setState(() => _uploadFraction = (sent / total).clamp(0.0, 1.0));
-                }
-              },
-            );
-        if (mounted) {
-          setState(() => _attachments.add(uploaded));
-        }
+        _startBackgroundUpload(
+          api: api,
+          category: cat,
+          filename: f.name,
+          sizeBytes: fileSize,
+          localPath: localPath,
+          bytes: fileBytes,
+        );
       }
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
-    } finally {
-      if (mounted) {
-        setState(() {
-          _uploading = false;
-          _uploadFraction = 0.0;
-        });
-      }
     }
   }
 
-  Future<void> _submit() async {
+  void _submit() {
     final prompt = _promptController.text.trim();
     if (prompt.length < 5) {
       setState(() => _error = 'Describe the animation you want to create.');
       return;
     }
-    await ref.read(inFlightActionsProvider.notifier).runExclusive('video_job:create', () async {
-      if (mounted) {
-        setState(() {
-          _submitting = true;
-          _error = null;
-        });
+    final activeItems = _pendingAttachments.where((a) => !a.cancelled).toList();
+    if (activeItems.any((a) => a.error != null)) {
+      setState(() => _error = 'Remove failed attachment(s) before creating video.');
+      return;
+    }
+    final effectiveProjectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
+    final api = ref.read(videoAgentApiProvider);
+    final overlayNotifier =
+        ref.read(optimisticVideoJobsOverlayForProjectProvider(effectiveProjectId ?? '').notifier);
+    final tasksNotifier = ref.read(activeTasksProvider.notifier);
+
+    final readyAssets = <UploadedVideoAsset>[];
+    final pendingUploads = <Future<UploadedVideoAsset>>[];
+    for (final item in activeItems) {
+      if (item.uploaded != null) {
+        readyAssets.add(item.uploaded!);
+      } else {
+        pendingUploads.add(item.uploadFuture);
       }
-      try {
-        final effectiveProjectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
-        final job = await ref.read(videoAgentApiProvider).createJob(
-              prompt: prompt,
-              provider: _selectedProvider,
-              projectId: effectiveProjectId,
-              calendarPieceId: widget.calendarPieceId,
-              styleId: _selectedCustomStyle?.id,
-              skillIds: _selectedSkillIds.toList(),
-              sourceAssets: _attachments.toList(),
-              instructions: {
-                'aspectRatio': _aspectRatio,
-                'durationSec': _durationSec,
-                'style': _stylePreset,
-                'voiceMode': _voiceMode,
-                'voiceId': _voiceId,
-                'enhanceMedia': _enhanceMedia,
-                'denoiseVoice': _enhanceMedia,
-                'enhanceBeauty': _enhanceMedia,
-                'upscaleQuality': _upscaleQuality,
-                if (_voiceMode == 'ai_voice' &&
-                    _voiceId.startsWith('gemini_') &&
-                    _voiceStyleController.text.trim().isNotEmpty)
-                  'voiceStyle': _voiceStyleController.text.trim(),
-              },
-            );
-        ref
-            .read(optimisticVideoJobsOverlayForProjectProvider(effectiveProjectId ?? '').notifier)
-            .applyUpsert(job);
-        ref.invalidate(videoRenderJobsProvider);
-        if (mounted) {
-          setState(() => _activeJob = job);
-          _startPolling(job.id);
-        }
-      } catch (e) {
-        if (mounted) setState(() => _error = errorText(e));
-      } finally {
-        if (mounted) setState(() => _submitting = false);
-      }
-    });
+    }
+
+    _handedOffToBackground = true;
+    final tempJob = submit2dVideoOptimisticallyInBackground(
+      api: api,
+      overlayNotifier: overlayNotifier,
+      tasksNotifier: tasksNotifier,
+      invalidateJobs: () => ref.invalidate(videoRenderJobsProvider),
+      prompt: prompt,
+      provider: _selectedProvider,
+      projectId: effectiveProjectId,
+      calendarPieceId: widget.calendarPieceId,
+      styleId: _selectedCustomStyle?.id,
+      skillIds: _selectedSkillIds.toList(),
+      instructions: {
+        'aspectRatio': _aspectRatio,
+        'durationSec': _durationSec,
+        'style': _stylePreset,
+        'voiceMode': _voiceMode,
+        'voiceId': _voiceId,
+        'enhanceMedia': _enhanceMedia,
+        'denoiseVoice': _enhanceMedia,
+        'enhanceBeauty': _enhanceMedia,
+        'upscaleQuality': _upscaleQuality,
+        if (_voiceMode == 'ai_voice' &&
+            _voiceId.startsWith('gemini_') &&
+            _voiceStyleController.text.trim().isNotEmpty)
+          'voiceStyle': _voiceStyleController.text.trim(),
+      },
+      readyAssets: readyAssets,
+      pendingUploads: pendingUploads,
+      uploadProgressStream: pendingUploads.isEmpty ? null : _uploadProgressController.stream,
+    );
+
+    if (pendingUploads.isNotEmpty) {
+      unawaited(
+        Future.wait(pendingUploads.map((f) => f.then<void>((_) {}, onError: (_) {}))).whenComplete(() {
+          if (!_uploadProgressController.isClosed) {
+            unawaited(_uploadProgressController.close());
+          }
+        }),
+      );
+    }
+
+    Navigator.of(context).pop(tempJob);
   }
 
   @override
@@ -743,42 +823,47 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       ),
                     ],
                     const SizedBox(height: 12),
+                    Text(
+                      'Media & Reference (${_pendingAttachments.length})',
+                      style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
                     SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _uploading || _submitting ? null : _pickAttachments,
-                        icon: _uploading
-                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                            : Icon(Icons.attach_file_rounded, size: 18, color: AppTheme.success),
-                        label: Text(
-                          _uploading
-                              ? 'Uploading (${(_uploadFraction * 100).round()}%)...'
-                              : 'Attach Videos / Images / Voice (${_attachments.length})',
-                          style: TextStyle(color: textPrimary),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(color: border),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
+                      key: const Key('videoAgent.mediaPreviewStrip'),
+                      height: 82,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _pendingAttachments.length + 1,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          if (idx == 0) {
+                            return _AddMediaTile(
+                              onTap: _pickAttachments,
+                              surface: surface,
+                              border: border,
+                              textSecondary: textSecondary,
+                            );
+                          }
+                          final item = _pendingAttachments[idx - 1];
+                          return _AttachmentPreviewTile(
+                            key: ValueKey('att_${item.id}'),
+                            item: item,
+                            surface: surface,
+                            border: border,
+                            textPrimary: textPrimary,
+                            textSecondary: textSecondary,
+                            onRemove: () {
+                              item.cancelled = true;
+                              setState(() => _pendingAttachments.remove(item));
+                            },
+                          );
+                        },
                       ),
                     ),
-                    if (_uploading) ...[
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: _uploadFraction > 0 ? _uploadFraction : null,
-                          minHeight: 4,
-                          backgroundColor: border,
-                          color: AppTheme.success,
-                        ),
-                      ),
-                    ],
-                      Padding(
+                    Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
-                        'Limits: 3 videos (300 MB ea) · 10 images (2 MB ea) · 5 audio (10 MB ea)',
+                        'Up to 3 videos (300 MB), 10 images (2 MB), 5 audio (10 MB)',
                         style: TextStyle(fontSize: 11, color: textSecondary),
                       ),
                     ),
@@ -808,7 +893,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Auto Enhance, Upscale & Voice Clean',
+                                      'Upscale Video & Clean Noise',
                                       style: TextStyle(
                                         color: textPrimary,
                                         fontSize: 13,
@@ -817,8 +902,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                                     ),
                                     Text(
                                       _enhanceMedia
-                                          ? 'Upscale video, remove voice noise & balance beauty'
-                                          : 'Off — keep original footage quality & raw audio',
+                                          ? 'Sharper video & clean voice'
+                                          : 'Keep original footage & audio',
                                       style: TextStyle(color: textSecondary, fontSize: 11),
                                     ),
                                   ],
@@ -837,7 +922,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                             Row(
                               children: [
                                 Text(
-                                  'Upscale:',
+                                  'Quality:',
                                   style: TextStyle(color: textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
                                 ),
                                 const SizedBox(width: 8),
@@ -878,25 +963,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         ],
                       ),
                     ),
-                    if (_attachments.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: _attachments.asMap().entries.map((e) {
-                          final a = e.value;
-                          return InputChip(
-                            label: Text(
-                              '${a.category.toUpperCase()}: ${a.filename}',
-                              style: TextStyle(fontSize: 11, color: textPrimary),
-                            ),
-                            backgroundColor: surface,
-                            deleteIconColor: textSecondary,
-                            onDeleted: () => setState(() => _attachments.removeAt(e.key)),
-                          );
-                        }).toList(),
-                      ),
-                    ],
                     if (_selectedSkillIds.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Consumer(
@@ -934,17 +1000,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               width: double.infinity,
               height: 50,
               child: ElevatedButton.icon(
-                onPressed: _submitting ? null : _submit,
-                icon: _submitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.cloud_upload_rounded),
-                label: Text(
-                  _submitting ? 'Starting...' : 'Create Video',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                onPressed: _submit,
+                icon: const Icon(Icons.cloud_upload_rounded),
+                label: const Text(
+                  'Create Video',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.primary,
@@ -1253,6 +1313,223 @@ class _QuotaWarningBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PendingAttachment {
+  _PendingAttachment({
+    required this.id,
+    required this.category,
+    required this.filename,
+    required this.sizeBytes,
+    required this.uploadFuture,
+    this.localPath,
+    this.bytes,
+  });
+
+  final String id;
+  final String category;
+  final String filename;
+  final int sizeBytes;
+  final Future<UploadedVideoAsset> uploadFuture;
+  final String? localPath;
+  final Uint8List? bytes;
+  double progress = 0.0;
+  UploadedVideoAsset? uploaded;
+  String? error;
+  bool cancelled = false;
+}
+
+class _AddMediaTile extends StatelessWidget {
+  const _AddMediaTile({
+    required this.onTap,
+    required this.surface,
+    required this.border,
+    required this.textSecondary,
+  });
+
+  final VoidCallback onTap;
+  final Color surface;
+  final Color border;
+  final Color textSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      key: const Key('videoAgent.addMediaTile'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 82,
+        height: 82,
+        decoration: BoxDecoration(
+          color: surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: border),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.add_photo_alternate_outlined, size: 22, color: AppTheme.primary),
+            const SizedBox(height: 4),
+            Text(
+              '+ Add',
+              style: TextStyle(color: textSecondary, fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AttachmentPreviewTile extends StatelessWidget {
+  const _AttachmentPreviewTile({
+    super.key,
+    required this.item,
+    required this.surface,
+    required this.border,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.onRemove,
+  });
+
+  final _PendingAttachment item;
+  final Color surface;
+  final Color border;
+  final Color textPrimary;
+  final Color textSecondary;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final isUploading = item.uploaded == null && item.error == null;
+    return Container(
+      width: 82,
+      height: 82,
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: item.error != null ? AppTheme.error : border,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildThumb(),
+            if (isUploading)
+              Container(
+                color: Colors.black.withValues(alpha: 0.58),
+                alignment: Alignment.center,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${(item.progress * 100).round().clamp(0, 100)}%',
+                      style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+            if (item.error != null)
+              Container(
+                color: AppTheme.error.withValues(alpha: 0.45),
+                alignment: Alignment.center,
+                child: const Icon(Icons.error_outline_rounded, color: Colors.white, size: 22),
+              ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                color: Colors.black.withValues(alpha: 0.65),
+                child: Text(
+                  item.filename,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w500),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 4,
+              right: 4,
+              child: InkWell(
+                onTap: onRemove,
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.close_rounded, color: Colors.white, size: 13),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThumb() {
+    if (item.category == 'image') {
+      if (item.bytes != null) {
+        return Image.memory(
+          item.bytes!,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallbackBadge(Icons.image_rounded),
+        );
+      }
+      if (item.localPath != null && item.localPath!.isNotEmpty) {
+        return Image.file(
+          File(item.localPath!),
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallbackBadge(Icons.image_rounded),
+        );
+      }
+      return _fallbackBadge(Icons.image_rounded);
+    }
+    if (item.category == 'video') {
+      if (item.localPath != null && item.localPath!.isNotEmpty && VideoThumbnails.isLocalVideo(item.localPath)) {
+        return FutureBuilder<String?>(
+          future: VideoThumbnails.frameFor(item.localPath!),
+          builder: (_, snap) {
+            final p = snap.data;
+            if (p != null) {
+              return Image.file(
+                File(p),
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _fallbackBadge(Icons.videocam_rounded),
+              );
+            }
+            return _fallbackBadge(Icons.videocam_rounded);
+          },
+        );
+      }
+      return _fallbackBadge(Icons.videocam_rounded);
+    }
+    return _fallbackBadge(Icons.graphic_eq_rounded);
+  }
+
+  Widget _fallbackBadge(IconData icon) {
+    return Container(
+      color: surface,
+      alignment: Alignment.center,
+      child: Icon(icon, color: textSecondary, size: 26),
     );
   }
 }

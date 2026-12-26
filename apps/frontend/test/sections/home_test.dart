@@ -79,23 +79,22 @@ void main() {
     await pumpApp(tester, b);
     expect(find.text('Project not found'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
-    expect(find.text('Trend Lab'), findsOneWidget); // rest of Home still usable
+    expect(find.byKey(const Key('home.radialFab')), findsOneWidget); // rest of Home still usable
+    expect(find.byKey(const Key('workspace-tiles')), findsNothing);
+    expect(find.text('Leads Captured'), findsNothing);
     expect(find.text('Workspace'.toUpperCase()), findsNothing);
   });
 
-  appTest('Home: "Content" button opens Content page with "Create content"', (
+  appTest('Home: radial FAB opens Content page with "Create content"', (
     tester,
   ) async {
     await pumpApp(tester, seededBackend());
-    // Home tile strip no longer shows a duplicate Content box.
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('workspace-tiles')),
-        matching: find.text('Content'),
-      ),
-      findsNothing,
-    );
-    await tester.tap(find.widgetWithText(FloatingActionButton, 'Content'));
+    expect(find.byKey(const Key('workspace-tiles')), findsNothing);
+    expect(find.byKey(const Key('home.milestoneCard')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('home.radialFab')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('home.fab.content')));
     await settle(tester);
     expect(find.byType(ProjectWorkspaceScreen), findsOneWidget);
     expect(find.text('Create content'), findsOneWidget);
@@ -103,6 +102,24 @@ void main() {
     await settle(tester);
     expect(find.byType(PostComposerScreen), findsOneWidget);
     expect(find.text('Acme Launch'), findsWidgets);
+  });
+
+  appTest('Home: bottom navigation bar updates surface luminance on Dark <-> Light theme switch', (
+    tester,
+  ) async {
+    await pumpApp(tester, seededBackend());
+    final darkBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect((darkBar.backgroundColor ?? Colors.transparent).computeLuminance(), lessThan(0.1));
+
+    await tester.tap(find.byKey(const Key('header.profileAvatar')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('profile.theme.toggle')));
+    await settle(tester);
+    Navigator.of(tester.element(find.byKey(const Key('profile.theme.toggle')).last)).pop();
+    await settle(tester);
+
+    final lightBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect((lightBar.backgroundColor ?? Colors.black).computeLuminance(), greaterThan(0.8));
   });
 
   appTest(

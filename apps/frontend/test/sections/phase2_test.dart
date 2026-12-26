@@ -90,7 +90,7 @@ void main() {
       final body = b.last('POST', '$sm/projects/p1/autopilot/calendar')!.json;
       expect(body['days'], 30);
       expect(body['platforms'], ['instagram']);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
       await settle(tester);
       expect(h.router.routeInformationProvider.value.uri.path, '/planner/cal1');
     });

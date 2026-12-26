@@ -263,8 +263,30 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
         }
       } catch (_) {}
 
-      // 2) Hydrate & track active Autopilot Calendar swarm job
-      final activeJobId = ref.read(activeAutopilotJobProvider(project.id));
+      // 2) Hydrate & track active Autopilot Calendar swarm job (discover server-side jobs too)
+      String? activeJobId = ref.read(activeAutopilotJobProvider(project.id));
+      if (activeJobId == null || activeJobId.isEmpty) {
+        try {
+          final calRes = await api.get(
+            '/api/v1/social-media/content-calendar',
+            query: {'projectId': project.id},
+          );
+          final cals = calRes['calendars'];
+          if (cals is List) {
+            for (final raw in cals.whereType<Map>()) {
+              if (raw['status']?.toString() == 'processing') {
+                final meta = raw['metadata'];
+                final discoveredId = meta is Map ? meta['autopilotJobId']?.toString() : null;
+                if (discoveredId != null && discoveredId.isNotEmpty) {
+                  activeJobId = discoveredId;
+                  await ref.read(activeAutopilotJobProvider(project.id).notifier).setActiveJob(discoveredId);
+                  break;
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
       if (activeJobId != null && activeJobId.isNotEmpty) {
         try {
           final job = await ref.read(socialApiProvider).getAutopilotJob(project.id, activeJobId);
@@ -285,6 +307,7 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
           ));
           if (job.isFinished) {
             await ref.read(activeAutopilotJobProvider(project.id).notifier).clearActiveJob();
+            ref.invalidate(calendarsProvider);
           }
         } catch (_) {}
       }

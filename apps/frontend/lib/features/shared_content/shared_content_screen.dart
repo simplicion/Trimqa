@@ -437,6 +437,8 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
   void didUpdateWidget(covariant SharedContentDetailSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialItem.id != widget.initialItem.id ||
+        oldWidget.initialItem.status != widget.initialItem.status ||
+        oldWidget.initialItem.progress != widget.initialItem.progress ||
         oldWidget.initialItem.outputs.length != widget.initialItem.outputs.length) {
       _syncFrom(widget.initialItem);
     }
@@ -1208,8 +1210,11 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     );
   }
 
+  bool get _canRepurpose => _item.status == 'ready';
+
   Widget _buildScriptButton(SharedContentOutput? scriptOut, {required bool primary}) {
-    final onTap = _busy
+    final unlocked = _canRepurpose && !_busy;
+    final onTap = !unlocked
         ? null
         : () {
             if (scriptOut != null) {
@@ -1227,7 +1232,8 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
   }
 
   Widget _buildCarouselButton(SharedContentOutput? carouselOut, {required bool primary}) {
-    final onTap = _busy
+    final unlocked = _canRepurpose && !_busy;
+    final onTap = !unlocked
         ? null
         : () {
             if (carouselOut != null) {
@@ -1244,7 +1250,8 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
   }
 
   Widget _buildTextPostButton(SharedContentOutput? textOut, {required bool primary}) {
-    final onTap = _busy
+    final unlocked = _canRepurpose && !_busy;
+    final onTap = !unlocked
         ? null
         : () {
             if (textOut != null) {
@@ -1634,6 +1641,25 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                   ),
                   Text('$_carouselSlides', style: const TextStyle(fontWeight: FontWeight.w700)),
                 ],
+              ),
+
+            if (!_canRepurpose)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.hourglass_top_rounded, size: 15, color: AppTheme.textMuted),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _item.status == 'failed'
+                            ? 'Analysis failed. Retry above before repurposing.'
+                            : 'Preparing content — repurpose options unlock when status is Ready.',
+                        style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                      ),
+                    ),
+                  ],
+                ),
               ),
 
             ...primaryActions,

@@ -364,3 +364,26 @@ test('stray items are dropped and slot ids under other names are recognised', as
     ] }, chunk);
     assert.deepEqual(out.items.map((i: any) => i.slotId), ['d1-1', 'd2-1']);
 });
+
+test('large 30-day calendar chunks strategist calls <=10 days and repairs missing tail days incrementally', async () => {
+    const day = (d: number) => ({ day: d, platforms: ['instagram'], format: 'reel', pillar: 'Strength', topic: `Day ${d} Topic`, angle: `Day ${d} Angle` });
+    const f = fakeLlm({
+        strategySlots: (prompt) => {
+            const match = prompt.match(/THESE \d+ DAYS:\s*([0-9,\s]+)/i);
+            if (!match) return Array.from({ length: 30 }, (_, i) => day(i + 1));
+            const days = match[1].split(',').map((s) => Number(s.trim())).filter(Boolean);
+            // Simulate LLM dropping days 26-30 on the 21-30 chunk, then filling them on the missing-days pass
+            if (days.length === 10 && days[0] === 21) {
+                return days.filter((d) => d <= 25).map(day);
+            }
+            return days.map(day);
+        },
+    });
+    const res = await runAutopilotPipeline(input({ days: 30 }), { llm: f.llm });
+    assert.equal(res.pieces.length, 30);
+    const coveredDays = new Set(res.pieces.map((p) => p.day));
+    for (let d = 1; d <= 30; d++) {
+        assert.ok(coveredDays.has(d), `expected day ${d} to be covered`);
+    }
+    assert.ok(f.prompt('strategist').length >= 4, 'expected chunked strategist calls + missing-day completion');
+});

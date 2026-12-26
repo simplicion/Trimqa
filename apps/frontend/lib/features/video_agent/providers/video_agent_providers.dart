@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers.dart';
+import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/widgets/common.dart';
 import '../../projects/project_provider.dart';
@@ -68,6 +71,9 @@ final optimisticVideoRenderJobsProvider =
   final overlay = ref.watch(optimisticVideoJobsOverlayForProjectProvider(projectKey));
   final notifier = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
   overlay;
+  if (base is AsyncLoading && (overlay.inserted.isNotEmpty || overlay.patches.isNotEmpty)) {
+    return AsyncValue.data(notifier.merge(const <VideoRenderJob>[]));
+  }
   return base.whenData((list) => notifier.merge(list));
 });
 
@@ -183,4 +189,122 @@ Future<VideoRenderJob?> open2dAnimationFlow(
     initialVoiceMode: initialVoiceMode,
     initialDurationSec: initialDurationSec,
   );
+}
+
+/// Captures provider dependencies up front so closing [Create2dVideoSheet] immediately
+/// runs pending media uploads and job creation safely in the background without losing progress.
+VideoRenderJob submit2dVideoOptimisticallyInBackground({
+  required VideoAgentApi api,
+  required OptimisticOverlayNotifier<VideoRenderJob> overlayNotifier,
+  required ActiveTasksNotifier tasksNotifier,
+  required VoidCallback invalidateJobs,
+  required String prompt,
+  required VideoAgentProvider provider,
+  required String? projectId,
+  required String? calendarPieceId,
+  required String? styleId,
+  required List<String> skillIds,
+  required Map<String, dynamic> instructions,
+  required List<UploadedVideoAsset> readyAssets,
+  required List<Future<UploadedVideoAsset>> pendingUploads,
+  required Stream<double>? uploadProgressStream,
+}) {
+  final tempId = 'opt_render_${DateTime.now().microsecondsSinceEpoch}';
+  final hasPending = pendingUploads.isNotEmpty;
+  final initialJob = VideoRenderJob(
+    id: tempId,
+    projectId: projectId,
+    provider: provider,
+    prompt: prompt,
+    status: 'QUEUED',
+    progressPercent: hasPending ? 2 : 5,
+    progressMessage: hasPending ? 'Uploading media in background...' : 'Starting AI render...',
+    queuedAt: DateTime.now(),
+  );
+
+  int tempEpoch = overlayNotifier.applyUpsert(initialJob);
+  tasksNotifier.upsert(
+    ActiveTaskItem(
+      id: 'video:$tempId',
+      kind: 'video_export',
+      title: 'AI 2D Video',
+      stage: initialJob.progressMessage!,
+      progress: initialJob.progressPercent,
+      status: ActiveTaskStatus.running,
+      updatedAt: DateTime.now(),
+      route: '/studio',
+    ),
+    notify: false,
+  );
+
+  StreamSubscription<double>? sub;
+  if (uploadProgressStream != null) {
+    sub = uploadProgressStream.listen((frac) {
+      final pct = (frac * 18).round().clamp(1, 18);
+      final stage = 'Uploading media (${(frac * 100).round().clamp(0, 100)}%)...';
+      tempEpoch = overlayNotifier.applyUpsert(
+        initialJob.copyWith(progressPercent: pct, progressMessage: stage),
+      );
+      tasksNotifier.upsert(
+        ActiveTaskItem(
+          id: 'video:$tempId',
+          kind: 'video_export',
+          title: 'AI 2D Video',
+          stage: stage,
+          progress: pct,
+          status: ActiveTaskStatus.running,
+          updatedAt: DateTime.now(),
+          route: '/studio',
+        ),
+        notify: false,
+      );
+    });
+  }
+
+  unawaited(() async {
+    try {
+      final uploaded = <UploadedVideoAsset>[...readyAssets];
+      for (final f in pendingUploads) {
+        uploaded.add(await f);
+      }
+      await sub?.cancel();
+      sub = null;
+
+      tempEpoch = overlayNotifier.applyUpsert(
+        initialJob.copyWith(
+          progressPercent: 20,
+          progressMessage: 'Sending to AI cloud engine...',
+        ),
+      );
+
+      final created = await api.createJob(
+        prompt: prompt,
+        provider: provider,
+        projectId: projectId,
+        calendarPieceId: calendarPieceId,
+        styleId: styleId,
+        skillIds: skillIds,
+        sourceAssets: uploaded,
+        instructions: instructions,
+      );
+
+      overlayNotifier.rollback(tempId, tempEpoch);
+      overlayNotifier.applyUpsert(created);
+      tasksNotifier.dismiss('video:$tempId');
+      invalidateJobs();
+    } catch (e) {
+      await sub?.cancel();
+      final msg = errorText(e);
+      overlayNotifier.applyUpsert(
+        initialJob.copyWith(
+          status: 'FAILED',
+          errorMessage: msg,
+          progressMessage: 'Upload or creation failed',
+        ),
+      );
+      tasksNotifier.fail('video:$tempId', msg);
+    }
+  }());
+
+  return initialJob;
 }

@@ -251,8 +251,9 @@ void main() {
 
     expect(find.text('Edit a video'), findsNothing);
     expect(find.text('AI 2D Motion Studio'), findsOneWidget);
-    expect(find.text('Timeline Editor (On-Device)'), findsOneWidget);
-    expect(find.text('Coming Soon'), findsOneWidget);
+    expect(find.text('Timeline Editor'), findsOneWidget);
+    expect(find.text('Auto Clipper'), findsOneWidget);
+    expect(find.text('Coming Soon'), findsNWidgets(2));
     await tester.tap(find.text('AI 2D Motion Studio'));
     await settle(tester);
 

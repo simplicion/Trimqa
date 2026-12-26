@@ -237,56 +237,112 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
     // Every day of the plan must get content. Without a mix nothing else enforces this, and the model sometimes
     // copies the one-slot example (eval: a 7-day calendar came back with 1 post and no repair).
     const requiredDays = plan ? [...new Set(plan.map((p) => p.day))] : Array.from({ length: days }, (_, i) => i + 1);
+    const slotKey = (s: { day?: number; format?: string }) => (plan ? `${s.day ?? 0}:${s.format || 'reel'}` : String(s.day ?? 0));
     const missingDays = (slots: { day?: number }[] = []) => {
         const have = new Set(slots.map((sl) => sl.day));
         return requiredDays.filter((d) => !have.has(d));
     };
 
-    const callStrategist = () => runJsonAgent({
-        llm: deps.llm,
-        role: 'strategist',
-        meter,
-        maxTokens,
-        schema: StrategySchema,
-        log: deps.log,
-        tolerateCheckOnRepair: true,
-        system: 'You are a senior social media strategist. You plan high-converting content from audience psychology and crisp value delivery.',
-        prompt,
-        normalize: (raw: any) => normaliseStrategy(raw, { days, platforms, allowedUrls, trendIds, brandPositioning: brand.positioning }),
-        check: (s) => {
-            const problems: string[] = [];
-            if (!s.slots || s.slots.length === 0) problems.push('No slots were generated in the strategy');
-            if (plan) problems.push(...planMismatches(plan, s.slots));
-            else {
-                const missing = missingDays(s.slots);
-                if (missing.length) problems.push(`Return ${days} slots, one for every day 1 to ${days}; days ${missing.join(', ')} have no slot`);
+    const buildStrategistCheck = (targetDays: number[], targetPlan: typeof plan, checkTrendShare: boolean) => (s: Strategy) => {
+        const problems: string[] = [];
+        if (!s.slots || s.slots.length === 0) problems.push('No slots were generated in the strategy');
+        if (targetPlan) problems.push(...planMismatches(targetPlan, s.slots));
+        else {
+            const have = new Set(s.slots.map((sl) => sl.day));
+            const missing = targetDays.filter((d) => !have.has(d));
+            if (missing.length) problems.push(`Return ${targetDays.length} slots, one for every listed day; days ${missing.join(', ')} have no slot`);
+        }
+        if (checkTrendShare && trendIds.size && s.slots?.length) {
+            const need = minTrendSlots(s.slots.length, trendIds.size);
+            const covered = s.slots.filter((sl) => sl.trendId && trendIds.has(sl.trendId)).length;
+            if (covered < need) problems.push(`only ${covered} slots carry a valid trendId; at least ${need} must cover the researched trends`);
+            const perTrend = new Map<string, number>();
+            for (const sl of s.slots) if (sl.trendId) perTrend.set(sl.trendId, (perTrend.get(sl.trendId) || 0) + 1);
+            for (const [id, n] of perTrend) if (n > 3) problems.push(`trend "${id}" is used by ${n} slots; use it at most 3 times`);
+        }
+        if (s.slots.length >= 6) {
+            const counts = new Map<string, number>();
+            for (const sl of s.slots) if (sl.psychologicalJob) counts.set(sl.psychologicalJob, (counts.get(sl.psychologicalJob) || 0) + 1);
+            for (const [job, n] of counts) {
+                if (n > Math.ceil(s.slots.length * 0.34)) problems.push(`psychologicalJob "${job}" is used ${n} times; rotate jobs so none exceeds ${Math.ceil(s.slots.length * 0.34)}`);
             }
-            // Grounding (audit A4): with research available, a share of the plan must cover what people engage with now.
-            if (trendIds.size && s.slots?.length) {
-                const need = minTrendSlots(s.slots.length, trendIds.size);
-                const covered = s.slots.filter((sl) => sl.trendId && trendIds.has(sl.trendId)).length;
-                if (covered < need) problems.push(`only ${covered} slots carry a valid trendId; at least ${need} must cover the researched trends`);
-                const perTrend = new Map<string, number>();
-                for (const sl of s.slots) if (sl.trendId) perTrend.set(sl.trendId, (perTrend.get(sl.trendId) || 0) + 1);
-                for (const [id, n] of perTrend) if (n > 3) problems.push(`trend "${id}" is used by ${n} slots; use it at most 3 times`);
-            }
-            // Variety (SOP §10): no psychological job may carry more than ~a third of a plan of 6+ slots.
-            if (s.slots.length >= 6) {
-                const counts = new Map<string, number>();
-                for (const sl of s.slots) if (sl.psychologicalJob) counts.set(sl.psychologicalJob, (counts.get(sl.psychologicalJob) || 0) + 1);
-                for (const [job, n] of counts) {
-                    if (n > Math.ceil(s.slots.length * 0.34)) problems.push(`psychologicalJob "${job}" is used ${n} times; rotate jobs so none exceeds ${Math.ceil(s.slots.length * 0.34)}`);
-                }
-            }
-            if (/<[a-z][a-z ,'/-]{2,80}>/i.test(JSON.stringify(s))) problems.push('Some fields still contain <placeholders>; write real content');
-            return problems;
-        },
-    });
+        }
+        if (/<[a-z][a-z ,'/-]{2,80}>/i.test(JSON.stringify(s))) problems.push('Some fields still contain <placeholders>; write real content');
+        return problems;
+    };
 
-    let { value } = await callStrategist();
-    if (missingDays(value.slots).length) {
-        deps.log?.('strategist_incomplete', { missingDays: missingDays(value.slots) });
+    const callStrategist = (overrideDays?: number[]) => {
+        const activeDays = overrideDays && overrideDays.length ? overrideDays : requiredDays;
+        const activeSet = new Set(activeDays);
+        const activePlan = plan ? plan.filter((p) => activeSet.has(p.day)) : undefined;
+        const isPartial = Boolean(overrideDays && overrideDays.length && overrideDays.length < requiredDays.length);
+        const activePrompt = isPartial
+            ? [
+                  prompt,
+                  '',
+                  `IMPORTANT — ONLY GENERATE SLOTS FOR THESE ${activeDays.length} DAYS: ${activeDays.join(', ')}.`,
+                  activePlan
+                      ? `Plan EXACTLY these ${activePlan.length} slots:\n${describePlan(activePlan)}`
+                      : `Plan 1 high-impact content slot for each of these days: ${activeDays.join(', ')}.`,
+              ].join('\n')
+            : prompt;
+
+        return runJsonAgent({
+            llm: deps.llm,
+            role: 'strategist',
+            meter,
+            maxTokens,
+            schema: StrategySchema,
+            log: deps.log,
+            tolerateCheckOnRepair: true,
+            system: 'You are a senior social media strategist. You plan high-converting content from audience psychology and crisp value delivery.',
+            prompt: activePrompt,
+            normalize: (raw: any) => normaliseStrategy(raw, { days, platforms, allowedUrls, trendIds, brandPositioning: brand.positioning }),
+            check: buildStrategistCheck(activeDays, activePlan, !isPartial),
+        });
+    };
+
+    const mergeSlots = (base: StrategySlot[], incoming: StrategySlot[]) => {
+        const map = new Map<string, StrategySlot>();
+        for (const s of base) map.set(slotKey(s), s);
+        for (const s of incoming) {
+            if (!map.has(slotKey(s))) map.set(slotKey(s), s);
+        }
+        return Array.from(map.values());
+    };
+
+    let value: Strategy;
+    if (expectedSlots > 20 && requiredDays.length > 10) {
+        // Large calendars (e.g. 30 days / 60 slots) run in <=10-day chunks so model output limits never clip trailing days.
+        const chunks: number[][] = [];
+        for (let i = 0; i < requiredDays.length; i += 10) {
+            chunks.push(requiredDays.slice(i, i + 10));
+        }
+        const first = await callStrategist(chunks[0]);
+        value = first.value;
+        for (let c = 1; c < chunks.length; c++) {
+            const next = await callStrategist(chunks[c]);
+            value.slots = mergeSlots(value.slots, next.value.slots);
+        }
+    } else {
         ({ value } = await callStrategist());
+    }
+
+    if (missingDays(value.slots).length) {
+        const initialMissing = missingDays(value.slots);
+        deps.log?.('strategist_incomplete', { missingDays: initialMissing });
+        const repair = await callStrategist(initialMissing);
+        const beforeCount = value.slots.length;
+        value.slots = mergeSlots(value.slots, repair.value.slots);
+        if (value.slots.length <= beforeCount && repair.value.slots.length > value.slots.length) {
+            value = repair.value;
+        }
+        // Second focused completion attempt if model returned partial progress
+        const remainingAfterFirst = missingDays(value.slots);
+        if (remainingAfterFirst.length && remainingAfterFirst.length < initialMissing.length) {
+            const repair2 = await callStrategist(remainingAfterFirst);
+            value.slots = mergeSlots(value.slots, repair2.value.slots);
+        }
         const still = missingDays(value.slots);
         if (still.length) {
             throw new AutopilotError('AI_INVALID_OUTPUT', `The strategist left ${still.length} of ${requiredDays.length} days without content`, { errors: [`missing days: ${still.join(', ')}`] });
