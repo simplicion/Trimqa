@@ -34,6 +34,7 @@ final sessionProvider = AsyncNotifierProvider<SessionController, Session?>(Sessi
 
 class SessionController extends AsyncNotifier<Session?> {
   AuthRepository get _repo => ref.read(authRepositoryProvider);
+  final Map<String, Future<LoginResult>> _inFlightGoogleCodeExchanges = {};
 
   @override
   Future<Session?> build() async {
@@ -160,10 +161,18 @@ class SessionController extends AsyncNotifier<Session?> {
     return result;
   }
 
-  Future<LoginResult> exchangeGoogleAuthCode(String googleAuthCode) async {
-    final result = await _repo.exchangeGoogleAuthCode(googleAuthCode);
-    if (result is LoginSuccess) state = AsyncData(await _establish(result.me));
-    return result;
+  Future<LoginResult> exchangeGoogleAuthCode(String googleAuthCode) {
+    final code = googleAuthCode.trim();
+    final existing = _inFlightGoogleCodeExchanges[code];
+    if (existing != null) return existing;
+
+    final future = () async {
+      final result = await _repo.exchangeGoogleAuthCode(code);
+      if (result is LoginSuccess) state = AsyncData(await _establish(result.me));
+      return result;
+    }();
+    _inFlightGoogleCodeExchanges[code] = future;
+    return future.whenComplete(() => _inFlightGoogleCodeExchanges.remove(code));
   }
 
   Future<void> setupPassword({required String password, String? name}) async {

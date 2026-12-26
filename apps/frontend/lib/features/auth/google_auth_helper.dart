@@ -6,6 +6,22 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_config.dart';
 import 'auth_provider.dart';
 
+Future<void>? _googleSignInInitFuture;
+String? _initializedServerClientId;
+
+Future<void> _ensureGoogleSignInInitialized(String serverClientId) {
+  if (_googleSignInInitFuture != null && _initializedServerClientId == serverClientId) {
+    return _googleSignInInitFuture!;
+  }
+  _initializedServerClientId = serverClientId;
+  _googleSignInInitFuture = GoogleSignIn.instance.initialize(serverClientId: serverClientId).catchError((Object e) {
+    _googleSignInInitFuture = null;
+    _initializedServerClientId = null;
+    throw e;
+  });
+  return _googleSignInInitFuture!;
+}
+
 /// Starts direct Google Sign-In / Sign-Up:
 /// 1. Attempts native `google_sign_in` v7 when a Web `serverClientId` is available
 ///    (from `GOOGLE_SERVER_CLIENT_ID` build define or `/api/auth/config`) on mobile.
@@ -26,15 +42,11 @@ Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
   if (!kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) &&
       serverClientId.isNotEmpty) {
+    String? nativeIdToken;
     try {
-      final gsi = GoogleSignIn.instance;
-      await gsi.initialize(serverClientId: serverClientId);
-      final account = await gsi.authenticate();
-      final idToken = account.authentication.idToken;
-      if (idToken != null && idToken.isNotEmpty) {
-        await ref.read(sessionProvider.notifier).loginWithGoogle(idToken);
-        return true;
-      }
+      await _ensureGoogleSignInInitialized(serverClientId);
+      final account = await GoogleSignIn.instance.authenticate();
+      nativeIdToken = account.authentication.idToken;
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) {
         return false;
@@ -42,6 +54,13 @@ Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
       debugPrint('[GoogleAuth] Native fallback to browser OAuth (${e.code}): ${e.description}');
     } catch (e) {
       debugPrint('[GoogleAuth] Native fallback to browser OAuth: $e');
+    }
+
+    // Complete backend session establishment OUTSIDE the native fallback catch so real
+    // server/network errors surface cleanly instead of relaunching Chrome after selection.
+    if (nativeIdToken != null && nativeIdToken.isNotEmpty) {
+      await ref.read(sessionProvider.notifier).loginWithGoogle(nativeIdToken);
+      return true;
     }
   }
 
@@ -57,5 +76,5 @@ Future<bool> startDirectGoogleAuth(WidgetRef ref) async {
   if (!launched) {
     throw Exception('Could not open browser for Google Sign-In.');
   }
-  return false; // Completion arrives via deep link (`googleAuthCode`)
+  return false; // Completion arrives via deep link -> /oauth-callback (`googleAuthCode`)
 }

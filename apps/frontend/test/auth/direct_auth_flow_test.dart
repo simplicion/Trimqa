@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/core/providers.dart';
+import 'package:social_studio_mobile/features/auth/auth_provider.dart';
 import 'package:social_studio_mobile/features/auth/forgot_password_screen.dart';
 import 'package:social_studio_mobile/features/auth/login_screen.dart';
 import 'package:social_studio_mobile/features/auth/onboarding_screen.dart';
@@ -327,5 +329,94 @@ void main() {
     expect(find.text('Monthly Plan'), findsNothing);
     expect(find.byKey(const Key('lock.daysSlider')), findsOneWidget);
     expect(find.text('Slide to Pay — ₹375'), findsOneWidget);
+  });
+
+  appTest('workspace180://oauth/callback?googleAuthCode returns /oauth-callback and exchanges once from /signup', (tester) async {
+    late final FakeBackend b;
+    b = seededBackend()
+      ..on('POST', '/api/auth/google/exchange', (_) {
+        b.validAccessToken = 'g_acc_deep';
+        return FakeResponse.json({
+          'token': 'g_acc_deep',
+          'refreshToken': 'g_ref_deep',
+          'needsPasswordSetup': true,
+          'needsOnboarding': true,
+        });
+      })
+      ..on('GET', '/api/auth/me', (_) {
+        return FakeResponse.json({
+          ...meJson(),
+          'user': {
+            'id': 'google_deep_1',
+            'name': 'Deep Link Creator',
+            'email': 'deeplink.google@trimqa.app',
+            'role': 'user',
+            'authProvider': 'google',
+            'needsPasswordSetup': true,
+            'needsOnboarding': true,
+          },
+          'needsPasswordSetup': true,
+          'needsOnboarding': true,
+        });
+      });
+
+    final h = await pumpApp(tester, b, store: const {});
+    // User navigates from /login -> push(/signup) so both screens are mounted simultaneously
+    await tester.tap(find.byKey(const Key('login.createAccount')));
+    await settle(tester);
+    expect(find.byType(SignupFlowScreen), findsOneWidget);
+
+    final route = h.container.read(deepLinksProvider).routeFor(
+      Uri.parse('workspace180://oauth/callback?googleAuthCode=g_once_123'),
+    );
+    expect(route, '/oauth-callback?googleAuthCode=g_once_123');
+
+    h.router.go(route!);
+    await settle(tester);
+
+    expect(b.calls('POST', '/api/auth/google/exchange'), hasLength(1));
+    expect(find.byType(SetupPasswordScreen), findsOneWidget);
+    expect(find.textContaining('Welcome, Deep Link Creator'), findsOneWidget);
+  });
+
+  appTest('Concurrent exchangeGoogleAuthCode calls deduplicate to single HTTP request', (tester) async {
+    late final FakeBackend b;
+    b = seededBackend()
+      ..on('POST', '/api/auth/google/exchange', (_) {
+        b.validAccessToken = 'g_acc_dedup';
+        return FakeResponse.json({
+          'token': 'g_acc_dedup',
+          'refreshToken': 'g_ref_dedup',
+          'needsPasswordSetup': true,
+          'needsOnboarding': true,
+        });
+      })
+      ..on('GET', '/api/auth/me', (_) {
+        return FakeResponse.json({
+          ...meJson(),
+          'user': {
+            'id': 'google_dedup_1',
+            'name': 'Dedup User',
+            'email': 'dedup@trimqa.app',
+            'role': 'user',
+            'authProvider': 'google',
+            'needsPasswordSetup': true,
+            'needsOnboarding': true,
+          },
+          'needsPasswordSetup': true,
+          'needsOnboarding': true,
+        });
+      });
+
+    final h = await pumpApp(tester, b, store: const {});
+    final notifier = h.container.read(sessionProvider.notifier);
+    final f1 = notifier.exchangeGoogleAuthCode('same_code_xyz');
+    final f2 = notifier.exchangeGoogleAuthCode('same_code_xyz');
+    await settle(tester);
+    await Future.wait([f1, f2]);
+    await settle(tester);
+
+    expect(b.calls('POST', '/api/auth/google/exchange'), hasLength(1));
+    expect(find.byType(SetupPasswordScreen), findsOneWidget);
   });
 }

@@ -78,9 +78,10 @@ class DeepLinkService {
 
     if (isOAuth) {
       final cb = OAuthCallback(uri);
-      _oauth.add(cb);
-      if (cb.isGoogleAuth) {
-        return null;
+      // Google Auth callbacks navigate cleanly to /oauth-callback (handled once by OAuthCallbackScreen),
+      // so cold restarts and pushed /login -> /signup stacks cannot drop or double-consume one-time codes.
+      if (!cb.isGoogleAuth) {
+        _oauth.add(cb);
       }
       final query = uri.hasQuery ? '?${uri.query}' : (uri.fragment.contains('?') ? '?${uri.fragment.substring(uri.fragment.indexOf('?') + 1)}' : '');
       return '/oauth-callback$query';

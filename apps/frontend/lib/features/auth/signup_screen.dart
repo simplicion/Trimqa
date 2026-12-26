@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import 'auth_provider.dart';
@@ -34,41 +33,10 @@ class _SignupFlowScreenState extends ConsumerState<SignupFlowScreen> {
   bool _googleBusy = false;
   int _resendSec = 0;
   Timer? _resendTimer;
-  StreamSubscription? _oauthSub;
   String? _error;
 
   @override
-  void initState() {
-    super.initState();
-    _oauthSub = ref.read(deepLinksProvider).oauthCallbacks.listen((cb) async {
-      if (!mounted) return;
-      if (cb.googleAuthError != null && cb.googleAuthError!.isNotEmpty) {
-        setState(() {
-          _googleBusy = false;
-          _error = cb.googleAuthError;
-        });
-        return;
-      }
-      final code = cb.googleAuthCode;
-      if (code != null && code.isNotEmpty) {
-        setState(() {
-          _googleBusy = true;
-          _error = null;
-        });
-        try {
-          await ref.read(sessionProvider.notifier).exchangeGoogleAuthCode(code);
-        } catch (e) {
-          if (mounted) setState(() => _error = errorText(e));
-        } finally {
-          if (mounted) setState(() => _googleBusy = false);
-        }
-      }
-    });
-  }
-
-  @override
   void dispose() {
-    _oauthSub?.cancel();
     _resendTimer?.cancel();
     _email.dispose();
     _otp.dispose();

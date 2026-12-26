@@ -1,10 +1,7 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import 'auth_provider.dart';
@@ -30,42 +27,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _googleBusy = false;
   String? _error;
   String? _notice;
-  StreamSubscription? _oauthSub;
 
   @override
   void initState() {
     super.initState();
     _email = TextEditingController(text: widget.initialEmail ?? '');
     _notice = widget.initialNotice;
-    _oauthSub = ref.read(deepLinksProvider).oauthCallbacks.listen((cb) async {
-      if (!mounted) return;
-      if (cb.googleAuthError != null && cb.googleAuthError!.isNotEmpty) {
-        setState(() {
-          _googleBusy = false;
-          _error = cb.googleAuthError;
-        });
-        return;
-      }
-      final code = cb.googleAuthCode;
-      if (code != null && code.isNotEmpty) {
-        setState(() {
-          _googleBusy = true;
-          _error = null;
-        });
-        try {
-          await ref.read(sessionProvider.notifier).exchangeGoogleAuthCode(code);
-        } catch (e) {
-          if (mounted) setState(() => _error = errorText(e));
-        } finally {
-          if (mounted) setState(() => _googleBusy = false);
-        }
-      }
-    });
   }
 
   @override
   void dispose() {
-    _oauthSub?.cancel();
     _email.dispose();
     _password.dispose();
     super.dispose();

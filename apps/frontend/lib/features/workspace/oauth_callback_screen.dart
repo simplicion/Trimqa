@@ -37,6 +37,18 @@ class _OAuthCallbackScreenState extends ConsumerState<OAuthCallbackScreen> {
     _initCallback();
   }
 
+  @override
+  void didUpdateWidget(covariant OAuthCallbackScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!mapEquals(oldWidget.query, widget.query)) {
+      _redirectTimer?.cancel();
+      _selectionHandled = false;
+      _googleHandled = false;
+      _googleError = null;
+      _initCallback();
+    }
+  }
+
   void _initCallback() {
     // Merge parameters from state query and browser URL (which may be in search query or fragment)
     final params = Map<String, String>.from(widget.query);
@@ -70,7 +82,19 @@ class _OAuthCallbackScreenState extends ConsumerState<OAuthCallbackScreen> {
         if (code != null && code.isNotEmpty) {
           try {
             await ref.read(sessionProvider.notifier).exchangeGoogleAuthCode(code);
-            if (mounted) context.go('/home');
+            if (!mounted) return;
+            final session = ref.read(sessionProvider).valueOrNull;
+            if (session == null) {
+              context.go('/login');
+            } else if (session.needsPasswordSetup) {
+              context.go('/setup-password');
+            } else if (session.needsOnboarding) {
+              context.go('/onboarding');
+            } else if (!session.entitlement.hasSocial) {
+              context.go('/locked');
+            } else {
+              context.go('/home');
+            }
           } catch (e) {
             if (mounted) setState(() => _googleError = errorText(e));
           }
