@@ -608,30 +608,26 @@ void main() {
       expect(find.byKey(const Key('videoAgent.mode.video')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.script')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.voice')), findsOneWidget);
+      // Single horizontal row for Claude / Antigravity / Devin
+      expect(find.byKey(const Key('videoAgent.providerRow')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.provider.CLAUDE_CODE')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.provider.ANTIGRAVITY')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.provider.DEVIN')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.advancedSettingsButton')), findsOneWidget);
       expect(find.textContaining('White & Orange (Default)'), findsOneWidget);
-      expect(find.textContaining('6 Base + 2'), findsOneWidget);
+      expect(find.textContaining('Auto'), findsOneWidget);
       expect(find.textContaining('Dark Cyan'), findsNothing);
+      // Unified + Add media strip with NO + Video / + Image / + Audio tag pills
       expect(find.byKey(const Key('videoAgent.mediaPreviewStrip')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.addMediaTile')), findsOneWidget);
-      expect(find.text('Upscale & Clean Audio'), findsOneWidget);
-      expect(find.text('Sharper video & clean voice'), findsOneWidget);
-      expect(find.text('Quality:'), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.addVideoClipBtn')), findsNothing);
+      expect(find.byKey(const Key('videoAgent.addImageBtn')), findsNothing);
+      expect(find.byKey(const Key('videoAgent.addAudioBtn')), findsNothing);
+      // Enhancement toggles live inside Advanced Settings, NOT cluttering the main sheet
+      expect(find.byKey(const Key('videoAgent.enhanceToggle')), findsNothing);
+      expect(find.byKey(const Key('videoAgent.stabilizeVolumeToggle')), findsNothing);
 
-      // Upscale toggle starts ON with 1080p HD / 2K QHD chips
-      final enhanceSwitch = find.byKey(const Key('videoAgent.enhanceToggle'));
-      expect(enhanceSwitch, findsOneWidget);
-      expect(tester.widget<Switch>(enhanceSwitch).value, isTrue);
-      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.upscale2k')), findsOneWidget);
-
-      await tester.ensureVisible(enhanceSwitch);
-      await tester.tap(enhanceSwitch);
-      await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(enhanceSwitch).value, isFalse);
-      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsNothing);
-
-      // Tap Advanced Settings to customize Aspect Ratio, Target Length (Script mode), Style, Skills, Voiceover
+      // Tap Advanced Settings to customize Aspect Ratio, Target Length (Auto default in Script), Style, Voice & Enhancements
       final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
       await tester.ensureVisible(advBtn);
       await tester.tap(advBtn);
@@ -639,11 +635,29 @@ void main() {
 
       expect(find.byKey(const Key('videoAgent.adv.aspectRatio')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsOneWidget);
+      expect(find.text('Auto (Matches Script)'), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.adv.editingStyle')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.adv.skillsPicker')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.adv.voiceover')), findsOneWidget);
+      // Active Editing Skills chips and Extra Files duplicate section are hidden from Advanced Settings UI
+      expect(find.text('Active Editing Skills'), findsNothing);
+      expect(find.textContaining('Extra Files'), findsNothing);
+      expect(find.byKey(const Key('videoAgent.adv.addMediaTile')), findsNothing);
       expect(find.text('White & Orange (Default)'), findsOneWidget);
       expect(find.text('6 Base + 2'), findsOneWidget);
+
+      // Upscale & Clean Audio + Auto Volume Stabilization live inside Advanced Settings (default ON)
+      final enhanceSwitch = find.byKey(const Key('videoAgent.enhanceToggle'));
+      await tester.ensureVisible(enhanceSwitch);
+      expect(tester.widget<Switch>(enhanceSwitch).value, isTrue);
+      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.upscale2k')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.stabilizeVolumeToggle')), findsOneWidget);
+
+      await tester.tap(enhanceSwitch);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(enhanceSwitch).value, isFalse);
+      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsNothing);
     });
 
     testWidgets('Create2dVideoSheet pops immediately and queues optimistic render job in background', (tester) async {
@@ -1068,6 +1082,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
+      await tester.ensureVisible(advBtn);
+      await tester.tap(advBtn);
+      await tester.pumpAndSettle();
+
       final toggleFinder = find.byKey(const Key('videoAgent.stabilizeVolumeToggle'));
       await tester.ensureVisible(toggleFinder);
       expect(tester.widget<Switch>(toggleFinder).value, isTrue);
@@ -1076,11 +1095,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(toggleFinder).value, isFalse);
 
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
       await tester.enterText(find.byType(TextField).first, 'Animate a 30s tutorial video');
       await tester.tap(find.text('Create Video'));
       await tester.pumpAndSettle();
 
       expect(api.lastInstructions?['stabilizeVolume'], isFalse);
+      expect(api.lastInstructions?['durationMode'], 'auto');
+      expect(api.lastInstructions?.containsKey('durationSec'), isFalse);
     });
 
     testWidgets('Post button from VideoRenderPlayerScreen generates AI Title & Caption instead of pasting raw render prompt',
@@ -1422,7 +1446,7 @@ void main() {
     });
 
     testWidgets(
-        'Create2dVideoSheet allows adding extra videos, images & audios across Script, Video & Voice modes and inside Advanced Settings',
+        'Create2dVideoSheet supports multi-file + Add picking across Script, Video & Voice modes and queues Create Video immediately while uploads are still running',
         (tester) async {
       final tmp = Directory.systemTemp.createTempSync('trimqa_extra_files_');
       try {
@@ -1433,10 +1457,7 @@ void main() {
         final pickedExtensionsLog = <List<String>>[];
         Create2dVideoSheet.testPickFilesOverride = (exts) async {
           pickedExtensionsLog.add(exts);
-          if (exts.contains('mp4') && !exts.contains('png')) return [extraClip.path];
-          if (exts.contains('png') && !exts.contains('mp4')) return [extraImg.path];
-          if (exts.contains('mp3') && !exts.contains('mp4')) return [extraAudio.path];
-          return [extraImg.path];
+          return [extraClip.path, extraImg.path, extraAudio.path];
         };
 
         final snap = VideoAgentAccountsSnapshot(
@@ -1451,95 +1472,72 @@ void main() {
             ),
           ],
         );
-        final api = _CapturingVideoAgentApi();
+        final uploadGate = Completer<UploadedVideoAsset>();
+        final delayedApi = _DelayedUploadVideoAgentApi(uploadGate.future);
+        VideoRenderJob? poppedJob;
 
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
-              videoAgentApiProvider.overrideWithValue(api),
+              videoAgentApiProvider.overrideWithValue(delayedApi),
               videoAgentAccountsProvider.overrideWith((ref) async => snap),
               videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
               videoAgentStylesProvider.overrideWith((ref) async => const []),
               videoRenderJobsProvider.overrideWith((ref) async => const []),
             ],
             child: MaterialApp(
-              home: Scaffold(body: Create2dVideoSheet(snapshot: snap, projectId: 'p1')),
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () async {
+                      poppedJob = await Create2dVideoSheet.show(ctx, snapshot: snap, projectId: 'p1');
+                    },
+                    child: const Text('Open 2D'),
+                  ),
+                ),
+              ),
             ),
           ),
         );
+        await tester.tap(find.text('Open 2D'));
         await tester.pumpAndSettle();
 
-        // 1) In Script mode: all 3 quick-add pills exist and adding a video clip keeps Script mode intact
-        expect(find.byKey(const Key('videoAgent.addVideoClipBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.addImageBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.addAudioBtn')), findsOneWidget);
+        // Main sheet uses unified + Add tile with NO + Video / + Image / + Audio tag pills
+        expect(find.byKey(const Key('videoAgent.addMediaTile')), findsOneWidget);
+        expect(find.byKey(const Key('videoAgent.addVideoClipBtn')), findsNothing);
+        expect(find.byKey(const Key('videoAgent.addImageBtn')), findsNothing);
+        expect(find.byKey(const Key('videoAgent.addAudioBtn')), findsNothing);
 
-        await tester.ensureVisible(find.byKey(const Key('videoAgent.addVideoClipBtn')));
-        await tester.tap(find.byKey(const Key('videoAgent.addVideoClipBtn')));
-        await tester.pumpAndSettle();
-        expect(api.uploadedPaths, contains(extraClip.path));
+        await tester.tap(find.byKey(const Key('videoAgent.addMediaTile')));
+        await tester.pump();
+        expect(pickedExtensionsLog, hasLength(1));
+        expect(delayedApi.startedUploads, hasLength(3));
+        expect(find.text('Media & Reference Files (3)'), findsOneWidget);
 
-        // Open Advanced Settings in Script mode -> Target Length still present (stayed in Script mode!) AND Extra Files section works
-        final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
-        await tester.ensureVisible(advBtn);
-        await tester.tap(advBtn);
-        await tester.pumpAndSettle();
-
-        expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.adv.addVideoClipBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.adv.addImageBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.adv.addAudioBtn')), findsOneWidget);
-
-        await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.addImageBtn')));
-        await tester.tap(find.byKey(const Key('videoAgent.adv.addImageBtn')));
-        await tester.pumpAndSettle();
-        expect(api.uploadedPaths, contains(extraImg.path));
-
-        await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.addAudioBtn')));
-        await tester.tap(find.byKey(const Key('videoAgent.adv.addAudioBtn')));
-        await tester.pumpAndSettle();
-        expect(api.uploadedPaths, contains(extraAudio.path));
-
-        expect(find.text('Extra Files — Videos, Images & Audio (3)'), findsOneWidget);
-        await tester.tap(find.text('Done'));
+        // User enters script and clicks Create Video IMMEDIATELY while all 3 uploads are still pending!
+        await tester.enterText(find.byKey(const Key('videoAgent.promptField')), 'Explain our new launch with these 3 assets');
+        await tester.tap(find.text('Create Video'));
         await tester.pumpAndSettle();
 
-        // Main sheet also reflects all 3 uploaded files
-        expect(find.text('Extra Clips, Images & Audio (3)'), findsOneWidget);
+        // Sheet closes instantaneously without waiting for uploads; backend job creation waits cleanly in background
+        expect(poppedJob, isNotNull);
+        expect(delayedApi.createdJobsCount, 0);
 
-        // 2) Switch to Video mode and open Advanced Settings -> Extra Files section available there too
-        await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.video')));
-        await tester.tap(find.byKey(const Key('videoAgent.mode.video')));
+        uploadGate.complete(
+          const UploadedVideoAsset(
+            key: 'video-agent-uploads/u1/uploaded_clip.mp4',
+            url: 'https://r2.example/uploaded_clip.mp4',
+            category: 'video',
+            filename: 'uploaded_clip.mp4',
+            mimeType: 'video/mp4',
+            sizeBytes: 4096,
+          ),
+        );
+        for (int i = 0; i < 6 && delayedApi.createdJobsCount == 0; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('videoAgent.addImageBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.addAudioBtn')), findsOneWidget);
-
-        await tester.ensureVisible(advBtn);
-        await tester.tap(advBtn);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('videoAgent.adv.addVideoClipBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.adv.addImageBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.adv.addAudioBtn')), findsOneWidget);
-        await tester.tap(find.text('Done'));
-        await tester.pumpAndSettle();
-
-        // 3) Switch to Voice mode and open Advanced Settings -> Extra Files section available there too
-        await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.voice')));
-        await tester.tap(find.byKey(const Key('videoAgent.mode.voice')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('videoAgent.addVideoClipBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.addImageBtn')), findsOneWidget);
-
-        await tester.ensureVisible(advBtn);
-        await tester.tap(advBtn);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('videoAgent.adv.addVideoClipBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.adv.addImageBtn')), findsOneWidget);
-        expect(find.byKey(const Key('videoAgent.adv.addAudioBtn')), findsOneWidget);
-        await tester.tap(find.text('Done'));
-        await tester.pumpAndSettle();
-
-        expect(pickedExtensionsLog.length, equals(3));
+        expect(delayedApi.createdJobsCount, 1);
       } finally {
         Create2dVideoSheet.testPickFilesOverride = null;
         tmp.deleteSync(recursive: true);
@@ -1791,6 +1789,52 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
     return (
       title: 'Why Viewers Drop in 3 Seconds',
       caption: 'Fix your opening 3 seconds to stop the swipe.\n\nSave this & follow for more. #creators',
+    );
+  }
+}
+
+class _DelayedUploadVideoAgentApi extends _CapturingVideoAgentApi {
+  _DelayedUploadVideoAgentApi(this._uploadFuture);
+  final Future<UploadedVideoAsset> _uploadFuture;
+  final List<String> startedUploads = [];
+  int resolvedUploads = 0;
+  int createdJobsCount = 0;
+
+  @override
+  Future<UploadedVideoAsset> uploadAttachment({
+    required String filePath,
+    List<int>? fileBytes,
+    required String filename,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    startedUploads.add(filePath);
+    onProgress?.call(45, 100);
+    final res = await _uploadFuture;
+    resolvedUploads++;
+    return res;
+  }
+
+  @override
+  Future<VideoRenderJob> createJob({
+    required String prompt,
+    VideoAgentProvider? provider = VideoAgentProvider.claudeCode,
+    String? projectId,
+    String? calendarPieceId,
+    String? styleId,
+    List<String>? skillIds = const [],
+    List<UploadedVideoAsset>? sourceAssets = const [],
+    Map<String, dynamic>? instructions = const {},
+  }) async {
+    createdJobsCount++;
+    return super.createJob(
+      prompt: prompt,
+      provider: provider,
+      projectId: projectId,
+      calendarPieceId: calendarPieceId,
+      styleId: styleId,
+      skillIds: skillIds,
+      sourceAssets: sourceAssets,
+      instructions: instructions,
     );
   }
 }

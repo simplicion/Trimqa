@@ -534,8 +534,17 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }
 
         // Write job instructions
-        const targetDurationSec = Number(instructionsObj.durationSec || 30);
-        const adaptiveTimeoutMs = targetDurationSec > 90 ? 45 * 60 * 1000 : SANDBOX_TIMEOUT_MS;
+        const rawTargetDur = Number(instructionsObj.durationSec);
+        const hasExplicitDuration =
+            instructionsObj.durationMode !== 'auto' &&
+            Number.isFinite(rawTargetDur) &&
+            rawTargetDur > 0;
+        const targetDurationSec = hasExplicitDuration ? rawTargetDur : 0;
+        const promptLen = String(job.prompt || '').length;
+        const adaptiveTimeoutMs =
+            targetDurationSec > 90 || (!hasExplicitDuration && promptLen > 450)
+                ? 45 * 60 * 1000
+                : SANDBOX_TIMEOUT_MS;
         await fs.promises.writeFile(
             path.join(workspaceDir, 'REQUEST.json'),
             JSON.stringify(

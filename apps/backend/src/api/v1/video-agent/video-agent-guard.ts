@@ -146,15 +146,36 @@ export function validateJobInstructionsAndAssets(params: {
         raw.inputMode = rawInputMode;
     }
 
-    const rawDur = raw.durationSec !== undefined ? Number(raw.durationSec) : (rawInputMode === 'script' ? 30 : 60);
-    if (!Number.isFinite(rawDur) || rawDur < VIDEO_DURATION_MIN_SEC || rawDur > VIDEO_DURATION_MAX_SEC) {
-        throw new VideoAgentGuardError(
-            400,
-            'INVALID_DURATION',
-            `Video duration must be between ${VIDEO_DURATION_MIN_SEC} and ${VIDEO_DURATION_MAX_SEC} seconds (5 minutes max).`
-        );
+    const rawDurVal = raw.durationSec;
+    const rawDurationMode = raw.durationMode !== undefined ? String(raw.durationMode).toLowerCase().trim() : '';
+    const isAutoDuration =
+        rawDurationMode === 'auto' ||
+        rawDurVal === undefined ||
+        rawDurVal === null ||
+        rawDurVal === '' ||
+        String(rawDurVal).toLowerCase().trim() === 'auto';
+
+    if (isAutoDuration) {
+        delete raw.durationSec;
+        delete raw.durationMinSec;
+        delete raw.durationMaxSec;
+        raw.durationMode = 'auto';
+    } else {
+        const rawDur = Number(rawDurVal);
+        if (!Number.isFinite(rawDur) || rawDur < VIDEO_DURATION_MIN_SEC || rawDur > VIDEO_DURATION_MAX_SEC) {
+            throw new VideoAgentGuardError(
+                400,
+                'INVALID_DURATION',
+                `Video duration must be between ${VIDEO_DURATION_MIN_SEC} and ${VIDEO_DURATION_MAX_SEC} seconds (5 minutes max).`
+            );
+        }
+        const rounded = Math.round(rawDur);
+        raw.durationSec = rounded;
+        raw.durationMode = 'flexible';
+        // Allow AI pacing to trim 5-10s if concise or extend up to +30s to complete thoughts naturally.
+        raw.durationMinSec = Math.max(5, rounded - 10);
+        raw.durationMaxSec = Math.min(330, rounded + 30);
     }
-    raw.durationSec = Math.round(rawDur);
 
     const voiceMode = String(raw.voiceMode || 'ai_voice').toLowerCase();
     if (!['ai_voice', 'custom_audio', 'original_audio', 'silent'].includes(voiceMode)) {

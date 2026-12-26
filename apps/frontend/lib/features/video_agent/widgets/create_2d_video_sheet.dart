@@ -98,7 +98,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   late Create2dInputMode _inputMode;
   late final TextEditingController _promptController;
   String _aspectRatio = '9:16';
-  int _durationSec = 30;
+  int? _durationSec;
   String _stylePreset = 'clean_white_orange';
   VideoAgentEditingStyle? _selectedCustomStyle;
   bool _appliedDefaultStyle = false;
@@ -114,7 +114,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     'builtin:2d-animation',
   };
   final List<_PendingAttachment> _pendingAttachments = [];
-  final _attachmentsNotifier = _AttachmentsChangeNotifier();
   final StreamController<double> _uploadProgressController = StreamController<double>.broadcast();
   bool _handedOffToBackground = false;
   String? _error;
@@ -122,16 +121,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   Timer? _pollTimer;
 
   void _refreshAttachmentsUi([VoidCallback? fn]) {
-    if (!mounted) {
-      _attachmentsNotifier.notify();
-      return;
-    }
+    if (!mounted) return;
     if (fn != null) {
       setState(fn);
     } else {
       setState(() {});
     }
-    _attachmentsNotifier.notify();
   }
 
   void _removeAttachment(_PendingAttachment item) {
@@ -409,13 +404,15 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   }) {
     late final _PendingAttachment item;
     final completer = Completer<UploadedVideoAsset>();
+    final allAssetsCompleter = Completer<List<UploadedVideoAsset>>();
     item = _PendingAttachment(
       id: '${DateTime.now().microsecondsSinceEpoch}_${_pendingAttachments.length}',
       category: 'video',
       filename: filename,
       sizeBytes: sizeBytes,
-      localPath: localPath,
       uploadFuture: completer.future,
+      uploadAllFuture: allAssetsCompleter.future,
+      localPath: localPath,
     )..optimizing = true;
 
     _refreshAttachmentsUi(() {
@@ -453,7 +450,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         );
 
         if (item.cancelled) {
-          if (!completer.isCompleted) completer.completeError(Exception('Upload cancelled.'));
+          final err = Exception('Upload cancelled.');
+          if (!completer.isCompleted) completer.completeError(err);
+          if (!allAssetsCompleter.isCompleted) allAssetsCompleter.completeError(err);
           return;
         }
 
@@ -462,22 +461,26 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           throw Exception('Video optimization produced no output files.');
         }
 
-        // First segment reuses the primary attachment tile; any extra segments attach automatically.
+        // First segment reuses the primary attachment tile; any extra segments attach automatically
+        // and are awaited together in uploadAllFuture before backend job creation runs.
         item.optimizing = false;
         item.optimizeProgress = 1.0;
 
+        final extraSegmentFutures = <Future<UploadedVideoAsset>>[];
         for (int idx = 1; idx < paths.length; idx++) {
           final segPath = paths[idx];
           final segFile = File(segPath);
           final segSize = await segFile.length();
           final segName = segPath.split(Platform.pathSeparator).last.split('/').last;
-          _startBackgroundUpload(
+          final child = _startBackgroundUpload(
             api: api,
             category: 'video',
             filename: segName,
             sizeBytes: segSize,
             localPath: segPath,
+            isAutoChildSegment: true,
           );
+          extraSegmentFutures.add(child.uploadFuture);
         }
 
         final firstPath = paths.first;
@@ -497,13 +500,23 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         );
         item.progress = 1.0;
         item.uploaded = uploaded;
+        item.allUploaded = [uploaded];
         _emitAggregateUploadProgress();
         if (!completer.isCompleted) completer.complete(uploaded);
         _refreshAttachmentsUi();
+
+        final extraUploaded = extraSegmentFutures.isEmpty
+            ? const <UploadedVideoAsset>[]
+            : await Future.wait(extraSegmentFutures);
+        item.allUploaded = [uploaded, ...extraUploaded];
+        if (!allAssetsCompleter.isCompleted) {
+          allAssetsCompleter.complete(item.allUploaded!);
+        }
       } catch (e) {
         item.optimizing = false;
         item.error = errorText(e);
         if (!completer.isCompleted) completer.completeError(e);
+        if (!allAssetsCompleter.isCompleted) allAssetsCompleter.completeError(e);
         _refreshAttachmentsUi();
       }
     }());
@@ -516,6 +529,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     required int sizeBytes,
     String? localPath,
     Uint8List? bytes,
+    bool isAutoChildSegment = false,
   }) {
     late final _PendingAttachment item;
     final completer = Completer<UploadedVideoAsset>();
@@ -524,9 +538,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       category: category,
       filename: filename,
       sizeBytes: sizeBytes,
+      uploadFuture: completer.future,
+      uploadAllFuture: completer.future.then((u) => [u]),
       localPath: localPath,
       bytes: bytes,
-      uploadFuture: completer.future,
+      isAutoChildSegment: isAutoChildSegment,
     );
     _refreshAttachmentsUi(() {
       _error = null;
@@ -547,6 +563,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         );
         item.progress = 1.0;
         item.uploaded = uploaded;
+        item.allUploaded = [uploaded];
         _emitAggregateUploadProgress();
         if (!completer.isCompleted) completer.complete(uploaded);
         _refreshAttachmentsUi();
@@ -593,7 +610,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     if (!_handedOffToBackground && !_uploadProgressController.isClosed) {
       unawaited(_uploadProgressController.close());
     }
-    _attachmentsNotifier.dispose();
     _promptController.dispose();
     _voiceStyleController.dispose();
     super.dispose();
@@ -693,15 +709,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         voiceId: _voiceId,
         voiceStyleController: _voiceStyleController,
         selectedSkillIds: _selectedSkillIds,
+        enhanceMedia: _enhanceMedia,
+        upscaleQuality: _upscaleQuality,
+        stabilizeVolume: _stabilizeVolume,
         builtInStylePresets: _builtInStylePresets,
-        attachmentsNotifier: _attachmentsNotifier,
-        pendingAttachments: _pendingAttachments,
-        attachmentError: () => _error,
-        onPickMedia: () => _pickAttachments(allowedExtensions: [..._videoExts, ..._imageExts, ..._audioExts]),
-        onPickVideos: () => _pickAttachments(allowedExtensions: _videoExts.toList()),
-        onPickImages: () => _pickAttachments(allowedExtensions: _imageExts.toList()),
-        onPickAudios: () => _pickAttachments(allowedExtensions: _audioExts.toList()),
-        onRemoveAttachment: _removeAttachment,
         onAspectRatioChanged: (v) => setState(() => _aspectRatio = v),
         onDurationChanged: (v) => setState(() => _durationSec = v),
         onCustomStyleSelected: _applyCustomStyle,
@@ -723,6 +734,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           _voiceMode = v;
         }),
         onVoiceIdChanged: (v) => setState(() => _voiceId = v),
+        onEnhanceMediaChanged: (v) => setState(() => _enhanceMedia = v),
+        onUpscaleQualityChanged: (v) => setState(() => _upscaleQuality = v),
+        onStabilizeVolumeChanged: (v) => setState(() => _stabilizeVolume = v),
       ),
     );
   }
@@ -777,17 +791,18 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
     final effectiveProjectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
     final api = ref.read(videoAgentApiProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
     final overlayNotifier =
-        ref.read(optimisticVideoJobsOverlayForProjectProvider(effectiveProjectId ?? '').notifier);
-    final tasksNotifier = ref.read(activeTasksProvider.notifier);
+        container.read(optimisticVideoJobsOverlayForProjectProvider(effectiveProjectId ?? '').notifier);
+    final tasksNotifier = container.read(activeTasksProvider.notifier);
 
     final readyAssets = <UploadedVideoAsset>[];
-    final pendingUploads = <Future<UploadedVideoAsset>>[];
-    for (final item in activeItems) {
-      if (item.uploaded != null) {
-        readyAssets.add(item.uploaded!);
+    final pendingUploadBatches = <Future<List<UploadedVideoAsset>>>[];
+    for (final item in activeItems.where((a) => !a.isAutoChildSegment)) {
+      if (item.allUploaded != null) {
+        readyAssets.addAll(item.allUploaded!);
       } else {
-        pendingUploads.add(item.uploadFuture);
+        pendingUploadBatches.add(item.uploadAllFuture);
       }
     }
 
@@ -796,7 +811,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       api: api,
       overlayNotifier: overlayNotifier,
       tasksNotifier: tasksNotifier,
-      invalidateJobs: () => ref.invalidate(videoRenderJobsProvider),
+      invalidateJobs: () => container.invalidate(videoRenderJobsProvider),
       prompt: prompt,
       provider: _selectedProvider,
       projectId: effectiveProjectId,
@@ -806,7 +821,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       instructions: {
         'inputMode': _inputMode.name,
         'aspectRatio': _aspectRatio,
-        if (_inputMode == Create2dInputMode.script) 'durationSec': _durationSec,
+        'durationMode': _inputMode == Create2dInputMode.script && _durationSec != null ? 'flexible' : 'auto',
+        if (_inputMode == Create2dInputMode.script && _durationSec != null) 'durationSec': _durationSec,
         'style': _stylePreset,
         'voiceMode': _voiceMode,
         'voiceId': _voiceId,
@@ -821,13 +837,14 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           'voiceStyle': _voiceStyleController.text.trim(),
       },
       readyAssets: readyAssets,
-      pendingUploads: pendingUploads,
-      uploadProgressStream: pendingUploads.isEmpty ? null : _uploadProgressController.stream,
+      pendingUploads: const [],
+      pendingUploadBatches: pendingUploadBatches,
+      uploadProgressStream: pendingUploadBatches.isEmpty ? null : _uploadProgressController.stream,
     );
 
-    if (pendingUploads.isNotEmpty) {
+    if (pendingUploadBatches.isNotEmpty) {
       unawaited(
-        Future.wait(pendingUploads.map((f) => f.then<void>((_) {}, onError: (_) {}))).whenComplete(() {
+        Future.wait(pendingUploadBatches.map((f) => f.then<void>((_) {}, onError: (_) {}))).whenComplete(() {
           if (!_uploadProgressController.isClosed) {
             unawaited(_uploadProgressController.close());
           }
@@ -885,10 +902,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
     final summaryParts = <String>[
       _activeStyleDisplayName(),
-      '6 Base + ${_selectedSkillIds.length}',
       _aspectRatio,
-      if (_inputMode == Create2dInputMode.script) '${_durationSec}s',
+      if (_inputMode == Create2dInputMode.script)
+        (_durationSec == null ? 'Auto' : '~${_durationSec}s'),
       _voiceModeSummaryLabel(),
+      if (_enhanceMedia) (_upscaleQuality == 'uhd_2k' ? '2K' : '1080p'),
     ];
 
     return Container(
@@ -1023,29 +1041,94 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       },
                     ),
 
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: VideoAgentProvider.values.map((p) {
-                        final selected = p == _selectedProvider;
-                        final acc = widget.snapshot.accountFor(p);
-                        final label = !acc.connected
-                            ? '${p.displayName} (Link)'
-                            : (acc.isQuotaActivelyExhausted ? '${p.displayName} (Quota Out)' : p.displayName);
-                        return ChoiceChip(
-                          label: Text(label),
-                          selected: selected,
-                          onSelected: (_) => _switchOrConnect(p),
-                          selectedColor: acc.isQuotaActivelyExhausted ? AppTheme.warning : AppTheme.primary,
-                          backgroundColor: surface,
-                          side: BorderSide(color: selected ? AppTheme.primary : border),
-                          labelStyle: TextStyle(
-                            color: selected ? Colors.white : textPrimary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                    Row(
+                      key: const Key('videoAgent.providerRow'),
+                      children: [
+                        for (int idx = 0; idx < VideoAgentProvider.values.length; idx++) ...[
+                          if (idx > 0) const SizedBox(width: 8),
+                          Expanded(
+                            child: Builder(builder: (_) {
+                              final p = VideoAgentProvider.values[idx];
+                              final selected = p == _selectedProvider;
+                              final acc = widget.snapshot.accountFor(p);
+                              final statusSub = !acc.connected
+                                  ? 'Link'
+                                  : (acc.isQuotaActivelyExhausted ? 'Quota Out' : 'Ready');
+                              final activeColor = acc.isQuotaActivelyExhausted ? AppTheme.warning : AppTheme.primary;
+                              return InkWell(
+                                key: Key('videoAgent.provider.${p.apiValue}'),
+                                onTap: () => _switchOrConnect(p),
+                                borderRadius: BorderRadius.circular(12),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color: selected ? activeColor.withValues(alpha: 0.16) : surface,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: selected ? activeColor : border,
+                                      width: selected ? 1.4 : 1,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        width: 24,
+                                        height: 24,
+                                        decoration: BoxDecoration(
+                                          color: selected ? activeColor : p.accentColor.withValues(alpha: 0.16),
+                                          borderRadius: BorderRadius.circular(7),
+                                        ),
+                                        child: Icon(
+                                          p.icon,
+                                          size: 14,
+                                          color: selected ? Colors.white : p.accentColor,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              p.shortLabel,
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: textPrimary,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            Text(
+                                              statusSub,
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: !acc.connected
+                                                    ? textSecondary
+                                                    : (acc.isQuotaActivelyExhausted
+                                                        ? AppTheme.warning
+                                                        : AppTheme.success),
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }),
                           ),
-                        );
-                      }).toList(),
+                        ],
+                      ],
                     ),
                     if (widget.snapshot.accountFor(_selectedProvider).isQuotaActivelyExhausted) ...[
                       const SizedBox(height: 10),
@@ -1084,9 +1167,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
-                        onPickVideos: () => _pickAttachments(allowedExtensions: _videoExts.toList()),
-                        onPickImages: () => _pickAttachments(allowedExtensions: _imageExts.toList()),
-                        onPickAudios: () => _pickAttachments(allowedExtensions: _audioExts.toList()),
                         onRemoveItem: _removeAttachment,
                       ),
                       const SizedBox(height: 12),
@@ -1112,150 +1192,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
-                        onPickVideos: () => _pickAttachments(allowedExtensions: _videoExts.toList()),
-                        onPickImages: () => _pickAttachments(allowedExtensions: _imageExts.toList()),
-                        onPickAudios: () => _pickAttachments(allowedExtensions: _audioExts.toList()),
                         onRemoveItem: _removeAttachment,
                       ),
                       const SizedBox(height: 12),
                     ],
-
-                    // Auto-Enhance, Upscale & Volume Stabilization Card
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: surface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: _enhanceMedia ? AppTheme.primary.withValues(alpha: 0.45) : border,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.auto_fix_high_rounded,
-                                size: 18,
-                                color: _enhanceMedia ? AppTheme.primary : textSecondary,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Upscale & Clean Audio',
-                                      style: TextStyle(
-                                        color: textPrimary,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    Text(
-                                      _enhanceMedia
-                                          ? 'Sharper video & clean voice'
-                                          : 'Keep original footage & audio',
-                                      style: TextStyle(color: textSecondary, fontSize: 11),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Switch.adaptive(
-                                key: const Key('videoAgent.enhanceToggle'),
-                                value: _enhanceMedia,
-                                activeTrackColor: AppTheme.primary,
-                                onChanged: (val) => setState(() => _enhanceMedia = val),
-                              ),
-                            ],
-                          ),
-                          if (_enhanceMedia) ...[
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Text(
-                                  'Quality:',
-                                  style: TextStyle(color: textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
-                                ),
-                                const SizedBox(width: 8),
-                                ChoiceChip(
-                                  key: const Key('videoAgent.upscale1080p'),
-                                  label: const Text('1080p HD'),
-                                  selected: _upscaleQuality == 'hd_1080',
-                                  onSelected: (_) => setState(() => _upscaleQuality = 'hd_1080'),
-                                  selectedColor: AppTheme.primary,
-                                  backgroundColor: bg,
-                                  side: BorderSide(color: _upscaleQuality == 'hd_1080' ? AppTheme.primary : border),
-                                  labelStyle: TextStyle(
-                                    color: _upscaleQuality == 'hd_1080' ? Colors.white : textPrimary,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                                const SizedBox(width: 6),
-                                ChoiceChip(
-                                  key: const Key('videoAgent.upscale2k'),
-                                  label: const Text('2K QHD'),
-                                  selected: _upscaleQuality == 'uhd_2k',
-                                  onSelected: (_) => setState(() => _upscaleQuality = 'uhd_2k'),
-                                  selectedColor: AppTheme.primary,
-                                  backgroundColor: bg,
-                                  side: BorderSide(color: _upscaleQuality == 'uhd_2k' ? AppTheme.primary : border),
-                                  labelStyle: TextStyle(
-                                    color: _upscaleQuality == 'uhd_2k' ? Colors.white : textPrimary,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                              ],
-                            ),
-                          ],
-                          const SizedBox(height: 6),
-                          Divider(height: 12, color: border),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.graphic_eq_rounded,
-                                size: 18,
-                                color: _stabilizeVolume ? AppTheme.primary : textSecondary,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Auto Volume Stabilization',
-                                      style: TextStyle(
-                                        color: textPrimary,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    Text(
-                                      _stabilizeVolume
-                                          ? 'Boosts quiet & tames loud audio to human level (-14 LUFS)'
-                                          : 'Keep original clip volume levels',
-                                      style: TextStyle(color: textSecondary, fontSize: 11),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Switch.adaptive(
-                                key: const Key('videoAgent.stabilizeVolumeToggle'),
-                                value: _stabilizeVolume,
-                                activeTrackColor: AppTheme.primary,
-                                onChanged: (val) => setState(() => _stabilizeVolume = val),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
 
                     // Advanced Settings Trigger Row (opens separate modal sheet)
                     InkWell(
@@ -1400,10 +1340,6 @@ class _ModePillButton extends StatelessWidget {
   }
 }
 
-class _AttachmentsChangeNotifier extends ChangeNotifier {
-  void notify() => notifyListeners();
-}
-
 class _MediaSectionBlock extends StatelessWidget {
   const _MediaSectionBlock({
     required this.inputMode,
@@ -1414,12 +1350,7 @@ class _MediaSectionBlock extends StatelessWidget {
     required this.textPrimary,
     required this.textSecondary,
     required this.onPickMedia,
-    required this.onPickVideos,
-    required this.onPickImages,
-    required this.onPickAudios,
     required this.onRemoveItem,
-    this.keyPrefix = 'videoAgent',
-    this.titleOverride,
   });
 
   final Create2dInputMode inputMode;
@@ -1430,53 +1361,15 @@ class _MediaSectionBlock extends StatelessWidget {
   final Color textPrimary;
   final Color textSecondary;
   final VoidCallback onPickMedia;
-  final VoidCallback onPickVideos;
-  final VoidCallback onPickImages;
-  final VoidCallback onPickAudios;
   final ValueChanged<_PendingAttachment> onRemoveItem;
-  final String keyPrefix;
-  final String? titleOverride;
-
-  Widget _quickPickChip({
-    required Key key,
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      key: key,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13.5, color: AppTheme.primary),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(color: textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
-    final headerText = titleOverride ??
-        switch (inputMode) {
-          Create2dInputMode.video => 'Clips, Images & Audio (${pendingAttachments.length})',
-          Create2dInputMode.voice => 'Voice, Clips & Images (${pendingAttachments.length})',
-          Create2dInputMode.script => 'Extra Clips, Images & Audio (${pendingAttachments.length})',
-        };
+    final headerText = switch (inputMode) {
+      Create2dInputMode.video => 'Clips & Media (${pendingAttachments.length})',
+      Create2dInputMode.voice => 'Voice & Media (${pendingAttachments.length})',
+      Create2dInputMode.script => 'Media & Reference Files (${pendingAttachments.length})',
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1485,34 +1378,9 @@ class _MediaSectionBlock extends StatelessWidget {
           headerText,
           style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
         ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            _quickPickChip(
-              key: Key('$keyPrefix.addVideoClipBtn'),
-              icon: Icons.videocam_outlined,
-              label: '+ Video',
-              onTap: onPickVideos,
-            ),
-            _quickPickChip(
-              key: Key('$keyPrefix.addImageBtn'),
-              icon: Icons.image_outlined,
-              label: '+ Image',
-              onTap: onPickImages,
-            ),
-            _quickPickChip(
-              key: Key('$keyPrefix.addAudioBtn'),
-              icon: Icons.audiotrack_outlined,
-              label: '+ Audio',
-              onTap: onPickAudios,
-            ),
-          ],
-        ),
         const SizedBox(height: 8),
         SizedBox(
-          key: Key('$keyPrefix.mediaPreviewStrip'),
+          key: const Key('videoAgent.mediaPreviewStrip'),
           height: 82,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
@@ -1521,7 +1389,7 @@ class _MediaSectionBlock extends StatelessWidget {
             itemBuilder: (_, idx) {
               if (idx == 0) {
                 return _AddMediaTile(
-                  key: Key('$keyPrefix.addMediaTile'),
+                  key: const Key('videoAgent.addMediaTile'),
                   label: '+ Add',
                   icon: Icons.add_circle_outline_rounded,
                   onTap: onPickMedia,
@@ -1532,7 +1400,7 @@ class _MediaSectionBlock extends StatelessWidget {
               }
               final item = pendingAttachments[idx - 1];
               return _AttachmentPreviewTile(
-                key: ValueKey('att_${keyPrefix}_${item.id}'),
+                key: ValueKey('att_videoAgent_${item.id}'),
                 item: item,
                 surface: surface,
                 border: border,
@@ -1566,15 +1434,10 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
     required this.voiceId,
     required this.voiceStyleController,
     required this.selectedSkillIds,
+    required this.enhanceMedia,
+    required this.upscaleQuality,
+    required this.stabilizeVolume,
     required this.builtInStylePresets,
-    required this.attachmentsNotifier,
-    required this.pendingAttachments,
-    required this.attachmentError,
-    required this.onPickMedia,
-    required this.onPickVideos,
-    required this.onPickImages,
-    required this.onPickAudios,
-    required this.onRemoveAttachment,
     required this.onAspectRatioChanged,
     required this.onDurationChanged,
     required this.onCustomStyleSelected,
@@ -1582,33 +1445,34 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
     required this.onSkillsChanged,
     required this.onVoiceModeChanged,
     required this.onVoiceIdChanged,
+    required this.onEnhanceMediaChanged,
+    required this.onUpscaleQualityChanged,
+    required this.onStabilizeVolumeChanged,
   });
 
   final Create2dInputMode inputMode;
   final String aspectRatio;
-  final int durationSec;
+  final int? durationSec;
   final String stylePreset;
   final VideoAgentEditingStyle? selectedCustomStyle;
   final String voiceMode;
   final String voiceId;
   final TextEditingController voiceStyleController;
   final Set<String> selectedSkillIds;
+  final bool enhanceMedia;
+  final String upscaleQuality;
+  final bool stabilizeVolume;
   final List<(String, String)> builtInStylePresets;
-  final Listenable attachmentsNotifier;
-  final List<_PendingAttachment> pendingAttachments;
-  final String? Function() attachmentError;
-  final VoidCallback onPickMedia;
-  final VoidCallback onPickVideos;
-  final VoidCallback onPickImages;
-  final VoidCallback onPickAudios;
-  final ValueChanged<_PendingAttachment> onRemoveAttachment;
   final ValueChanged<String> onAspectRatioChanged;
-  final ValueChanged<int> onDurationChanged;
+  final ValueChanged<int?> onDurationChanged;
   final ValueChanged<VideoAgentEditingStyle> onCustomStyleSelected;
   final ValueChanged<String> onPresetStyleSelected;
   final ValueChanged<Set<String>> onSkillsChanged;
   final ValueChanged<String> onVoiceModeChanged;
   final ValueChanged<String> onVoiceIdChanged;
+  final ValueChanged<bool> onEnhanceMediaChanged;
+  final ValueChanged<String> onUpscaleQualityChanged;
+  final ValueChanged<bool> onStabilizeVolumeChanged;
 
   @override
   ConsumerState<_AdvancedVideoSettingsSheet> createState() => _AdvancedVideoSettingsSheetState();
@@ -1616,12 +1480,15 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
 
 class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSettingsSheet> {
   late String _aspectRatio = widget.aspectRatio;
-  late int _durationSec = widget.durationSec;
+  late int? _durationSec = widget.durationSec;
   late String _stylePreset = widget.stylePreset;
   late VideoAgentEditingStyle? _selectedCustomStyle = widget.selectedCustomStyle;
   late String _voiceMode = widget.voiceMode;
   late String _voiceId = widget.voiceId;
   late Set<String> _selectedSkillIds = Set<String>.from(widget.selectedSkillIds);
+  late bool _enhanceMedia = widget.enhanceMedia;
+  late String _upscaleQuality = widget.upscaleQuality;
+  late bool _stabilizeVolume = widget.stabilizeVolume;
 
   @override
   Widget build(BuildContext context) {
@@ -1650,7 +1517,6 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
         _selectedCustomStyle != null && visibleStyles.any((s) => s.id == _selectedCustomStyle!.id)
             ? 'custom:${_selectedCustomStyle!.id}'
             : 'preset:$_stylePreset';
-    final skillCatalog = ref.watch(videoAgentSkillsProvider).valueOrNull;
 
     return Container(
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
@@ -1724,7 +1590,7 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
                       if (widget.inputMode == Create2dInputMode.script) ...[
                         const SizedBox(width: 10),
                         Expanded(
-                          child: DropdownButtonFormField<int>(
+                          child: DropdownButtonFormField<int?>(
                             key: const Key('videoAgent.adv.targetLength'),
                             initialValue: _durationSec,
                             isExpanded: true,
@@ -1732,25 +1598,33 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
                             style: TextStyle(color: textPrimary, fontSize: 13),
                             decoration: fieldDeco('Target Length'),
                             items: const [
-                              DropdownMenuItem(value: 15, child: Text('15 seconds')),
-                              DropdownMenuItem(value: 30, child: Text('30 seconds')),
-                              DropdownMenuItem(value: 60, child: Text('60 seconds (1 min)')),
-                              DropdownMenuItem(value: 90, child: Text('90 seconds')),
-                              DropdownMenuItem(value: 120, child: Text('2 minutes')),
-                              DropdownMenuItem(value: 180, child: Text('3 minutes')),
-                              DropdownMenuItem(value: 300, child: Text('5 minutes (max)')),
+                              DropdownMenuItem<int?>(value: null, child: Text('Auto (Matches Script)', overflow: TextOverflow.ellipsis)),
+                              DropdownMenuItem<int?>(value: 15, child: Text('15 seconds')),
+                              DropdownMenuItem<int?>(value: 30, child: Text('30 seconds')),
+                              DropdownMenuItem<int?>(value: 60, child: Text('60 seconds (1 min)')),
+                              DropdownMenuItem<int?>(value: 90, child: Text('90 seconds')),
+                              DropdownMenuItem<int?>(value: 120, child: Text('2 minutes')),
+                              DropdownMenuItem<int?>(value: 180, child: Text('3 minutes')),
+                              DropdownMenuItem<int?>(value: 300, child: Text('5 minutes (max)')),
                             ],
                             onChanged: (v) {
-                              if (v != null) {
-                                setState(() => _durationSec = v);
-                                widget.onDurationChanged(v);
-                              }
+                              setState(() => _durationSec = v);
+                              widget.onDurationChanged(v);
                             },
                           ),
                         ),
                       ],
                     ],
                   ),
+                  if (widget.inputMode == Create2dInputMode.script) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _durationSec == null
+                          ? 'Auto lets AI pace your video directly from your script.'
+                          : 'Flexible guide: AI may trim 5–10s or extend up to +30s to deliver the full script cleanly.',
+                      style: TextStyle(color: textSecondary, fontSize: 11),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1910,65 +1784,153 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
                       ),
                     ),
                   ],
-                  if (_selectedSkillIds.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      'Active Editing Skills',
-                      style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                  const SizedBox(height: 12),
+                  // Enhancement & Volume Stabilization Controls inside Advanced Settings
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: _enhanceMedia ? AppTheme.primary.withValues(alpha: 0.45) : border,
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: _selectedSkillIds.map((id) {
-                        final match = skillCatalog?.skills.where((s) => s.id == id).firstOrNull;
-                        final label = match?.name ?? id.replaceFirst('builtin:', '');
-                        return InputChip(
-                          label: Text(label, style: TextStyle(fontSize: 11, color: textPrimary)),
-                          backgroundColor: surface,
-                          deleteIconColor: textSecondary,
-                          onDeleted: () {
-                            setState(() => _selectedSkillIds.remove(id));
-                            widget.onSkillsChanged(Set<String>.from(_selectedSkillIds));
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  ListenableBuilder(
-                    listenable: widget.attachmentsNotifier,
-                    builder: (_, _) {
-                      final err = widget.attachmentError();
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _MediaSectionBlock(
-                            keyPrefix: 'videoAgent.adv',
-                            titleOverride: 'Extra Files — Videos, Images & Audio (${widget.pendingAttachments.length})',
-                            inputMode: widget.inputMode,
-                            pendingAttachments: widget.pendingAttachments,
-                            helperText: 'Attach up to 12 video clips (1 GB total), 10 images (2 MB ea) or 5 audio files (10 MB ea)',
-                            surface: surface,
-                            border: border,
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                            onPickMedia: widget.onPickMedia,
-                            onPickVideos: widget.onPickVideos,
-                            onPickImages: widget.onPickImages,
-                            onPickAudios: widget.onPickAudios,
-                            onRemoveItem: widget.onRemoveAttachment,
-                          ),
-                          if (err != null) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              err,
-                              style: TextStyle(color: AppTheme.error, fontSize: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.auto_fix_high_rounded,
+                              size: 18,
+                              color: _enhanceMedia ? AppTheme.primary : textSecondary,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Upscale & Clean Audio',
+                                    style: TextStyle(
+                                      color: textPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    _enhanceMedia
+                                        ? 'Sharper video & clean voice'
+                                        : 'Keep original footage & audio',
+                                    style: TextStyle(color: textSecondary, fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Switch.adaptive(
+                              key: const Key('videoAgent.enhanceToggle'),
+                              value: _enhanceMedia,
+                              activeTrackColor: AppTheme.primary,
+                              onChanged: (val) {
+                                setState(() => _enhanceMedia = val);
+                                widget.onEnhanceMediaChanged(val);
+                              },
                             ),
                           ],
+                        ),
+                        if (_enhanceMedia) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Text(
+                                'Quality:',
+                                style: TextStyle(color: textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
+                              ),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                key: const Key('videoAgent.upscale1080p'),
+                                label: const Text('1080p HD'),
+                                selected: _upscaleQuality == 'hd_1080',
+                                onSelected: (_) {
+                                  setState(() => _upscaleQuality = 'hd_1080');
+                                  widget.onUpscaleQualityChanged('hd_1080');
+                                },
+                                selectedColor: AppTheme.primary,
+                                backgroundColor: bg,
+                                side: BorderSide(color: _upscaleQuality == 'hd_1080' ? AppTheme.primary : border),
+                                labelStyle: TextStyle(
+                                  color: _upscaleQuality == 'hd_1080' ? Colors.white : textPrimary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              const SizedBox(width: 6),
+                              ChoiceChip(
+                                key: const Key('videoAgent.upscale2k'),
+                                label: const Text('2K QHD'),
+                                selected: _upscaleQuality == 'uhd_2k',
+                                onSelected: (_) {
+                                  setState(() => _upscaleQuality = 'uhd_2k');
+                                  widget.onUpscaleQualityChanged('uhd_2k');
+                                },
+                                selectedColor: AppTheme.primary,
+                                backgroundColor: bg,
+                                side: BorderSide(color: _upscaleQuality == 'uhd_2k' ? AppTheme.primary : border),
+                                labelStyle: TextStyle(
+                                  color: _upscaleQuality == 'uhd_2k' ? Colors.white : textPrimary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ],
+                          ),
                         ],
-                      );
-                    },
+                        const SizedBox(height: 6),
+                        Divider(height: 12, color: border),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.graphic_eq_rounded,
+                              size: 18,
+                              color: _stabilizeVolume ? AppTheme.primary : textSecondary,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Auto Volume Stabilization',
+                                    style: TextStyle(
+                                      color: textPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    _stabilizeVolume
+                                        ? 'Boosts quiet & tames loud audio to human level (-14 LUFS)'
+                                        : 'Keep original clip volume levels',
+                                    style: TextStyle(color: textSecondary, fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Switch.adaptive(
+                              key: const Key('videoAgent.stabilizeVolumeToggle'),
+                              value: _stabilizeVolume,
+                              activeTrackColor: AppTheme.primary,
+                              onChanged: (val) {
+                                setState(() => _stabilizeVolume = val);
+                                widget.onStabilizeVolumeChanged(val);
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -2298,8 +2260,10 @@ class _PendingAttachment {
     required this.filename,
     required this.sizeBytes,
     required this.uploadFuture,
+    required this.uploadAllFuture,
     this.localPath,
     this.bytes,
+    this.isAutoChildSegment = false,
   });
 
   final String id;
@@ -2307,12 +2271,15 @@ class _PendingAttachment {
   final String filename;
   final int sizeBytes;
   final Future<UploadedVideoAsset> uploadFuture;
+  final Future<List<UploadedVideoAsset>> uploadAllFuture;
   final String? localPath;
   final Uint8List? bytes;
+  final bool isAutoChildSegment;
   bool optimizing = false;
   double optimizeProgress = 0.0;
   double progress = 0.0;
   UploadedVideoAsset? uploaded;
+  List<UploadedVideoAsset>? allUploaded;
   String? error;
   bool cancelled = false;
 }

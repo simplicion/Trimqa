@@ -256,14 +256,32 @@ test('generates valid S3/R2 SigV4 presigned multipart chunk URLs and validates i
         instructions: { inputMode: 'video', voiceMode: 'original_audio' },
     });
     assert.equal(videoMode.instructions.inputMode, 'video');
-    assert.equal(videoMode.instructions.durationSec, 60);
+    assert.equal(videoMode.instructions.durationMode, 'auto');
+    assert.equal(videoMode.instructions.durationSec, undefined);
 
     const voiceMode = validateJobInstructionsAndAssets({
         userId: 'u1',
         instructions: { inputMode: 'voice', voiceMode: 'custom_audio' },
     });
     assert.equal(voiceMode.instructions.inputMode, 'voice');
-    assert.equal(voiceMode.instructions.durationSec, 60);
+    assert.equal(voiceMode.instructions.durationMode, 'auto');
+    assert.equal(voiceMode.instructions.durationSec, undefined);
+
+    const flexScript = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { inputMode: 'script', durationSec: 45 },
+    });
+    assert.equal(flexScript.instructions.durationMode, 'flexible');
+    assert.equal(flexScript.instructions.durationSec, 45);
+    assert.equal(flexScript.instructions.durationMinSec, 35);
+    assert.equal(flexScript.instructions.durationMaxSec, 75);
+
+    const autoScript = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { inputMode: 'script' },
+    });
+    assert.equal(autoScript.instructions.durationMode, 'auto');
+    assert.equal(autoScript.instructions.durationSec, undefined);
 
     assert.throws(
         () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { inputMode: 'invalid_mode' } }),

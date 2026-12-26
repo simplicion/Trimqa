@@ -273,10 +273,11 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
   required Map<String, dynamic> instructions,
   required List<UploadedVideoAsset> readyAssets,
   required List<Future<UploadedVideoAsset>> pendingUploads,
+  List<Future<List<UploadedVideoAsset>>> pendingUploadBatches = const [],
   required Stream<double>? uploadProgressStream,
 }) {
   final tempId = 'opt_render_${DateTime.now().microsecondsSinceEpoch}';
-  final hasPending = pendingUploads.isNotEmpty;
+  final hasPending = pendingUploads.isNotEmpty || pendingUploadBatches.isNotEmpty;
   final initialJob = VideoRenderJob(
     id: tempId,
     projectId: projectId,
@@ -339,8 +340,19 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
         }
         uploaded.add(await f);
       }
-      await sub?.cancel();
+      for (final batchFuture in pendingUploadBatches) {
+        if (isOptimisticVideoSubmissionCancelled(tempId)) {
+          final activeSub = sub;
+          sub = null;
+          if (activeSub != null) unawaited(activeSub.cancel());
+          tasksNotifier.dismiss('video:$tempId');
+          return;
+        }
+        uploaded.addAll(await batchFuture);
+      }
+      final activeSub = sub;
       sub = null;
+      if (activeSub != null) unawaited(activeSub.cancel());
 
       if (isOptimisticVideoSubmissionCancelled(tempId)) {
         tasksNotifier.dismiss('video:$tempId');
