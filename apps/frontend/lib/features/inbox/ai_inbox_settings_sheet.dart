@@ -141,13 +141,13 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
       context: context,
       title: 'Instructions for @${a.username ?? a.accountName}',
       icon: const AiBrandIcon(size: 24, borderRadius: 7),
-      actions: [
+      actionsBuilder: (sheetCtx) => [
         OutlinedButton(
           style: OutlinedButton.styleFrom(
             side: BorderSide(color: AppTheme.border),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(sheetCtx),
           child: const Text('Cancel'),
         ),
         const SizedBox(width: 12),
@@ -157,7 +157,7 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
             foregroundColor: Colors.white,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          onPressed: () => Navigator.pop(context, ctl.text.trim()),
+          onPressed: () => Navigator.pop(sheetCtx, ctl.text.trim()),
           child: const Text('Save'),
         ),
       ],

@@ -657,14 +657,14 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       context: context,
       title: 'Connect ${platform.label} first',
       icon: PlatformBrandIcon(platform: platform, size: 22),
-      actions: [
+      actionsBuilder: (sheetCtx) => [
         OutlinedButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(sheetCtx, false),
           child: const Text('Cancel'),
         ),
         const SizedBox(width: 10),
         FilledButton(
-          onPressed: () => Navigator.pop(context, true),
+          onPressed: () => Navigator.pop(sheetCtx, true),
           child: Text('Connect ${platform.label}'),
         ),
       ],

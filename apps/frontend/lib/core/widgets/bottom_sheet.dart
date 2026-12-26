@@ -14,6 +14,7 @@ class AppBottomSheet extends StatelessWidget {
     this.icon,
     this.child,
     this.actions,
+    this.actionsBuilder,
     this.showCloseButton = true,
     this.showHandle = true,
     this.contentPadding,
@@ -26,6 +27,7 @@ class AppBottomSheet extends StatelessWidget {
   final Widget? icon;
   final Widget? child;
   final List<Widget>? actions;
+  final List<Widget> Function(BuildContext sheetContext)? actionsBuilder;
   final bool showCloseButton;
   final bool showHandle;
   final EdgeInsetsGeometry? contentPadding;
@@ -41,6 +43,7 @@ class AppBottomSheet extends StatelessWidget {
     Widget? child,
     Widget Function(BuildContext context)? builder,
     List<Widget>? actions,
+    List<Widget> Function(BuildContext sheetContext)? actionsBuilder,
     bool isDismissible = true,
     bool enableDrag = true,
     bool showCloseButton = true,
@@ -63,6 +66,7 @@ class AppBottomSheet extends StatelessWidget {
         subtitle: subtitle,
         icon: icon,
         actions: actions,
+        actionsBuilder: actionsBuilder,
         showCloseButton: showCloseButton,
         showHandle: showHandle,
         maxHeight: maxHeight,
@@ -284,17 +288,26 @@ class AppBottomSheet extends StatelessWidget {
                     ),
                   ),
 
-                  // Footer actions
-                  if (actions != null && actions!.isNotEmpty) ...[
-                    Divider(height: 1, color: borderColor),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: actions!,
-                      ),
-                    ),
-                  ],
+                  // Footer actions (prefer sheet context via actionsBuilder so pops never hit nested branch Navigators)
+                  Builder(
+                    builder: (sheetCtx) {
+                      final resolved = actionsBuilder?.call(sheetCtx) ?? actions;
+                      if (resolved == null || resolved.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Divider(height: 1, color: borderColor),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: resolved,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -314,6 +327,7 @@ Future<T?> showAppBottomSheet<T>({
   Widget? child,
   Widget Function(BuildContext context)? builder,
   List<Widget>? actions,
+  List<Widget> Function(BuildContext sheetContext)? actionsBuilder,
   bool isDismissible = true,
   bool enableDrag = true,
   bool showCloseButton = true,
@@ -330,6 +344,7 @@ Future<T?> showAppBottomSheet<T>({
     child: child,
     builder: builder,
     actions: actions,
+    actionsBuilder: actionsBuilder,
     isDismissible: isDismissible,
     enableDrag: enableDrag,
     showCloseButton: showCloseButton,

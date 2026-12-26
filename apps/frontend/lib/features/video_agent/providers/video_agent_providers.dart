@@ -152,6 +152,18 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   Create2dInputMode? initialInputMode,
 }) async {
   final effectiveProjectId = projectId ?? ref.read(activeVideoAgentProjectIdProvider);
+  if (!ref.read(outboxProvider).online) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Internet connection is not available. Connect to the internet to use AI 2D Studio.',
+          ),
+        ),
+      );
+    }
+    return null;
+  }
   final VideoAgentAccountsSnapshot? cached =
       ref.read(videoAgentAccountsProvider).valueOrNull;
   late VideoAgentAccountsSnapshot snapshot;

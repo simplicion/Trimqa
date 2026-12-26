@@ -168,7 +168,6 @@ class EngagementTab extends ConsumerWidget {
                     rule: rules[i],
                     projectId: project.id,
                     onTap: () => _openRuleDetailSheet(context, rules[i]),
-                    onEdit: () => _openRuleFormSheet(context, editing: rules[i]),
                   ),
                 );
               },
@@ -347,13 +346,11 @@ class _RuleCard extends ConsumerWidget {
     required this.rule,
     required this.projectId,
     required this.onTap,
-    required this.onEdit,
   });
 
   final EngagementRule rule;
   final String projectId;
   final VoidCallback onTap;
-  final VoidCallback onEdit;
 
   String _formatTriggerLabel() {
     if (rule.triggerType == 'comment_any') return 'Any Comment';
@@ -518,74 +515,43 @@ class _RuleCard extends ConsumerWidget {
                 ),
               ],
               Divider(height: 20, color: AppTheme.borderSubtle),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (rule.createdAt != null || rule.updatedAt != null)
-                          _ruleStatChip(
-                            Icons.calendar_today_rounded,
-                            DateFormat('MMM d').format((rule.createdAt ?? rule.updatedAt)!.toLocal()),
-                            AppTheme.textSecondary,
-                          ),
-                        _ruleStatChip(
-                          Icons.send_rounded,
-                          '${rule.totalDmsSent} DMs',
-                          AppTheme.primary,
-                        ),
-                        _ruleStatChip(
-                          Icons.chat_bubble_outline_rounded,
-                          '${rule.totalCommentReplies} replies',
-                          AppTheme.accentBlue,
-                        ),
-                        _ruleStatChip(
-                          Icons.favorite_rounded,
-                          '${rule.totalLiked} likes',
-                          AppTheme.accent,
-                        ),
-                      ],
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _inlineStat(Icons.send_rounded, '${rule.totalDmsSent} DMs', AppTheme.primary),
+                    const SizedBox(width: 14),
+                    _inlineStat(
+                      Icons.chat_bubble_outline_rounded,
+                      '${rule.totalCommentReplies} replies',
+                      AppTheme.accentBlue,
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Edit automation',
-                    icon: Icon(Icons.edit_outlined, size: 18, color: AppTheme.textSecondary),
-                    onPressed: onEdit,
-                  ),
-                  IconButton(
-                    tooltip: 'Delete automation',
-                    icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.error),
-                    onPressed: () async {
-                      final ok = await confirm(
-                        context,
-                        title: 'Delete automation?',
-                        message: 'This automation rule will be permanently deleted.',
-                        action: 'Delete',
-                      );
-                      if (!ok) return;
-                      await ref.read(inFlightActionsProvider.notifier).runExclusive(
-                        'engagement:delete:${rule.id}',
-                        () async {
-                          final overlay = ref.read(optimisticEngagementRulesOverlayProvider(projectId).notifier);
-                          final epoch = overlay.markDeleted(rule.id);
-                          try {
-                            await ref.read(socialApiProvider).deleteEngagementRule(rule.id);
-                            overlay.commitSuccess(rule.id, epoch);
-                            ref.invalidate(engagementRulesProvider(projectId));
-                            ref.invalidate(engagementStatsProvider(projectId));
-                          } catch (e) {
-                            overlay.rollback(rule.id, epoch);
-                            showGlobalError('Could not delete automation: ${errorText(e)}');
-                          }
-                        },
-                      );
-                    },
-                  ),
-                ],
+                    const SizedBox(width: 14),
+                    _inlineStat(Icons.favorite_rounded, '${rule.totalLiked} likes', AppTheme.accent),
+                  ],
+                ),
               ),
+              if (rule.createdAt != null || rule.updatedAt != null) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 2,
+                  children: [
+                    if (rule.createdAt != null)
+                      Text(
+                        'Created ${DateFormat('MMM d, h:mm a').format(rule.createdAt!.toLocal())}',
+                        style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                      ),
+                    if (rule.updatedAt != null)
+                      Text(
+                        'Updated ${DateFormat('MMM d, h:mm a').format(rule.updatedAt!.toLocal())}',
+                        style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -600,30 +566,22 @@ class _RuleCard extends ConsumerWidget {
           borderRadius: BorderRadius.circular(6),
           border: Border.all(color: AppTheme.border),
         ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
-      ),
-    );
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
+        ),
+      );
 
-  Widget _ruleStatChip(IconData icon, String label, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: color.withValues(alpha: 0.24)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 11.5, color: color),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-            ),
-          ],
-        ),
+  Widget _inlineStat(IconData icon, String label, Color color) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+          ),
+        ],
       );
 }
 
@@ -699,6 +657,38 @@ class _RuleDetailSheet extends ConsumerWidget {
                         onPressed: () {
                           Navigator.of(context).pop();
                           onEdit(rule);
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Delete automation',
+                        icon: Icon(Icons.delete_outline_rounded, size: 20, color: AppTheme.error),
+                        onPressed: () async {
+                          final ok = await confirm(
+                            context,
+                            title: 'Delete automation?',
+                            message: 'This automation rule will be permanently deleted.',
+                            action: 'Delete',
+                          );
+                          if (!ok) return;
+                          if (context.mounted) Navigator.of(context).pop();
+                          await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                            'engagement:delete:${rule.id}',
+                            () async {
+                              final overlay = ref.read(
+                                optimisticEngagementRulesOverlayProvider(projectId).notifier,
+                              );
+                              final epoch = overlay.markDeleted(rule.id);
+                              try {
+                                await ref.read(socialApiProvider).deleteEngagementRule(rule.id);
+                                overlay.commitSuccess(rule.id, epoch);
+                                ref.invalidate(engagementRulesProvider(projectId));
+                                ref.invalidate(engagementStatsProvider(projectId));
+                              } catch (e) {
+                                overlay.rollback(rule.id, epoch);
+                                showGlobalError('Could not delete automation: ${errorText(e)}');
+                              }
+                            },
+                          );
                         },
                       ),
                       IconButton(

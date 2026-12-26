@@ -254,13 +254,13 @@ class _PostBodyState extends ConsumerState<_PostBody> {
         context: context,
         title: 'No ${platform.label} Account Connected',
         icon: Icon(Icons.account_circle_outlined, color: AppTheme.warning, size: 22),
-        actions: [
+        actionsBuilder: (sheetCtx) => [
           OutlinedButton(
             style: OutlinedButton.styleFrom(
               side: BorderSide(color: AppTheme.border),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(sheetCtx, false),
             child: const Text('Cancel'),
           ),
           const SizedBox(width: 12),
@@ -270,7 +270,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(sheetCtx, true),
             child: const Text('Go to Accounts'),
           ),
         ],
@@ -483,13 +483,13 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                   context: context,
                   title: 'Account Selection Required',
                   icon: Icon(Icons.switch_account_rounded, color: AppTheme.primary, size: 22),
-                  actions: [
+                  actionsBuilder: (sheetCtx) => [
                     OutlinedButton(
                       style: OutlinedButton.styleFrom(
                         side: BorderSide(color: AppTheme.border),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: () => Navigator.pop(sheetCtx),
                       child: const Text('Cancel'),
                     ),
                   ],
@@ -532,7 +532,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
             context: context,
             title: 'Not ready to publish',
             icon: Icon(Icons.error_outline_rounded, color: AppTheme.error, size: 22),
-            actions: [
+            actionsBuilder: (sheetCtx) => [
               TextButton(
                 style: TextButton.styleFrom(
                   minimumSize: const Size(80, 44),
@@ -540,7 +540,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: () => Navigator.pop(context),
+                onPressed: () => Navigator.pop(sheetCtx),
                 child: const Text('OK', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
               ),
             ],
@@ -570,7 +570,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
           context: context,
           title: 'Publish Results',
           icon: Icon(Icons.check_circle_outline_rounded, color: AppTheme.success, size: 22),
-          actions: [
+          actionsBuilder: (sheetCtx) => [
             TextButton(
               style: TextButton.styleFrom(
                 minimumSize: const Size(80, 44),
@@ -578,7 +578,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(sheetCtx),
               child: const Text('Done', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             ),
           ],

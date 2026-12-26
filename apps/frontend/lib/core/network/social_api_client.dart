@@ -830,7 +830,11 @@ class SocialApi {
 
   // ── Studio library metadata (media stays on the device) ──
   Future<({List<Json> folders, List<Json> items})> pullStudioLibrary({String? projectId, String? since}) async {
-    final r = await _api.get('$base/library/sync', query: {'projectId': ?projectId, 'since': ?since});
+    final r = await _api.get(
+      '$base/library/sync',
+      query: {'projectId': ?projectId, 'since': ?since},
+      timeout: const Duration(seconds: 5),
+    );
     return (folders: jList(r['folders'], (j) => j), items: jList(r['items'], (j) => j));
   }
 

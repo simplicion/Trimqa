@@ -516,10 +516,10 @@ class PostPublishReturnDialog {
       enableDrag: false,
       title: 'Did you publish on $platform?',
       icon: Icon(Icons.send_rounded, color: AppTheme.primary, size: 22),
-      actions: [
+      actionsBuilder: (sheetCtx) => [
         TextButton(
           onPressed: () async {
-            Navigator.pop(context);
+            Navigator.pop(sheetCtx);
             await onConfirm('user_cancelled');
           },
           child: Text('Cancel', style: TextStyle(color: AppTheme.textMuted)),
@@ -527,7 +527,7 @@ class PostPublishReturnDialog {
         const SizedBox(width: 8),
         TextButton(
           onPressed: () async {
-            Navigator.pop(context);
+            Navigator.pop(sheetCtx);
             await onConfirm('ready_to_publish');
           },
           child: Text('Not yet', style: TextStyle(color: AppTheme.accentBlue)),
@@ -539,7 +539,7 @@ class PostPublishReturnDialog {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
           onPressed: () async {
-            Navigator.pop(context);
+            Navigator.pop(sheetCtx);
             await onConfirm('user_confirmed');
           },
           child: const Text('Yes, I posted'),

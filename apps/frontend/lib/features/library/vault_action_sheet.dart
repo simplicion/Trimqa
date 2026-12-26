@@ -221,13 +221,13 @@ Future<void> showCreateFolderDialog(BuildContext context, WidgetRef ref, {VaultF
       color: AppTheme.textPrimary,
       size: 22,
     ),
-    actions: [
+    actionsBuilder: (sheetCtx) => [
       OutlinedButton(
         style: OutlinedButton.styleFrom(
           side: BorderSide(color: AppTheme.border),
           shape: RoundedRectangleBorder(borderRadius: AppRadius.smAll),
         ),
-        onPressed: () => Navigator.pop(context, false),
+        onPressed: () => Navigator.pop(sheetCtx, false),
         child: const Text('Cancel'),
       ),
       const SizedBox(width: 12),
@@ -239,7 +239,7 @@ Future<void> showCreateFolderDialog(BuildContext context, WidgetRef ref, {VaultF
         ),
         onPressed: () {
           if (nameController.text.trim().isEmpty) return;
-          Navigator.pop(context, true);
+          Navigator.pop(sheetCtx, true);
         },
         child: Text(isEdit ? 'Save' : 'Create'),
       ),
@@ -291,13 +291,13 @@ Future<void> showCreateNoteDialog(BuildContext context, WidgetRef ref, {VaultIte
     context: context,
     title: isEdit ? 'Edit Note' : 'Create Note / Hook / Script',
     icon: Icon(isEdit ? Icons.edit_note_rounded : Icons.note_add_rounded, color: AppTheme.primary, size: 24),
-    actions: [
+    actionsBuilder: (sheetCtx) => [
       OutlinedButton(
         style: OutlinedButton.styleFrom(
           side: BorderSide(color: AppTheme.border),
           shape: RoundedRectangleBorder(borderRadius: AppRadius.smAll),
         ),
-        onPressed: () => Navigator.pop(context, false),
+        onPressed: () => Navigator.pop(sheetCtx, false),
         child: const Text('Cancel'),
       ),
       const SizedBox(width: 12),
@@ -309,7 +309,7 @@ Future<void> showCreateNoteDialog(BuildContext context, WidgetRef ref, {VaultIte
         ),
         onPressed: () {
           if (titleController.text.trim().isEmpty && contentController.text.trim().isEmpty) return;
-          Navigator.pop(context, true);
+          Navigator.pop(sheetCtx, true);
         },
         child: Text(isEdit ? 'Save' : 'Create Note'),
       ),

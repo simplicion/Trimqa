@@ -35,11 +35,14 @@ String humanizeTechnicalText(String raw) {
   if (lower.contains('broken pipe') || lower.contains('errno = 32') || lower.contains('connection reset')) {
     return 'Connection was interrupted during upload. Please check your internet connection and try again.';
   }
-  if (lower.contains('socketexception') || lower.contains('failed host lookup') || lower.contains('connection refused')) {
-    return 'Could not connect right now. Check your internet connection and try again.';
+  if (lower.contains('socketexception') || lower.contains('failed host lookup') || lower.contains('connection refused') || lower.contains('internet connection is not available')) {
+    return 'Internet connection is not available. Connect to the internet to use this online feature.';
   }
   if (lower.contains('timeoutexception') || lower.contains('timed out')) {
-    return 'This took a bit too long. Please try again.';
+    return 'This took a bit too long. Please check your connection and try again.';
+  }
+  if (lower.contains('unsupported post request') || lower.contains('invalid for a private reply')) {
+    return 'Instagram could not complete this action on that older comment.';
   }
   if (RegExp(r'auth\s*401|incorrect api key|invalid[_ ]api[_ ]key|ai_not_configured', caseSensitive: false).hasMatch(text)) {
     return 'Cloud AI is temporarily unavailable. Please try again shortly.';

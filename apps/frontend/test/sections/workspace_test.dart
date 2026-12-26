@@ -249,9 +249,11 @@ void main() {
             'totalCommentReplies': 7,
             'totalFollowVerified': 2,
             'createdAt': '2026-12-20T10:00:00.000Z',
+            'updatedAt': '2026-12-20T12:30:00.000Z',
           },
         ],
       })
+      ..json('DELETE', '$sm/engagement/rules/:id', {'success': true})
       ..json('GET', '$sm/engagement/stats', {
         'stats': {
           'totalAutomations': 1,
@@ -271,6 +273,21 @@ void main() {
     expect(find.text('9 DMs'), findsOneWidget);
     expect(find.text('7 replies'), findsOneWidget);
     expect(find.text('11 likes'), findsOneWidget);
-    expect(find.text('Dec 20'), findsOneWidget);
+    expect(find.textContaining('Created Dec 20'), findsOneWidget);
+    expect(find.textContaining('Updated Dec 20'), findsOneWidget);
+    // Edit/Delete buttons live inside the detail bottom sheet, not inline on cards.
+    expect(find.byTooltip('Edit automation'), findsNothing);
+    expect(find.byTooltip('Delete automation'), findsNothing);
+
+    await tester.tap(find.text('Reel Guide Reply'));
+    await settle(tester);
+    expect(find.byTooltip('Edit automation'), findsOneWidget);
+    expect(find.byTooltip('Delete automation'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Delete automation'));
+    await settle(tester);
+    await tester.tap(find.text('Delete'));
+    await settle(tester);
+    expect(b.calls('DELETE', '$sm/engagement/rules/r1'), hasLength(1));
   });
 }

@@ -114,13 +114,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       title: 'Move to Folder',
       subtitle: 'Select destination for "${item.name}"',
       icon: Icon(Icons.drive_file_move_rounded, color: AppTheme.primary, size: 22),
-      actions: [
+      actionsBuilder: (sheetCtx) => [
         OutlinedButton(
           style: OutlinedButton.styleFrom(
             side: BorderSide(color: AppTheme.border),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          onPressed: () => Navigator.pop(context, null),
+          onPressed: () => Navigator.pop(sheetCtx, null),
           child: const Text('Cancel'),
         ),
       ],
@@ -1058,8 +1058,11 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
     final selectedVisibleCount = _selectedIds.intersection({for (final it in items) it.id}).length;
 
     return Scaffold(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        leading: const BackButton(),
+        leading: BackButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         title: Text(
           folder?.name ?? 'Folder',
           maxLines: 1,

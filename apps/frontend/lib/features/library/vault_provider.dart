@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/storage/clip_store.dart';
@@ -27,11 +29,19 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   @override
   Future<List<VaultFolder>> build() async {
     final local = await _storage.loadFolders(userId: _userId, projectId: _projectId);
+    // Return local folders immediately so Library opens in 0ms offline or on slow networks,
+    // while reconciling server changes asynchronously in the background.
+    unawaited(_syncInBackground(local));
+    return local;
+  }
+
+  Future<void> _syncInBackground(List<VaultFolder> baseline) async {
     final server = await _sync.pull();
-    if (server == null) return local;
-    final merged = await _sync.mergeFolders(local, server.folders);
+    if (server == null) return;
+    final current = state.valueOrNull ?? baseline;
+    final merged = await _sync.mergeFolders(current, server.folders);
     await _storage.saveFolders(merged, userId: _userId, projectId: _projectId);
-    return merged;
+    state = AsyncData(merged);
   }
 
   static String normalizeFolderName(String raw) {
@@ -118,11 +128,17 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   @override
   Future<List<VaultItem>> build() async {
     final items = await _rescueCachedTakes(await _storage.loadItems(userId: _userId, projectId: _projectId));
+    unawaited(_syncInBackground(items));
+    return items;
+  }
+
+  Future<void> _syncInBackground(List<VaultItem> baseline) async {
     final server = await _sync.pull();
-    if (server == null) return items;
-    final merged = await _sync.mergeItems(items, server.items);
+    if (server == null) return;
+    final current = state.valueOrNull ?? baseline;
+    final merged = await _sync.mergeItems(current, server.items);
     await _storage.saveItems(merged, userId: _userId, projectId: _projectId);
-    return merged;
+    state = AsyncData(merged);
   }
 
   /// One-time move of takes recorded before clips were stored durably (they pointed into the OS cache).

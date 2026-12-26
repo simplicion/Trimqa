@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/offline/outbox.dart';
+import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
 
@@ -33,9 +35,66 @@ class _AppShellState extends ConsumerState<AppShell> {
     final inactiveColor = isLight ? const Color(0xFF71717A) : const Color(0xFF71717A);
     final selectedAccent = isLight ? AppTheme.primary : const Color(0xFFFAFAFA);
     final selectedPill = AppTheme.primary.withValues(alpha: isLight ? 0.12 : 0.22);
+    final outbox = ref.watch(outboxProvider);
+    final isOffline = !outbox.online || outbox.state == SyncState.offline;
+    final pendingSync = outbox.pendingCount;
 
     return Scaffold(
-      body: shell,
+      body: Column(
+        children: [
+          if (isOffline)
+            Material(
+              color: isLight ? const Color(0xFFFEF3C7) : const Color(0xFF271F0A),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.wifi_off_rounded,
+                        size: 15,
+                        color: isLight ? const Color(0xFFB45309) : AppTheme.warning,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          pendingSync > 0
+                              ? 'Offline mode · $pendingSync pending sync'
+                              : 'Offline mode · Saved Library & Teleprompter ready',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: isLight ? const Color(0xFF92400E) : AppTheme.warning,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => ref.read(outboxProvider).drain(force: true),
+                        child: Text(
+                          'Retry',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: isLight ? const Color(0xFFB45309) : AppTheme.warning,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(child: shell),
+        ],
+      ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: barSurface,

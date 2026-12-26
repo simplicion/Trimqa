@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/data/models/vault_item.dart';
-import 'package:social_studio_mobile/features/inbox/conversation_screen.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
 import 'package:social_studio_mobile/features/shell/extra_routes.dart';
 
@@ -179,6 +179,45 @@ void main() {
       expect(find.text('2 Notes'), findsOneWidget);
       expect(find.text('1 Audios'), findsOneWidget);
       expect(find.text('0 Images'), findsOneWidget);
+    });
+
+    appTest('creating a folder via New Folder sheet and opening it keeps shell intact even offline', (tester) async {
+      final h = await pumpApp(tester, seededBackend(), location: '/library');
+      h.container.read(outboxProvider).reportReachable(false);
+      await settle(tester);
+
+      expect(find.textContaining('Offline mode'), findsOneWidget);
+      await tester.tap(find.text('Add').first);
+      await settle(tester);
+      await tester.tap(find.text('New Folder'));
+      await settle(tester);
+
+      await tester.enterText(find.widgetWithText(TextField, 'Folder Name'), 'Offline Pack');
+      await tester.tap(find.text('Create'));
+      await settle(tester);
+
+      // Library screen remains mounted (not popped to a blank black navigator) and displays the new folder.
+      expect(find.text('Offline Pack'), findsOneWidget);
+      await tester.tap(find.text('Offline Pack'));
+      await settle(tester);
+
+      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.text('Offline Pack'), findsWidgets);
+    });
+
+    appTest('offline mode blocks AI 2D Studio cleanly with internet unavailable message', (tester) async {
+      final h = await pumpApp(tester, seededBackend(), location: '/studio');
+      h.container.read(outboxProvider).reportReachable(false);
+      await settle(tester);
+
+      expect(find.textContaining('Offline mode'), findsOneWidget);
+
+      await tester.tap(find.text('AI 2D Studio').first);
+      await settle(tester);
+      expect(
+        find.text('Internet connection is not available. Connect to the internet to use AI 2D Studio.'),
+        findsOneWidget,
+      );
     });
   });
 }
