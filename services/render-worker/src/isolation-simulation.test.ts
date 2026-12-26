@@ -16,6 +16,11 @@ import { claudeCodeAdapter } from './adapters/claude-code';
 import { antigravityAdapter } from './adapters/antigravity';
 import { devinAdapter } from './adapters/devin';
 import { parseStageFromLogs, runIsolatedRenderJob } from './sandbox-runner';
+import {
+    claimNextEligibleJob,
+    recoverOrphanedJobsWithDeps,
+    tryFailoverProjectJobOnQuota,
+} from './index';
 
 // Runtime-generated ephemeral test key (zero hardcoded secrets)
 process.env.VIDEO_AGENT_VAULT_KEY = crypto.randomBytes(32).toString('hex');
@@ -144,4 +149,166 @@ test('parseStageFromLogs streams granular 24->84% stages without locking at 42% 
 
     const faststart = parseStageFromLogs('Finalizing faststart MP4 & thumbnail...', 83);
     assert.equal(faststart?.percent, 84);
+});
+
+test('per-project sequential queue runs max 1 active video per project, promotes FIFO, and allows other projects in parallel', async () => {
+    const t0 = new Date('2026-12-27T00:00:00.000Z');
+    const accounts = [
+        { id: 'acc_A', userId: 'u1', projectId: 'proj_A', provider: 'DEVIN', status: 'CONNECTED', quotaExhaustedAt: null, quotaResetAt: null },
+        { id: 'acc_B', userId: 'u1', projectId: 'proj_B', provider: 'CLAUDE_CODE', status: 'CONNECTED', quotaExhaustedAt: null, quotaResetAt: null },
+    ];
+    const jobs = [
+        { id: 'job_a1', userId: 'u1', projectId: 'proj_A', agentAccountId: 'acc_A', provider: 'DEVIN', status: 'RENDERING', queuedAt: new Date(t0.getTime()), instructions: {} },
+        { id: 'job_a2', userId: 'u1', projectId: 'proj_A', agentAccountId: 'acc_A', provider: 'DEVIN', status: 'QUEUED', queuedAt: new Date(t0.getTime() + 1000), instructions: {} },
+        { id: 'job_a3', userId: 'u1', projectId: 'proj_A', agentAccountId: 'acc_A', provider: 'DEVIN', status: 'QUEUED', queuedAt: new Date(t0.getTime() + 2000), instructions: {} },
+        { id: 'job_b1', userId: 'u1', projectId: 'proj_B', agentAccountId: 'acc_B', provider: 'CLAUDE_CODE', status: 'QUEUED', queuedAt: new Date(t0.getTime() + 3000), instructions: {} },
+    ];
+
+    const match = (r: any, w: any = {}) =>
+        Object.entries(w).every(([k, v]: [string, any]) =>
+            v && typeof v === 'object' && Array.isArray(v.in) ? v.in.includes(r[k]) : r[k] === v
+        );
+
+    const db: any = {
+        userVideoAgentAccount: {
+            findUnique: async ({ where }: any) => accounts.find((a) => a.id === where.id) || null,
+            findMany: async ({ where }: any) => accounts.filter((a) => match(a, where)),
+            update: async ({ where, data }: any) => {
+                const row = accounts.find((a) => a.id === where.id);
+                if (row) Object.assign(row, data);
+                return row;
+            },
+        },
+        videoRenderJob: {
+            findMany: async ({ where }: any) =>
+                jobs
+                    .filter((j) => match(j, where))
+                    .sort((a, b) => a.queuedAt.getTime() - b.queuedAt.getTime()),
+            findUnique: async ({ where }: any) => jobs.find((j) => j.id === where.id) || null,
+            updateMany: async ({ where, data }: any) => {
+                let count = 0;
+                for (const j of jobs) {
+                    if (!match(j, where)) continue;
+                    Object.assign(j, data);
+                    count++;
+                }
+                return { count };
+            },
+            update: async ({ where, data }: any) => {
+                const row = jobs.find((j) => j.id === where.id);
+                if (row) Object.assign(row, data);
+                return row;
+            },
+        },
+    };
+
+    // First claim: proj_A already has job_a1 RENDERING -> MUST skip job_a2/job_a3 and claim proj_B's job_b1!
+    const claimed1 = await claimNextEligibleJob(db, { maxActivePerUser: 2, now: t0 });
+    assert.equal(claimed1?.id, 'job_b1');
+
+    // No free slot in proj_A (1 active) and proj_B already running -> returns null rather than running 2 in proj_A
+    const claimedBlocked = await claimNextEligibleJob(db, { maxActivePerUser: 2, now: t0 });
+    assert.equal(claimedBlocked, null);
+
+    // Complete job_a1 -> proj_A MUST promote job_a2 first (FIFO order), never job_a3!
+    jobs[0].status = 'COMPLETED';
+    const claimed2 = await claimNextEligibleJob(db, { maxActivePerUser: 2, now: t0 });
+    assert.equal(claimed2?.id, 'job_a2');
+});
+
+test('mid-render quota exhaustion auto-switches within SAME project preserving checkpoint & never crosses projects', async () => {
+    const now = new Date('2026-12-27T01:00:00.000Z');
+    const resetAt = new Date(now.getTime() + 4 * 3600_000);
+    const accounts: any[] = [
+        { id: 'acc_devin_pA', userId: 'u1', projectId: 'proj_A', provider: 'DEVIN', status: 'CONNECTED', isDefault: true, quotaExhaustedAt: null, quotaResetAt: null },
+        { id: 'acc_claude_pA', userId: 'u1', projectId: 'proj_A', provider: 'CLAUDE_CODE', status: 'CONNECTED', isDefault: false, quotaExhaustedAt: null, quotaResetAt: null },
+        { id: 'acc_agy_pB', userId: 'u1', projectId: 'proj_B', provider: 'ANTIGRAVITY', status: 'CONNECTED', isDefault: true, quotaExhaustedAt: null, quotaResetAt: null },
+    ];
+    const jobs: any[] = [
+        {
+            id: 'job_mid',
+            userId: 'u1',
+            projectId: 'proj_A',
+            agentAccountId: 'acc_devin_pA',
+            provider: 'DEVIN',
+            status: 'GENERATING_SCENES',
+            progressPercent: 48,
+            sourceBundleKey: null,
+            instructions: { aspectRatio: '9:16' },
+            queuedAt: now,
+        },
+    ];
+
+    const db: any = {
+        userVideoAgentAccount: {
+            findUnique: async ({ where }: any) => accounts.find((a) => a.id === where.id) || null,
+            findMany: async ({ where }: any) =>
+                accounts.filter((a) => a.userId === where.userId && a.projectId === where.projectId && a.status === where.status),
+            update: async ({ where, data }: any) => {
+                const row = accounts.find((a) => a.id === where.id);
+                if (row) Object.assign(row, data);
+                return row;
+            },
+        },
+        videoRenderJob: {
+            findMany: async ({ where }: any) => jobs.filter((j) => (where.status?.in ? where.status.in.includes(j.status) : j.status === where.status)),
+            findUnique: async ({ where }: any) => jobs.find((j) => j.id === where.id) || null,
+            updateMany: async ({ where, data }: any) => {
+                let count = 0;
+                for (const j of jobs) {
+                    const statusMatch = where.status?.in
+                        ? where.status.in.includes(j.status)
+                        : j.status === where.status;
+                    if (j.id === where.id && statusMatch) {
+                        Object.assign(j, data);
+                        count++;
+                    }
+                }
+                return { count };
+            },
+            update: async ({ where, data }: any) => {
+                const row = jobs.find((j) => j.id === where.id);
+                if (row) Object.assign(row, data);
+                return row;
+            },
+        },
+    };
+
+    // Mid-render DEVIN ACU exhaustion -> switches to CLAUDE_CODE in proj_A and preserves checkpoint
+    const sw1 = await tryFailoverProjectJobOnQuota(db, jobs[0], {
+        resetAt,
+        exhaustedMessage: 'Insufficient ACU',
+        partialBundleKey: 'video-agent/u1/job_mid/source.tar.gz',
+        now,
+    });
+    assert.equal(sw1.switched, true);
+    assert.equal(sw1.nextProvider, 'CLAUDE_CODE');
+    assert.equal(jobs[0].status, 'QUEUED');
+    assert.equal(jobs[0].provider, 'CLAUDE_CODE');
+    assert.equal(jobs[0].sourceBundleKey, 'video-agent/u1/job_mid/source.tar.gz');
+    assert.equal(jobs[0].instructions.resumeCheckpoint, true);
+    assert.ok(accounts[0].quotaExhaustedAt);
+
+    // Exhaust CLAUDE_CODE too -> MUST NOT cross into proj_B's ANTIGRAVITY!
+    const sw2 = await tryFailoverProjectJobOnQuota(db, jobs[0], {
+        resetAt,
+        exhaustedMessage: 'Usage limit reached',
+        now,
+    });
+    assert.equal(sw2.switched, false);
+
+    // Periodic orphan recovery recovers containerless stuck jobs beyond grace window & wakes queue
+    const nowLate = new Date(now.getTime() + 120_000);
+    jobs.push({ id: 'job_stuck', status: 'RENDERING', startedAt: now });
+    jobs.push({ id: 'job_fresh', status: 'PREPARING_SANDBOX', startedAt: new Date(nowLate.getTime() - 10_000) });
+    let woke = false;
+    const recovered = await recoverOrphanedJobsWithDeps(
+        db,
+        async () => new Set<string>(),
+        { graceMs: 90_000, now: nowLate, onRecovered: () => { woke = true; } }
+    );
+    assert.equal(recovered, 1);
+    assert.equal(woke, true);
+    assert.equal(jobs.find((j) => j.id === 'job_stuck')?.status, 'FAILED');
+    assert.equal(jobs.find((j) => j.id === 'job_fresh')?.status, 'PREPARING_SANDBOX');
 });

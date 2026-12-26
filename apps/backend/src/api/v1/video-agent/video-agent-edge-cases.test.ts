@@ -394,3 +394,95 @@ test('createRenderJob queues 3rd+ render as Pending (QUEUED) instead of throwing
         db.videoAgentStyle = origStyle;
     }
 });
+
+test('createRenderJob auto-switches to another healthy connected provider in SAME project when preferred provider quota is exhausted', async () => {
+    const db = prisma as any;
+    const origJob = db.videoRenderJob;
+    const origAcc = db.userVideoAgentAccount;
+    const origStyle = db.videoAgentStyle;
+    const futureReset = new Date(Date.now() + 2 * 3600_000);
+    const createdRows: any[] = [];
+
+    const accounts = [
+        {
+            id: 'acc_devin_pA',
+            userId: 'u_failover',
+            projectId: 'proj_A',
+            provider: 'DEVIN',
+            status: 'CONNECTED',
+            isDefault: true,
+            quotaExhaustedAt: new Date(),
+            quotaResetAt: futureReset,
+        },
+        {
+            id: 'acc_claude_pA',
+            userId: 'u_failover',
+            projectId: 'proj_A',
+            provider: 'CLAUDE_CODE',
+            status: 'CONNECTED',
+            isDefault: false,
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+        },
+        {
+            id: 'acc_agy_pB_isolated',
+            userId: 'u_failover',
+            projectId: 'proj_B',
+            provider: 'ANTIGRAVITY',
+            status: 'CONNECTED',
+            isDefault: true,
+            quotaExhaustedAt: null,
+            quotaResetAt: null,
+        },
+    ];
+
+    db.videoRenderJob = {
+        count: async () => 0,
+        create: async ({ data }: any) => {
+            const row = { id: `job_${createdRows.length + 1}`, ...data, queuedAt: new Date(), updatedAt: new Date() };
+            createdRows.push(row);
+            return row;
+        },
+    };
+    db.userVideoAgentAccount = {
+        findMany: async ({ where }: any) =>
+            accounts.filter(
+                (a) =>
+                    a.userId === where.userId &&
+                    a.projectId === where.projectId &&
+                    (!where.status || a.status === where.status)
+            ),
+    };
+    db.videoAgentStyle = { findFirst: async () => null };
+
+    try {
+        // Preferred DEVIN is exhausted in proj_A -> auto-switches to CLAUDE_CODE in proj_A (never proj_B's ANTIGRAVITY)
+        const job = await createRenderJob({
+            userId: 'u_failover',
+            projectId: 'proj_A',
+            provider: 'DEVIN',
+            prompt: 'Create a high-contrast 2D kinetic reel explainer.',
+        });
+        assert.equal(job.provider, 'CLAUDE_CODE');
+        assert.equal(createdRows[0].agentAccountId, 'acc_claude_pA');
+        assert.match(String(job.progressMessage || ''), /auto-switched from Devin to Claude Code/i);
+
+        // Exhaust proj_A's CLAUDE_CODE too -> MUST throw 429 AGENT_QUOTA_REACHED even though proj_B has ANTIGRAVITY!
+        accounts[1].quotaExhaustedAt = new Date();
+        accounts[1].quotaResetAt = futureReset;
+        await assert.rejects(
+            () =>
+                createRenderJob({
+                    userId: 'u_failover',
+                    projectId: 'proj_A',
+                    provider: 'DEVIN',
+                    prompt: 'Second attempt when whole project exhausted.',
+                }),
+            (err: any) => err?.code === 'AGENT_QUOTA_REACHED' && err?.statusCode === 429
+        );
+    } finally {
+        db.videoRenderJob = origJob;
+        db.userVideoAgentAccount = origAcc;
+        db.videoAgentStyle = origStyle;
+    }
+});

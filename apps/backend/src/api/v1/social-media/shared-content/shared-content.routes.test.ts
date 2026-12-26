@@ -103,7 +103,8 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   let deletedIntelIds: string[] = [];
 
   (prisma as any).project = {
-    findFirst: async ({ where }: any) => (where.id === "p_A" && where.userId === "u_A" ? { id: "p_A" } : null),
+    findFirst: async ({ where }: any) =>
+      ((where.id === "p_A" || where.id === "p_B") && where.userId === "u_A") ? { id: where.id } : null,
   };
   (prisma as any).postVideoIntelligence = {
     deleteMany: async ({ where }: any) => {
@@ -115,11 +116,12 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   (prisma as any).sharedContentItem = {
     findMany: async ({ where }: any) =>
       [...items.values()]
-        .filter((i) => i.userId === where.userId)
+        .filter((i) => i.userId === where.userId && (!where.projectId || i.projectId === where.projectId))
         .map((i) => ({ ...i, outputs: [...outputs.values()].filter((o) => o.sharedItemId === i.id) })),
     findFirst: async ({ where }: any) => {
       const i = items.get(where.id);
       if (!i || i.userId !== where.userId) return null;
+      if (where.projectId && i.projectId !== where.projectId) return null;
       return { ...i, outputs: [...outputs.values()].filter((o) => o.sharedItemId === i.id) };
     },
     create: async ({ data }: any) => {
@@ -180,6 +182,35 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   const prevSecret = process.env.BRIDGE_ADMIN_SECRET;
   try {
     assert.equal((await fetch(base)).status, 401);
+    assert.equal((await fetch(base, { headers: { "x-test-user": "u_A" } })).status, 400);
+    const listA: any = await (await fetch(`${base}?projectId=p_A`, { headers: { "x-test-user": "u_A" } })).json();
+    assert.equal(listA.items.length, 2);
+    const listB: any = await (await fetch(`${base}?projectId=p_B`, { headers: { "x-test-user": "u_A" } })).json();
+    assert.equal(listB.items.length, 0, "Project p_B must not see p_A shared content");
+    assert.equal((await fetch(`${base}/seed_a?projectId=p_B`, { headers: { "x-test-user": "u_A" } })).status, 404);
+    assert.equal(
+      (await fetch(`${base}/seed_a/repurpose`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-test-user": "u_A" },
+        body: JSON.stringify({ targetFormat: "reel_script", projectId: "p_B" }),
+      })).status,
+      404,
+      "Repurpose under wrong projectId must return 404"
+    );
+    assert.equal(
+      (await fetch(`${base}/seed_a/outputs/out_a`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "x-test-user": "u_A" },
+        body: JSON.stringify({ projectId: "p_B", script: "leak" }),
+      })).status,
+      404,
+      "PATCH output under wrong projectId must return 404"
+    );
+    assert.equal(
+      (await fetch(`${base}/seed_a?projectId=p_B`, { method: "DELETE", headers: { "x-test-user": "u_A" } })).status,
+      404,
+      "DELETE under wrong projectId must return 404"
+    );
     assert.equal((await fetch(`${base}/seed_a`, { headers: { "x-test-user": "u_A" } })).status, 200);
     assert.equal((await fetch(`${base}/seed_a`, { headers: { "x-test-user": "u_B" } })).status, 404);
     assert.equal((await fetch(`${base}/seed_a`, { method: "DELETE", headers: { "x-test-user": "u_B" } })).status, 404);

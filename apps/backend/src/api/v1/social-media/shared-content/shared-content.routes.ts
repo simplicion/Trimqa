@@ -74,6 +74,20 @@ const sharedUpload = multer({
 
 const db = () => prisma as any;
 
+function requestedProjectId(req: Request): string {
+  const fromQuery = typeof req.query?.projectId === "string" ? req.query.projectId.trim() : "";
+  if (fromQuery) return fromQuery;
+  const fromBody = typeof req.body?.projectId === "string" ? req.body.projectId.trim() : "";
+  return fromBody;
+}
+
+async function assertProjectOwned(userId: string, projectId: string): Promise<boolean> {
+  if (!projectId) return false;
+  if (typeof db().project?.findFirst !== "function") return true;
+  const p = await db().project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
+  return Boolean(p);
+}
+
 async function loadBrandContext(
   userId: string,
   projectId: string
@@ -382,8 +396,15 @@ router.get("/", async (req: Request, res: Response) => {
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const where: any = { userId };
-    if (typeof req.query.projectId === "string" && req.query.projectId.trim()) where.projectId = req.query.projectId.trim();
+    const projectId = requestedProjectId(req);
+    if (!projectId) {
+      return res.status(400).json({ success: false, code: "PROJECT_REQUIRED", error: "projectId is required for strict project isolation." });
+    }
+    if (!(await assertProjectOwned(userId, projectId))) {
+      return res.status(404).json({ success: false, code: "PROJECT_NOT_FOUND", error: "Project not found" });
+    }
+
+    const where: any = { userId, projectId };
     if (typeof req.query.status === "string" && req.query.status.trim() && req.query.status !== "all") {
       where.status = req.query.status.trim();
     }
@@ -415,8 +436,9 @@ router.get("/:id", async (req: Request, res: Response) => {
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
+    const scopeProjectId = requestedProjectId(req);
     const row = await db().sharedContentItem.findFirst({
-      where: { id: String(req.params.id), userId },
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
       include: { outputs: { orderBy: { updatedAt: "desc" } } },
     });
     if (!row) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
@@ -441,8 +463,9 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, code: "INVALID_REQUEST", error: "Invalid repurpose options." });
     }
 
+    const scopeProjectId = requestedProjectId(req);
     const item = await db().sharedContentItem.findFirst({
-      where: { id: String(req.params.id), userId },
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
     });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
@@ -491,8 +514,9 @@ router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: R
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
+    const scopeProjectId = requestedProjectId(req);
     const item = await db().sharedContentItem.findFirst({
-      where: { id: String(req.params.id), userId },
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
     });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
@@ -546,7 +570,10 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
+    const scopeProjectId = requestedProjectId(req);
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
     const out = await db().sharedContentOutput.findFirst({
       where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), userId },
     });
@@ -585,7 +612,10 @@ router.post("/:id/retry", async (req: Request, res: Response) => {
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
+    const scopeProjectId = requestedProjectId(req);
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     const reset = await db().sharedContentItem.update({
@@ -614,7 +644,10 @@ router.post("/:id/outputs/:outputId/attach-video", async (req: Request, res: Res
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
+    const scopeProjectId = requestedProjectId(req);
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     // Strict IDOR check: verify source outputId belongs to this item and user.
@@ -657,7 +690,10 @@ router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: 
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
+    const scopeProjectId = requestedProjectId(req);
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     const existing = await db().sharedContentOutput.findFirst({
@@ -703,7 +739,10 @@ router.post("/:id/outputs/:outputId/carousel-media", async (req: Request, res: R
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const item = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
+    const scopeProjectId = requestedProjectId(req);
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
     if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     const existing = await db().sharedContentOutput.findFirst({
@@ -778,6 +817,12 @@ router.patch("/:id/outputs/:outputId", async (req: Request, res: Response) => {
   try {
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
+    const scopeProjectId = requestedProjectId(req);
+    const parentItem = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+      select: { id: true },
+    });
+    if (!parentItem) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
     const existing = await db().sharedContentOutput.findFirst({
       where: { id: String(req.params.outputId), sharedItemId: String(req.params.id), userId },
     });
@@ -819,7 +864,10 @@ router.delete("/:id", async (req: Request, res: Response) => {
     const userId = userOfRequest(req);
     if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
 
-    const existing = await db().sharedContentItem.findFirst({ where: { id: String(req.params.id), userId } });
+    const scopeProjectId = requestedProjectId(req);
+    const existing = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
     if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
 
     if (existing.bridgeDir) {

@@ -106,7 +106,10 @@ class _SharedContentQuickPopupState extends ConsumerState<SharedContentQuickPopu
     final id = widget.session.item?.id;
     if (id == null || id.isEmpty) return;
     try {
-      final res = await ref.read(apiClientProvider).get('/api/v1/social-media/shared-content/$id');
+      final res = await ref.read(apiClientProvider).get(
+        '/api/v1/social-media/shared-content/$id',
+        query: {'projectId': widget.session.projectId},
+      );
       if (res['item'] is Map && mounted) {
         final updated = SharedContentItem.fromJson(Map<String, dynamic>.from(res['item'] as Map));
         widget.session.setItem(updated);

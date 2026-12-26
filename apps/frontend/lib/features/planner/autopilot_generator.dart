@@ -168,6 +168,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
           ActiveTaskItem(
             id: 'swarm:$jobId',
             kind: 'calendar_swarm',
+            projectId: widget.project.id,
             title: _name.text.trim().isNotEmpty ? _name.text.trim() : 'Content Calendar Sprint',
             stage: 'Queued on server…',
             progress: 2,
@@ -196,6 +197,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
             ActiveTaskItem(
               id: 'swarm:$id',
               kind: 'calendar_swarm',
+              projectId: widget.project.id,
               title: _name.text.trim().isNotEmpty ? _name.text.trim() : 'Content Calendar Sprint',
               stage: job.stageLabel,
               progress: job.progress,

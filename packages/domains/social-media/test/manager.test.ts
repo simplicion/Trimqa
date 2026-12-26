@@ -32,13 +32,21 @@ function matches(row: Row, where: Row = {}): boolean {
                 if (!(cond as any).in.includes(v)) return false;
                 continue;
             }
+            if ('not' in cond) {
+                if ((cond as any).not === null ? v == null : v === (cond as any).not) return false;
+                continue;
+            }
             if ('gte' in cond || 'lte' in cond) {
                 if (v == null) return false;
                 if ((cond as any).gte && new Date(v) < new Date((cond as any).gte)) return false;
                 if ((cond as any).lte && new Date(v) > new Date((cond as any).lte)) return false;
                 continue;
             }
-            continue; // relation filters are not modelled; callers also scope by userId on the row
+            if (k === 'conversation' && row.conversationId) {
+                const conv = db?.managerConversation?.rows?.find((c) => c.id === row.conversationId);
+                if (!conv || !matches(conv, cond as Row)) return false;
+            }
+            continue;
         }
         if (v !== cond) return false;
     }
@@ -251,4 +259,88 @@ test('video intel: needs text, scoped per tenant, standalone analyses never shar
     assert.equal(a.basis, 'transcript');
     assert.equal(db.postVideoIntelligence.rows.length, 2);
     assert.deepEqual(db.postVideoIntelligence.rows.map((r) => r.userId).sort(), ['A', 'B']);
+});
+
+test('strict project isolation: AI Manager context, conversations, posts, memories, and DMs never leak across same-user projects', async () => {
+    // Same user 'A' owns BOTH 'pA' and 'pB_userA'.
+    db.project.rows.push({ id: 'pB_userA', userId: 'A', name: 'Beta Studio', projectType: 'social_media', deletedAt: null });
+    db.socialAccount.rows.push({ id: 'acc_uA_B', userId: 'A', projectId: 'pB_userA', platform: 'instagram', username: 'beta_handle', isActive: true });
+    db.brandVoiceProfile.rows.push(
+        { id: 'bvA', userId: 'A', projectId: 'pA', brandName: 'SECRET_ALPHA_BRAND', tone: 'Bold', targetAudience: 'Founders' },
+        { id: 'bvB', userId: 'A', projectId: 'pB_userA', brandName: 'BETA_CLEAN_BRAND', tone: 'Calm', targetAudience: 'Creators' },
+    );
+    db.socialPost.rows.push(
+        {
+            id: 'post_alpha_secret',
+            userId: 'A',
+            projectId: 'pA',
+            title: 'ALPHA_ONLY_SECRET_POST',
+            content: 'Alpha secret launch video',
+            status: 'published',
+            publishedAt: new Date(),
+            variants: [],
+        },
+        {
+            id: 'post_beta_visible',
+            userId: 'A',
+            projectId: 'pB_userA',
+            title: 'BETA_VISIBLE_POST',
+            content: 'Beta public post',
+            status: 'published',
+            publishedAt: new Date(),
+            variants: [],
+        },
+    );
+    db.agentMemory.rows.push({
+        id: 'mem_alpha',
+        userId: 'A',
+        projectId: 'pA',
+        kind: 'preference',
+        scope: 'director',
+        key: 'secret_rule',
+        text: 'ALPHA_SECRET_RULE',
+        weight: 10,
+    });
+
+    const convAlpha = await ManagerOrchestratorService.handleUserChat('A', { projectId: 'pA', message: 'Remember ALPHA_SECRET_CONVO' });
+    assert.equal(prompts[0].includes('SECRET_ALPHA_BRAND') || prompts[0].includes('ALPHA_ONLY_SECRET_POST'), true);
+    assert.equal(prompts[0].includes('ALPHA_SECRET_RULE'), true);
+
+    // Cross-project conversation hijack/fetch/rename/delete must 404.
+    await assert.rejects(
+        ManagerOrchestratorService.handleUserChat('A', { projectId: 'pB_userA', conversationId: convAlpha.conversationId, message: 'leak?' }),
+        (e: any) => e.statusCode === 404,
+    );
+    await assert.rejects(
+        ManagerOrchestratorService.getMessages('A', convAlpha.conversationId, 'pB_userA'),
+        (e: any) => e.statusCode === 404,
+    );
+    await assert.rejects(
+        ManagerOrchestratorService.renameConversation('A', convAlpha.conversationId, 'Hacked', 'pB_userA'),
+        (e: any) => e.statusCode === 404,
+    );
+    await assert.rejects(
+        ManagerOrchestratorService.deleteConversation('A', convAlpha.conversationId, 'pB_userA'),
+        (e: any) => e.statusCode === 404,
+    );
+
+    // Chat in pB_userA must see ZERO pA posts, brand, memories, conversations, or DM leads!
+    prompts.length = 0;
+    await ManagerOrchestratorService.handleUserChat('A', { projectId: 'pB_userA', message: 'What do you know about me?' });
+    const promptB = prompts[0];
+    assert.equal(promptB.includes('ALPHA_ONLY_SECRET_POST'), false, 'pA post leaked into pB_userA prompt');
+    assert.equal(promptB.includes('SECRET_ALPHA_BRAND'), false, 'pA brand leaked into pB_userA prompt');
+    assert.equal(promptB.includes('ALPHA_SECRET_RULE'), false, 'pA memory leaked into pB_userA prompt');
+    assert.equal(promptB.includes('ALPHA_SECRET_CONVO'), false, 'pA conversation memory leaked into pB_userA prompt');
+    assert.equal(promptB.includes('lead1'), false, 'pA DM opportunity leaked into pB_userA prompt');
+    assert.equal(promptB.includes('beta_handle'), true, 'pB_userA own social account should be in promptB');
+    assert.equal(promptB.includes('BETA_VISIBLE_POST'), true, 'pB_userA own post should be in promptB');
+
+    // Unscoped chat (no projectId) must load zero cross-project analytics, DMs, videoIntel, or posts.
+    prompts.length = 0;
+    await ManagerOrchestratorService.handleUserChat('A', { message: 'Summarize everything' });
+    const promptUnscoped = prompts[0];
+    assert.equal(promptUnscoped.includes('ALPHA_ONLY_SECRET_POST'), false);
+    assert.equal(promptUnscoped.includes('lead1'), false);
+    assert.equal(promptUnscoped.includes('alpha'), false);
 });

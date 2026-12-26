@@ -103,10 +103,13 @@ EOF
 
 AGENT_EXIT=0
 set +e
+export CI=true
+export NO_COLOR=1
+export TERM=dumb
 case "${AGENT_PROVIDER:-}" in
   CLAUDE_CODE)
     if command -v claude >/dev/null 2>&1; then
-      claude --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")"
+      claude --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")" </dev/null
       AGENT_EXIT=$?
     else
       echo "ERROR: claude CLI is not installed in sandbox image." >&2
@@ -115,7 +118,7 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   ANTIGRAVITY)
     if command -v agy >/dev/null 2>&1; then
-      agy --no-server --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")"
+      agy --no-server --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")" </dev/null
       AGENT_EXIT=$?
     else
       echo "ERROR: agy (Google Antigravity CLI) is not installed in sandbox image." >&2
@@ -124,7 +127,7 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   DEVIN)
     if command -v devin >/dev/null 2>&1; then
-      devin --respect-workspace-trust false -p "$(cat "$PROMPT_FILE")"
+      devin --respect-workspace-trust false -p "$(cat "$PROMPT_FILE")" </dev/null
       AGENT_EXIT=$?
     else
       echo "ERROR: devin CLI is not installed in sandbox image." >&2

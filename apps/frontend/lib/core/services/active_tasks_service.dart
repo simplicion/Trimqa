@@ -22,6 +22,7 @@ class ActiveTaskItem {
     required this.progress,
     required this.status,
     required this.updatedAt,
+    this.projectId,
     this.route,
     this.errorMessage,
   });
@@ -33,6 +34,7 @@ class ActiveTaskItem {
   final int progress; // 0..100
   final ActiveTaskStatus status;
   final DateTime updatedAt;
+  final String? projectId;
   final String? route;
   final String? errorMessage;
 
@@ -42,6 +44,7 @@ class ActiveTaskItem {
     int? progress,
     ActiveTaskStatus? status,
     DateTime? updatedAt,
+    String? projectId,
     String? route,
     String? errorMessage,
   }) =>
@@ -53,6 +56,7 @@ class ActiveTaskItem {
         progress: progress ?? this.progress,
         status: status ?? this.status,
         updatedAt: updatedAt ?? this.updatedAt,
+        projectId: projectId ?? this.projectId,
         route: route ?? this.route,
         errorMessage: errorMessage ?? this.errorMessage,
       );
@@ -132,6 +136,38 @@ class ActiveTasksNotifier extends StateNotifier<List<ActiveTaskItem>> {
   void clearFinished() {
     state = state.where((t) => t.status == ActiveTaskStatus.running).toList();
   }
+
+  /// Strict project isolation: when an active project is selected, return ONLY tasks belonging to that project.
+  List<ActiveTaskItem> forProject(String? projectId) {
+    if (projectId == null || projectId.isEmpty) return state;
+    return state.where((t) => t.projectId == projectId).toList();
+  }
+}
+
+const Set<String> kAccountLevelNotificationTypes = {
+  'trial_active',
+  'trial_expired',
+  'billing_activated',
+  'subscription_expired',
+};
+
+List<ActiveTaskItem> filterTasksForProject(List<ActiveTaskItem> tasks, String? activeProjectId) {
+  if (activeProjectId == null || activeProjectId.isEmpty) return tasks;
+  return tasks.where((t) => t.projectId == activeProjectId).toList();
+}
+
+List<ServerNotificationItem> filterNotificationsForProject(
+  List<ServerNotificationItem> notifications,
+  String? activeProjectId,
+) {
+  if (activeProjectId == null || activeProjectId.isEmpty) return notifications;
+  return notifications
+      .where(
+        (n) =>
+            n.projectId == activeProjectId ||
+            (n.projectId == null && kAccountLevelNotificationTypes.contains(n.type)),
+      )
+      .toList();
 }
 
 final activeTasksProvider = StateNotifierProvider<ActiveTasksNotifier, List<ActiveTaskItem>>(
@@ -146,6 +182,7 @@ class ServerNotificationItem {
     required this.message,
     required this.isRead,
     required this.createdAt,
+    this.projectId,
     this.link,
   });
 
@@ -155,6 +192,7 @@ class ServerNotificationItem {
   final String message;
   final bool isRead;
   final DateTime createdAt;
+  final String? projectId;
   final String? link;
 
   IconData get icon => switch (type) {
@@ -215,8 +253,11 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
       }
     });
     ref.listenManual(activeProjectProvider, (prev, next) {
-      if (prev?.valueOrNull?.id != next.valueOrNull?.id && next.valueOrNull != null) {
-        unawaited(_pollOnce());
+      if (prev?.valueOrNull?.id != next.valueOrNull?.id) {
+        ref.read(serverNotificationsProvider.notifier).state = const [];
+        if (next.valueOrNull != null) {
+          unawaited(_pollOnce());
+        }
       }
     });
   }
@@ -265,6 +306,7 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
               notifier.upsert(ActiveTaskItem(
                 id: 'shared:$id',
                 kind: 'shared_content',
+                projectId: project.id,
                 title: title,
                 stage: stage,
                 progress: progress,
@@ -311,6 +353,7 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
             notifier.upsert(ActiveTaskItem(
               id: 'swarm:$activeJobId',
               kind: 'calendar_swarm',
+              projectId: project.id,
               title: 'Content Calendar Sprint',
               stage: job.stageLabel,
               progress: job.progress,
@@ -331,14 +374,18 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
         }
       }
 
-      // 3) Hydrate server Notification Center items scoped strictly to the signed-in user (and active project)
+      // 3) Hydrate server Notification Center items scoped strictly to the signed-in user and active project
       try {
         final notifRes = await api.get(
           '/api/v1/social-media/notifications',
           query: {'limit': '25', if (project != null) 'projectId': project.id},
         );
+        // Prevent slower Project A responses from overwriting Project B after a quick project switch.
+        if (!mounted || ref.read(activeProjectProvider).valueOrNull?.id != project?.id) {
+          return;
+        }
         final rawItems = notifRes['items'];
-        final parsed = rawItems is List
+        final rawParsed = rawItems is List
             ? rawItems
                 .whereType<Map>()
                 .map((m) => ServerNotificationItem(
@@ -348,10 +395,12 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
                       message: (m['message'] ?? '').toString(),
                       isRead: m['isRead'] == true,
                       createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
+                      projectId: m['projectId']?.toString(),
                       link: m['link']?.toString(),
                     ))
                 .toList()
             : <ServerNotificationItem>[];
+        final parsed = filterNotificationsForProject(rawParsed, project?.id);
         final billing = session.entitlement.creatorBilling;
         if (billing?.isTrial == true &&
             (billing?.trialDaysRemaining ?? 0) > 0 &&
@@ -382,8 +431,11 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
   Widget build(BuildContext context) {
     // Re-hydrate immediately after sign-in or project switch.
     ref.listen(activeProjectProvider, (prev, next) {
-      if (next.valueOrNull != null && prev?.valueOrNull?.id != next.valueOrNull?.id) {
-        unawaited(_pollOnce());
+      if (prev?.valueOrNull?.id != next.valueOrNull?.id) {
+        ref.read(serverNotificationsProvider.notifier).state = const [];
+        if (next.valueOrNull != null) {
+          unawaited(_pollOnce());
+        }
       }
     });
     return widget.child;
@@ -396,8 +448,9 @@ class LiveTasksAppBarButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tasks = ref.watch(activeTasksProvider);
-    final notifications = ref.watch(serverNotificationsProvider);
+    final activeProjectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+    final tasks = filterTasksForProject(ref.watch(activeTasksProvider), activeProjectId);
+    final notifications = filterNotificationsForProject(ref.watch(serverNotificationsProvider), activeProjectId);
     final unreadCount = notifications.where((n) => !n.isRead).length;
     final running = tasks.where((t) => t.status == ActiveTaskStatus.running).toList();
     final failed = tasks.where((t) => t.status == ActiveTaskStatus.failed).toList();
@@ -471,8 +524,10 @@ class ActiveTasksSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tasks = ref.watch(activeTasksProvider);
-    final notifications = ref.watch(serverNotificationsProvider);
+    final activeProjectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+    final tasks = filterTasksForProject(ref.watch(activeTasksProvider), activeProjectId);
+    final allNotifications = ref.watch(serverNotificationsProvider);
+    final notifications = filterNotificationsForProject(allNotifications, activeProjectId);
     final hasUnread = notifications.any((n) => !n.isRead);
     final hasFinished = tasks.any((t) => t.status != ActiveTaskStatus.running);
 
@@ -492,9 +547,15 @@ class ActiveTasksSheet extends ConsumerWidget {
                   TextButton(
                     onPressed: () async {
                       try {
-                        await ref.read(apiClientProvider).post('/api/v1/social-media/notifications/read', body: {'all': true});
+                        await ref.read(apiClientProvider).post(
+                          '/api/v1/social-media/notifications/read',
+                          body: {
+                            'all': true,
+                            if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
+                          },
+                        );
                         ref.read(serverNotificationsProvider.notifier).state = [
-                          for (final n in notifications)
+                          for (final n in allNotifications)
                             ServerNotificationItem(
                               id: n.id,
                               type: n.type,
@@ -502,6 +563,7 @@ class ActiveTasksSheet extends ConsumerWidget {
                               message: n.message,
                               isRead: true,
                               createdAt: n.createdAt,
+                              projectId: n.projectId,
                               link: n.link,
                             ),
                         ];
@@ -687,7 +749,10 @@ class ActiveTasksSheet extends ConsumerWidget {
                                         try {
                                           await ref.read(apiClientProvider).post(
                                             '/api/v1/social-media/shared-content/$itemId/retry',
-                                            body: {},
+                                            body: {
+                                              if ((t.projectId ?? activeProjectId) != null)
+                                                'projectId': t.projectId ?? activeProjectId,
+                                            },
                                           );
                                           ref.read(activeTasksProvider.notifier).upsert(
                                                 t.copyWith(

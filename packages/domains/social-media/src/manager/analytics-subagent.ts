@@ -53,16 +53,16 @@ export class AnalyticsSubagent {
             ? await Promise.all([
                   db.socialPostVariant.groupBy({
                       by: ['socialAccountId'],
-                      where: { socialAccountId: { in: ids }, publishStatus: 'published', publishedAt: { gte: startOfMonth }, post: { userId } },
+                      where: { socialAccountId: { in: ids }, publishStatus: 'published', publishedAt: { gte: startOfMonth }, post: { userId, ...(projectId ? { projectId } : {}) } },
                       _count: { _all: true },
                   }),
                   db.socialInteractionLog.groupBy({
                       by: ['socialAccountId'],
-                      where: { userId, socialAccountId: { in: ids }, createdAt: { gte: startOfMonth } },
+                      where: { userId, ...(projectId ? { projectId } : {}), socialAccountId: { in: ids }, createdAt: { gte: startOfMonth } },
                       _count: { _all: true },
                   }),
                   db.socialPostVariant.findMany({
-                      where: { socialAccountId: { in: ids }, publishStatus: 'published' },
+                      where: { socialAccountId: { in: ids }, publishStatus: 'published', ...(projectId ? { post: { userId, projectId } } : {}) },
                       select: { socialAccountId: true, platformMeta: true },
                   }).catch(() => []),
               ])

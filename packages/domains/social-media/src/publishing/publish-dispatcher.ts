@@ -539,6 +539,7 @@ export class PublishDispatcher {
                         await db.notification.create({
                             data: {
                                 userId: post.createdById,
+                                projectId: post.projectId ?? null,
                                 type: 'auto_post_failed',
                                 title: `Auto-Post paused: reconnect ${platform}`,
                                 message: `Your ${platform} connection expired. Reconnect it in Social Accounts and save Automation to resume.`,
@@ -699,6 +700,7 @@ export class PublishDispatcher {
         await db.notification.create({
             data: {
                 userId: post.createdById,
+                projectId: post.projectId ?? null,
                 type: 'auto_post_published',
                 title: status === 'published' ? `Auto-Posted ${kindLabel}: ${label}` : `Partly Auto-Posted ${kindLabel}: ${label}`,
                 message: livePlatforms.length
@@ -723,6 +725,7 @@ export class PublishDispatcher {
         await db.notification.create({
             data: {
                 userId: post.createdById,
+                projectId: post.projectId ?? null,
                 type: 'social_publish_failed',
                 title: status === 'partially_published' ? `Partly published: ${label}` : `Publishing failed: ${label}`,
                 message: `${reasons}. Open the post to fix it and retry.`.slice(0, 1000),

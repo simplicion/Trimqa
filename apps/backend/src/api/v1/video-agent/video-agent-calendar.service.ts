@@ -163,12 +163,13 @@ async function defaultLoadBrand(projectId: string | null | undefined, userId: st
 async function writeNotification(
     db: any,
     pushFn: typeof sendPushToUser,
-    opts: { userId: string; type: string; title: string; message: string; link?: string; pushData?: Record<string, string> }
+    opts: { userId: string; projectId?: string | null; type: string; title: string; message: string; link?: string; pushData?: Record<string, string> }
 ) {
     await db.notification
         ?.create({
             data: {
                 userId: opts.userId,
+                projectId: opts.projectId ?? null,
                 type: opts.type,
                 title: opts.title.slice(0, 180),
                 message: opts.message.slice(0, 1000),
@@ -183,6 +184,7 @@ async function writeNotification(
         body: opts.message,
         data: {
             type: opts.type,
+            ...(opts.projectId ? { projectId: String(opts.projectId) } : {}),
             ...(opts.pushData || {}),
         },
     }).catch(() => null);
@@ -859,6 +861,7 @@ async function queueVideoAutomationRender(
         });
         await writeNotification(db, pushFn, {
             userId: row.userId,
+            projectId: row.projectId ?? null,
             type: 'auto_post_quota_paused',
             title: 'AI Auto Post paused — credits exhausted',
             message: `Paused "${piece.headline || 'Scheduled video'}" cleanly (no silent provider switch). Link a new ${provider} ID or wait for quota reset.`,
@@ -1065,6 +1068,7 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
             });
             await writeNotification(db, pushFn, {
                 userId: row.userId,
+                projectId: row.projectId ?? null,
                 type: 'auto_post_failed',
                 title: 'AI Auto Post paused — account disconnected',
                 message: `Reconnect your social account so "${piece.headline || 'Scheduled item'}" can publish cleanly.`,
@@ -1221,6 +1225,7 @@ export async function handleCalendarVideoOutcome(
 
     await writeNotification(db, pushFn, {
         userId: job.userId,
+        projectId: automation.projectId ?? job.projectId ?? null,
         type: holdDelayed ? 'auto_post_delayed_ready' : 'auto_post_ready',
         title: holdDelayed ? 'Delayed AI video is ready to publish' : 'AI video ready & saved for schedule',
         message: holdDelayed
@@ -1278,6 +1283,7 @@ export async function publishDueCalendarPosts(deps: CalendarEngineDeps = {}) {
         });
         await writeNotification(db, pushFn, {
             userId: row.userId,
+            projectId: row.projectId ?? null,
             type: 'auto_post_delayed',
             title: 'Scheduled post delayed',
             message: `"${row.calendarPiece?.headline || 'Scheduled item'}" was still finishing at ${row.postingTime}. You will be notified as soon as it is ready.`,
@@ -1342,6 +1348,7 @@ export async function publishDueCalendarPosts(deps: CalendarEngineDeps = {}) {
                 const links = Object.keys(result.publishedLinks || {});
                 await writeNotification(db, pushFn, {
                     userId: row.userId,
+                    projectId: row.projectId ?? null,
                     type: 'auto_post_published',
                     title: 'Auto-posted live!',
                     message: `"${post?.title || row.calendarPiece?.headline || 'Your content'}" is live${links.length ? ` on ${links.join(', ')}` : ''}.`,
@@ -1378,6 +1385,7 @@ export async function publishDueCalendarPosts(deps: CalendarEngineDeps = {}) {
                     });
                     await writeNotification(db, pushFn, {
                         userId: row.userId,
+                        projectId: row.projectId ?? null,
                         type: 'auto_post_failed',
                         title: 'Scheduled auto-post failed',
                         message: String(result.message || 'Could not publish scheduled post.'),
@@ -1489,6 +1497,7 @@ export async function reconcileReadyToPostAutomations(deps: CalendarEngineDeps =
                 : 'connected socials';
             await writeNotification(db, pushFn, {
                 userId: row.userId,
+                projectId: row.projectId ?? null,
                 type: 'auto_post_published',
                 title: 'Auto-posted live!',
                 message: `"${post.title || 'Your scheduled content'}" has been posted to ${platList}.`,
@@ -1513,6 +1522,7 @@ export async function reconcileReadyToPostAutomations(deps: CalendarEngineDeps =
             });
             await writeNotification(db, pushFn, {
                 userId: row.userId,
+                projectId: row.projectId ?? null,
                 type: 'auto_post_failed',
                 title: 'Auto-post failed',
                 message: errMsg,

@@ -16,26 +16,11 @@ class VaultStorageService {
   static const _legacyMockFolderIds = {'folder-reels', 'folder-hooks', 'folder-broll'};
   static const _legacyMockItemIds = {'item-hook-1', 'item-hashtag-1', 'item-script-1'};
 
-  String? _findMigratedValue(SharedPreferences prefs, String prefix, String projectSuffix) {
-    for (final k in prefs.getKeys()) {
-      if (k.startsWith(prefix) && k.endsWith(projectSuffix)) {
-        final v = prefs.getString(k);
-        if (v != null && v.isNotEmpty) return v;
-      }
-    }
-    return null;
-  }
-
   Future<List<VaultFolder>> loadFolders({String? userId, String? projectId}) async {
     final prefs = await SharedPreferences.getInstance();
     var raw = prefs.getString(_folderKey(userId, projectId));
     if (raw == null || raw.isEmpty) {
       raw = prefs.getString(_folderLegacyKey(userId, projectId));
-    }
-    if (raw == null || raw.isEmpty) {
-      final p = projectId ?? 'global';
-      raw = _findMigratedValue(prefs, '180_vault_folders_', '_${p}_v3') ??
-          _findMigratedValue(prefs, '180_vault_folders_', '_${p}_v2');
     }
     if (raw == null || raw.isEmpty) return const [];
     try {
@@ -61,11 +46,6 @@ class VaultStorageService {
     var raw = prefs.getString(_itemsKey(userId, projectId));
     if (raw == null || raw.isEmpty) {
       raw = prefs.getString(_itemsLegacyKey(userId, projectId));
-    }
-    if (raw == null || raw.isEmpty) {
-      final p = projectId ?? 'global';
-      raw = _findMigratedValue(prefs, '180_vault_items_', '_${p}_v3') ??
-          _findMigratedValue(prefs, '180_vault_items_', '_${p}_v2');
     }
     if (raw == null || raw.isEmpty) return const [];
     try {

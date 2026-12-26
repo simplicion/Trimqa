@@ -48,6 +48,18 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _restoreLatestConversation(_effectiveProjectId));
   }
 
+  @override
+  void didUpdateWidget(covariant ManagerCopilotSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.projectId != widget.projectId) {
+      setState(() {
+        _conversationId = null;
+        _resetToGreeting();
+      });
+      _restoreLatestConversation(_effectiveProjectId);
+    }
+  }
+
   void _resetToGreeting() {
     _messages
       ..clear()
@@ -56,7 +68,7 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
 
   Future<void> _loadConversation(String id) async {
     try {
-      final rows = await ref.read(socialApiProvider).getManagerMessages(id);
+      final rows = await ref.read(socialApiProvider).getManagerMessages(id, projectId: _effectiveProjectId);
       if (!mounted) return;
       if (rows.isEmpty) {
         setState(() {
@@ -612,7 +624,7 @@ class _ManagerHistorySheetState extends ConsumerState<_ManagerHistorySheet> {
     final next = await promptText(context, title: 'Rename chat', label: 'Title', initial: current, action: 'Save');
     if (next == null || next.trim().isEmpty || !mounted) return;
     try {
-      await ref.read(socialApiProvider).renameManagerConversation(id, next.trim());
+      await ref.read(socialApiProvider).renameManagerConversation(id, next.trim(), projectId: widget.projectId);
       await _load();
     } catch (e) {
       if (mounted) showError(context, e);
@@ -630,7 +642,7 @@ class _ManagerHistorySheetState extends ConsumerState<_ManagerHistorySheet> {
     );
     if (!ok || !mounted) return;
     try {
-      await ref.read(socialApiProvider).deleteManagerConversation(id);
+      await ref.read(socialApiProvider).deleteManagerConversation(id, projectId: widget.projectId);
       widget.onDeleted(id);
       await _load();
     } catch (e) {

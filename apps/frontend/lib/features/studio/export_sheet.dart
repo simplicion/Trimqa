@@ -76,11 +76,13 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
     final exp = c.export;
     if (exp != null) {
       final tasks = ref.read(activeTasksProvider.notifier);
+      final activeProjectId = ref.read(activeProjectProvider).valueOrNull?.id;
       final taskId = 'export:${c.draftId ?? 'studio'}';
       if (exp.error != null) {
         tasks.upsert(ActiveTaskItem(
           id: taskId,
           kind: 'video_export',
+          projectId: activeProjectId,
           title: 'Video Export',
           stage: 'Failed',
           progress: 0,
@@ -94,6 +96,7 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
         tasks.upsert(ActiveTaskItem(
           id: taskId,
           kind: 'video_export',
+          projectId: activeProjectId,
           title: 'Video Export',
           stage: exp.stage.isNotEmpty ? exp.stage : 'Rendering…',
           progress: (exp.progress * 100).round().clamp(0, 99),

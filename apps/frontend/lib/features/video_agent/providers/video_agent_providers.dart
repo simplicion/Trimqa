@@ -294,6 +294,7 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
     ActiveTaskItem(
       id: 'video:$tempId',
       kind: 'video_export',
+      projectId: projectId,
       title: 'AI 2D Video',
       stage: initialJob.progressMessage!,
       progress: initialJob.progressPercent,
@@ -316,6 +317,7 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
         ActiveTaskItem(
           id: 'video:$tempId',
           kind: 'video_export',
+          projectId: projectId,
           title: 'AI 2D Video',
           stage: stage,
           progress: pct,

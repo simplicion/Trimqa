@@ -982,18 +982,28 @@ class SocialApi {
     return jList(r['conversations'], (m) => m);
   }
 
-  Future<List<Map<String, dynamic>>> getManagerMessages(String conversationId) async {
-    final r = await _api.get('$base/manager/conversations/$conversationId/messages');
+  Future<List<Map<String, dynamic>>> getManagerMessages(String conversationId, {String? projectId}) async {
+    final r = await _api.get(
+      '$base/manager/conversations/$conversationId/messages',
+      query: compact({'projectId': projectId}),
+    );
     return jList(r['messages'], (m) => m);
   }
 
-  Future<Map<String, dynamic>> renameManagerConversation(String conversationId, String title) async {
-    final r = await _api.patch('$base/manager/conversations/$conversationId', body: {'title': title});
+  Future<Map<String, dynamic>> renameManagerConversation(String conversationId, String title, {String? projectId}) async {
+    final r = await _api.patch(
+      '$base/manager/conversations/$conversationId',
+      body: compact({'title': title, 'projectId': projectId}),
+    );
     return jMap(r['conversation']);
   }
 
-  Future<void> deleteManagerConversation(String conversationId) =>
-      _api.delete('$base/manager/conversations/$conversationId');
+  Future<void> deleteManagerConversation(String conversationId, {String? projectId}) =>
+      _api.delete(
+        projectId != null && projectId.isNotEmpty
+            ? '$base/manager/conversations/$conversationId?projectId=${Uri.encodeComponent(projectId)}'
+            : '$base/manager/conversations/$conversationId',
+      );
 
   Future<Map<String, dynamic>> getManagerCalendarStatus(String projectId) async {
     final r = await _api.get('$base/manager/calendar-status', query: {'projectId': projectId});

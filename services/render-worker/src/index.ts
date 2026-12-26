@@ -10,11 +10,77 @@ const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || 1));
 const MAX_ACTIVE_PER_USER = Math.max(1, Number(process.env.MAX_ACTIVE_RENDERS_PER_USER || 2));
+const MAX_ACTIVE_PER_PROJECT = 1;
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.RENDER_POLL_INTERVAL_MS || 3000));
+const ORPHAN_CHECK_INTERVAL_MS = 60_000;
+const ORPHAN_ACTIVE_GRACE_MS = 90_000;
 const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
 
 let activeJobs = 0;
 let shuttingDown = false;
+let scheduleTickRef: (() => void) | null = null;
+let redisPubClient: Redis | null = null;
+
+function providerDisplayName(provider: string): string {
+    switch (String(provider || '').toUpperCase()) {
+        case 'CLAUDE_CODE':
+            return 'Claude Code';
+        case 'ANTIGRAVITY':
+            return 'Google Antigravity';
+        case 'DEVIN':
+            return 'Devin';
+        default:
+            return String(provider || 'AI Engine');
+    }
+}
+
+function projectScopeKey(userId: string, projectId?: string | null): string {
+    return `${userId}:${String(projectId || '').trim()}`;
+}
+
+function isAccountQuotaActivelyExhausted(
+    acc: { quotaExhaustedAt?: Date | string | null; quotaResetAt?: Date | string | null } | null | undefined,
+    now: Date = new Date()
+): boolean {
+    if (!acc || !acc.quotaExhaustedAt) return false;
+    if (!acc.quotaResetAt) return true;
+    const resetMs = new Date(acc.quotaResetAt).getTime();
+    return Number.isFinite(resetMs) && resetMs > now.getTime();
+}
+
+function pickBestConnectedFallback(
+    accounts: any[],
+    excludedIds: Set<string>,
+    now: Date
+): any | null {
+    const eligible = accounts.filter(
+        (a) =>
+            a &&
+            a.status === 'CONNECTED' &&
+            !excludedIds.has(String(a.id)) &&
+            !isAccountQuotaActivelyExhausted(a, now)
+    );
+    if (eligible.length === 0) return null;
+    eligible.sort((a, b) => {
+        const aNeverExhausted = !a.quotaExhaustedAt ? 0 : 1;
+        const bNeverExhausted = !b.quotaExhaustedAt ? 0 : 1;
+        if (aNeverExhausted !== bNeverExhausted) return aNeverExhausted - bNeverExhausted;
+        if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
+        const rank = (p: string) => (p === 'ANTIGRAVITY' ? 0 : p === 'CLAUDE_CODE' ? 1 : 2);
+        return rank(String(a.provider)) - rank(String(b.provider));
+    });
+    return eligible[0];
+}
+
+export async function pushRenderJobWakeup(jobId: string): Promise<void> {
+    try {
+        if (redisPubClient && redisPubClient.status === 'ready') {
+            await redisPubClient.rpush(RENDER_QUEUE_KEY, jobId);
+        }
+    } catch {
+        // DB polling tick handles wakeup cleanly as fallback
+    }
+}
 
 async function notifyBackend(jobId: string): Promise<void> {
     const baseUrl = (process.env.BACKEND_INTERNAL_URL || '').trim().replace(/\/+$/, '');
@@ -30,42 +96,197 @@ async function notifyBackend(jobId: string): Promise<void> {
     }
 }
 
-async function claimNextJob(): Promise<any | null> {
-    const candidates: any[] = await prisma.videoRenderJob.findMany({
+export async function tryFailoverProjectJobOnQuota(
+    db: any,
+    job: any,
+    opts: {
+        resetAt?: Date | null;
+        exhaustedMessage: string;
+        partialBundleKey?: string | null;
+        logsSnippet?: string | null;
+        now?: Date;
+    }
+): Promise<{ switched: boolean; nextProvider?: string; nextAccountId?: string }> {
+    const now = opts.now ?? new Date();
+    const scopedProjectId = String(job.projectId || '').trim();
+
+    if (job.agentAccountId) {
+        await db.userVideoAgentAccount
+            .update({
+                where: { id: job.agentAccountId },
+                data: {
+                    quotaExhaustedAt: now,
+                    quotaResetAt: opts.resetAt ?? null,
+                    lastQuotaMessage: opts.exhaustedMessage,
+                    lastError: opts.exhaustedMessage,
+                },
+            })
+            .catch(() => {});
+    }
+
+    const inst =
+        job.instructions && typeof job.instructions === 'object'
+            ? { ...(job.instructions as Record<string, any>) }
+            : {};
+    const prevTried: string[] = Array.isArray(inst.triedAccountIds)
+        ? inst.triedAccountIds.map((x: unknown) => String(x)).filter(Boolean)
+        : [];
+    const triedSet = new Set<string>([...prevTried, ...(job.agentAccountId ? [String(job.agentAccountId)] : [])]);
+
+    const projectAccounts: any[] =
+        (await db.userVideoAgentAccount
+            .findMany({
+                where: {
+                    userId: job.userId,
+                    projectId: scopedProjectId,
+                    status: 'CONNECTED',
+                },
+            })
+            .catch(() => [])) || [];
+
+    const fallback = pickBestConnectedFallback(projectAccounts, triedSet, now);
+    if (!fallback) {
+        return { switched: false };
+    }
+
+    const prevHistory = Array.isArray(inst.failoverHistory) ? inst.failoverHistory : [];
+    const nextBundleKey = opts.partialBundleKey || job.sourceBundleKey || null;
+    const prevProvider = job.provider;
+    const fromLabel = providerDisplayName(prevProvider);
+    const toLabel = providerDisplayName(fallback.provider);
+    const switchMessage = `Switched to ${toLabel} (${fromLabel} credits exhausted) — resuming automatically...`;
+
+    await db.videoRenderJob.update({
+        where: { id: job.id },
+        data: {
+            status: 'QUEUED',
+            agentAccountId: fallback.id,
+            provider: fallback.provider,
+            errorCode: null,
+            errorMessage: null,
+            completedAt: null,
+            ...(nextBundleKey ? { sourceBundleKey: nextBundleKey } : {}),
+            ...(opts.logsSnippet ? { logsSnippet: opts.logsSnippet } : {}),
+            progressPercent: Math.max(8, Number(job.progressPercent || 0)),
+            progressMessage: switchMessage,
+            instructions: {
+                ...inst,
+                resumeCheckpoint: Boolean(nextBundleKey),
+                failoverFromAccountId: job.agentAccountId || null,
+                triedAccountIds: Array.from(triedSet),
+                failoverHistory: [
+                    ...prevHistory,
+                    {
+                        fromProvider: prevProvider,
+                        fromAccountId: job.agentAccountId || null,
+                        toProvider: fallback.provider,
+                        toAccountId: fallback.id,
+                        reason: 'AGENT_QUOTA_REACHED',
+                        at: now.toISOString(),
+                    },
+                ],
+            },
+        },
+    });
+
+    await pushRenderJobWakeup(job.id);
+    console.log(`[render-worker] Auto-failover for job ${job.id} (${scopedProjectId || 'default'}): ${prevProvider} -> ${fallback.provider}`);
+    return { switched: true, nextProvider: String(fallback.provider), nextAccountId: String(fallback.id) };
+}
+
+export async function claimNextEligibleJob(
+    db: any,
+    opts: { maxActivePerUser?: number; now?: Date } = {}
+): Promise<any | null> {
+    const now = opts.now ?? new Date();
+    const maxPerUser = opts.maxActivePerUser ?? MAX_ACTIVE_PER_USER;
+
+    const candidates: any[] = await db.videoRenderJob.findMany({
         where: { status: 'QUEUED' },
-        orderBy: { queuedAt: 'asc' },
-        take: 25,
+        orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
+        take: 50,
     });
     if (!candidates || candidates.length === 0) return null;
 
-    // Count actively rendering jobs per user so each user runs at most MAX_ACTIVE_PER_USER (2)
-    // concurrently, while additional jobs stay cleanly Pending (`QUEUED`) until a slot opens.
-    const activeRows: Array<{ userId: string }> = await prisma.videoRenderJob.findMany({
+    // Count actively rendering jobs strictly per project (max 1 active build per project)
+    // AND per user so multiple projects can progress while a single project stays strictly FIFO.
+    const activeRows: Array<{ userId: string; projectId?: string | null }> = await db.videoRenderJob.findMany({
         where: { status: { in: RUNNING_STATUSES } },
-        select: { userId: true },
+        select: { userId: true, projectId: true },
     });
     const activeByUser = new Map<string, number>();
+    const activeByProject = new Map<string, number>();
     for (const r of activeRows) {
         activeByUser.set(r.userId, (activeByUser.get(r.userId) || 0) + 1);
+        const pKey = projectScopeKey(r.userId, r.projectId);
+        activeByProject.set(pKey, (activeByProject.get(pKey) || 0) + 1);
     }
 
-    const eligible = candidates.find((c) => (activeByUser.get(c.userId) || 0) < MAX_ACTIVE_PER_USER);
-    if (!eligible) return null;
+    for (const candidate of candidates) {
+        const pKey = projectScopeKey(candidate.userId, candidate.projectId);
+        if ((activeByProject.get(pKey) || 0) >= MAX_ACTIVE_PER_PROJECT) {
+            continue;
+        }
+        if ((activeByUser.get(candidate.userId) || 0) >= maxPerUser) {
+            continue;
+        }
 
-    // Atomic claim so multiple workers never run the same job twice
-    const claimed = await prisma.videoRenderJob.updateMany({
-        where: { id: eligible.id, status: 'QUEUED' },
-        data: {
-            status: 'PREPARING_SANDBOX',
-            startedAt: new Date(),
-            attemptCount: { increment: 1 },
-            progressPercent: 5,
-            progressMessage: 'Starting your video...',
-        },
-    });
-    if (claimed.count === 0) return null;
+        // Before spinning up Docker, check if target account is connected and non-exhausted;
+        // if exhausted, auto-switch inside the SAME project before starting.
+        const currentAcc = candidate.agentAccountId
+            ? await db.userVideoAgentAccount.findUnique({ where: { id: candidate.agentAccountId } }).catch(() => null)
+            : null;
+        if (!currentAcc || currentAcc.status !== 'CONNECTED' || isAccountQuotaActivelyExhausted(currentAcc, now)) {
+            const switched = await tryFailoverProjectJobOnQuota(db, candidate, {
+                resetAt: currentAcc?.quotaResetAt ? new Date(currentAcc.quotaResetAt) : null,
+                exhaustedMessage:
+                    currentAcc?.lastQuotaMessage ||
+                    `${providerDisplayName(candidate.provider)} credits exhausted.`,
+                now,
+            });
+            if (!switched.switched) {
+                // No available fallback in this project right now: mark FAILED cleanly so it doesn't block queued jobs from other providers
+                await db.videoRenderJob.updateMany({
+                    where: { id: candidate.id, status: 'QUEUED' },
+                    data: {
+                        status: 'FAILED',
+                        errorCode: !currentAcc || currentAcc.status !== 'CONNECTED' ? 'AGENT_NOT_CONNECTED' : 'AGENT_QUOTA_REACHED',
+                        errorMessage: !currentAcc || currentAcc.status !== 'CONNECTED'
+                            ? 'Linked AI engine was disconnected. Reconnect to continue.'
+                            : 'All connected AI engines in this project have exhausted credits.',
+                        progressMessage: 'Credits exhausted across project engines.',
+                        completedAt: now,
+                    },
+                });
+                continue;
+            }
+            // Reload updated candidate so claim runs with fallback provider/account
+            const updatedCandidate = await db.videoRenderJob.findUnique({ where: { id: candidate.id } }).catch(() => null);
+            if (!updatedCandidate || updatedCandidate.status !== 'QUEUED') continue;
+            Object.assign(candidate, updatedCandidate);
+        }
 
-    return prisma.videoRenderJob.findUnique({ where: { id: eligible.id } });
+        // Atomic claim so concurrent ticks/workers never double-claim
+        const claimed = await db.videoRenderJob.updateMany({
+            where: { id: candidate.id, status: 'QUEUED' },
+            data: {
+                status: 'PREPARING_SANDBOX',
+                startedAt: now,
+                attemptCount: { increment: 1 },
+                progressPercent: Math.max(5, Number(candidate.progressPercent || 0)),
+                progressMessage: `Building with ${providerDisplayName(candidate.provider)}...`,
+            },
+        });
+        if (claimed.count === 0) continue;
+
+        return db.videoRenderJob.findUnique({ where: { id: candidate.id } });
+    }
+
+    return null;
+}
+
+async function claimNextJob(): Promise<any | null> {
+    return claimNextEligibleJob(prisma);
 }
 
 async function processJob(job: any): Promise<void> {
@@ -234,17 +455,16 @@ async function processJob(job: any): Promise<void> {
             const waitLabel = quotaInfo.humanWaitLabel ? ` Resets in ${quotaInfo.humanWaitLabel}.` : '';
             progressMessage = `AI credits exhausted.${waitLabel} Connect another account to continue from saved progress.`;
             userErrorMessage = progressMessage;
-            await prisma.userVideoAgentAccount
-                .update({
-                    where: { id: job.agentAccountId },
-                    data: {
-                        quotaExhaustedAt: new Date(),
-                        quotaResetAt: quotaInfo.resetAt,
-                        lastQuotaMessage: progressMessage,
-                        lastError: progressMessage,
-                    },
-                })
-                .catch(() => {});
+
+            const failover = await tryFailoverProjectJobOnQuota(prisma, job, {
+                resetAt: quotaInfo.resetAt,
+                exhaustedMessage: progressMessage,
+                partialBundleKey,
+                logsSnippet,
+            }).catch(() => ({ switched: false }));
+            if (failover.switched) {
+                return;
+            }
         } else if (lower.includes('unauthorized') || lower.includes('login') || lower.includes('authentication')) {
             errorCode = 'AGENT_AUTH_EXPIRED';
             progressMessage = 'Your linked AI account session expired. Please reconnect in AI 2D Studio.';
@@ -273,56 +493,84 @@ async function processJob(job: any): Promise<void> {
         await notifyBackend(job.id);
     } finally {
         activeJobs--;
+        scheduleTickRef?.();
     }
 }
 
-async function recoverOrphanedJobs(): Promise<void> {
-    try {
-        const runningNames = await new Promise<Set<string>>((resolve) => {
-            execFile('docker', ['ps', '--format', '{{.Names}}'], { timeout: 5000 }, (err, stdout) => {
-                if (err) {
-                    resolve(new Set());
-                    return;
-                }
-                const set = new Set(
+export async function recoverOrphanedJobsWithDeps(
+    db: any,
+    listRunningContainers: () => Promise<Set<string>>,
+    options: { graceMs?: number; now?: Date; onRecovered?: () => void } = {}
+): Promise<number> {
+    const now = options.now ?? new Date();
+    const graceMs = options.graceMs ?? 0;
+    const runningNames = await listRunningContainers();
+
+    const stuck = await db.videoRenderJob.findMany({
+        where: {
+            status: { in: RUNNING_STATUSES },
+        },
+        select: { id: true, status: true, startedAt: true },
+    });
+    let recovered = 0;
+    for (const j of stuck) {
+        const cname = `trimqa-render-${String(j.id).slice(0, 12)}`;
+        if (runningNames.has(cname)) continue;
+        if (graceMs > 0 && j.startedAt && now.getTime() - new Date(j.startedAt).getTime() < graceMs) {
+            continue;
+        }
+        await db.videoRenderJob.updateMany({
+            where: { id: j.id, status: { in: RUNNING_STATUSES } },
+            data: {
+                status: 'FAILED',
+                errorCode: 'WORKER_INTERRUPTED',
+                errorMessage: 'Video creation was interrupted. Tap Continue to pick up where it left off.',
+                progressMessage: 'Interrupted. Tap Continue to resume.',
+                completedAt: now,
+            },
+        });
+        recovered++;
+        console.warn(`[render-worker] Recovered orphaned active job ${j.id} (${j.status})`);
+    }
+    if (recovered > 0) {
+        options.onRecovered?.();
+    }
+    return recovered;
+}
+
+async function listDockerContainerNames(): Promise<Set<string>> {
+    return new Promise<Set<string>>((resolve) => {
+        execFile('docker', ['ps', '--format', '{{.Names}}'], { timeout: 5000 }, (err, stdout) => {
+            if (err) {
+                resolve(new Set());
+                return;
+            }
+            resolve(
+                new Set(
                     String(stdout || '')
                         .split(/\r?\n/)
                         .map((s) => s.trim())
                         .filter(Boolean)
-                );
-                resolve(set);
-            });
+                )
+            );
         });
+    });
+}
 
-        const stuck = await prisma.videoRenderJob.findMany({
-            where: {
-                status: { in: ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
-            },
-            select: { id: true, status: true, startedAt: true },
+async function recoverOrphanedJobs(graceMs = 0): Promise<void> {
+    try {
+        await recoverOrphanedJobsWithDeps(prisma, listDockerContainerNames, {
+            graceMs,
+            onRecovered: () => scheduleTickRef?.(),
         });
-        for (const j of stuck) {
-            const cname = `trimqa-render-${String(j.id).slice(0, 12)}`;
-            if (runningNames.has(cname)) continue;
-            await prisma.videoRenderJob.update({
-                where: { id: j.id },
-                data: {
-                    status: 'FAILED',
-                    errorCode: 'WORKER_INTERRUPTED',
-                    errorMessage: 'Video creation was interrupted. Tap Continue to pick up where it left off.',
-                    progressMessage: 'Interrupted. Tap Continue to resume.',
-                    completedAt: new Date(),
-                },
-            });
-            console.warn(`[render-worker] Recovered orphaned active job ${j.id} (${j.status})`);
-        }
     } catch (err: any) {
         console.warn('[render-worker] Orphan recovery check skipped:', err?.message || err);
     }
 }
 
 async function main() {
-    console.log(`[render-worker] Starting (maxConcurrency=${MAX_CONCURRENCY})...`);
-    await recoverOrphanedJobs();
+    console.log(`[render-worker] Starting (maxConcurrency=${MAX_CONCURRENCY}, maxActivePerProject=${MAX_ACTIVE_PER_PROJECT})...`);
+    await recoverOrphanedJobs(0);
     const redisUrl = process.env.REDIS_URL;
     let redisSub: Redis | null = null;
     if (redisUrl && !redisUrl.includes('127.0.0.1') && !redisUrl.includes('localhost')) {
@@ -334,6 +582,9 @@ async function main() {
             });
             redisSub.on('error', () => {});
             await redisSub.connect();
+            redisPubClient = redisSub.duplicate({ lazyConnect: true, retryStrategy: (t) => (t > 2 ? null : 1000) });
+            redisPubClient.on('error', () => {});
+            await redisPubClient.connect().catch(() => {});
             console.log('[render-worker] Connected to Redis queue.');
         } catch {
             redisSub?.disconnect();
@@ -344,6 +595,7 @@ async function main() {
         console.log('[render-worker] Using Postgres polling queue.');
     }
 
+    let tickScheduled = false;
     const tick = async () => {
         if (shuttingDown) return;
         while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
@@ -352,8 +604,17 @@ async function main() {
             void processJob(job);
         }
     };
+    scheduleTickRef = () => {
+        if (tickScheduled || shuttingDown) return;
+        tickScheduled = true;
+        setImmediate(() => {
+            tickScheduled = false;
+            void tick();
+        });
+    };
 
     const interval = setInterval(() => void tick(), POLL_INTERVAL_MS);
+    const orphanInterval = setInterval(() => void recoverOrphanedJobs(ORPHAN_ACTIVE_GRACE_MS), ORPHAN_CHECK_INTERVAL_MS);
     void tick();
     const authInterval = startAuthSessionWorker(prisma);
 
@@ -374,8 +635,12 @@ async function main() {
     const shutdown = async () => {
         shuttingDown = true;
         clearInterval(interval);
+        clearInterval(orphanInterval);
         clearInterval(authInterval);
         clearInterval(healthInterval);
+        if (redisPubClient) {
+            await redisPubClient.quit().catch(() => {});
+        }
         if (redisSub) {
             await redisSub.quit().catch(() => {});
         }
@@ -399,4 +664,6 @@ async function main() {
     }
 }
 
-void main();
+if (typeof require !== 'undefined' && require.main === module) {
+    void main();
+}

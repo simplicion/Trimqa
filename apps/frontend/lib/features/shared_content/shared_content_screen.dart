@@ -219,6 +219,7 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                         notifier.upsert(ActiveTaskItem(
                           id: 'shared:${it.id}',
                           kind: 'shared_content',
+                          projectId: widget.projectId,
                           title: it.title ?? 'Shared ${it.platformLabel} post',
                           stage: it.stage.isNotEmpty ? it.stage : 'Analyzing post…',
                           progress: it.progress,
@@ -451,7 +452,10 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
 
   Future<void> _reloadItem() async {
     try {
-      final res = await ref.read(apiClientProvider).get('/api/v1/social-media/shared-content/${_item.id}');
+      final res = await ref.read(apiClientProvider).get(
+        '/api/v1/social-media/shared-content/${_item.id}',
+        query: {'projectId': _item.projectId},
+      );
       if (res['item'] is Map && mounted) {
         setState(() => _syncFrom(SharedContentItem.fromJson(Map<String, dynamic>.from(res['item'] as Map))));
         widget.onChanged();
@@ -472,7 +476,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
       'shared:delete:${_item.id}',
       () async {
         try {
-          await ref.read(apiClientProvider).delete('/api/v1/social-media/shared-content/${_item.id}');
+          await ref.read(apiClientProvider).delete(
+            '/api/v1/social-media/shared-content/${_item.id}?projectId=${Uri.encodeComponent(_item.projectId)}',
+          );
           widget.onChanged();
           if (mounted) Navigator.of(context).pop();
         } catch (e) {
@@ -752,6 +758,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
             tasks.upsert(ActiveTaskItem(
               id: taskId,
               kind: 'carousel_render',
+              projectId: _item.projectId,
               title: 'Rendering Carousel Slides (4:5 JPEG)',
               stage: 'Slide $cur of $total',
               progress: ((cur / total.clamp(1, 20)) * 100).round(),
@@ -767,6 +774,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
           tasks.upsert(ActiveTaskItem(
             id: taskId,
             kind: 'carousel_render',
+            projectId: _item.projectId,
             title: 'Saving Carousel Slides to Cloud',
             stage: 'Uploading ${generated.length} slides...',
             progress: 92,

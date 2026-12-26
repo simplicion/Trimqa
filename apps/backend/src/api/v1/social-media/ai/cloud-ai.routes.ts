@@ -213,13 +213,23 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             const { spendKey, userId } = gate;
 
             let langDirective = '';
+            const reqProjectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
+            if (reqProjectId && typeof (prisma as any).project?.findFirst === 'function') {
+                const owned = await (prisma as any).project.findFirst({
+                    where: { id: reqProjectId, userId },
+                    select: { id: true },
+                });
+                if (!owned) {
+                    return res.status(404).json({ success: false, code: 'PROJECT_NOT_FOUND', error: 'Project not found' });
+                }
+            }
             const explicitLang = req.body?.languageSpec ? ContentLanguageSpecSchema.safeParse(req.body.languageSpec) : null;
             if (explicitLang?.success) {
                 langDirective = buildLanguageDirective(explicitLang.data, task === 'script' || task === 'director2d' ? 'video' : 'textPost');
-            } else if (typeof req.body?.projectId === 'string' && req.body.projectId.trim() && userId && (task === 'script' || task === 'ideas' || task === 'trend')) {
+            } else if (reqProjectId && userId && (task === 'script' || task === 'ideas' || task === 'trend')) {
                 try {
                     const prof = await (prisma as any).brandVoiceProfile?.findFirst?.({
-                        where: { userId, projectId: req.body.projectId.trim() },
+                        where: { userId, projectId: reqProjectId },
                         select: { metadata: true },
                     });
                     if (prof) {
@@ -236,10 +246,10 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             const temperatureRaw = Number(req.body?.temperature);
             const temperature = Number.isFinite(temperatureRaw) ? Math.max(0, Math.min(1.2, temperatureRaw)) : undefined;
 
-            // Optional Redis response cache for repeatable tasks (trend / ideas).
+            // Optional Redis response cache for repeatable tasks (trend / ideas), strictly isolated by userId + projectId.
             const allowCache = policy.cacheTtlSec > 0 && req.body?.noCache !== true;
             const cacheHash = allowCache
-                ? `ai:cache:${task}:${crypto.createHash('sha256').update(`${userId || ''}\n${expectJson}\n${systemPrompt}\n${userPrompt}`).digest('hex')}`
+                ? `ai:cache:${task}:${crypto.createHash('sha256').update(`${userId || ''}\n${reqProjectId}\n${expectJson}\n${systemPrompt}\n${userPrompt}`).digest('hex')}`
                 : null;
             if (cacheHash) {
                 const cached = await cacheGet(cacheHash);
@@ -342,6 +352,15 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
 
             let brandContext = '';
             if (parsed.data.projectId) {
+                if (typeof (prisma as any).project?.findFirst === 'function') {
+                    const owned = await (prisma as any).project.findFirst({
+                        where: { id: parsed.data.projectId, userId },
+                        select: { id: true },
+                    });
+                    if (!owned) {
+                        return res.status(404).json({ success: false, code: 'PROJECT_NOT_FOUND', error: 'Project not found' });
+                    }
+                }
                 const profile = await (prisma as any).brandVoiceProfile?.findFirst?.({
                     where: { userId, projectId: parsed.data.projectId },
                     select: { tone: true, targetAudience: true, forbiddenWords: true },

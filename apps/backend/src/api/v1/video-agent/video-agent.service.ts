@@ -722,6 +722,95 @@ async function enqueueRenderJobId(jobId: string): Promise<void> {
     }
 }
 
+export async function selectBestProjectAgentAccount(
+    db: any,
+    params: {
+        userId: string;
+        projectId: string;
+        preferredProvider?: VideoAgentProvider;
+        excludeAccountIds?: Set<string>;
+        now?: Date;
+    }
+): Promise<{ account: any; switchedFrom: VideoAgentProvider | null }> {
+    const now = params.now ?? new Date();
+    const excluded = params.excludeAccountIds ?? new Set<string>();
+    const scopedProjectId = normalizeProjectId(params.projectId);
+
+    let connectedAccounts: any[] = [];
+    if (typeof db.userVideoAgentAccount.findMany === 'function') {
+        connectedAccounts =
+            (await db.userVideoAgentAccount
+                .findMany({
+                    where: {
+                        userId: params.userId,
+                        projectId: scopedProjectId,
+                        status: 'CONNECTED',
+                    },
+                    select: PUBLIC_ACCOUNT_SELECT,
+                })
+                .catch(() => [])) || [];
+    } else if (typeof db.userVideoAgentAccount.findFirst === 'function') {
+        const single = await db.userVideoAgentAccount.findFirst({
+            where: {
+                userId: params.userId,
+                projectId: scopedProjectId,
+                ...(params.preferredProvider ? { provider: params.preferredProvider } : {}),
+                status: 'CONNECTED',
+            },
+            select: PUBLIC_ACCOUNT_SELECT,
+        });
+        if (single) connectedAccounts = [single];
+    }
+
+    const candidates = connectedAccounts.filter((a) => a && a.status === 'CONNECTED' && !excluded.has(String(a.id)));
+    if (candidates.length === 0) {
+        throw new VideoAgentError(
+            409,
+            'AGENT_NOT_CONNECTED',
+            'Please connect Claude Code, Google Antigravity, or Devin in this project before creating a 2D animation video.'
+        );
+    }
+
+    const healthy = candidates.filter((a) => !getAccountQuotaStatus(a, now).quotaExhausted);
+    if (healthy.length === 0) {
+        const primary =
+            (params.preferredProvider && candidates.find((a) => a.provider === params.preferredProvider)) ||
+            candidates.find((a) => a.isDefault) ||
+            candidates[0];
+        const quotaState = getAccountQuotaStatus(primary, now);
+        const providerName = getProviderDisplayName(primary.provider as VideoAgentProvider);
+        const waitText = quotaState.quotaRemainingSeconds
+            ? ` Resets in ${formatDurationWait(quotaState.quotaRemainingSeconds * 1000)}.`
+            : '';
+        throw new VideoAgentError(
+            429,
+            'AGENT_QUOTA_REACHED',
+            `${providerName} credits are exhausted for this linked account.${waitText} Connect another account in AI 2D Studio or try again once quota resets.`
+        );
+    }
+
+    if (params.preferredProvider) {
+        const exact = healthy.find((a) => a.provider === params.preferredProvider);
+        if (exact) {
+            return { account: exact, switchedFrom: null };
+        }
+        // Preferred provider is exhausted or disconnected — automatically switch to best healthy connected provider in this project.
+        const fallback = [...healthy].sort((a, b) => {
+            if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
+            const rank = (p: string) => (p === 'ANTIGRAVITY' ? 0 : p === 'CLAUDE_CODE' ? 1 : 2);
+            return rank(String(a.provider)) - rank(String(b.provider));
+        })[0];
+        return { account: fallback, switchedFrom: params.preferredProvider };
+    }
+
+    const best = [...healthy].sort((a, b) => {
+        if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
+        const rank = (p: string) => (p === 'ANTIGRAVITY' ? 0 : p === 'CLAUDE_CODE' ? 1 : 2);
+        return rank(String(a.provider)) - rank(String(b.provider));
+    })[0];
+    return { account: best, switchedFrom: null };
+}
+
 export async function createRenderJob(params: {
     userId: string;
     provider?: VideoAgentProvider;
@@ -757,17 +846,28 @@ export async function createRenderJob(params: {
     });
 
     const db = prisma as any;
+    const scopedProjectId = normalizeProjectId(params.projectId);
 
-    // Allow queueing additional jobs as Pending (`QUEUED`) when active renders are in flight
-    // instead of rejecting the 3rd+ job with 429; worker starts them FIFO after earlier jobs finish.
+    // Allow queueing additional jobs as Pending (`QUEUED`) per project: at most 1 active build per project
+    // runs at a time, while additional renders queue FIFO without throwing 429.
     const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
-    const [runningCount, queuedCount] = await Promise.all([
+    const [runningCount, queuedCount, projectRunningCount, projectQueuedCount] = await Promise.all([
         db.videoRenderJob.count({
             where: { userId: params.userId, status: { in: RUNNING_STATUSES } },
         }),
         db.videoRenderJob.count({
             where: { userId: params.userId, status: 'QUEUED' },
         }),
+        scopedProjectId
+            ? db.videoRenderJob.count({
+                  where: { userId: params.userId, projectId: scopedProjectId, status: { in: RUNNING_STATUSES } },
+              })
+            : Promise.resolve(0),
+        scopedProjectId
+            ? db.videoRenderJob.count({
+                  where: { userId: params.userId, projectId: scopedProjectId, status: 'QUEUED' },
+              })
+            : Promise.resolve(0),
     ]);
     const totalInFlight = Number(runningCount || 0) + Number(queuedCount || 0);
     if (totalInFlight >= MAX_PENDING_QUEUE_PER_USER) {
@@ -777,59 +877,32 @@ export async function createRenderJob(params: {
             `You already have ${totalInFlight} videos queued. Wait for some pending renders to finish first.`
         );
     }
-    const queuePosition = Number(queuedCount || 0) + 1;
-    const initialProgressMessage =
-        totalInFlight >= MAX_CONCURRENT_ACTIVE_JOBS_PER_USER
-            ? `Pending (#${queuePosition}) — waiting for current renders to finish...`
-            : totalInFlight > 0
-                ? `Pending (#${queuePosition}) — will start right after current video...`
-                : 'Queued to start...';
 
-    const scopedProjectId = normalizeProjectId(params.projectId);
+    const { account, switchedFrom } = await selectBestProjectAgentAccount(db, {
+        userId: params.userId,
+        projectId: scopedProjectId,
+        preferredProvider: params.provider,
+    });
 
-    // Resolve owning project's connected agent account (strict userId + projectId isolation).
-    let account: any = null;
-    if (params.provider) {
-        account = await db.userVideoAgentAccount.findFirst({
-            where: {
-                userId: params.userId,
-                projectId: scopedProjectId,
-                provider: params.provider,
-                status: 'CONNECTED',
-            },
-            select: PUBLIC_ACCOUNT_SELECT,
-        });
-    } else {
-        account =
-            (await db.userVideoAgentAccount.findFirst({
-                where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED', isDefault: true },
-                select: PUBLIC_ACCOUNT_SELECT,
-            })) ||
-            (await db.userVideoAgentAccount.findFirst({
-                where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
-                select: PUBLIC_ACCOUNT_SELECT,
-            }));
-    }
+    const projectBusy = Number(projectRunningCount || 0) > 0 || Number(projectQueuedCount || 0) > 0;
+    const queuePosition = scopedProjectId
+        ? Number(projectQueuedCount || 0) + 1
+        : Number(queuedCount || 0) + 1;
+    const switchNote = switchedFrom
+        ? ` (auto-switched from ${getProviderDisplayName(switchedFrom)} to ${getProviderDisplayName(account.provider as VideoAgentProvider)})`
+        : '';
+    const initialProgressMessage = projectBusy
+        ? `Pending (#${queuePosition})${switchNote} — waiting for current video in this project...`
+        : totalInFlight >= MAX_CONCURRENT_ACTIVE_JOBS_PER_USER || Number(queuedCount || 0) > 0
+            ? `Pending (#${queuePosition})${switchNote} — waiting for current renders to finish...`
+            : `Queued to start${switchNote}...`;
 
-    if (!account) {
-        throw new VideoAgentError(
-            409,
-            'AGENT_NOT_CONNECTED',
-            'Please connect Claude Code, Google Antigravity, or Devin in this project before creating a 2D animation video.'
-        );
-    }
-
-    const quotaState = getAccountQuotaStatus(account);
-    if (quotaState.quotaExhausted) {
-        const providerName = getProviderDisplayName(account.provider as VideoAgentProvider);
-        const waitText = quotaState.quotaRemainingSeconds
-            ? ` Resets in ${formatDurationWait(quotaState.quotaRemainingSeconds * 1000)}.`
-            : '';
-        throw new VideoAgentError(
-            429,
-            'AGENT_QUOTA_REACHED',
-            `${providerName} credits are exhausted for this linked account.${waitText} Connect a new account in AI 2D Studio or try again once quota resets.`
-        );
+    if (switchedFrom) {
+        (validatedInstructions as any).autoSelectedFallback = {
+            requestedProvider: switchedFrom,
+            selectedProvider: account.provider,
+            at: new Date().toISOString(),
+        };
     }
 
     if (params.parentJobId) {
@@ -997,6 +1070,21 @@ export async function cancelUserRenderJob(params: {
             completedAt: new Date(),
         },
     });
+    // Wake worker immediately so any next pending job in this project can start without waiting.
+    const nextQueued = await db.videoRenderJob
+        .findFirst({
+            where: {
+                userId: params.userId,
+                ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+                status: 'QUEUED',
+            },
+            orderBy: { queuedAt: 'asc' },
+            select: { id: true },
+        })
+        .catch(() => null);
+    if (nextQueued?.id) {
+        await enqueueRenderJobId(String(nextQueued.id));
+    }
     return toPublicJob(updated);
 }
 
@@ -1739,9 +1827,73 @@ export async function generateSocialCopyForJob(params: {
     return generated;
 }
 
+export async function tryFailoverExhaustedJobInBackend(
+    db: any,
+    job: any,
+    now: Date = new Date()
+): Promise<{ switched: boolean; nextProvider?: VideoAgentProvider }> {
+    if (!job || job.status !== 'FAILED' || job.errorCode !== 'AGENT_QUOTA_REACHED') {
+        return { switched: false };
+    }
+    const inst =
+        job.instructions && typeof job.instructions === 'object'
+            ? { ...(job.instructions as Record<string, any>) }
+            : {};
+    const prevTried: string[] = Array.isArray(inst.triedAccountIds)
+        ? inst.triedAccountIds.map((x: unknown) => String(x)).filter(Boolean)
+        : [];
+    const triedSet = new Set<string>([...prevTried, ...(job.agentAccountId ? [String(job.agentAccountId)] : [])]);
+
+    try {
+        const { account } = await selectBestProjectAgentAccount(db, {
+            userId: job.userId,
+            projectId: String(job.projectId || ''),
+            excludeAccountIds: triedSet,
+            now,
+        });
+        const fromLabel = getProviderDisplayName((job.provider || 'ANTIGRAVITY') as VideoAgentProvider);
+        const toLabel = getProviderDisplayName(account.provider as VideoAgentProvider);
+        const prevHistory = Array.isArray(inst.failoverHistory) ? inst.failoverHistory : [];
+        await db.videoRenderJob.update({
+            where: { id: job.id },
+            data: {
+                status: 'QUEUED',
+                agentAccountId: account.id,
+                provider: account.provider,
+                errorCode: null,
+                errorMessage: null,
+                completedAt: null,
+                progressMessage: `Switched to ${toLabel} (${fromLabel} credits exhausted) — resuming automatically...`,
+                instructions: {
+                    ...inst,
+                    resumeCheckpoint: Boolean(job.sourceBundleKey),
+                    failoverFromAccountId: job.agentAccountId || null,
+                    triedAccountIds: Array.from(triedSet),
+                    failoverHistory: [
+                        ...prevHistory,
+                        {
+                            fromProvider: job.provider,
+                            fromAccountId: job.agentAccountId || null,
+                            toProvider: account.provider,
+                            toAccountId: account.id,
+                            reason: 'AGENT_QUOTA_REACHED',
+                            at: now.toISOString(),
+                        },
+                    ],
+                },
+            },
+        });
+        await enqueueRenderJobId(job.id);
+        return { switched: true, nextProvider: account.provider as VideoAgentProvider };
+    } catch {
+        return { switched: false };
+    }
+}
+
 export async function notifyJobOutcome(job: {
     id: string;
     userId: string;
+    projectId?: string | null;
     agentAccountId?: string | null;
     provider?: string | null;
     status: string;
@@ -1750,7 +1902,15 @@ export async function notifyJobOutcome(job: {
     outputVideoUrl?: string | null;
     outputThumbnailUrl?: string | null;
     calendarPieceId?: string | null;
+    sourceBundleKey?: string | null;
+    instructions?: unknown;
 }): Promise<void> {
+    if (job.status === 'FAILED' && job.errorCode === 'AGENT_QUOTA_REACHED') {
+        const switched = await tryFailoverExhaustedJobInBackend(prisma as any, job).catch(() => ({ switched: false }));
+        if (switched.switched) {
+            return;
+        }
+    }
     let handledByCalendarAuto: { automationId: string; postId: string } | null = null;
     try {
         // Lazy require prevents circular initialization between calendar service & video-agent service
@@ -1771,7 +1931,11 @@ export async function notifyJobOutcome(job: {
             userId: job.userId,
             title: 'Your 2D video is ready!',
             body: 'Tap to watch, save, or post your rendered animation.',
-            data: { type: 'video_render_completed', jobId: job.id },
+            data: {
+                type: 'video_render_completed',
+                jobId: job.id,
+                ...(job.projectId ? { projectId: String(job.projectId) } : {}),
+            },
         }).catch(() => {});
     } else if (job.status === 'FAILED') {
         if (job.errorCode === 'AGENT_QUOTA_REACHED') {
@@ -1798,6 +1962,7 @@ export async function notifyJobOutcome(job: {
                     type: 'video_render_failed',
                     errorCode: 'AGENT_QUOTA_REACHED',
                     jobId: job.id,
+                    ...(job.projectId ? { projectId: String(job.projectId) } : {}),
                     quotaResetAt: account?.quotaResetAt ? new Date(account.quotaResetAt).toISOString() : '',
                 },
             }).catch(() => {});
@@ -1807,7 +1972,12 @@ export async function notifyJobOutcome(job: {
             userId: job.userId,
             title: '2D video render paused',
             body: job.errorMessage || 'Tap to view details and continue your video.',
-            data: { type: 'video_render_failed', errorCode: job.errorCode || 'RENDER_FAILED', jobId: job.id },
+            data: {
+                type: 'video_render_failed',
+                errorCode: job.errorCode || 'RENDER_FAILED',
+                jobId: job.id,
+                ...(job.projectId ? { projectId: String(job.projectId) } : {}),
+            },
         }).catch(() => {});
     }
 }

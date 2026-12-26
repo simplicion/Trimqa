@@ -197,6 +197,7 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
     const {
       url,
       localPath,
+      projectId,
       maxShorts = 3,
       targetShortDurationSec = 35,
       aspectRatio = "9:16",
@@ -272,7 +273,10 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
               userId: String(callerUser.id),
               title: "Auto Clipper Complete",
               body: count > 0 ? `${count} clip(s) ready in Library.` : "Your Auto Clipper job finished.",
-              data: { kind: "auto_clipper" },
+              data: {
+                kind: "auto_clipper",
+                ...(typeof projectId === "string" && projectId.trim() ? { projectId: projectId.trim() } : {}),
+              },
             }).catch(() => {});
           }
           return result;
@@ -282,7 +286,10 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
               userId: String(callerUser.id),
               title: "Auto Clipper Failed",
               body: sanitizeMediaError(jobErr),
-              data: { kind: "auto_clipper_error" },
+              data: {
+                kind: "auto_clipper_error",
+                ...(typeof projectId === "string" && projectId.trim() ? { projectId: projectId.trim() } : {}),
+              },
             }).catch(() => {});
           }
           throw jobErr;

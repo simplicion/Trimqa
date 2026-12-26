@@ -34,6 +34,7 @@ export interface RunRenderJobInput {
         agentAccountId: string;
         provider: AgentProviderId;
         parentJobId: string | null;
+        sourceBundleKey?: string | null;
         prompt: string;
         instructions: unknown;
         sourceAssetUrls: string[];
@@ -393,10 +394,11 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         const adapter = getAdapter(job.provider);
         const credMaterial = await adapter.prepareCredentials(homeDir, bundle, account.authMode);
 
-        // If revision job, download previous source.tar.gz for fast iterative edits
-        if (input.parentSourceBundleKey) {
+        // If resuming from saved checkpoint (revision or cross-provider failover), download source.tar.gz
+        const bundleKeyToRestore = input.job.sourceBundleKey || input.parentSourceBundleKey || null;
+        if (bundleKeyToRestore) {
             const prevArchive = path.join(workspaceDir, 'prev-source.tar.gz');
-            await downloadArtifactFromR2(input.parentSourceBundleKey, prevArchive);
+            await downloadArtifactFromR2(bundleKeyToRestore, prevArchive);
             await new Promise<void>((resolve, reject) => {
                 const untar = spawn('tar', ['-xzf', prevArchive, '-C', projectDir]);
                 untar.on('close', (c) => (c === 0 ? resolve() : reject(new Error(`tar extract failed (${c})`))));

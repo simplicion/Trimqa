@@ -9,10 +9,29 @@ import { Router, Request, Response } from 'express';
 import { prisma } from '@workspace/db';
 import { z } from 'zod';
 
+const ACCOUNT_LEVEL_NOTIFICATION_TYPES = [
+    'trial_active',
+    'trial_expired',
+    'billing_activated',
+    'subscription_expired',
+];
+
 const MarkReadSchema = z.object({
     all: z.boolean().optional(),
     ids: z.array(z.string().min(1).max(128)).max(100).optional(),
+    projectId: z.string().trim().min(1).max(128).optional(),
 });
+
+function buildNotificationScopeWhere(userId: string, projectId: string): Record<string, unknown> {
+    if (!projectId) return { userId };
+    return {
+        userId,
+        OR: [
+            { projectId },
+            { projectId: null, type: { in: ACCOUNT_LEVEL_NOTIFICATION_TYPES } },
+        ],
+    };
+}
 
 export function createNotificationsRouter(dbOverride?: any) {
     const router = Router();
@@ -24,9 +43,7 @@ export function createNotificationsRouter(dbOverride?: any) {
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
             const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 25));
             const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
-            const where: Record<string, unknown> = projectId
-                ? { userId, OR: [{ projectId }, { projectId: null }] }
-                : { userId };
+            const where = buildNotificationScopeWhere(userId, projectId);
             const [items, unreadCount] = await Promise.all([
                 db().notification.findMany({
                     where,
@@ -57,10 +74,12 @@ export function createNotificationsRouter(dbOverride?: any) {
             }
             const all = parsed.data.all === true;
             const ids = parsed.data.ids ?? [];
+            const projectId = parsed.data.projectId?.trim() || '';
+            const scopeWhere = buildNotificationScopeWhere(userId, projectId);
             if (all) {
-                await db().notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+                await db().notification.updateMany({ where: { ...scopeWhere, isRead: false }, data: { isRead: true } });
             } else if (ids.length > 0) {
-                await db().notification.updateMany({ where: { userId, id: { in: ids } }, data: { isRead: true } });
+                await db().notification.updateMany({ where: { ...scopeWhere, id: { in: ids } }, data: { isRead: true } });
             }
             return res.json({ success: true });
         } catch (err: any) {

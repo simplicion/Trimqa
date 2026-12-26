@@ -406,11 +406,12 @@ export class ContentAutomationRunner {
         return this.deps.assetStore ?? registeredAssetStore;
     }
 
-    private async notify(userId: string | null | undefined, data: { type: string; title: string; message: string; link?: string }) {
+    private async notify(userId: string | null | undefined, data: { projectId?: string | null; type: string; title: string; message: string; link?: string }) {
         if (!userId || !this.db().notification?.create) return;
         await this.db().notification.create({
             data: {
                 userId,
+                projectId: data.projectId ?? null,
                 type: data.type,
                 title: data.title.slice(0, 180),
                 message: data.message.slice(0, 1000),
@@ -448,6 +449,7 @@ export class ContentAutomationRunner {
                 const ownerUserId = profile.project?.createdById || profile.project?.ownerId || null;
                 if (ownerUserId) {
                     await this.notify(ownerUserId, {
+                        projectId: profile.projectId,
                         type: 'auto_post_failed',
                         title: 'Auto-Post run failed',
                         message: `Automation hit an error: ${msg.slice(0, 300)}`,
@@ -607,6 +609,7 @@ export class ContentAutomationRunner {
                 const llm = await getLlm(userId);
                 if (!llm) {
                     await this.notify(notifyUserId, {
+                        projectId,
                         type: 'auto_post_failed',
                         title: 'Auto-Carousel skipped (no AI key)',
                         message: `Add slide copy to today's calendar piece or configure an AI provider key to auto-generate ${params.slotDateStr} ${params.slotTime}.`,
@@ -654,6 +657,7 @@ export class ContentAutomationRunner {
                 const llm = await getLlm(userId);
                 if (!llm) {
                     await this.notify(notifyUserId, {
+                        projectId,
                         type: 'auto_post_failed',
                         title: 'Auto Text Post skipped (no AI key)',
                         message: `Add a text piece to today's calendar or configure an AI provider key to auto-generate ${params.slotDateStr} ${params.slotTime}.`,
@@ -755,6 +759,7 @@ export class ContentAutomationRunner {
             const label = kind === 'carousel' ? 'Carousel' : 'Text Post';
             const platList = allowedPlatforms.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ');
             await this.notify(notifyUserId, {
+                projectId,
                 type: targetStatus === 'scheduled' ? 'auto_post_scheduled' : 'auto_post_ready',
                 title: targetStatus === 'scheduled'
                     ? `Auto-${label} scheduled (${params.slotTime})`

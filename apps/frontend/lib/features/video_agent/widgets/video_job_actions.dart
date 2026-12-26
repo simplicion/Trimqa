@@ -63,6 +63,7 @@ class VideoDownloadManager {
 
   static StreamSubscription<dynamic>? _eventSub;
   static ActiveTasksNotifier? _tasksNotifier;
+  static final Map<String, String?> _jobProjectIds = {};
   static final Map<String, Completer<bool>> _pendingCompleters = {};
   static final Map<String, void Function(double)> _progressCallbacks = {};
 
@@ -125,6 +126,7 @@ class VideoDownloadManager {
           ActiveTaskItem(
             id: 'download:${next.jobId}',
             kind: 'video_export',
+            projectId: _jobProjectIds[next.jobId],
             title: title,
             stage: stage,
             progress: pct,
@@ -181,6 +183,7 @@ class VideoDownloadManager {
     if (ref != null) {
       _tasksNotifier = ref.read(activeTasksProvider.notifier);
     }
+    _jobProjectIds[job.id] = job.projectId;
     if (onProgress != null) {
       _progressCallbacks[job.id] = onProgress;
     }
@@ -661,6 +664,123 @@ Future<VideoRenderJob?> _executeResumeOptimistic(
     showGlobalError('Could not resume: ${errorText(e)}');
     return null;
   }
+}
+
+/// Opens a quick bottom-sheet confirmation before cancelling an active or pending video job.
+Future<bool> confirmAndCancelVideoJobOptimistically(
+  BuildContext context,
+  WidgetRef ref,
+  VideoRenderJob job,
+) async {
+  final isPending = job.status == 'QUEUED';
+  final isLight = AppTheme.isLightOf(context);
+  final surface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+  final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+  final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+  final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
+  final confirmed = await showModalBottomSheet<bool>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (ctx) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(Icons.cancel_outlined, color: AppTheme.error, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    isPending ? 'Cancel Pending Video?' : 'Cancel Video Render?',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: textPrimary),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              isPending
+                  ? 'Remove this pending video from your project build queue before it starts?'
+                  : 'Stop this ongoing video build? Any saved checkpoint progress stays available if you resume later.',
+              style: TextStyle(fontSize: 13.5, color: textSecondary, height: 1.35),
+            ),
+            if (job.prompt.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: border),
+                ),
+                child: Text(
+                  job.prompt.trim(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, color: textPrimary),
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const Key('videoJob.keepBuildingBtn'),
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: textPrimary,
+                      side: BorderSide(color: border),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    child: const Text('Keep Building', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    key: const Key('videoJob.confirmCancelBtn'),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.error,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    child: const Text('Yes, Cancel', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  if (confirmed == true) {
+    await cancelVideoJobOptimistically(ref, job);
+    return true;
+  }
+  return false;
 }
 
 /// Immediately flips an active job to CANCELLED in UI and syncs cancellation in background.

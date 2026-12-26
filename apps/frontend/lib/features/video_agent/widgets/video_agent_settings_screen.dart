@@ -523,7 +523,9 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                             children: [
                               RenderJobStatusCard(
                                 job: job,
-                                onCancel: job.isActive ? () => cancelVideoJobOptimistically(ref, job) : null,
+                                onCancel: job.isActive
+                                    ? () => confirmAndCancelVideoJobOptimistically(context, ref, job)
+                                    : null,
                                 onRevise: job.isCompleted
                                     ? () => VideoRenderPlayerScreen.open(context, job)
                                     : null,

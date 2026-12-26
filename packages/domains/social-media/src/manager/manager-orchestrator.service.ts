@@ -113,13 +113,16 @@ export class ManagerOrchestratorService {
         });
     }
 
-    /** Renames a conversation belonging to the caller. */
-    static async renameConversation(userId: string, conversationId: string, title: string) {
+    /** Renames a conversation belonging to the caller (strictly project-scoped when projectId provided). */
+    static async renameConversation(userId: string, conversationId: string, title: string, projectId?: string) {
         requireUserId(userId);
         const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
         if (!cleanTitle) throw new SocialDomainError('VALIDATION_FAILED', 400, 'title is required');
         const db = getDb() as any;
-        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), userId }, select: { id: true } });
+        const conv = await db.managerConversation.findFirst({
+            where: { id: String(conversationId), userId, ...(projectId ? { projectId } : {}) },
+            select: { id: true },
+        });
         if (!conv) throw notFound('Conversation');
         return db.managerConversation.update({
             where: { id: conv.id },
@@ -129,20 +132,26 @@ export class ManagerOrchestratorService {
     }
 
     /** Deletes a conversation (and its messages) belonging to the caller. */
-    static async deleteConversation(userId: string, conversationId: string) {
+    static async deleteConversation(userId: string, conversationId: string, projectId?: string) {
         requireUserId(userId);
         const db = getDb() as any;
-        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), userId }, select: { id: true } });
+        const conv = await db.managerConversation.findFirst({
+            where: { id: String(conversationId), userId, ...(projectId ? { projectId } : {}) },
+            select: { id: true },
+        });
         if (!conv) throw notFound('Conversation');
         await db.managerConversation.delete({ where: { id: conv.id } });
         return { deleted: true, id: conv.id };
     }
 
-    /** Messages of one conversation, oldest first; 404 for another user's conversation. */
-    static async getMessages(userId: string, conversationId: string) {
+    /** Messages of one conversation, oldest first; 404 for another user's or project's conversation. */
+    static async getMessages(userId: string, conversationId: string, projectId?: string) {
         requireUserId(userId);
         const db = getDb() as any;
-        const conv = await db.managerConversation.findFirst({ where: { id: String(conversationId), userId }, select: { id: true } });
+        const conv = await db.managerConversation.findFirst({
+            where: { id: String(conversationId), userId, ...(projectId ? { projectId } : {}) },
+            select: { id: true },
+        });
         if (!conv) throw notFound('Conversation');
         const rows = await db.managerMessage.findMany({ where: { conversationId: conv.id }, orderBy: { createdAt: 'desc' }, take: 100 });
         return rows.reverse();
@@ -162,54 +171,70 @@ export class ManagerOrchestratorService {
         if (text.length > MAX_MESSAGE) throw new SocialDomainError('VALIDATION_FAILED', 400, `message must be at most ${MAX_MESSAGE} characters`);
         const db = getDb() as any;
 
-        // Conversation: server-owned and user-scoped. A foreign or unknown id is a 404, never a shared session.
+        const requestedProjectId = await this.requireProject(userId, input.projectId);
+
+        // Conversation: server-owned, user-scoped, and strictly project-isolated.
+        // A foreign conversation or a conversation belonging to a different project is always a 404.
         let conversation: { id: string; projectId: string | null; summary?: string | null };
         if (input.conversationId) {
-            conversation = await db.managerConversation.findFirst({ where: { id: String(input.conversationId), userId }, select: { id: true, projectId: true, summary: true } });
+            conversation = await db.managerConversation.findFirst({
+                where: { id: String(input.conversationId), userId },
+                select: { id: true, projectId: true, summary: true },
+            });
             if (!conversation) throw notFound('Conversation');
+            if (requestedProjectId && conversation.projectId !== requestedProjectId) {
+                throw notFound('Conversation');
+            }
         } else {
-            const projectId = await this.requireProject(userId, input.projectId);
             conversation = await db.managerConversation.create({
-                data: { userId, projectId, title: text.replace(/\s+/g, ' ').slice(0, 60) },
+                data: { userId, projectId: requestedProjectId, title: text.replace(/\s+/g, ' ').slice(0, 60) },
                 select: { id: true, projectId: true, summary: true },
             });
         }
-        const projectId = conversation.projectId || (await this.requireProject(userId, input.projectId));
+        const projectId = input.conversationId ? (conversation.projectId ?? null) : requestedProjectId;
 
         // The AI is resolved first so a missing provider fails fast, before any context is loaded.
         const llm = await requireEngagementLlm(userId);
 
         const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000);
         const [analytics, calendar, inbox, director, videoIntel, brand, history, crossSessionTurns, pastSummaries, agentMemories, milestones, historicalPosts] = await Promise.all([
-            section(AnalyticsSubagent.getCrossAccountSummary(userId, projectId || undefined)),
+            projectId ? section(AnalyticsSubagent.getCrossAccountSummary(userId, projectId)) : Promise.resolve(null),
             projectId ? section(CalendarSubagent.getCalendarStatus(userId, projectId)) : Promise.resolve(null),
-            section(InboxSubagent.findOpportunities(userId, { projectId: projectId || undefined, limit: 5 })),
+            projectId ? section(InboxSubagent.findOpportunities(userId, { projectId, limit: 5 })) : Promise.resolve(null),
             projectId ? section(DirectorSubagent.getDirectorPreferences(userId, projectId)) : Promise.resolve(null),
-            section(VideoIntelligenceService.getVideoIntelSummary(userId, projectId || undefined)),
+            projectId ? section(VideoIntelligenceService.getVideoIntelSummary(userId, projectId)) : Promise.resolve(null),
             projectId ? loadBrandForReplies(projectId, userId).catch(() => null) : Promise.resolve(null),
             db.managerMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'desc' }, take: 40 }),
-            // Exclude current conversation so older chats never get crowded out by active turns.
-            db.managerMessage.findMany({
-                where: {
-                    conversationId: { not: conversation.id },
-                    conversation: { userId, ...(projectId ? { projectId } : { projectId: null }) },
-                },
-                orderBy: { createdAt: 'desc' },
-                take: 240,
-                select: { senderType: true, content: true, createdAt: true, conversationId: true },
-            }).catch(() => []),
-            // Pull rolling summaries from ALL other chats so context persists even beyond 240 raw messages.
-            db.managerConversation.findMany({
-                where: {
-                    userId,
-                    id: { not: conversation.id },
-                    ...(projectId ? { projectId } : { projectId: null }),
-                    summary: { not: null },
-                },
-                orderBy: { updatedAt: 'desc' },
-                take: 15,
-                select: { title: true, summary: true, updatedAt: true },
-            }).catch(() => []),
+            // Strict project isolation: only pull cross-chat turns from the SAME projectId (never across projects).
+            projectId
+                ? db.managerMessage
+                      .findMany({
+                          where: {
+                              conversationId: { not: conversation.id },
+                              conversation: { userId, projectId },
+                          },
+                          orderBy: { createdAt: 'desc' },
+                          take: 240,
+                          select: { senderType: true, content: true, createdAt: true, conversationId: true },
+                      })
+                      .catch(() => [])
+                : Promise.resolve([]),
+            // Pull rolling summaries strictly from chats inside the same projectId.
+            projectId
+                ? db.managerConversation
+                      .findMany({
+                          where: {
+                              userId,
+                              id: { not: conversation.id },
+                              projectId,
+                              summary: { not: null },
+                          },
+                          orderBy: { updatedAt: 'desc' },
+                          take: 15,
+                          select: { title: true, summary: true, updatedAt: true },
+                      })
+                      .catch(() => [])
+                : Promise.resolve([]),
             projectId && db.agentMemory?.findMany
                 ? db.agentMemory.findMany({
                       where: { userId, projectId },
@@ -219,9 +244,9 @@ export class ManagerOrchestratorService {
                   }).catch(() => [])
                 : Promise.resolve([]),
             projectId ? section(MilestoneService.listMilestones(userId, projectId, { includeCompleted: false })) : Promise.resolve(null),
-            db.socialPost?.findMany
+            projectId && db.socialPost?.findMany
                 ? section(db.socialPost.findMany({
-                      where: { userId, ...(projectId ? { projectId } : {}), status: 'published', publishedAt: { gte: ninetyDaysAgo } },
+                      where: { userId, projectId, status: 'published', publishedAt: { gte: ninetyDaysAgo } },
                       orderBy: { publishedAt: 'desc' },
                       take: 60,
                       include: { variants: true, socialAccount: { select: { platform: true } } },
@@ -229,9 +254,9 @@ export class ManagerOrchestratorService {
                 : Promise.resolve(null),
         ]);
 
-        const opportunities = inbox.ok ? inbox.data : [];
+        const opportunities = inbox && inbox.ok ? inbox.data : [];
         // Inbound DMs are third-party text: only ids/handles stay structured, message bodies are fenced.
-        const inboxView = inbox.ok
+        const inboxView = inbox && inbox.ok
             ? opportunities.map((o) => ({ conversationId: o.conversationId, platform: o.platform, handle: sanitizeInlineUntrusted(o.participantHandle, 60), type: o.opportunityType }))
             : view(inbox);
         const dmBodies = opportunities.map((o) => fenceUntrusted('comment', o.lastMessage, { label: `dm ${o.conversationId}`, maxChars: 500 }).block).join('\n');

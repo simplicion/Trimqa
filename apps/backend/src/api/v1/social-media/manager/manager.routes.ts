@@ -66,7 +66,8 @@ router.get('/conversations', async (req: Request, res: Response) => {
 router.get('/conversations/:id/messages', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
-        res.json({ success: true, messages: await ManagerOrchestratorService.getMessages(userId, String(req.params.id)) });
+        const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : undefined;
+        res.json({ success: true, messages: await ManagerOrchestratorService.getMessages(userId, String(req.params.id), projectId) });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
     }
@@ -80,7 +81,12 @@ router.patch('/conversations/:id', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
         const title = String(req.body?.title || '');
-        const conversation = await ManagerOrchestratorService.renameConversation(userId, String(req.params.id), title);
+        const projectId = typeof req.body?.projectId === 'string' && req.body.projectId.trim()
+            ? req.body.projectId.trim()
+            : typeof req.query.projectId === 'string' && req.query.projectId.trim()
+                ? req.query.projectId.trim()
+                : undefined;
+        const conversation = await ManagerOrchestratorService.renameConversation(userId, String(req.params.id), title, projectId);
         res.json({ success: true, conversation });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
@@ -94,7 +100,8 @@ router.patch('/conversations/:id', async (req: Request, res: Response) => {
 router.delete('/conversations/:id', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
-        const result = await ManagerOrchestratorService.deleteConversation(userId, String(req.params.id));
+        const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : undefined;
+        const result = await ManagerOrchestratorService.deleteConversation(userId, String(req.params.id), projectId);
         res.json({ success: true, ...result });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');
@@ -147,8 +154,11 @@ router.get('/inbox-opportunities', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
         const { projectId, platform, limit } = req.query;
+        if (!projectId || typeof projectId !== 'string' || !projectId.trim()) {
+            return res.status(400).json({ success: false, error: 'projectId is required' });
+        }
         const opportunities = await InboxSubagent.findOpportunities(userId, {
-            projectId: projectId as string,
+            projectId: projectId.trim(),
             platform: platform as string,
             limit: limit ? Number(limit) : 10,
         });
@@ -160,13 +170,16 @@ router.get('/inbox-opportunities', async (req: Request, res: Response) => {
 
 /**
  * GET /api/v1/social-media/manager/analytics-summary
- * Aggregates cross-account performance and winning video formats.
+ * Aggregates cross-account performance and winning video formats for one project.
  */
 router.get('/analytics-summary', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
         const { projectId } = req.query;
-        const summary = await AnalyticsSubagent.getCrossAccountSummary(userId, projectId as string);
+        if (!projectId || typeof projectId !== 'string' || !projectId.trim()) {
+            return res.status(400).json({ success: false, error: 'projectId is required' });
+        }
+        const summary = await AnalyticsSubagent.getCrossAccountSummary(userId, projectId.trim());
         res.json({ success: true, summary });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');

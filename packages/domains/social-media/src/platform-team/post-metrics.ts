@@ -191,6 +191,7 @@ export async function checkAndRecordMilestones(params: {
             await db.notification.create({
                 data: {
                     userId: recipientId,
+                    projectId: post.projectId ?? null,
                     type: 'social_post_milestone',
                     title: `🚀 Milestone Hit: ${m.label} on ${platformName}!`,
                     message: `"${postTitle}" just crossed ${m.label}. ${advice}`,
