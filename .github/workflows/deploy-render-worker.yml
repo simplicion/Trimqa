@@ -9,6 +9,7 @@ on:
       - 'services/render-worker/**'
       - 'packages/video-contracts/**'
       - 'apps/backend/src/api/v1/video-agent/video-agent-skills-catalog.ts'
+      - '.github/workflows/deploy-render-worker.yml'
 
 concurrency:
   group: render-worker-deploy
@@ -74,5 +75,5 @@ jobs:
             chmod 600 apps/backend/.env
 
             bash services/render-worker/scripts/bootstrap-worker.sh
-            EOF
+          EOF
           } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i ~/.ssh/worker_key "$USER@$HOST" "bash -l -s"
