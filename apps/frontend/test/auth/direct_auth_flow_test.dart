@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:social_studio_mobile/core/config/app_config.dart';
 import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/features/auth/auth_provider.dart';
+import 'package:social_studio_mobile/features/auth/google_auth_helper.dart';
 import 'package:social_studio_mobile/features/auth/forgot_password_screen.dart';
 import 'package:social_studio_mobile/features/auth/login_screen.dart';
 import 'package:social_studio_mobile/features/auth/onboarding_screen.dart';
@@ -465,5 +467,52 @@ void main() {
     expect(b.last('POST', '/api/auth/google')?.json['idToken'], 'native_google_id_token_abc');
     expect(find.byType(SetupPasswordScreen), findsOneWidget);
     expect(find.textContaining('Welcome, Native Creator'), findsOneWidget);
+  });
+
+  test('shouldFallbackFromNativeGoogleException falls back on Play Services [16]/config failures but respects genuine user cancel', () {
+    expect(
+      shouldFallbackFromNativeGoogleException(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: '[16] Cannot find a matching credential.',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      shouldFallbackFromNativeGoogleException(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: 'Account reauth failed.',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      shouldFallbackFromNativeGoogleException(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: 'User canceled the sign-in flow',
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      shouldFallbackFromNativeGoogleException(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      shouldFallbackFromNativeGoogleException(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.clientConfigurationError,
+          description: 'missing sha',
+        ),
+      ),
+      isTrue,
+    );
   });
 }

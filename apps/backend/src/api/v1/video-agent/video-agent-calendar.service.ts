@@ -357,7 +357,7 @@ export async function scheduleCalendarAi2dBatch(
         : '9:16';
     const durationSec = Math.min(300, Math.max(15, Math.round(Number(input.durationSec || 60))));
     const skillIds = Array.isArray(input.skillIds) ? input.skillIds.map(String).slice(0, 20) : [];
-    const delayedPolicy = input.delayedPolicy === 'auto_publish_when_ready' ? 'auto_publish_when_ready' : 'notify_hold';
+    const delayedPolicy = input.delayedPolicy === 'notify_hold' ? 'notify_hold' : 'auto_publish_when_ready';
     const productionConfig = asObj(input.productionConfig);
 
     const saved: any[] = [];

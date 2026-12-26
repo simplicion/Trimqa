@@ -56,6 +56,29 @@ router.put('/:id', async (req: Request, res: Response) => {
     }
 });
 
+// Bulk delete posts (cancels scheduled posts and removes drafts/created posts cleanly)
+router.post('/bulk-delete', async (req: Request, res: Response) => {
+    try {
+        const user = (req as any).user;
+        const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+        const result = await SocialPostService.deletePosts(ids, user?.id || userOfRequest(req));
+        res.json({ success: true, ...result });
+    } catch (error: any) {
+        sendRouteError(res, error, 'posts');
+    }
+});
+
+// Delete a single post (cancels scheduled publish if queued)
+router.delete('/:id', async (req: Request, res: Response) => {
+    try {
+        const user = (req as any).user;
+        const result = await SocialPostService.deletePost(String(req.params.id), user?.id || userOfRequest(req));
+        res.json({ success: true, ...result });
+    } catch (error: any) {
+        sendRouteError(res, error, 'posts');
+    }
+});
+
 // Submit source footage / external drive links
 router.post('/:id/footage', async (req: Request, res: Response) => {
     try {

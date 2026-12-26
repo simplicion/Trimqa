@@ -57,11 +57,27 @@ Future<void> _openExternalUrl(BuildContext context, String? rawUrl) async {
 }
 
 /// 180 Engagement Automation Tab for Projects
-class EngagementTab extends ConsumerWidget {
+class EngagementTab extends ConsumerStatefulWidget {
   const EngagementTab({super.key, required this.project});
   final Project project;
 
-  Future<void> _toggleAutoDmQuick(BuildContext context, WidgetRef ref, List<AiInboxAccount> accounts, bool turnOn) async {
+  @override
+  ConsumerState<EngagementTab> createState() => _EngagementTabState();
+}
+
+class _EngagementTabState extends ConsumerState<EngagementTab> {
+  final TextEditingController _searchCtl = TextEditingController();
+  String _searchQuery = '';
+
+  Project get project => widget.project;
+
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggleAutoDmQuick(BuildContext context, List<AiInboxAccount> accounts, bool turnOn) async {
     final dmEligible = accounts.where((a) => a.dmSupported).toList();
     if (dmEligible.isEmpty) {
       await showAiInboxSettings(context, projectId: project.id);
@@ -115,10 +131,13 @@ class EngagementTab extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final rulesAsync = ref.watch(optimisticEngagementRulesProvider(project.id));
     final statsAsync = ref.watch(engagementStatsProvider(project.id));
     final aiDmAsync = ref.watch(aiInboxSettingsProvider(project.id));
+    final accounts = ref.watch(projectAccountsProvider(project.id)).valueOrNull ?? const <SocialAccount>[];
+    final accountById = {for (final a in accounts) a.id: a};
+
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openRuleFormSheet(context),
@@ -137,17 +156,54 @@ class EngagementTab extends ConsumerWidget {
           ref.invalidate(aiInboxSettingsProvider(project.id));
         },
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
           children: [
             _buildTopActionStrip(
               context,
-              ref,
               automationCount: rulesAsync.valueOrNull?.length ?? statsAsync.valueOrNull?.totalAutomations ?? 0,
               aiDmAsync: aiDmAsync,
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             const SectionHeader('Automations'),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
+            TextField(
+              key: const Key('engagement.searchInput'),
+              controller: _searchCtl,
+              onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
+              style: const TextStyle(fontSize: 13),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Search automations, handles, or keywords...',
+                hintStyle: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                prefixIcon: Icon(Icons.search_rounded, size: 18, color: AppTheme.textMuted),
+                prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 36),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
+                        onPressed: () {
+                          _searchCtl.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                filled: true,
+                fillColor: AppTheme.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: AppTheme.borderSubtle),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: AppTheme.borderSubtle),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: AppTheme.primary),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
             rulesAsync.when(
               data: (rules) {
                 if (rules.isEmpty) {
@@ -159,15 +215,37 @@ class EngagementTab extends ConsumerWidget {
                     onAction: () => _openRuleFormSheet(context),
                   );
                 }
+                final filtered = _searchQuery.isEmpty
+                    ? rules
+                    : rules.where((r) {
+                        final acc = r.socialAccountId == null ? null : accountById[r.socialAccountId];
+                        final haystack = [
+                          r.name,
+                          r.triggerType,
+                          r.targetPostTitle ?? '',
+                          r.triggerKeywords.join(' '),
+                          acc?.username ?? '',
+                          acc?.accountName ?? '',
+                          acc?.platform.label ?? '',
+                        ].join(' ').toLowerCase();
+                        return haystack.contains(_searchQuery);
+                      }).toList();
+                if (filtered.isEmpty) {
+                  return EmptyView(
+                    icon: Icons.search_off_rounded,
+                    title: 'No Matching Automations',
+                    message: 'No rules match "$_searchQuery".',
+                  );
+                }
                 return ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: rules.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (_, i) => _RuleCard(
-                    rule: rules[i],
+                    rule: filtered[i],
                     projectId: project.id,
-                    onTap: () => _openRuleDetailSheet(context, rules[i]),
+                    onTap: () => _openRuleDetailSheet(context, filtered[i]),
                   ),
                 );
               },
@@ -185,8 +263,7 @@ class EngagementTab extends ConsumerWidget {
   }
 
   Widget _buildTopActionStrip(
-    BuildContext context,
-    WidgetRef ref, {
+    BuildContext context, {
     required int automationCount,
     required AsyncValue<List<AiInboxAccount>> aiDmAsync,
   }) {
@@ -299,7 +376,7 @@ class EngagementTab extends ConsumerWidget {
                             value: isOn,
                             activeTrackColor: AppTheme.primary,
                             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            onChanged: (v) => _toggleAutoDmQuick(context, ref, accounts, v),
+                            onChanged: (v) => _toggleAutoDmQuick(context, accounts, v),
                           ),
                         ),
                       ),
@@ -378,14 +455,14 @@ class _RuleCard extends ConsumerWidget {
 
     return Material(
       color: AppTheme.surface,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(12),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: rule.isActive ? AppTheme.primary.withValues(alpha: 0.35) : AppTheme.borderSubtle,
             ),
@@ -396,160 +473,158 @@ class _RuleCard extends ConsumerWidget {
               Row(
                 children: [
                   if (linkedAccount != null)
-                    PlatformBrandIcon(platform: linkedAccount.platform, size: 20)
+                    PlatformBrandIcon(platform: linkedAccount.platform, size: 17)
                   else
                     Icon(
                       Icons.auto_fix_high_rounded,
                       color: rule.isActive ? AppTheme.primary : AppTheme.textSecondary,
-                      size: 20,
+                      size: 17,
                     ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      rule.name,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Switch.adaptive(
-                    value: rule.isActive,
-                    activeTrackColor: AppTheme.primary,
-                    onChanged: (nextVal) async {
-                      await ref.read(inFlightActionsProvider.notifier).runExclusive(
-                        'engagement:toggle:${rule.id}',
-                        () async {
-                          final overlay = ref.read(optimisticEngagementRulesOverlayProvider(projectId).notifier);
-                          final epoch = overlay.applyPatch(
-                            rule.id,
-                            rule.copyWith(status: nextVal ? 'active' : 'paused'),
-                          );
-                          try {
-                            await ref.read(socialApiProvider).toggleEngagementRule(rule.id);
-                            overlay.commitSuccess(rule.id, epoch);
-                            ref.invalidate(engagementRulesProvider(projectId));
-                            ref.invalidate(engagementStatsProvider(projectId));
-                          } catch (e) {
-                            overlay.rollback(rule.id, epoch);
-                            showGlobalError('Could not update automation: ${errorText(e)}');
-                          }
-                        },
-                      );
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (linkedAccount != null)
-                    _scopePill(
-                      '@${linkedAccount.username?.isNotEmpty == true ? linkedAccount.username! : linkedAccount.accountName}',
-                      AppTheme.primary,
-                    ),
-                  _scopePill(_formatTriggerLabel(), AppTheme.textPrimary),
-                  if (rule.requireFollow)
-                    _scopePill('Required Follow', AppTheme.accent),
-                ],
-              ),
-              if (isSpecificPost) ...[
-                const SizedBox(height: 8),
-                InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: rule.platformMediaPermalink != null && rule.platformMediaPermalink!.isNotEmpty
-                      ? () => _openExternalUrl(context, rule.platformMediaPermalink)
-                      : onTap,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceElevated,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppTheme.borderSubtle),
-                    ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.play_circle_outline_rounded, size: 15, color: AppTheme.accent),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            _targetTitle(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: rule.platformMediaPermalink != null
-                                  ? AppTheme.primary
-                                  : AppTheme.textPrimary,
-                            ),
-                          ),
+                        Text(
+                          rule.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                         ),
-                        if (rule.platformMediaPermalink != null && rule.platformMediaPermalink!.isNotEmpty)
-                          Icon(Icons.open_in_new_rounded, size: 13, color: AppTheme.primary),
+                        const SizedBox(height: 1),
+                        Text(
+                          [
+                            if (linkedAccount != null)
+                              '@${linkedAccount.username?.isNotEmpty == true ? linkedAccount.username! : linkedAccount.accountName}',
+                            _formatTriggerLabel(),
+                            if (rule.requireFollow) 'Follow',
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                        ),
                       ],
                     ),
                   ),
-                ),
-              ],
-              if (rule.triggerType == 'comment_keyword' && rule.triggerKeywords.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    height: 28,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Switch.adaptive(
+                        value: rule.isActive,
+                        activeTrackColor: AppTheme.primary,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onChanged: (nextVal) async {
+                          await ref.read(inFlightActionsProvider.notifier).runExclusive(
+                            'engagement:toggle:${rule.id}',
+                            () async {
+                              final overlay = ref.read(optimisticEngagementRulesOverlayProvider(projectId).notifier);
+                              final epoch = overlay.applyPatch(
+                                rule.id,
+                                rule.copyWith(status: nextVal ? 'active' : 'paused'),
+                              );
+                              try {
+                                await ref.read(socialApiProvider).toggleEngagementRule(rule.id);
+                                overlay.commitSuccess(rule.id, epoch);
+                                ref.invalidate(engagementRulesProvider(projectId));
+                                ref.invalidate(engagementStatsProvider(projectId));
+                              } catch (e) {
+                                overlay.rollback(rule.id, epoch);
+                                showGlobalError('Could not update automation: ${errorText(e)}');
+                              }
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (isSpecificPost || (rule.triggerType == 'comment_keyword' && rule.triggerKeywords.isNotEmpty)) ...[
+                const SizedBox(height: 5),
+                Row(
                   children: [
-                    for (final kw in rule.triggerKeywords)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(6),
+                    if (isSpecificPost)
+                      Flexible(
+                        child: InkWell(
+                          onTap: rule.platformMediaPermalink != null && rule.platformMediaPermalink!.isNotEmpty
+                              ? () => _openExternalUrl(context, rule.platformMediaPermalink)
+                              : onTap,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.play_circle_outline_rounded, size: 13, color: AppTheme.accent),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  _targetTitle(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: rule.platformMediaPermalink != null
+                                        ? AppTheme.primary
+                                        : AppTheme.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                      ),
+                    if (isSpecificPost && rule.triggerType == 'comment_keyword' && rule.triggerKeywords.isNotEmpty)
+                      Text(' · ', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                    if (rule.triggerType == 'comment_keyword' && rule.triggerKeywords.isNotEmpty)
+                      Flexible(
                         child: Text(
-                          '# $kw',
+                          rule.triggerKeywords.take(3).map((k) => '#$k').join(' '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.primary),
                         ),
                       ),
                   ],
                 ),
               ],
-              Divider(height: 20, color: AppTheme.borderSubtle),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _inlineStat(Icons.send_rounded, '${rule.totalDmsSent} DMs', AppTheme.primary),
-                    const SizedBox(width: 14),
-                    _inlineStat(
-                      Icons.chat_bubble_outline_rounded,
-                      '${rule.totalCommentReplies} replies',
-                      AppTheme.accentBlue,
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _inlineStat(Icons.send_rounded, '${rule.totalDmsSent} DMs', AppTheme.primary),
+                          const SizedBox(width: 10),
+                          _inlineStat(
+                            Icons.chat_bubble_outline_rounded,
+                            '${rule.totalCommentReplies} replies',
+                            AppTheme.accentBlue,
+                          ),
+                          const SizedBox(width: 10),
+                          _inlineStat(Icons.favorite_rounded, '${rule.totalLiked} likes', AppTheme.accent),
+                        ],
+                      ),
                     ),
-                    const SizedBox(width: 14),
-                    _inlineStat(Icons.favorite_rounded, '${rule.totalLiked} likes', AppTheme.accent),
-                  ],
-                ),
+                  ),
+                ],
               ),
               if (rule.createdAt != null || rule.updatedAt != null) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 2,
-                  children: [
+                const SizedBox(height: 3),
+                Text(
+                  [
                     if (rule.createdAt != null)
-                      Text(
-                        'Created ${DateFormat('MMM d, h:mm a').format(rule.createdAt!.toLocal())}',
-                        style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                      ),
+                      'Created ${DateFormat('MMM d, h:mm a').format(rule.createdAt!.toLocal())}',
                     if (rule.updatedAt != null)
-                      Text(
-                        'Updated ${DateFormat('MMM d, h:mm a').format(rule.updatedAt!.toLocal())}',
-                        style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                      ),
-                  ],
+                      'Updated ${DateFormat('MMM d, h:mm a').format(rule.updatedAt!.toLocal())}',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
                 ),
               ],
             ],
@@ -559,27 +634,14 @@ class _RuleCard extends ConsumerWidget {
     );
   }
 
-  Widget _scopePill(String label, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: AppTheme.surfaceElevated,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
-        ),
-      );
-
   Widget _inlineStat(IconData icon, String label, Color color) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 5),
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
           Text(
             label,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
           ),
         ],
       );

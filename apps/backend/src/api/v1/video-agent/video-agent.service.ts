@@ -889,6 +889,18 @@ export async function createRenderJob(params: {
 export function toPublicJob(row: any) {
     const ins = row?.instructions && typeof row.instructions === 'object' ? (row.instructions as Record<string, any>) : {};
     const socialCopy = ins.generatedSocialCopy && typeof ins.generatedSocialCopy === 'object' ? ins.generatedSocialCopy : null;
+    const socialTitle =
+        typeof socialCopy?.title === 'string' &&
+        socialCopy.title.trim() &&
+        !isRenderDirectiveText(socialCopy.title)
+            ? socialCopy.title.trim()
+            : null;
+    const socialCaption =
+        typeof socialCopy?.caption === 'string' &&
+        socialCopy.caption.trim() &&
+        !isRenderDirectiveText(socialCopy.caption)
+            ? socialCopy.caption.trim()
+            : null;
     return {
         id: row.id,
         provider: row.provider,
@@ -898,8 +910,8 @@ export function toPublicJob(row: any) {
         calendarPieceId: row.calendarPieceId || null,
         prompt: row.prompt,
         instructions: row.instructions || {},
-        socialTitle: typeof socialCopy?.title === 'string' && socialCopy.title.trim() ? socialCopy.title.trim() : null,
-        socialCaption: typeof socialCopy?.caption === 'string' && socialCopy.caption.trim() ? socialCopy.caption.trim() : null,
+        socialTitle,
+        socialCaption,
         status: row.status,
         progressPercent: Number(row.progressPercent || 0),
         progressMessage: row.progressMessage || null,
@@ -1329,14 +1341,72 @@ export function isRenderDirectiveText(raw: string): boolean {
         'synchronized high-contrast captions',
         'while keeping my spoken voice clear',
         'render this 2d motion video',
+        'create a 2d animated video',
+        'create a 2d animation',
+        'make a 2d animated video',
         'use remotion',
         'render-final',
     ];
     let hits = 0;
-    for (const m of markers) {
-        if (s.includes(m)) hits++;
+    for (const marker of markers) {
+        if (s.includes(marker)) hits++;
     }
-    return hits >= 2 || s.startsWith('enhance my attached');
+    if (
+        s.startsWith('enhance my attached') ||
+        s.startsWith('create a 2d animated') ||
+        s.startsWith('create a 2d animation') ||
+        s.startsWith('render this 2d')
+    ) {
+        return true;
+    }
+    if (s.includes('\nhook:') && (s.includes('\nscript:') || s.includes('\nvoiceover:'))) {
+        return true;
+    }
+    return hits >= 2;
+}
+
+function extractTopicAndHookFromRawPrompt(raw: string): { topic: string; hook: string; body: string } {
+    const text = String(raw || '').trim();
+    if (!text) return { topic: '', hook: '', body: '' };
+
+    let topic = '';
+    const firstLine = text.split('\n')[0]?.trim() || '';
+    const titlePrefixMatch = firstLine.match(/^(?:create|make|render|build)\s+a\s+2d\s+animat(?:ed|ion)\s+(?:video|reel|short)?\s*(?:for|about|on)?\s*:\s*(.+)$/i);
+    if (titlePrefixMatch?.[1]) {
+        topic = titlePrefixMatch[1].trim();
+    } else if (!isRenderDirectiveText(firstLine)) {
+        topic = firstLine;
+    }
+
+    const hookMatch = text.match(/(?:^|\n)hook\s*:\s*(.+?)(?=\n(?:script|voiceover|visuals|notes)\s*:|\n\n|$)/is);
+    const hook = hookMatch?.[1]?.replace(/\s+/g, ' ').trim() || '';
+
+    const scriptMatch = text.match(/(?:^|\n)(?:script|voiceover)\s*:\s*([\s\S]+)$/i);
+    const body = scriptMatch?.[1]?.replace(/\s+/g, ' ').trim() || '';
+
+    return { topic, hook, body };
+}
+
+function deriveKeywordHashtags(sourceText: string): string[] {
+    const stopWords = new Set([
+        'about', 'after', 'again', 'against', 'always', 'aren', 'because', 'before', 'being',
+        'below', 'between', 'could', 'create', 'every', 'first', 'follow', 'found', 'great',
+        'having', 'intense', 'never', 'other', 'paying', 'people', 'really', 'should', 'since',
+        'spend', 'start', 'still', 'story', 'that', 'their', 'there', 'these', 'thing', 'think',
+        'those', 'through', 'today', 'truth', 'video', 'watch', 'where', 'which', 'while',
+        'would', 'wrong', 'youre', 'yours', 'yourself', 'brutal', 'script', 'animated',
+    ]);
+    const words = String(sourceText || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !stopWords.has(w) && !/^\d+$/.test(w));
+    const counts = new Map<string, number>();
+    for (const w of words) counts.set(w, (counts.get(w) || 0) + 1);
+    return Array.from(counts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([w]) => `#${w}`);
 }
 
 function buildDeterministicSocialCopy(params: {
@@ -1350,15 +1420,16 @@ function buildDeterministicSocialCopy(params: {
     const pieceHeadline = String(params.piece?.headline || '').trim();
     const pieceHook = String(params.piece?.videoScriptOrHooks || '').trim();
     const pieceBody = String(params.piece?.adCopyFull || '').trim();
+    const parsedPrompt = extractTopicAndHookFromRawPrompt(String(params.prompt || ''));
     const cleanPrompt = isRenderDirectiveText(String(params.prompt || '')) ? '' : String(params.prompt || '').trim();
 
-    let title = pieceHeadline;
+    let title = pieceHeadline || parsedPrompt.topic;
     if (!title && transcript) {
         const firstSentence = transcript.split(/[.!?\n]/).map((s) => s.trim()).find((s) => s.length >= 6) || transcript;
         title = firstSentence.slice(0, 68).trim();
     }
-    if (!title && pieceHook) {
-        title = pieceHook.split(/[.!?\n]/)[0].slice(0, 68).trim();
+    if (!title && (parsedPrompt.hook || pieceHook)) {
+        title = (parsedPrompt.hook || pieceHook).split(/[.!?\n]/)[0].slice(0, 68).trim();
     }
     if (!title && cleanPrompt) {
         title = cleanPrompt.split(/[.!?\n]/)[0].slice(0, 68).trim();
@@ -1376,7 +1447,8 @@ function buildDeterministicSocialCopy(params: {
         .split(/\s+/)
         .filter((t) => t.startsWith('#'))
         .slice(0, 4);
-    const mergedTags = Array.from(new Set([...pieceTags, ...hashtags, '#reels', '#shorts', '#creators'])).slice(0, 5);
+    const topicTags = deriveKeywordHashtags(`${title} ${parsedPrompt.hook} ${transcript} ${parsedPrompt.body}`);
+    const mergedTags = Array.from(new Set([...pieceTags, ...hashtags, ...topicTags, '#reels', '#shorts'])).slice(0, 6);
 
     const cta =
         String(params.piece?.callToAction || '').trim() ||
@@ -1384,10 +1456,21 @@ function buildDeterministicSocialCopy(params: {
             ? String(params.brandVoice.standardCtas[0]).trim()
             : 'Save this for later & follow for more.');
 
-    const coreLine = pieceBody || transcript.slice(0, 320).trim() || cleanPrompt || title;
-    const caption = [title, '', coreLine !== title ? coreLine : '', '', cta, '', mergedTags.join(' ')]
-        .filter((l, idx, arr) => l !== '' || (idx > 0 && arr[idx - 1] !== ''))
-        .join('\n')
+    const conciseHook = parsedPrompt.hook || (pieceHook ? pieceHook.split(/[.!?\n]/)[0].trim() : '') || title;
+    const summarySource = pieceBody || transcript || parsedPrompt.body || cleanPrompt;
+    const summarySentences = summarySource
+        ? summarySource
+              .split(/(?<=[.!?])\s+/)
+              .map((s) => s.trim())
+              .filter((s) => s.length >= 12 && s !== conciseHook)
+              .slice(0, 2)
+              .join(' ')
+        : '';
+    const conciseValue = summarySentences.slice(0, 240).trim();
+
+    const caption = [conciseHook, conciseValue && conciseValue !== conciseHook ? conciseValue : '', cta, mergedTags.join(' ')]
+        .filter(Boolean)
+        .join('\n\n')
         .trim();
 
     return { title, caption };
@@ -1531,6 +1614,7 @@ export async function generateSocialCopyForJob(params: {
         typeof cached.caption === 'string' &&
         cached.title.trim().length > 2 &&
         cached.caption.trim().length > 10 &&
+        !isRenderDirectiveText(cached.title) &&
         !isRenderDirectiveText(cached.caption)
     ) {
         return { title: cached.title.trim(), caption: cached.caption.trim() };
@@ -1548,7 +1632,8 @@ export async function generateSocialCopyForJob(params: {
             : Promise.resolve(null),
     ]);
 
-    let transcriptText = String(ins.transcriptText || ins.videoScript || ins.voiceoverScript || '').trim();
+    const parsedPrompt = extractTopicAndHookFromRawPrompt(String(row.prompt || ''));
+    let transcriptText = String(ins.transcriptText || ins.videoScript || ins.voiceoverScript || parsedPrompt.body || '').trim();
     if (!transcriptText && row.status === 'COMPLETED') {
         transcriptText = await transcribeVideoSampleIfNeeded(row, transcriptText);
         if (transcriptText) {
@@ -1556,17 +1641,17 @@ export async function generateSocialCopyForJob(params: {
         }
     }
 
-    const cleanTopic = isRenderDirectiveText(String(row.prompt || '')) ? '' : String(row.prompt || '').trim();
+    const cleanTopic = parsedPrompt.topic || (isRenderDirectiveText(String(row.prompt || '')) ? '' : String(row.prompt || '').trim());
     const systemPrompt = [
-        'You write high-converting social video titles and captions for Instagram Reels, YouTube Shorts, Facebook Reels, and LinkedIn.',
-        'CRITICAL: NEVER echo, paraphrase, or mention video editing/rendering instructions (such as "Enhance my attached video clip", "2D motion graphics", "callout cards", or camera/render directives).',
-        'Return strictly JSON with two keys: "title" (4-10 punchy words, max 72 chars, no surrounding quotes) and "caption" (scroll-stopping opening hook, 2-3 concise value sentences based strictly on what the video says, clear CTA, and 3-5 relevant hashtags at the end).',
+        'You write high-converting, SEO-optimized social video titles and captions for Instagram Reels, YouTube Shorts, Facebook Reels, and LinkedIn.',
+        'CRITICAL: NEVER echo, paraphrase, or paste internal render instructions or raw headings like "Create a 2D animated video for:", "Hook:", "Script:", or the verbatim full spoken script.',
+        'Return strictly JSON with two keys: "title" (4-10 punchy keyword-rich words, max 72 chars, no quotes) and "caption" (engaging opening hook, 2-3 crisp takeaway sentences with natural SEO keywords, strong CTA, and 4-6 relevant topic hashtags at the end).',
     ].join('\n');
 
     const userContext = JSON.stringify({
         spokenTranscript: transcriptText || null,
         plannedHeadline: piece?.headline || null,
-        plannedScriptOrHook: piece?.videoScriptOrHooks || null,
+        plannedScriptOrHook: piece?.videoScriptOrHooks || parsedPrompt.hook || null,
         plannedCopy: piece?.adCopyFull || null,
         creatorTopic: cleanTopic || null,
         brandName: project?.name || null,
@@ -1601,7 +1686,7 @@ export async function generateSocialCopyForJob(params: {
             if (res.ok) {
                 const j: any = await res.json();
                 const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
-                if (parsed?.title && parsed?.caption && !isRenderDirectiveText(parsed.caption)) {
+                if (parsed?.title && parsed?.caption && !isRenderDirectiveText(parsed.title) && !isRenderDirectiveText(parsed.caption)) {
                     generated = {
                         title: String(parsed.title).trim().slice(0, 90),
                         caption: String(parsed.caption).trim().slice(0, 2200),
@@ -1628,7 +1713,7 @@ export async function generateSocialCopyForJob(params: {
             if (res.ok) {
                 const j: any = await res.json();
                 const parsed = JSON.parse(j?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
-                if (parsed?.title && parsed?.caption && !isRenderDirectiveText(parsed.caption)) {
+                if (parsed?.title && parsed?.caption && !isRenderDirectiveText(parsed.title) && !isRenderDirectiveText(parsed.caption)) {
                     generated = {
                         title: String(parsed.title).trim().slice(0, 90),
                         caption: String(parsed.caption).trim().slice(0, 2200),

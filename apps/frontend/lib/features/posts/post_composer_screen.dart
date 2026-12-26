@@ -116,7 +116,13 @@ class _ComposerForm extends ConsumerStatefulWidget {
 class _ComposerFormState extends ConsumerState<_ComposerForm> {
   late final SocialPost? _p = widget.existing;
 
-  late final _title = TextEditingController(text: _p?.title ?? jStr(widget.prefill['title']) ?? '');
+  late final _title = TextEditingController(
+    text: _p?.title ??
+        (() {
+          final pre = jStr(widget.prefill['title']) ?? '';
+          return looksLikeRenderDirectivePrompt(pre) ? '' : pre;
+        })(),
+  );
   late final _content = TextEditingController(
     text: _p?.content ??
         (() {
@@ -269,12 +275,14 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
     if (_p != null) _loadExistingFunnel(_p.id);
     _loadProjectRules();
     final videoJobId = jStr(widget.prefill['videoJobId']);
+    final prefillHadDirective = looksLikeRenderDirectivePrompt(jStr(widget.prefill['title'])) ||
+        looksLikeRenderDirectivePrompt(jStr(widget.prefill['content']));
     if (_p == null &&
         videoJobId != null &&
         videoJobId.isNotEmpty &&
-        (_title.text.trim().isEmpty || _content.text.trim().isEmpty)) {
+        (prefillHadDirective || _title.text.trim().isEmpty || _content.text.trim().isEmpty)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _generateVideoSocialCopy(videoJobId);
+        _generateVideoSocialCopy(videoJobId, force: prefillHadDirective);
       });
     }
     // Opened from a Studio export or Shared Content Carousel slide generator.

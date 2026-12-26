@@ -586,7 +586,7 @@ class VideoAgentApi {
     required String timezone,
     required List<String> socialAccountIds,
     Map<String, dynamic> productionConfig = const {},
-    String delayedPolicy = 'notify_hold',
+    String delayedPolicy = 'auto_publish_when_ready',
   }) async {
     final json = await _client.post(
       '$_base/calendar-automation/batch',

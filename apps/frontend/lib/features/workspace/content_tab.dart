@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/project.dart';
 import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
+import '../projects/project_provider.dart';
 
 /// Which sub-view is active inside the unified Content & Publishing screen.
 enum ContentSection { all, publishing }
@@ -32,6 +34,9 @@ class _ContentTabState extends ConsumerState<ContentTab> {
   late ContentSection _section = widget.initialSection;
   PostStatus? _status;
   String _search = '';
+  bool _selectMode = false;
+  final Set<String> _selectedIds = {};
+  bool _deleting = false;
 
   static final _publishingGroups = [
     ('Needs attention', [PostStatus.failed, PostStatus.partiallyPublished], AppTheme.error),
@@ -108,20 +113,153 @@ class _ContentTabState extends ConsumerState<ContentTab> {
     );
   }
 
+  void _toggleSelect(String postId, bool selected) {
+    setState(() {
+      if (selected) {
+        _selectedIds.add(postId);
+      } else {
+        _selectedIds.remove(postId);
+      }
+    });
+  }
+
+  Future<void> _deleteSinglePost(PostQuery q, SocialPost post) async {
+    final ok = await confirm(
+      context,
+      title: 'Delete post?',
+      message: 'Remove "${post.displayTitle}"${post.status == PostStatus.scheduled ? ' and cancel its scheduled publish' : ''}?',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok) return;
+    setState(() => _deleting = true);
+    try {
+      await ref.read(socialApiProvider).deletePost(post.id);
+      _selectedIds.remove(post.id);
+      ref.invalidate(projectPostsProvider);
+      ref.invalidate(projectDashboardProvider(widget.project.id));
+      ref.invalidate(projectActivityProvider(widget.project.id));
+      if (mounted) showSuccess(context, 'Post deleted');
+    } catch (e) {
+      if (mounted) showError(context, 'Could not delete post: ${errorText(e)}');
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  Future<void> _deleteSelectedPosts(PostQuery q) async {
+    if (_selectedIds.isEmpty) return;
+    final count = _selectedIds.length;
+    final ok = await confirm(
+      context,
+      title: 'Delete $count ${count == 1 ? 'post' : 'posts'}?',
+      message: 'Selected drafts, created posts, and scheduled posts will be permanently deleted.',
+      action: 'Delete ($count)',
+      destructive: true,
+    );
+    if (!ok) return;
+    setState(() => _deleting = true);
+    try {
+      final deleted = await ref.read(socialApiProvider).bulkDeletePosts(_selectedIds.toList());
+      _selectedIds.clear();
+      _selectMode = false;
+      ref.invalidate(projectPostsProvider);
+      ref.invalidate(projectDashboardProvider(widget.project.id));
+      ref.invalidate(projectActivityProvider(widget.project.id));
+      if (mounted) showSuccess(context, 'Deleted $deleted ${deleted == 1 ? 'post' : 'posts'}');
+    } catch (e) {
+      if (mounted) showError(context, 'Could not delete selected posts: ${errorText(e)}');
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
   Widget _buildContentView(
     BuildContext context,
     PostQuery q,
     AsyncValue<List<SocialPost>> posts,
   ) {
+    final loadedList = posts.valueOrNull ?? const <SocialPost>[];
+    final filteredList = _search.isEmpty
+        ? loadedList
+        : loadedList
+            .where((p) => '${p.title ?? ''} ${p.content} ${p.hook ?? ''}'.toLowerCase().contains(_search))
+            .toList();
+    final deletableIds = filteredList
+        .where((p) => p.status != PostStatus.publishing)
+        .map((p) => p.id)
+        .toList();
+    final allSelected = deletableIds.isNotEmpty && deletableIds.every(_selectedIds.contains);
+
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-          child: TextField(
-            onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-            decoration: fieldDecoration('Search content', suffix: const Icon(Icons.search_rounded)),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+                  decoration: fieldDecoration('Search content', suffix: const Icon(Icons.search_rounded)),
+                ),
+              ),
+              if (deletableIds.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  key: const Key('content.selectModeBtn'),
+                  tooltip: _selectMode ? 'Cancel selection' : 'Select multiple to delete',
+                  onPressed: _deleting
+                      ? null
+                      : () => setState(() {
+                            _selectMode = !_selectMode;
+                            if (!_selectMode) _selectedIds.clear();
+                          }),
+                  icon: Icon(_selectMode ? Icons.close_rounded : Icons.checklist_rounded),
+                ),
+              ],
+            ],
           ),
         ),
+        if (_selectMode)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: Row(
+                children: [
+                  TextButton(
+                    onPressed: _deleting
+                        ? null
+                        : () => setState(() {
+                              if (allSelected) {
+                                _selectedIds.removeAll(deletableIds);
+                              } else {
+                                _selectedIds.addAll(deletableIds);
+                              }
+                            }),
+                    child: Text(allSelected ? 'Deselect All' : 'Select All (${deletableIds.length})'),
+                  ),
+                  const Spacer(),
+                  FilledButton.icon(
+                    key: const Key('content.bulkDeleteBtn'),
+                    onPressed: (_selectedIds.isEmpty || _deleting) ? null : () => _deleteSelectedPosts(q),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.error,
+                      foregroundColor: Colors.white,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                    label: Text(_deleting ? 'Deleting...' : 'Delete (${_selectedIds.length})'),
+                  ),
+                ],
+              ),
+            ),
+          ),
         SizedBox(
           height: 52,
           child: ListView(
@@ -165,7 +303,24 @@ class _ContentTabState extends ConsumerState<ContentTab> {
                 onRefresh: () async => ref.invalidate(projectPostsProvider(q)),
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-                  children: [for (final p in list) PostTile(post: p)],
+                  children: [
+                    for (final p in list)
+                      PostTile(
+                        post: p,
+                        selectable: _selectMode && p.status != PostStatus.publishing,
+                        selected: _selectedIds.contains(p.id),
+                        onSelectedChanged: (sel) => _toggleSelect(p.id, sel),
+                        onLongPress: p.status == PostStatus.publishing
+                            ? null
+                            : () => setState(() {
+                                  _selectMode = true;
+                                  _selectedIds.add(p.id);
+                                }),
+                        onDelete: p.status == PostStatus.publishing
+                            ? null
+                            : () => _deleteSinglePost(q, p),
+                      ),
+                  ],
                 ),
               );
             },
@@ -205,7 +360,13 @@ class _ContentTabState extends ConsumerState<ContentTab> {
               if (items.isEmpty) return const <Widget>[];
               return [
                 SectionHeader('$label (${items.length})', trailing: Icon(Icons.circle, size: 10, color: color)),
-                for (final p in label == 'Published' ? items.reversed.take(10) : items) PostTile(post: p),
+                for (final p in label == 'Published' ? items.reversed.take(10) : items)
+                  PostTile(
+                    post: p,
+                    onDelete: p.status == PostStatus.publishing
+                        ? null
+                        : () => _deleteSinglePost(q, p),
+                  ),
               ];
             }(),
             if (all.every((p) => !_publishingGroups.any((g) => g.$2.contains(p.status))))

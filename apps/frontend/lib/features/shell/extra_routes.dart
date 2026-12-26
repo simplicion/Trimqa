@@ -7,6 +7,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
 import '../automation/content_automation_screen.dart';
 import '../common/feature_lock_view.dart';
+import '../dashboard/recent_activity_screen.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../inbox/conversation_screen.dart';
 import '../workspace/engagement_tab.dart';
@@ -128,6 +129,10 @@ List<RouteBase> extraRoutes() => [
         }),
       ),
       GoRoute(path: '/projects', builder: (_, _) => ProjectsListScreen()),
+      GoRoute(
+        path: '/activity',
+        builder: (_, s) => RecentActivityScreen(projectId: _q(s, 'projectId')),
+      ),
       GoRoute(path: '/projects/new', builder: (_, _) => CreateProjectScreen()),
       GoRoute(
         path: '/leads',

@@ -117,6 +117,36 @@ class PostDetailScreen extends ConsumerWidget {
               icon: Icon(Icons.edit_rounded),
               onPressed: () => context.push('/posts/$postId/edit'),
             ),
+            if (post.value!.status != PostStatus.publishing)
+              IconButton(
+                tooltip: 'Delete post',
+                icon: Icon(Icons.delete_outline_rounded),
+                onPressed: () async {
+                  final p = post.value!;
+                  final ok = await confirm(
+                    context,
+                    title: 'Delete post?',
+                    message: 'Remove "${p.displayTitle}"${p.status == PostStatus.scheduled ? ' and cancel its scheduled publish' : ''}?',
+                    action: 'Delete',
+                    destructive: true,
+                  );
+                  if (!ok || !context.mounted) return;
+                  try {
+                    await ref.read(socialApiProvider).deletePost(p.id);
+                    ref.invalidate(projectPostsProvider);
+                    if (p.projectId != null) {
+                      ref.invalidate(projectDashboardProvider(p.projectId!));
+                      ref.invalidate(projectActivityProvider(p.projectId!));
+                    }
+                    if (context.mounted) {
+                      showSuccess(context, 'Post deleted');
+                      context.pop();
+                    }
+                  } catch (e) {
+                    if (context.mounted) showError(context, 'Could not delete post: ${errorText(e)}');
+                  }
+                },
+              ),
           ],
         ],
       ),

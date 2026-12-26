@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
@@ -11,6 +12,7 @@ import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
 import '../planner/planner_providers.dart';
 import '../posts/post_providers.dart';
+import '../projects/project_provider.dart';
 import 'studio_dashboard_screen.dart' show PostTile;
 
 /// Posts closer together than this on one project compete for the same audience.
@@ -74,7 +76,27 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     }
     final merged = byId.values.toList()
       ..sort((a, b) => a.scheduledFor!.compareTo(b.scheduledFor!));
-    return merged.take(3).toList();
+    return merged.take(2).toList();
+  }
+
+  Future<void> _confirmAndDeletePost(BuildContext ctx, SocialPost post) async {
+    final ok = await confirm(
+      ctx,
+      title: 'Delete post?',
+      message: 'Remove "${post.displayTitle}"${post.status == PostStatus.scheduled ? ' and cancel its scheduled publish' : ''}?',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok) return;
+    try {
+      await ref.read(socialApiProvider).deletePost(post.id);
+      ref.invalidate(projectPostsProvider);
+      ref.invalidate(projectDashboardProvider(widget.projectId));
+      ref.invalidate(projectActivityProvider(widget.projectId));
+      if (mounted) showSuccess(context, 'Post deleted');
+    } catch (e) {
+      if (mounted) showError(context, 'Could not delete post: ${errorText(e)}');
+    }
   }
 
   @override
@@ -151,14 +173,27 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                       icon: Icons.warning_rounded,
                     ),
                   ),
-                _HomeMonthGrid(
-                  month: _month,
-                  posts: inMonth,
-                  selected: _selectedDay,
-                  onSelect: (d) {
-                    setState(() => _selectedDay = d);
-                    _showDayContentBottomSheet(context, d, inMonth);
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd: (details) {
+                    final vx = details.primaryVelocity ?? 0;
+                    if (vx.abs() < 220) return;
+                    setState(() {
+                      _month = vx > 0
+                          ? DateTime(_month.year, _month.month - 1)
+                          : DateTime(_month.year, _month.month + 1);
+                      _selectedDay = null;
+                    });
                   },
+                  child: _HomeMonthGrid(
+                    month: _month,
+                    posts: inMonth,
+                    selected: _selectedDay,
+                    onSelect: (d) {
+                      setState(() => _selectedDay = d);
+                      _showDayContentBottomSheet(context, d, inMonth);
+                    },
+                  ),
                 ),
                 for (final g in clashes)
                   Padding(
@@ -213,7 +248,13 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
           widget.spotlightBuilder(upcoming.first),
           if (upcoming.length > 1) ...[
             const SizedBox(height: 6),
-            for (final post in upcoming.skip(1).take(2)) PostTile(post: post),
+            for (final post in upcoming.skip(1).take(1))
+              PostTile(
+                post: post,
+                onDelete: post.status == PostStatus.publishing
+                    ? null
+                    : () => _confirmAndDeletePost(context, post),
+              ),
           ],
         ],
       ],
@@ -405,6 +446,12 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                                   Navigator.pop(sheetCtx);
                                   _navigateToPostLocation(outerContext, post.id);
                                 },
+                                onDeletePost: post.status == PostStatus.publishing
+                                    ? null
+                                    : () async {
+                                        Navigator.pop(sheetCtx);
+                                        await _confirmAndDeletePost(outerContext, post);
+                                      },
                                 onOpenLibrary: (item) {
                                   Navigator.pop(sheetCtx);
                                   _navigateToLibraryItem(outerContext, item);
@@ -472,6 +519,7 @@ class _DayPostRow extends StatelessWidget {
   const _DayPostRow({
     required this.post,
     required this.onOpenPost,
+    this.onDeletePost,
     this.linkedLibraryItem,
     this.onOpenLibrary,
     this.onOpenCalendar,
@@ -480,6 +528,7 @@ class _DayPostRow extends StatelessWidget {
   final SocialPost post;
   final VaultItem? linkedLibraryItem;
   final VoidCallback onOpenPost;
+  final VoidCallback? onDeletePost;
   final void Function(VaultItem item)? onOpenLibrary;
   final void Function(String calendarId, String pieceId)? onOpenCalendar;
 
@@ -547,6 +596,15 @@ class _DayPostRow extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (onDeletePost != null)
+                      IconButton(
+                        tooltip: 'Delete post',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        icon: Icon(Icons.delete_outline_rounded, size: 17, color: AppTheme.textMuted),
+                        onPressed: onDeletePost,
+                      ),
                     Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
                   ],
                 ),
@@ -800,6 +858,7 @@ class _HomeMonthGrid extends StatelessWidget {
             final dayPosts = posts.where((p) => DateUtils.isSameDay(p.scheduledFor, date)).toList();
             final isSel = DateUtils.isSameDay(selected, date);
             final isToday = DateUtils.isSameDay(today, date);
+            const todayGold = Color(0xFFF59E0B);
             return InkWell(
               key: Key('calendarDay.$dayNum'),
               borderRadius: BorderRadius.circular(6),
@@ -808,9 +867,16 @@ class _HomeMonthGrid extends StatelessWidget {
                 margin: const EdgeInsets.all(1.5),
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
-                  color: isSel ? AppTheme.primary.withValues(alpha: 0.2) : AppTheme.background.withValues(alpha: 0.45),
+                  color: isSel
+                      ? AppTheme.primary.withValues(alpha: 0.2)
+                      : isToday
+                          ? todayGold.withValues(alpha: 0.14)
+                          : AppTheme.background.withValues(alpha: 0.45),
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: isToday ? AppTheme.primary : AppTheme.border),
+                  border: Border.all(
+                    color: isToday ? todayGold : AppTheme.border,
+                    width: isToday ? 1.5 : 1,
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

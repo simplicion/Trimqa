@@ -536,6 +536,17 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         },
                       ),
                     ],
+                    _ProfileSheetTile(
+                      icon: Icons.history_rounded,
+                      iconColor: AppTheme.accent,
+                      title: 'Recent Activity',
+                      subtitle: 'Timeline of posts, renders, calendars & updates',
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        final pid = project?.id;
+                        context.push(pid != null ? '/activity?projectId=$pid' : '/activity');
+                      },
+                    ),
                     const SizedBox(height: 8),
                     const InlineSyncStatusSection(),
                     const SizedBox(height: 10),
@@ -704,7 +715,6 @@ class _OverviewState extends ConsumerState<_Overview> {
     ref.watch(themeModeProvider);
     final project = widget.project;
     final dashboard = ref.watch(projectDashboardProvider(project.id));
-    final activity = ref.watch(projectActivityProvider(project.id));
 
     final now = DateTime.now();
 
@@ -961,30 +971,18 @@ class _OverviewState extends ConsumerState<_Overview> {
                   // 3. Single Pinned AI Milestone Box (hidden when user has zero active milestones)
                   _buildMilestonesBox(context, ref, project),
 
-                  // 4. Upcoming Content Section (inline month calendar + next 3 upcoming posts only)
+                  // 4. Upcoming Content Section (inline month calendar + next 2 upcoming drops only)
                   const SectionHeader('Upcoming content'),
                   HomeUpcomingCalendar(
                     key: _upcomingKey,
                     projectId: project.id,
                     dashboardUpcoming: d.upcomingContent,
                     spotlightBuilder: (post) =>
-                        _buildNextDropSpotlightCard(context, post),
+                        _buildNextDropSpotlightCard(context, ref, post),
                   ),
                 ],
               );
             },
-          ),
-          SectionHeader('Recent activity'),
-          activity.when(
-            loading: () =>
-                const Padding(padding: EdgeInsets.all(16), child: LoadingView()),
-            error: (e, _) => ErrorView(
-              error: e,
-              compact: true,
-              onRetry: () =>
-                  ref.invalidate(projectActivityProvider(project.id)),
-            ),
-            data: (items) => _RecentActivitySection(items: items),
           ),
         ],
       ),
@@ -1380,7 +1378,29 @@ class _OverviewState extends ConsumerState<_Overview> {
     );
   }
 
-  Widget _buildNextDropSpotlightCard(BuildContext context, SocialPost post) {
+  Future<void> _confirmAndDeletePost(BuildContext context, WidgetRef ref, SocialPost post) async {
+    final ok = await confirm(
+      context,
+      title: 'Delete post?',
+      message: 'Remove "${post.displayTitle}"${post.status == PostStatus.scheduled ? ' and cancel its scheduled publish' : ''}?',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok) return;
+    try {
+      await ref.read(socialApiProvider).deletePost(post.id);
+      if (post.projectId != null) {
+        ref.invalidate(projectDashboardProvider(post.projectId!));
+        ref.invalidate(projectActivityProvider(post.projectId!));
+      }
+      ref.invalidate(projectPostsProvider);
+      if (context.mounted) showSuccess(context, 'Post deleted');
+    } catch (e) {
+      if (context.mounted) showError(context, 'Could not delete post: ${errorText(e)}');
+    }
+  }
+
+  Widget _buildNextDropSpotlightCard(BuildContext context, WidgetRef ref, SocialPost post) {
     return SectionCard(
       padding: const EdgeInsets.all(14),
       borderColor: AppTheme.accent.withValues(alpha: 0.35),
@@ -1436,6 +1456,17 @@ class _OverviewState extends ConsumerState<_Overview> {
                     ),
                 ],
               ),
+              if (post.status != PostStatus.publishing) ...[
+                const SizedBox(width: 2),
+                IconButton(
+                  tooltip: 'Delete post',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  icon: Icon(Icons.delete_outline_rounded, size: 17, color: AppTheme.textMuted),
+                  onPressed: () => _confirmAndDeletePost(context, ref, post),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 8),
@@ -1607,20 +1638,52 @@ String _formatCompact(num number) {
   return NumberFormat.decimalPattern().format(number);
 }
 
-/// Compact post row used across the app.
+/// Compact post row used across the app. Supports optional multi-select mode and delete actions.
 class PostTile extends StatelessWidget {
-  const PostTile({super.key, required this.post, this.trailing});
+  const PostTile({
+    super.key,
+    required this.post,
+    this.trailing,
+    this.onTapOverride,
+    this.onLongPress,
+    this.selectable = false,
+    this.selected = false,
+    this.onSelectedChanged,
+    this.onDelete,
+  });
+
   final SocialPost post;
   final Widget? trailing;
+  final VoidCallback? onTapOverride;
+  final VoidCallback? onLongPress;
+  final bool selectable;
+  final bool selected;
+  final ValueChanged<bool>? onSelectedChanged;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.only(bottom: 8),
     child: SectionCard(
       padding: EdgeInsets.all(12),
-      onTap: () => context.push('/posts/${post.id}'),
-      child: Row(
+      borderColor: selected ? AppTheme.primary : null,
+      onTap: selectable
+          ? () => onSelectedChanged?.call(!selected)
+          : (onTapOverride ?? () => context.push('/posts/${post.id}')),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: onLongPress,
+        child: Row(
         children: [
+          if (selectable) ...[
+            Checkbox(
+              value: selected,
+              onChanged: (v) => onSelectedChanged?.call(v == true),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            const SizedBox(width: 4),
+          ],
           Container(
             width: 4,
             height: 40,
@@ -1673,8 +1736,16 @@ class PostTile extends StatelessWidget {
             ],
           ),
         ),
+        if (!selectable && onDelete != null && post.status != PostStatus.publishing)
+          IconButton(
+            tooltip: 'Delete post',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.textMuted),
+            onPressed: onDelete,
+          ),
         ?trailing,
       ],
+      ),
       ),
     ),
   );
@@ -1873,15 +1944,15 @@ class _HomeRadialFabMenuState extends State<_HomeRadialFabMenu>
   }
 }
 
-class _RecentActivitySection extends StatefulWidget {
-  const _RecentActivitySection({required this.items});
+class RecentActivityFeed extends StatefulWidget {
+  const RecentActivityFeed({super.key, required this.items});
   final List<ActivityItem> items;
 
   @override
-  State<_RecentActivitySection> createState() => _RecentActivitySectionState();
+  State<RecentActivityFeed> createState() => _RecentActivityFeedState();
 }
 
-class _RecentActivitySectionState extends State<_RecentActivitySection> {
+class _RecentActivityFeedState extends State<RecentActivityFeed> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   String _filter = 'all';

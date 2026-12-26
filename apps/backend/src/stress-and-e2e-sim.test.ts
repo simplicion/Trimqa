@@ -870,3 +870,171 @@ test('Strict Limits E2E: Max 2 Projects per user (including concurrent race) + N
         (prisma as any).notification = orig.notification;
     }
 });
+
+test('POST /api/v1/video-agent/jobs/:id/social-copy strips "Create a 2D animated video for:" + Hook/Script boilerplate and refreshes stale directive cache', async () => {
+    const orig = {
+        user: (prisma as any).user,
+        job: (prisma as any).videoRenderJob,
+        piece: (prisma as any).calendarContentPiece,
+        project: (prisma as any).project,
+        brandVoice: (prisma as any).brandVoiceProfile,
+    };
+
+    const rawScriptPrompt = [
+        'Create a 2D animated video for: The Brutal Truth About Scaling Your Business',
+        '',
+        'Hook: Stop lying to yourself. You are paying with your time.',
+        '',
+        'Script:',
+        'Stop lying to yourself. Every time you refuse to invest in systems or talent, you burn years of growth.',
+    ].join('\n');
+
+    assert.equal(isRenderDirectiveText(rawScriptPrompt), true);
+
+    const jobRow: any = {
+        id: 'job_copy_script_fix',
+        userId: 'creator_copy_2',
+        provider: 'ANTIGRAVITY',
+        projectId: 'proj_copy_2',
+        calendarPieceId: null,
+        prompt: rawScriptPrompt,
+        instructions: {
+            // Simulate older buggy cache that stored raw prompt text
+            generatedSocialCopy: {
+                title: 'Create a 2D animated video for: The Brutal Truth About Scaling Your Business',
+                caption: rawScriptPrompt,
+            },
+        },
+        status: 'COMPLETED',
+        progressPercent: 100,
+        outputVideoUrl: 'https://cdn.example.com/scaling.mp4',
+        queuedAt: new Date(),
+    };
+
+    (prisma as any).user = { findFirst: async () => ({ id: 'creator_copy_2', email: 'c2@trimqa.app', role: 'user' }) };
+    (prisma as any).project = { findUnique: async () => ({ id: 'proj_copy_2', name: 'Person Branding', description: 'Founder systems' }) };
+    (prisma as any).brandVoiceProfile = { findFirst: async () => ({ defaultHashtags: ['#scaling', '#founders'], standardCtas: [] }) };
+    (prisma as any).videoRenderJob = {
+        findFirst: async () => jobRow,
+        update: async ({ data }: any) => {
+            Object.assign(jobRow, data);
+            return jobRow;
+        },
+    };
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/video-agent',
+        (req: any, _res, next) => {
+            req.user = { id: 'creator_copy_2', email: 'c2@trimqa.app', role: 'user' };
+            next();
+        },
+        videoAgentRouter,
+    );
+
+    try {
+        await withServer(app, async (base) => {
+            const getBefore: any = await (await fetch(`${base}/api/v1/video-agent/jobs/job_copy_script_fix`)).json();
+            assert.equal(getBefore.job.socialTitle, null);
+            assert.equal(getBefore.job.socialCaption, null);
+
+            const copyRes: any = await (
+                await fetch(`${base}/api/v1/video-agent/jobs/job_copy_script_fix/social-copy`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ projectId: 'proj_copy_2' }),
+                })
+            ).json();
+            assert.equal(copyRes.success, true);
+            assert.equal(copyRes.title.includes('Create a 2D'), false);
+            assert.equal(copyRes.caption.includes('Create a 2D animated video'), false);
+            assert.equal(copyRes.caption.includes('Script:'), false);
+            assert.ok(copyRes.title.includes('Brutal Truth'));
+            assert.ok(copyRes.caption.includes('#scaling'));
+        });
+    } finally {
+        (prisma as any).user = orig.user;
+        (prisma as any).videoRenderJob = orig.job;
+        (prisma as any).calendarContentPiece = orig.piece;
+        (prisma as any).project = orig.project;
+        (prisma as any).brandVoiceProfile = orig.brandVoice;
+    }
+});
+
+test('POST /api/v1/social-media/posts DELETE & bulk-delete remove drafts/scheduled posts, unlink automations, and block active publishing', async () => {
+    const origPost = (prisma as any).socialPost;
+    const origAuto = (prisma as any).videoCalendarAutomation;
+    const deletedIds: string[] = [];
+    const disabledAutomationsForPosts: string[] = [];
+
+    const store: Record<string, any> = {
+        p_sched: { id: 'p_sched', userId: 'u_del_1', status: 'scheduled' },
+        p_draft: { id: 'p_draft', userId: 'u_del_1', status: 'draft' },
+        p_pubing: { id: 'p_pubing', userId: 'u_del_1', status: 'publishing' },
+    };
+
+    (prisma as any).socialPost = {
+        findFirst: async ({ where }: any) => (store[where.id]?.userId === where.userId ? store[where.id] : null),
+        findMany: async ({ where }: any) =>
+            (where.id?.in || []).map((id: string) => store[id]).filter((r: any) => r && r.userId === where.userId),
+        deleteMany: async ({ where }: any) => {
+            const ids = where.id?.in ? where.id.in : [where.id];
+            for (const id of ids) {
+                if (store[id]?.userId === where.userId) {
+                    delete store[id];
+                    deletedIds.push(id);
+                }
+            }
+            return { count: ids.length };
+        },
+    };
+    (prisma as any).videoCalendarAutomation = {
+        updateMany: async ({ where }: any) => {
+            const ids = where.socialPostId?.in ? where.socialPostId.in : [where.socialPostId];
+            disabledAutomationsForPosts.push(...ids);
+            return { count: ids.length };
+        },
+    };
+
+    const postsRouter = (await import('./api/v1/social-media/posts/social-post.routes')).default;
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/social-media/posts',
+        (req: any, _res, next) => {
+            req.user = { id: 'u_del_1', email: 'del@trimqa.app', role: 'user' };
+            next();
+        },
+        postsRouter,
+    );
+
+    try {
+        await withServer(app, async (base) => {
+            // Active publishing is blocked
+            const rPub = await fetch(`${base}/api/v1/social-media/posts/p_pubing`, { method: 'DELETE' });
+            assert.equal(rPub.status, 409);
+
+            // Scheduled single delete works
+            const rOne = await fetch(`${base}/api/v1/social-media/posts/p_sched`, { method: 'DELETE' });
+            assert.equal(rOne.status, 200);
+            assert.equal(deletedIds.includes('p_sched'), true);
+            assert.equal(disabledAutomationsForPosts.includes('p_sched'), true);
+
+            // Bulk delete skips actively publishing and deletes draft
+            const rBulk: any = await (
+                await fetch(`${base}/api/v1/social-media/posts/bulk-delete`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids: ['p_draft', 'p_pubing'] }),
+                })
+            ).json();
+            assert.equal(rBulk.success, true);
+            assert.deepEqual(rBulk.deletedIds, ['p_draft']);
+            assert.deepEqual(rBulk.skippedPublishingIds, ['p_pubing']);
+        });
+    } finally {
+        (prisma as any).socialPost = origPost;
+        (prisma as any).videoCalendarAutomation = origAuto;
+    }
+});

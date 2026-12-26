@@ -595,6 +595,15 @@ class SocialApi {
   Future<MutationOutcome> updatePost(String id, Json body) =>
       _mutate('PUT', '$base/posts/$id', body: body, label: 'Update post');
 
+  Future<void> deletePost(String id) async {
+    await _api.delete('$base/posts/$id');
+  }
+
+  Future<int> bulkDeletePosts(List<String> ids) async {
+    final res = await _api.post('$base/posts/bulk-delete', body: {'ids': ids});
+    return (res['count'] as num?)?.toInt() ?? ids.length;
+  }
+
   Future<void> assignVariantAccount(String postId, String variantIdOrPlatform, String? socialAccountId) =>
       _api.patch('$base/posts/$postId/variants/$variantIdOrPlatform/account', body: {'socialAccountId': socialAccountId});
 

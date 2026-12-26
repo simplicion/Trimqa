@@ -1114,6 +1114,12 @@ void main() {
           'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, synchronized high-contrast captions, and subtle background pulse while keeping my spoken voice clear.';
 
       expect(looksLikeRenderDirectivePrompt(rawPrompt), isTrue);
+      expect(
+        looksLikeRenderDirectivePrompt(
+          'Create a 2D animated video for: The Brutal Truth About Scaling Your Business\n\nHook: Stop lying to yourself.\n\nScript:\nYou are paying with your time.',
+        ),
+        isTrue,
+      );
 
       const job = VideoRenderJob(
         id: 'job_post_1',

@@ -416,7 +416,7 @@ router.post('/calendar-automation/batch', async (req: AuthenticatedRequest, res:
             productionConfig:
                 body.productionConfig && typeof body.productionConfig === 'object' ? body.productionConfig : {},
             delayedPolicy:
-                body.delayedPolicy === 'auto_publish_when_ready' ? 'auto_publish_when_ready' : 'notify_hold',
+                body.delayedPolicy === 'notify_hold' ? 'notify_hold' : 'auto_publish_when_ready',
         });
         return res.status(201).json({ success: true, ...out });
     } catch (err) {

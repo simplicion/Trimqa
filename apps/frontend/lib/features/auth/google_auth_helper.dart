@@ -12,6 +12,53 @@ enum GoogleAuthFlowOutcome {
   canceled,
 }
 
+/// Distinguishes a genuine user dismissal of the Credential Manager sheet from
+/// Android / Play Services failures that `google_sign_in` wraps under
+/// [GoogleSignInExceptionCode.canceled] (for example SHA-1 / `[16]` /
+/// `Cannot find a matching credential` / `Account reauth failed`).
+/// Only true user-cancel dismissals return `false`; infrastructure and
+/// Play Services failures return `true` so we fall back cleanly to browser OAuth.
+@visibleForTesting
+bool shouldFallbackFromNativeGoogleException(GoogleSignInException error) {
+  if (error.code != GoogleSignInExceptionCode.canceled) return true;
+  final desc = (error.description ?? '').trim().toLowerCase();
+  if (desc.isEmpty) return false;
+
+  const nonUserFailureMarkers = [
+    '[16]',
+    '16:',
+    'status{statuscode=16',
+    'reauth',
+    'blocked',
+    'failed',
+    'failure',
+    'error',
+    'credential',
+    'developer',
+    'config',
+    'signature',
+    'sha',
+    'client',
+    'play services',
+    'gms',
+    'unavailable',
+    'timeout',
+    'network',
+    'internal',
+    'interrupted',
+    'unknown',
+    'exception',
+    'token',
+    'cannot find',
+    'no matching',
+    'disabled',
+  ];
+  for (final marker in nonUserFailureMarkers) {
+    if (desc.contains(marker)) return true;
+  }
+  return false;
+}
+
 Future<void>? _googleSignInInitFuture;
 String? _initializedServerClientId;
 
@@ -67,7 +114,7 @@ Future<GoogleAuthFlowOutcome> startDirectGoogleAuth(WidgetRef ref) async {
           nativeIdToken = account.authentication.idToken;
         }
       } on GoogleSignInException catch (e) {
-        if (e.code == GoogleSignInExceptionCode.canceled) {
+        if (!shouldFallbackFromNativeGoogleException(e)) {
           return GoogleAuthFlowOutcome.canceled;
         }
         debugPrint('[GoogleAuth] Native fallback to browser OAuth (${e.code}): ${e.description}');

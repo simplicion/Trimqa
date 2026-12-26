@@ -203,6 +203,81 @@ export class SocialPostService {
         return { ...updated, variants, reapprovalRequired: false };
     }
 
+    static async deletePost(id: string, callerUserId?: string) {
+        const userId = requireUserId(callerUserId || (requestContext.getStore()?.userId as string));
+        const db = getDb();
+        const existing = await db.socialPost.findFirst({ where: { id, userId } });
+        if (!existing) throw notFound('Post');
+        if (existing.status === 'publishing') {
+            throw new SocialDomainError('POST_PUBLISHING', 409, 'This post is currently publishing and cannot be deleted yet.');
+        }
+
+        // Unlink/disable any calendar automation currently pointing at this post so it won't republish silently.
+        if (db.videoCalendarAutomation?.updateMany) {
+            await db.videoCalendarAutomation
+                .updateMany({
+                    where: { userId, socialPostId: id },
+                    data: {
+                        socialPostId: null,
+                        ...(existing.status !== 'published' ? { enabled: false, status: 'DISABLED' } : {}),
+                    },
+                })
+                .catch(() => {});
+        }
+
+        await db.socialPost.deleteMany({ where: { id, userId } });
+        return { id, deleted: true };
+    }
+
+    static async deletePosts(ids: string[], callerUserId?: string) {
+        const userId = requireUserId(callerUserId || (requestContext.getStore()?.userId as string));
+        const uniqueIds = Array.from(new Set((Array.isArray(ids) ? ids : []).map((x) => String(x || '').trim()).filter(Boolean))).slice(0, 100);
+        if (uniqueIds.length === 0) {
+            throw new SocialDomainError('INVALID_INPUT', 400, 'Provide at least one post id to delete.');
+        }
+
+        const db = getDb();
+        const rows = await db.socialPost.findMany({
+            where: { id: { in: uniqueIds }, userId },
+            select: { id: true, status: true },
+        });
+        if (!rows.length) throw notFound('Posts');
+
+        const publishingIds = new Set(rows.filter((r: any) => r.status === 'publishing').map((r: any) => r.id));
+        const deletable = rows.filter((r: any) => !publishingIds.has(r.id));
+        const deletableIds = deletable.map((r: any) => r.id);
+        const unpostedIds = deletable.filter((r: any) => r.status !== 'published').map((r: any) => r.id);
+
+        if (deletableIds.length > 0) {
+            if (db.videoCalendarAutomation?.updateMany) {
+                if (unpostedIds.length > 0) {
+                    await db.videoCalendarAutomation
+                        .updateMany({
+                            where: { userId, socialPostId: { in: unpostedIds } },
+                            data: { socialPostId: null, enabled: false, status: 'DISABLED' },
+                        })
+                        .catch(() => {});
+                }
+                const publishedIds = deletableIds.filter((x: string) => !unpostedIds.includes(x));
+                if (publishedIds.length > 0) {
+                    await db.videoCalendarAutomation
+                        .updateMany({
+                            where: { userId, socialPostId: { in: publishedIds } },
+                            data: { socialPostId: null },
+                        })
+                        .catch(() => {});
+                }
+            }
+            await db.socialPost.deleteMany({ where: { id: { in: deletableIds }, userId } });
+        }
+
+        return {
+            deletedIds: deletableIds,
+            skippedPublishingIds: Array.from(publishingIds),
+            count: deletableIds.length,
+        };
+    }
+
     private static async syncVariants(postId: string, post: any, existing: any[], incoming: PostVariantInput[], userId: string) {
         const db = getDb();
         const key = (p: string) => String(p).toLowerCase();

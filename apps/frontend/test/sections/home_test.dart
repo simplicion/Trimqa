@@ -264,7 +264,7 @@ void main() {
     expect(find.text('Clip Today.mp4'), findsOneWidget);
   });
 
-  appTest('Home: Recent activity supports search, filters, exact date/time, appropriate icons & navigation', (
+  appTest('Home removes Recent activity inline; Profile sheet Recent Activity opens dedicated screen with search, filters & navigation', (
     tester,
   ) async {
     final ts1 = DateTime(2026, 12, 26, 14, 15).toUtc().toIso8601String();
@@ -310,13 +310,15 @@ void main() {
       });
 
     await pumpApp(tester, b, location: '/home');
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('activity.searchInput')),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
+    expect(find.byKey(const Key('activity.searchInput')), findsNothing);
+    expect(find.text('RECENT ACTIVITY'), findsNothing);
+
+    await tester.tap(find.byTooltip('Profile & Accounts').first);
+    await settle(tester);
+    await tapVisible(tester, find.text('Recent Activity'));
     await settle(tester);
 
+    expect(find.byKey(const Key('activity.searchInput')), findsOneWidget);
     expect(find.text('Retention Hook Breakdown'), findsOneWidget);
     expect(find.text('2D SaaS Explainer Render'), findsOneWidget);
     expect(find.text('Partially published · v1'), findsOneWidget);

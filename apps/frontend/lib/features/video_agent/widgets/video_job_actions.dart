@@ -403,12 +403,24 @@ bool looksLikeRenderDirectivePrompt(String? raw) {
     'synchronized high-contrast captions',
     'while keeping my spoken voice clear',
     'render this 2d motion video',
+    'create a 2d animated video',
+    'create a 2d animation',
+    'make a 2d animated video',
   ];
   var hits = 0;
   for (final m in markers) {
     if (s.contains(m)) hits++;
   }
-  return hits >= 2 || s.startsWith('enhance my attached');
+  if (s.startsWith('enhance my attached') ||
+      s.startsWith('create a 2d animated') ||
+      s.startsWith('create a 2d animation') ||
+      s.startsWith('render this 2d')) {
+    return true;
+  }
+  if (s.contains('\nhook:') && (s.contains('\nscript:') || s.contains('\nvoiceover:'))) {
+    return true;
+  }
+  return hits >= 2;
 }
 
 /// Navigates straight to the multi-platform post composer (Instagram, YouTube, Facebook, LinkedIn)
@@ -426,7 +438,9 @@ void openSocialPostWithVideo(BuildContext context, VideoRenderJob job, {String? 
           !looksLikeRenderDirectivePrompt(job.socialCaption))
       ? job.socialCaption!.trim()
       : null;
-  final cleanTitle = (job.socialTitle != null && job.socialTitle!.trim().isNotEmpty)
+  final cleanTitle = (job.socialTitle != null &&
+          job.socialTitle!.trim().isNotEmpty &&
+          !looksLikeRenderDirectivePrompt(job.socialTitle))
       ? job.socialTitle!.trim()
       : null;
 

@@ -223,7 +223,8 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                           ),
                           const SizedBox(width: 8),
                           IconButton.filledTonal(
-                            tooltip: 'Generate calendar',
+                            key: const Key('calendar.createNewBtn'),
+                            tooltip: 'Create new calendar',
                             onPressed: () => context.push('/planner/new'),
                             style: IconButton.styleFrom(
                               backgroundColor: AppTheme.surface,
@@ -232,7 +233,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                                 side: BorderSide(color: AppTheme.borderSubtle),
                               ),
                             ),
-                            icon: Icon(Icons.auto_awesome_rounded, size: 19, color: AppTheme.primary),
+                            icon: Icon(Icons.add_rounded, size: 21, color: AppTheme.primary),
                           ),
                         ],
                       ),

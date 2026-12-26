@@ -83,10 +83,10 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
   String _textToneNote = 'concise';
   final _maxTextLengthCtl = TextEditingController();
 
-  // Posting Schedule (Timezone + Posting Time only — no Create Video Before lead window)
+  // Posting Schedule (Timezone + Posting Time only — auto-publish once ready, no review hold)
   TimeOfDay _postingTime = const TimeOfDay(hour: 18, minute: 0);
   String _timezone = 'UTC';
-  String _delayedPolicy = 'notify_hold';
+  String _delayedPolicy = 'auto_publish_when_ready';
   bool _tzInitialized = false;
   final Set<String> _selectedAccountIds = {};
   bool _accountsInitialized = false;
@@ -146,7 +146,9 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
         _durationSec = firstExisting.durationSec;
         _voiceMode = firstExisting.voiceMode;
         _voiceId = firstExisting.voiceId;
-        _delayedPolicy = firstExisting.delayedPolicy;
+        _delayedPolicy = firstExisting.delayedPolicy == 'notify_hold'
+            ? 'auto_publish_when_ready'
+            : firstExisting.delayedPolicy;
         if (firstExisting.skillIds.isNotEmpty) _skillIds = {...firstExisting.skillIds};
         if (firstExisting.provider != null) _provider = firstExisting.provider;
         if (firstExisting.styleId != null) {
@@ -790,19 +792,6 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: _delayedPolicy,
-                    isExpanded: true,
-                    dropdownColor: surface,
-                    style: TextStyle(color: textPrimary, fontSize: 12.5),
-                    decoration: fieldDeco('If Production Finishes After Posting Time'),
-                    items: const [
-                      DropdownMenuItem(value: 'notify_hold', child: Text('Notify me & hold before publishing')),
-                      DropdownMenuItem(value: 'auto_publish_when_ready', child: Text('Auto-publish as soon as ready')),
-                    ],
-                    onChanged: (v) => setState(() => _delayedPolicy = v ?? 'notify_hold'),
                   ),
                   const SizedBox(height: 14),
 

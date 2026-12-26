@@ -52,7 +52,7 @@ void main() {
     expect(find.text('Launch teaser'), findsOneWidget);
   });
 
-  appTest('Calendar: embedded on Home (no list view), shows range and caps upcoming to 3 posts', (tester) async {
+  appTest('Calendar: embedded on Home (no list view), shows range and caps upcoming to 2 posts', (tester) async {
     final now = DateTime.now();
     final futurePosts = [
       for (var i = 1; i <= 5; i++)
@@ -85,12 +85,12 @@ void main() {
     expect(q['from'], isNotNull);
     expect(q['to'], isNotNull);
 
-    await tester.scrollUntilVisible(find.text('Upcoming Drop 3'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Upcoming Drop 2'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('Upcoming Drop 1'), findsOneWidget);
     expect(find.text('Upcoming Drop 2'), findsOneWidget);
-    expect(find.text('Upcoming Drop 3'), findsOneWidget);
-    expect(find.text('Upcoming Drop 4'), findsNothing, reason: 'capped at 3 upcoming posts');
-    expect(find.text('Upcoming Drop 5'), findsNothing, reason: 'capped at 3 upcoming posts');
+    expect(find.text('Upcoming Drop 3'), findsNothing, reason: 'capped at 2 upcoming posts');
+    expect(find.text('Upcoming Drop 4'), findsNothing, reason: 'capped at 2 upcoming posts');
+    expect(find.text('Upcoming Drop 5'), findsNothing, reason: 'capped at 2 upcoming posts');
   });
 
   appTest('Media: legacy /projects/:id/media redirects to dedicated Library screen', (tester) async {
@@ -275,6 +275,16 @@ void main() {
     expect(find.text('11 likes'), findsOneWidget);
     expect(find.textContaining('Created Dec 20'), findsOneWidget);
     expect(find.textContaining('Updated Dec 20'), findsOneWidget);
+    expect(find.byKey(const Key('engagement.searchInput')), findsOneWidget);
+
+    // Search filters rules cleanly
+    await tester.enterText(find.byKey(const Key('engagement.searchInput')), 'NonExistentRuleXYZ');
+    await settle(tester);
+    expect(find.text('Reel Guide Reply'), findsNothing);
+    expect(find.text('No Matching Automations'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('engagement.searchInput')), 'Reel Guide');
+    await settle(tester);
+    expect(find.text('Reel Guide Reply'), findsOneWidget);
     // Edit/Delete buttons live inside the detail bottom sheet, not inline on cards.
     expect(find.byTooltip('Edit automation'), findsNothing);
     expect(find.byTooltip('Delete automation'), findsNothing);

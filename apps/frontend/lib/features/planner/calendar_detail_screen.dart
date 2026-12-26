@@ -60,15 +60,28 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
   }
 
   void _toggleDayPieces(List<CalendarPiece> piecesOnDay) {
-    final ids = piecesOnDay.map((p) => p.id).where((id) => id.isNotEmpty).toList();
-    if (ids.isEmpty) return;
+    final autoByPiece =
+        ref.read(optimisticCalendarAutomationsProvider(widget.calendarId)).valueOrNull?.byPieceId ??
+            const <String, VideoCalendarAutomation>{};
+    final eligibleIds = piecesOnDay
+        .where((p) {
+          if (p.id.isEmpty) return false;
+          final a = autoByPiece[p.id];
+          return a == null || !a.enabled || a.status == 'DISABLED';
+        })
+        .map((p) => p.id)
+        .toList();
+    if (eligibleIds.isEmpty) {
+      showInfo(context, 'Automation is already applied on this date.');
+      return;
+    }
     setState(() {
-      final anySelected = ids.any(_selectedPieceIds.contains);
+      final anySelected = eligibleIds.any(_selectedPieceIds.contains);
       if (anySelected) {
-        _selectedPieceIds.removeAll(ids);
+        _selectedPieceIds.removeAll(eligibleIds);
       } else {
         // Items are checked by default when selecting a date
-        _selectedPieceIds.addAll(ids);
+        _selectedPieceIds.addAll(eligibleIds);
       }
     });
   }
@@ -504,9 +517,29 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
   }
 
   void _selectAllPieces(ContentCalendar c) {
-    final allIds = c.pieces.map((p) => p.id).where((id) => id.isNotEmpty).toSet();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final autoByPiece =
+        ref.read(optimisticCalendarAutomationsProvider(c.id)).valueOrNull?.byPieceId ??
+            const <String, VideoCalendarAutomation>{};
+    final allIds = c.pieces
+        .where((p) {
+          if (p.id.isEmpty) return false;
+          if (p.dateScheduled != null) {
+            final d = DateTime(p.dateScheduled!.year, p.dateScheduled!.month, p.dateScheduled!.day);
+            if (d.isBefore(today)) return false;
+          }
+          final a = autoByPiece[p.id];
+          return a == null || !a.enabled || a.status == 'DISABLED';
+        })
+        .map((p) => p.id)
+        .toSet();
+    if (allIds.isEmpty) {
+      showInfo(context, 'All upcoming dates already have automation applied.');
+      return;
+    }
     setState(() {
-      if (allIds.isNotEmpty && allIds.every(_selectedPieceIds.contains)) {
+      if (allIds.every(_selectedPieceIds.contains)) {
         _selectedPieceIds.clear();
       } else {
         _selectedPieceIds
@@ -642,8 +675,6 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    StatusChip(label: c.status.label, color: c.status.color),
                     if (widget.embedded) ...[
                       const SizedBox(width: 4),
                       IconButton(
@@ -656,17 +687,18 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                     ],
                   ],
                 ),
-                const SizedBox(height: 8),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  if (c.calendarDuration != null)
-                    StatusChip(label: c.calendarDuration!, color: AppTheme.textSecondary, icon: Icons.timelapse_rounded),
-                  if (c.frequency != null)
-                    StatusChip(label: c.frequency!, color: AppTheme.textSecondary, icon: Icons.repeat_rounded),
-                  StatusChip(label: '${c.totalPieces} pieces', color: AppTheme.accentBlue),
-                  if (c.reelsCount > 0) StatusChip(label: '${c.reelsCount} reels', color: AppTheme.accent),
-                  if (c.postsCount > 0) StatusChip(label: '${c.postsCount} posts', color: AppTheme.accentBlue),
-                  if (c.carouselsCount > 0) StatusChip(label: '${c.carouselsCount} carousels', color: AppTheme.success),
-                ]),
+                const SizedBox(height: 6),
+                Text(
+                  [
+                    if (c.calendarDuration != null) c.calendarDuration!,
+                    if (c.frequency != null) c.frequency!,
+                    '${c.totalPieces} pieces',
+                    if (c.reelsCount > 0) '${c.reelsCount} reels',
+                    if (c.postsCount > 0) '${c.postsCount} posts',
+                    if (c.carouselsCount > 0) '${c.carouselsCount} carousels',
+                  ].join(' · '),
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AppTheme.textSecondary),
+                ),
                 if (c.contentPillars.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -839,8 +871,19 @@ class _CalendarDateGrid extends StatelessWidget {
         ),
         SizedBox(height: 6),
 
-        // Date Grid
-        GridView.builder(
+        // Date Grid with left/right swipe month switching
+        GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragEnd: (details) {
+            final vx = details.primaryVelocity ?? 0;
+            if (vx.abs() < 220) return;
+            if (vx > 0) {
+              onPrevMonth();
+            } else {
+              onNextMonth();
+            }
+          },
+          child: GridView.builder(
           shrinkWrap: true,
           physics: NeverScrollableScrollPhysics(),
           itemCount: totalSlots,
@@ -878,7 +921,19 @@ class _CalendarDateGrid extends StatelessWidget {
                 .whereType<VideoCalendarAutomation>()
                 .where((a) => a.enabled && a.status != 'DISABLED')
                 .toList();
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            final isPast = date.isBefore(today);
+            final isToday = date == today;
+            const todayGold = Color(0xFFF59E0B);
+
             final hasAiAutomation = dayAutomations.isNotEmpty;
+            final showAiHighlight = !isPast && hasAiAutomation;
+            final allAutomated = hasPieces &&
+                piecesOnDay.every((p) {
+                  final a = automationByPieceId[p.id];
+                  return a != null && a.enabled && a.status != 'DISABLED';
+                });
             final aiHighlightColor = dayAutomations.any((a) => a.isQuotaPaused || a.isDelayed)
                 ? AppTheme.warning
                 : dayAutomations.any((a) => a.isPosted || a.isScheduledPost)
@@ -897,7 +952,11 @@ class _CalendarDateGrid extends StatelessWidget {
               onLongPress: hasPieces ? () => onOpenMoreForDate?.call(date, piecesOnDay) : null,
               onTap: () {
                 if (aiSelectMode) {
-                  if (hasPieces) {
+                  if (isPast) {
+                    showInfo(context, 'Past dates cannot be automated');
+                  } else if (allAutomated) {
+                    showInfo(context, 'Automation is already applied on ${fmtDate(date)}');
+                  } else if (hasPieces) {
                     onToggleDayPieces?.call(piecesOnDay);
                   } else {
                     showInfo(context, 'No items scheduled on ${fmtDate(date)}');
@@ -926,25 +985,33 @@ class _CalendarDateGrid extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: isAiMultiSelected
                       ? AppTheme.accent.withValues(alpha: 0.28)
-                      : hasAiAutomation
-                          ? aiHighlightColor.withValues(alpha: 0.22)
-                          : isSelected
-                              ? AppTheme.primary.withValues(alpha: 0.25)
-                              : hasPieces
-                                  ? AppTheme.primary.withValues(alpha: 0.10)
-                                  : AppTheme.surfaceElevated.withValues(alpha: 0.35),
+                      : isToday
+                          ? todayGold.withValues(alpha: 0.16)
+                          : showAiHighlight
+                              ? aiHighlightColor.withValues(alpha: 0.22)
+                              : isSelected
+                                  ? AppTheme.primary.withValues(alpha: 0.25)
+                                  : isPast
+                                      ? AppTheme.surfaceElevated.withValues(alpha: 0.35)
+                                      : hasPieces
+                                          ? AppTheme.primary.withValues(alpha: 0.10)
+                                          : AppTheme.surfaceElevated.withValues(alpha: 0.35),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: isAiMultiSelected
                         ? AppTheme.accent
-                        : hasAiAutomation
-                            ? aiHighlightColor
-                            : isSelected
-                                ? AppTheme.primary
-                                : hasPieces
-                                    ? AppTheme.primary.withValues(alpha: 0.45)
-                                    : AppTheme.border.withValues(alpha: 0.3),
-                    width: (isAiMultiSelected || isSelected || hasAiAutomation) ? 1.8 : 1,
+                        : isToday
+                            ? todayGold
+                            : showAiHighlight
+                                ? aiHighlightColor
+                                : isSelected
+                                    ? AppTheme.primary
+                                    : isPast
+                                        ? AppTheme.border.withValues(alpha: 0.3)
+                                        : hasPieces
+                                            ? AppTheme.primary.withValues(alpha: 0.45)
+                                            : AppTheme.border.withValues(alpha: 0.3),
+                    width: (isAiMultiSelected || isToday || isSelected || showAiHighlight) ? 1.8 : 1,
                   ),
                 ),
                 padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
@@ -958,14 +1025,21 @@ class _CalendarDateGrid extends StatelessWidget {
                           '$day',
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: (hasPieces || hasAiAutomation) ? FontWeight.bold : FontWeight.normal,
-                            color: hasPieces ? AppTheme.textPrimary : AppTheme.textSecondary.withValues(alpha: 0.7),
+                            fontWeight: (isToday || hasPieces || showAiHighlight) ? FontWeight.bold : FontWeight.normal,
+                            color: isToday
+                                ? todayGold
+                                : hasPieces
+                                    ? AppTheme.textPrimary
+                                    : AppTheme.textSecondary.withValues(alpha: 0.7),
                           ),
                         ),
                         if (isAiMultiSelected) ...[
                           SizedBox(width: 2),
                           Icon(Icons.check_circle_rounded, size: 11, color: AppTheme.accent),
-                        ] else if (hasAiAutomation) ...[
+                        ] else if (aiSelectMode && allAutomated && !isPast) ...[
+                          SizedBox(width: 2),
+                          Icon(Icons.lock_outline_rounded, size: 10, color: AppTheme.textMuted),
+                        ] else if (showAiHighlight) ...[
                           SizedBox(width: 2),
                           Icon(Icons.auto_awesome_rounded, size: 11, color: aiHighlightColor),
                         ],
@@ -975,7 +1049,7 @@ class _CalendarDateGrid extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          if (hasAiAutomation)
+                          if (showAiHighlight)
                             Container(
                               width: 7,
                               height: 7,
@@ -1012,6 +1086,7 @@ class _CalendarDateGrid extends StatelessWidget {
               ),
             );
           },
+          ),
         ),
         SizedBox(height: 10),
 
@@ -1050,7 +1125,7 @@ class _CalendarDateGrid extends StatelessWidget {
 }
 
 /// Day schedule bottom sheet when a user taps a date cell in the date grid.
-class DayScheduleSheet extends ConsumerWidget {
+class DayScheduleSheet extends ConsumerStatefulWidget {
   const DayScheduleSheet({
     super.key,
     required this.calendar,
@@ -1065,9 +1140,72 @@ class DayScheduleSheet extends ConsumerWidget {
   final ValueChanged<CalendarPiece>? onCreate2dForPiece;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final autoOverview = ref.watch(optimisticCalendarAutomationsProvider(calendar.id)).valueOrNull;
+  ConsumerState<DayScheduleSheet> createState() => _DayScheduleSheetState();
+}
+
+class _DayScheduleSheetState extends ConsumerState<DayScheduleSheet> {
+  bool _applyingAutomation = false;
+
+  Future<void> _applyAutomationToNewPieces(
+    List<CalendarPiece> newPieces,
+    VideoCalendarAutomation template,
+  ) async {
+    if (_applyingAutomation || newPieces.isEmpty) return;
+    setState(() => _applyingAutomation = true);
+    try {
+      final accountIds = template.socialAccountIds.values.toSet().toList();
+      await ref.read(videoAgentApiProvider).scheduleCalendarAi2dBatch(
+            calendarId: widget.calendar.id,
+            calendarPieceIds: newPieces.map((p) => p.id).toList(),
+            provider: template.provider ?? VideoAgentProvider.claudeCode,
+            styleId: template.styleId,
+            skillIds: template.skillIds,
+            voiceMode: template.voiceMode,
+            voiceId: template.voiceId,
+            aspectRatio: template.aspectRatio,
+            durationSec: template.durationSec,
+            postingTime: template.postingTime,
+            timezone: template.timezone,
+            delayedPolicy: 'auto_publish_when_ready',
+            socialAccountIds: accountIds,
+          );
+      ref.invalidate(videoAgentCalendarAutomationsProvider(widget.calendar.id));
+      if (mounted) {
+        showSuccess(context, 'Automation applied to ${newPieces.length} new item(s).');
+      }
+    } catch (e) {
+      if (mounted) {
+        showError(context, 'Could not apply automation: ${errorText(e)}');
+      }
+    } finally {
+      if (mounted) setState(() => _applyingAutomation = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final autoOverview = ref.watch(optimisticCalendarAutomationsProvider(widget.calendar.id)).valueOrNull;
     final automationByPieceId = autoOverview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final dateOnly = DateTime(widget.date.year, widget.date.month, widget.date.day);
+    final isPastDate = dateOnly.isBefore(today);
+
+    final activeAutomations = (autoOverview?.automations ?? const <VideoCalendarAutomation>[])
+        .where((a) => a.enabled && a.status != 'DISABLED')
+        .toList();
+    final dayActive = widget.pieces
+        .map((p) => automationByPieceId[p.id])
+        .whereType<VideoCalendarAutomation>()
+        .where((a) => a.enabled && a.status != 'DISABLED')
+        .toList();
+    final templateAutomation = dayActive.firstOrNull ?? activeAutomations.lastOrNull;
+    final unautomatedPieces = isPastDate
+        ? const <CalendarPiece>[]
+        : widget.pieces.where((p) {
+            final a = automationByPieceId[p.id];
+            return a == null || !a.enabled || a.status == 'DISABLED';
+          }).toList();
 
     return DraggableScrollableSheet(
       expand: false,
@@ -1094,11 +1232,11 @@ class DayScheduleSheet extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      DateFormat('EEEE, MMM d, yyyy').format(date),
+                      DateFormat('EEEE, MMM d, yyyy').format(widget.date),
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                     ),
                     Text(
-                      '${pieces.length} item${pieces.length == 1 ? '' : 's'} scheduled',
+                      '${widget.pieces.length} item${widget.pieces.length == 1 ? '' : 's'} scheduled',
                       style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
                     ),
                   ],
@@ -1113,9 +1251,9 @@ class DayScheduleSheet extends ConsumerWidget {
                     isScrollControlled: true,
                     useSafeArea: true,
                     backgroundColor: AppTheme.surface,
-                    builder: (_) => _AddContentPieceSheet(calendar: calendar, initialDate: date),
+                    builder: (_) => _AddContentPieceSheet(calendar: widget.calendar, initialDate: widget.date),
                   ).then((created) {
-                    if (created == true) ref.invalidate(calendarDetailProvider(calendar.id));
+                    if (created == true) ref.invalidate(calendarDetailProvider(widget.calendar.id));
                   });
                 },
                 icon: const Icon(Icons.add_rounded, size: 17),
@@ -1124,14 +1262,51 @@ class DayScheduleSheet extends ConsumerWidget {
               IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
             ],
           ),
+          if (!isPastDate && dayActive.isNotEmpty && unautomatedPieces.isNotEmpty && templateAutomation != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, size: 18, color: AppTheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${unautomatedPieces.length} new item(s) added on this automated date',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    key: const Key('daySheet.applyAutomation'),
+                    onPressed: _applyingAutomation
+                        ? null
+                        : () => _applyAutomationToNewPieces(unautomatedPieces, templateAutomation),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
+                    child: Text(_applyingAutomation ? 'Applying...' : 'Apply Automation'),
+                  ),
+                ],
+              ),
+            ),
+          ],
           SizedBox(height: 16),
-          for (final p in pieces) ...[
+          for (final p in widget.pieces) ...[
             _DayPieceCard(
-              calendar: calendar,
+              calendar: widget.calendar,
               piece: p,
               automation: automationByPieceId[p.id],
               autoOverview: autoOverview,
-              onCreate2dForPiece: onCreate2dForPiece,
+              onCreate2dForPiece: widget.onCreate2dForPiece,
             ),
             SizedBox(height: 10),
           ],
