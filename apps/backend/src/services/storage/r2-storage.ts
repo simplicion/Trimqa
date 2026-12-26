@@ -5,7 +5,15 @@
  */
 import crypto from 'crypto';
 import fs from 'fs';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+    AbortMultipartUploadCommand,
+    CompleteMultipartUploadCommand,
+    CreateMultipartUploadCommand,
+    DeleteObjectCommand,
+    GetObjectCommand,
+    PutObjectCommand,
+    S3Client,
+} from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 
 export class StorageNotConfiguredError extends Error {
@@ -120,15 +128,16 @@ function hmacSha256(key: Buffer | string, data: string): Buffer {
     return crypto.createHmac('sha256', key).update(data, 'utf8').digest();
 }
 
-/**
- * Generates an AWS Signature V4 presigned PUT URL directly targeting Cloudflare R2.
- * Allows up to 300 MB video uploads directly to R2 without hitting Cloudflare CDN's 100 MB API proxy cap.
- */
-export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uploadUrl: string; publicUrl: string; key: string } {
+function presignR2Request(params: {
+    method: 'PUT' | 'POST';
+    key: string;
+    expiresInSec?: number;
+    extraQuery?: Array<[string, string]>;
+}): { uploadUrl: string; publicUrl: string; key: string } {
     const cfg = readR2Config();
     if (!cfg) throw new StorageNotConfiguredError();
 
-    const normalized = cleanKey(key);
+    const normalized = cleanKey(params.key);
     const endpointUrl = new URL(cfg.endpoint.replace(/\/+$/, ''));
     const host = endpointUrl.host;
     const basePath = endpointUrl.pathname.replace(/\/+$/, '');
@@ -140,7 +149,7 @@ export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uplo
     const region = 'auto';
     const service = 's3';
     const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
-    const clampedExpires = Math.max(60, Math.min(3600, Math.round(expiresInSec)));
+    const clampedExpires = Math.max(60, Math.min(3600, Math.round(params.expiresInSec ?? 900)));
 
     const queryPairs: Array<[string, string]> = [
         ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
@@ -148,6 +157,7 @@ export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uplo
         ['X-Amz-Date', amzDate],
         ['X-Amz-Expires', String(clampedExpires)],
         ['X-Amz-SignedHeaders', 'host'],
+        ...(params.extraQuery || []),
     ];
     queryPairs.sort((a, b) => a[0].localeCompare(b[0]));
     const canonicalQuery = queryPairs
@@ -156,7 +166,7 @@ export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uplo
 
     const canonicalHeaders = `host:${host}\n`;
     const canonicalRequest = [
-        'PUT',
+        params.method,
         canonicalUri,
         canonicalQuery,
         canonicalHeaders,
@@ -179,6 +189,95 @@ export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uplo
 
     const uploadUrl = `${endpointUrl.origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
     return { uploadUrl, publicUrl: getR2PublicUrl(normalized), key: normalized };
+}
+
+/**
+ * Generates an AWS Signature V4 presigned PUT URL directly targeting Cloudflare R2.
+ * Allows up to 300 MB video uploads directly to R2 without hitting Cloudflare CDN's 100 MB API proxy cap.
+ */
+export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uploadUrl: string; publicUrl: string; key: string } {
+    return presignR2Request({ method: 'PUT', key, expiresInSec });
+}
+
+/**
+ * Generates an AWS Signature V4 presigned PUT URL for a single S3/R2 multipart upload chunk.
+ */
+export function createR2PresignedPartUrl(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    expiresInSec = 1800
+): { uploadUrl: string; partNumber: number } {
+    const out = presignR2Request({
+        method: 'PUT',
+        key,
+        expiresInSec,
+        extraQuery: [
+            ['partNumber', String(partNumber)],
+            ['uploadId', uploadId],
+        ],
+    });
+    return { uploadUrl: out.uploadUrl, partNumber };
+}
+
+export async function initR2MultipartUpload(
+    key: string,
+    contentType: string
+): Promise<{ key: string; uploadId: string; publicUrl: string }> {
+    const { client, bucket } = getR2Client();
+    const normalized = cleanKey(key);
+    const out = await client.send(
+        new CreateMultipartUploadCommand({
+            Bucket: bucket,
+            Key: normalized,
+            ContentType: contentType || 'application/octet-stream',
+        })
+    );
+    if (!out.UploadId) {
+        throw new Error('R2 did not return an UploadId for multipart upload.');
+    }
+    return {
+        key: normalized,
+        uploadId: out.UploadId,
+        publicUrl: getR2PublicUrl(normalized),
+    };
+}
+
+export async function completeR2MultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: Array<{ partNumber: number; etag: string }>
+): Promise<{ key: string; publicUrl: string }> {
+    const { client, bucket } = getR2Client();
+    const normalized = cleanKey(key);
+    const sorted = [...parts]
+        .filter((p) => Number.isFinite(p.partNumber) && p.partNumber >= 1 && String(p.etag || '').trim().length > 0)
+        .sort((a, b) => a.partNumber - b.partNumber)
+        .map((p) => ({
+            PartNumber: Math.trunc(p.partNumber),
+            ETag: String(p.etag).trim(),
+        }));
+    await client.send(
+        new CompleteMultipartUploadCommand({
+            Bucket: bucket,
+            Key: normalized,
+            UploadId: uploadId,
+            MultipartUpload: { Parts: sorted },
+        })
+    );
+    return { key: normalized, publicUrl: getR2PublicUrl(normalized) };
+}
+
+export async function abortR2MultipartUpload(key: string, uploadId: string): Promise<void> {
+    const { client, bucket } = getR2Client();
+    const normalized = cleanKey(key);
+    await client.send(
+        new AbortMultipartUploadCommand({
+            Bucket: bucket,
+            Key: normalized,
+            UploadId: uploadId,
+        })
+    );
 }
 
 export async function deleteObjectFromR2(urlOrKey: string): Promise<void> {

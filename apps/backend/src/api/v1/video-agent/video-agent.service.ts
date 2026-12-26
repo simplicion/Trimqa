@@ -667,7 +667,20 @@ export async function createRenderJob(params: {
     parentJobId?: string | null;
     styleId?: string | null;
 }) {
-    const prompt = assertVideoOnlyPrompt(String(params.prompt || ''), {
+    const rawPrompt = String(params.prompt || '').trim();
+    const rawMode = String((params.instructions as any)?.inputMode || '').toLowerCase().trim();
+    const rawSourceAssets = Array.isArray((params.instructions as any)?.sourceAssets)
+        ? ((params.instructions as any).sourceAssets as any[])
+        : [];
+    const effectivePrompt = rawPrompt.length >= 5
+        ? rawPrompt
+        : rawMode === 'voice' || rawSourceAssets.some((a) => String(a?.category || '') === 'audio')
+            ? 'Create crisp 2D animated visuals, kinetic typography captions, and motion cards synced accurately to my uploaded voiceover audio.'
+            : rawMode === 'video' || rawSourceAssets.some((a) => String(a?.category || '') === 'video')
+                ? 'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, and synchronized high-contrast captions while keeping my spoken voice clear.'
+                : rawPrompt;
+
+    const prompt = assertVideoOnlyPrompt(effectivePrompt, {
         isRevision: Boolean(params.parentJobId),
     });
 

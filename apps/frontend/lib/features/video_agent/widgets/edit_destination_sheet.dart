@@ -1,10 +1,10 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../studio/studio_feature_flags.dart';
 import '../providers/video_agent_providers.dart';
+import 'create_2d_video_sheet.dart' show Create2dInputMode;
 
 /// Shared choice sheet shown after shooting a clip or tapping "Edit Video"
 /// in Studio / Library so users can route to either:
@@ -150,20 +150,24 @@ Future<void> showEditDestinationSheet(
       calendarPieceId: pieceId,
       initialPrompt: initialPrompt,
       initialDurationSec: initialDurationSec ?? 60,
+      initialInputMode: Create2dInputMode.script,
     );
     return;
   }
 
-  String? clipPath = localVideoPath;
+  final clipPath = localVideoPath;
   if (clipPath == null || clipPath.isEmpty) {
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['mp4', 'mov', 'webm', 'mkv', 'm4v'],
+    await open2dAnimationFlow(
+      context,
+      ref,
+      projectId: projectId,
+      calendarPieceId: pieceId,
+      initialPrompt: initialPrompt,
+      initialVoiceMode: 'original_audio',
+      initialInputMode: Create2dInputMode.video,
     );
-    if (files.isEmpty || !context.mounted) return;
-    clipPath = files.first.path;
+    return;
   }
-  if (!context.mounted || clipPath == null || clipPath.isEmpty) return;
 
   await open2dAnimationFlow(
     context,
@@ -174,7 +178,8 @@ Future<void> showEditDestinationSheet(
         'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, synchronized high-contrast captions, and subtle background pulse while keeping my spoken voice clear.',
     initialAttachmentPaths: [clipPath],
     initialVoiceMode: 'original_audio',
-    initialDurationSec: initialDurationSec ?? 60,
+    initialDurationSec: initialDurationSec,
+    initialInputMode: Create2dInputMode.video,
   );
 }
 

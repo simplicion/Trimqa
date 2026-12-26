@@ -149,6 +149,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   List<String>? initialAttachmentPaths,
   String? initialVoiceMode,
   int? initialDurationSec,
+  Create2dInputMode? initialInputMode,
 }) async {
   final effectiveProjectId = projectId ?? ref.read(activeVideoAgentProjectIdProvider);
   final VideoAgentAccountsSnapshot? cached =
@@ -188,6 +189,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
     initialAttachmentPaths: initialAttachmentPaths,
     initialVoiceMode: initialVoiceMode,
     initialDurationSec: initialDurationSec,
+    initialInputMode: initialInputMode,
   );
 }
 

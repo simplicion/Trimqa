@@ -282,6 +282,69 @@ class MediaEngineService {
     return r;
   }
 
+  static Future<({List<String> paths, bool compressed, bool chunked, int totalBytes})> Function({
+    required String sourcePath,
+    required String destPath,
+    int maxBytes,
+    int maxChunks,
+    void Function(double progress)? onProgress,
+  })? testCompressVideoOverride;
+
+  /// Hardware-compresses oversized videos (e.g. 500 MB – 1 GB+ 4K recordings) so output
+  /// fits under [maxBytes] (default 280 MB for 300 MB upload limit), automatically splitting into
+  /// GOP-aligned MP4 segments (up to [maxChunks]) if a multi-hour video still exceeds [maxBytes].
+  static Future<({List<String> paths, bool compressed, bool chunked, int totalBytes})> compressVideoForUpload({
+    required String sourcePath,
+    required String destPath,
+    int maxBytes = 280 * 1024 * 1024,
+    int maxChunks = 3,
+    void Function(double progress)? onProgress,
+  }) async {
+    final override = testCompressVideoOverride;
+    if (override != null) {
+      return override(
+        sourcePath: sourcePath,
+        destPath: destPath,
+        maxBytes: maxBytes,
+        maxChunks: maxChunks,
+        onProgress: onProgress,
+      );
+    }
+    final jobId = 'cmp_${++_jobCounter}_${DateTime.now().microsecondsSinceEpoch}';
+    StreamSubscription<dynamic>? sub;
+    if (onProgress != null) {
+      try {
+        _eventStream ??= _events.receiveBroadcastStream();
+        sub = _eventStream!.listen((event) {
+          if (event is Map &&
+              event['jobId'] == jobId &&
+              event['kind'] == 'compression' &&
+              event['progress'] is num) {
+            onProgress((event['progress'] as num).toDouble().clamp(0.0, 1.0));
+          }
+        }, onError: (_) {});
+      } catch (_) {}
+    }
+    try {
+      final m = await _invokeMap('compressVideoForUpload', {
+        'sourcePath': sourcePath,
+        'destPath': destPath,
+        'maxBytes': maxBytes,
+        'maxChunks': maxChunks,
+        'jobId': jobId,
+      });
+      final rawPaths = (m['paths'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+      return (
+        paths: rawPaths.isEmpty ? [destPath] : rawPaths,
+        compressed: m['compressed'] == true,
+        chunked: m['chunked'] == true,
+        totalBytes: (m['totalBytes'] as num?)?.toInt() ?? 0,
+      );
+    } finally {
+      await sub?.cancel();
+    }
+  }
+
   /// Finds silent stretches in the audio of [sourcePath], decoded on the device.
   ///
   /// A stretch counts when its RMS level stays below [thresholdDb] dBFS (measured in 20 ms

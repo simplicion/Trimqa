@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
+import '../../../core/native_engine/media_engine_service.dart';
 import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
@@ -21,6 +23,15 @@ import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
 
+/// How the creator wants to seed the AI 2D Motion Studio render.
+enum Create2dInputMode { video, script, voice }
+
+const String kDefaultVideoEnhancePrompt =
+    'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, synchronized high-contrast captions, and subtle background pulse while keeping my spoken voice clear.';
+
+const String _kDefaultVoiceVisualsPrompt =
+    'Create crisp 2D animated visuals, kinetic typography captions, and motion cards synced accurately to my uploaded voiceover audio.';
+
 /// Composer bottom sheet for queuing a server-side 2D/3D animation video render.
 class Create2dVideoSheet extends ConsumerStatefulWidget {
   const Create2dVideoSheet({
@@ -32,6 +43,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
     this.initialAttachmentPaths,
     this.initialVoiceMode,
     this.initialDurationSec,
+    this.initialInputMode,
   });
 
   final VideoAgentAccountsSnapshot snapshot;
@@ -41,6 +53,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
   final List<String>? initialAttachmentPaths;
   final String? initialVoiceMode;
   final int? initialDurationSec;
+  final Create2dInputMode? initialInputMode;
 
   static Future<VideoRenderJob?> show(
     BuildContext context, {
@@ -51,6 +64,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
     List<String>? initialAttachmentPaths,
     String? initialVoiceMode,
     int? initialDurationSec,
+    Create2dInputMode? initialInputMode,
   }) {
     return showModalBottomSheet<VideoRenderJob>(
       context: context,
@@ -67,6 +81,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
         initialAttachmentPaths: initialAttachmentPaths,
         initialVoiceMode: initialVoiceMode,
         initialDurationSec: initialDurationSec,
+        initialInputMode: initialInputMode,
       ),
     );
   }
@@ -77,12 +92,14 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
 
 class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   late VideoAgentProvider _selectedProvider;
+  late Create2dInputMode _inputMode;
   late final TextEditingController _promptController;
   String _aspectRatio = '9:16';
   int _durationSec = 30;
   String _stylePreset = 'clean_white_orange';
   VideoAgentEditingStyle? _selectedCustomStyle;
   bool _appliedDefaultStyle = false;
+  bool _voiceCustomizedByUser = false;
   String _voiceMode = 'ai_voice';
   String _voiceId = 'ryan';
   bool _enhanceMedia = true;
@@ -104,6 +121,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   static const _maxImages = 10;
   static const _maxAudios = 5;
   static const _maxVideoBytes = 300 * 1024 * 1024;
+  static const _compressTargetBytes = 280 * 1024 * 1024;
   static const _maxImageBytes = 2 * 1024 * 1024;
   static const _maxAudioBytes = 10 * 1024 * 1024;
 
@@ -120,14 +138,62 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     ('minimal_editorial', 'Editorial'),
   ];
 
+  static String _normalizeVoiceMode(String? raw) {
+    return switch (raw?.trim()) {
+      'audio_file' || 'custom_audio' => 'custom_audio',
+      'original_audio' => 'original_audio',
+      'silent' => 'silent',
+      'ai_voice' => 'ai_voice',
+      _ => 'ai_voice',
+    };
+  }
+
+  static Create2dInputMode _inferInitialMode({
+    Create2dInputMode? explicit,
+    List<String>? attachmentPaths,
+    String? voiceMode,
+  }) {
+    if (explicit != null) return explicit;
+    if (attachmentPaths != null && attachmentPaths.isNotEmpty) {
+      final hasVideo = attachmentPaths.any((p) => _videoExts.contains(p.split('.').last.toLowerCase()));
+      if (hasVideo) return Create2dInputMode.video;
+      final hasAudio = attachmentPaths.any((p) => _audioExts.contains(p.split('.').last.toLowerCase()));
+      if (hasAudio) return Create2dInputMode.voice;
+    }
+    if (voiceMode == 'custom_audio') return Create2dInputMode.voice;
+    if (voiceMode == 'original_audio') return Create2dInputMode.video;
+    return Create2dInputMode.script;
+  }
+
   @override
   void initState() {
     super.initState();
     _selectedProvider = widget.snapshot.defaultProvider ?? VideoAgentProvider.claudeCode;
-    _promptController = TextEditingController(text: widget.initialPrompt ?? '');
-    if (widget.initialVoiceMode != null) {
-      _voiceMode = widget.initialVoiceMode!;
+    final normalizedVoice = widget.initialVoiceMode != null ? _normalizeVoiceMode(widget.initialVoiceMode) : null;
+    _inputMode = _inferInitialMode(
+      explicit: widget.initialInputMode,
+      attachmentPaths: widget.initialAttachmentPaths,
+      voiceMode: normalizedVoice,
+    );
+
+    final initialText = widget.initialPrompt?.trim() ?? '';
+    _promptController = TextEditingController(
+      text: initialText.isNotEmpty
+          ? initialText
+          : (_inputMode == Create2dInputMode.video ? kDefaultVideoEnhancePrompt : ''),
+    );
+
+    if (normalizedVoice != null) {
+      _voiceMode = normalizedVoice;
+      _voiceCustomizedByUser = true;
+    } else {
+      _voiceMode = switch (_inputMode) {
+        Create2dInputMode.video => 'original_audio',
+        Create2dInputMode.voice => 'custom_audio',
+        Create2dInputMode.script => 'ai_voice',
+      };
     }
+
     if (widget.initialDurationSec != null) {
       const allowed = [15, 30, 60, 90, 120, 180, 300];
       _durationSec = allowed.firstWhere(
@@ -135,12 +201,38 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         orElse: () => 300,
       );
     }
+
     final preAttachments = widget.initialAttachmentPaths;
     if (preAttachments != null && preAttachments.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _enqueueLocalPaths(preAttachments);
       });
     }
+  }
+
+  void _selectInputMode(Create2dInputMode mode) {
+    if (_inputMode == mode) return;
+    setState(() {
+      _inputMode = mode;
+      _error = null;
+      final currentPrompt = _promptController.text.trim();
+      if (mode == Create2dInputMode.video) {
+        if (currentPrompt.isEmpty) {
+          _promptController.text = kDefaultVideoEnhancePrompt;
+        }
+        if (!_voiceCustomizedByUser) _voiceMode = 'original_audio';
+      } else if (mode == Create2dInputMode.script) {
+        if (currentPrompt == kDefaultVideoEnhancePrompt) {
+          _promptController.clear();
+        }
+        if (!_voiceCustomizedByUser) _voiceMode = 'ai_voice';
+      } else if (mode == Create2dInputMode.voice) {
+        if (currentPrompt == kDefaultVideoEnhancePrompt) {
+          _promptController.clear();
+        }
+        if (!_voiceCustomizedByUser) _voiceMode = 'custom_audio';
+      }
+    });
   }
 
   void _emitAggregateUploadProgress() {
@@ -157,57 +249,223 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
   Future<void> _enqueueLocalPaths(List<String> paths) async {
     if (!mounted) return;
-    int vCount = _pendingAttachments.where((a) => a.category == 'video').length;
-    int iCount = _pendingAttachments.where((a) => a.category == 'image').length;
-    int aCount = _pendingAttachments.where((a) => a.category == 'audio').length;
     final api = ref.read(videoAgentApiProvider);
-
+    final entries = <({String filename, String ext, int sizeBytes, String? localPath, Uint8List? bytes})>[];
     for (final p in paths) {
-      final file = File(p);
-      if (!await file.exists()) continue;
-      final filename = p.split(Platform.pathSeparator).last.split('/').last;
-      final size = await file.length();
-      final ext = filename.split('.').last.toLowerCase();
-      final String cat;
-      final int maxBytes;
+      final f = File(p);
+      if (!f.existsSync()) continue;
+      entries.add((
+        filename: p.split(Platform.pathSeparator).last.split('/').last,
+        ext: p.split('.').last.toLowerCase(),
+        sizeBytes: f.lengthSync(),
+        localPath: p,
+        bytes: null,
+      ));
+    }
+    await _handleSelectedFiles(api: api, entries: entries);
+  }
+
+  Future<void> _handleSelectedFiles({
+    required VideoAgentApi api,
+    required List<({String filename, String ext, int sizeBytes, String? localPath, Uint8List? bytes})> entries,
+  }) async {
+    int vCount = _pendingAttachments.where((a) => !a.cancelled && a.category == 'video').length;
+    int iCount = _pendingAttachments.where((a) => !a.cancelled && a.category == 'image').length;
+    int aCount = _pendingAttachments.where((a) => !a.cancelled && a.category == 'audio').length;
+
+    for (final entry in entries) {
+      final ext = entry.ext.toLowerCase();
       if (_videoExts.contains(ext)) {
         if (vCount >= _maxVideos) {
           if (mounted) setState(() => _error = 'Max $_maxVideos videos allowed.');
           break;
         }
-        cat = 'video';
-        maxBytes = _maxVideoBytes;
+        if (entry.sizeBytes <= 0) {
+          if (mounted) setState(() => _error = '"${entry.filename}" is empty.');
+          continue;
+        }
         vCount++;
+        if (_inputMode == Create2dInputMode.script) {
+          _selectInputMode(Create2dInputMode.video);
+        }
+        if (entry.sizeBytes > _maxVideoBytes && entry.localPath != null) {
+          _startCompressAndUploadVideo(
+            api: api,
+            filename: entry.filename,
+            sizeBytes: entry.sizeBytes,
+            localPath: entry.localPath!,
+            remainingVideoSlots: (_maxVideos - vCount + 1).clamp(1, _maxVideos),
+          );
+        } else if (entry.sizeBytes > _maxVideoBytes) {
+          if (mounted) {
+            setState(() => _error = '"${entry.filename}" exceeds 300 MB and no local file path is available for compression.');
+          }
+        } else {
+          _startBackgroundUpload(
+            api: api,
+            category: 'video',
+            filename: entry.filename,
+            sizeBytes: entry.sizeBytes,
+            localPath: entry.localPath,
+            bytes: entry.bytes,
+          );
+        }
       } else if (_audioExts.contains(ext)) {
         if (aCount >= _maxAudios) {
           if (mounted) setState(() => _error = 'Max $_maxAudios audio files allowed.');
           break;
         }
-        cat = 'audio';
-        maxBytes = _maxAudioBytes;
+        if (entry.sizeBytes <= 0 || entry.sizeBytes > _maxAudioBytes) {
+          if (mounted) setState(() => _error = '"${entry.filename}" exceeds 10 MB limit for audio files.');
+          continue;
+        }
         aCount++;
-      } else {
+        if (vCount == 0 && _inputMode == Create2dInputMode.script) {
+          _selectInputMode(Create2dInputMode.voice);
+        }
+        _startBackgroundUpload(
+          api: api,
+          category: 'audio',
+          filename: entry.filename,
+          sizeBytes: entry.sizeBytes,
+          localPath: entry.localPath,
+          bytes: entry.bytes,
+        );
+      } else if (_imageExts.contains(ext)) {
         if (iCount >= _maxImages) {
           if (mounted) setState(() => _error = 'Max $_maxImages images allowed.');
           break;
         }
-        cat = 'image';
-        maxBytes = _maxImageBytes;
+        if (entry.sizeBytes <= 0 || entry.sizeBytes > _maxImageBytes) {
+          if (mounted) setState(() => _error = '"${entry.filename}" exceeds 2 MB limit for image files.');
+          continue;
+        }
         iCount++;
+        _startBackgroundUpload(
+          api: api,
+          category: 'image',
+          filename: entry.filename,
+          sizeBytes: entry.sizeBytes,
+          localPath: entry.localPath,
+          bytes: entry.bytes,
+        );
+      } else {
+        if (mounted) setState(() => _error = 'Unsupported format ".$ext" for "${entry.filename}".');
       }
-      if (size <= 0 || size > maxBytes) {
-        final maxMb = maxBytes ~/ (1024 * 1024);
-        if (mounted) setState(() => _error = '"$filename" exceeds $maxMb MB limit for $cat files.');
-        continue;
-      }
-      _startBackgroundUpload(
-        api: api,
-        category: cat,
-        filename: filename,
-        sizeBytes: size,
-        localPath: p,
-      );
     }
+  }
+
+  /// Accepts oversized videos (e.g. 500 MB / 1 GB+), compresses/chunks them on-device
+  /// under 300 MB via Media3 Transformer, then uploads via resilient R2 multipart chunks.
+  void _startCompressAndUploadVideo({
+    required VideoAgentApi api,
+    required String filename,
+    required int sizeBytes,
+    required String localPath,
+    required int remainingVideoSlots,
+  }) {
+    late final _PendingAttachment item;
+    final completer = Completer<UploadedVideoAsset>();
+    item = _PendingAttachment(
+      id: '${DateTime.now().microsecondsSinceEpoch}_${_pendingAttachments.length}',
+      category: 'video',
+      filename: filename,
+      sizeBytes: sizeBytes,
+      localPath: localPath,
+      uploadFuture: completer.future,
+    )..optimizing = true;
+
+    if (mounted) {
+      setState(() {
+        _error = null;
+        _pendingAttachments.add(item);
+      });
+    }
+
+    unawaited(() async {
+      try {
+        final canRunNative = MediaEngineService.testCompressVideoOverride != null || (!kIsWeb && Platform.isAndroid);
+        if (!canRunNative) {
+          throw Exception('Automatic compression for videos over 300 MB requires Android device encoding.');
+        }
+
+        final tempDir = MediaEngineService.testVoiceoverDirOverride != null
+            ? Directory(MediaEngineService.testVoiceoverDirOverride!)
+            : await getTemporaryDirectory();
+        final outDir = Directory('${tempDir.path}/trimqa_upload_opt');
+        if (!outDir.existsSync()) outDir.createSync(recursive: true);
+        final baseName = filename.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+        final destPath = '${outDir.path}/${DateTime.now().millisecondsSinceEpoch}_$baseName.mp4';
+
+        final compressed = await MediaEngineService.compressVideoForUpload(
+          sourcePath: localPath,
+          destPath: destPath,
+          maxBytes: _compressTargetBytes,
+          maxChunks: remainingVideoSlots,
+          onProgress: (p) {
+            if (item.cancelled) return;
+            item.optimizeProgress = p.clamp(0.0, 1.0);
+            item.progress = (p * 0.45).clamp(0.0, 0.45);
+            _emitAggregateUploadProgress();
+            if (mounted) setState(() {});
+          },
+        );
+
+        if (item.cancelled) {
+          if (!completer.isCompleted) completer.completeError(Exception('Upload cancelled.'));
+          return;
+        }
+
+        final paths = compressed.paths;
+        if (paths.isEmpty) {
+          throw Exception('Video optimization produced no output files.');
+        }
+
+        // First segment reuses the primary attachment tile; any extra segments attach automatically.
+        item.optimizing = false;
+        item.optimizeProgress = 1.0;
+
+        for (int idx = 1; idx < paths.length; idx++) {
+          final segPath = paths[idx];
+          final segFile = File(segPath);
+          final segSize = await segFile.length();
+          final segName = segPath.split(Platform.pathSeparator).last.split('/').last;
+          _startBackgroundUpload(
+            api: api,
+            category: 'video',
+            filename: segName,
+            sizeBytes: segSize,
+            localPath: segPath,
+          );
+        }
+
+        final firstPath = paths.first;
+        final firstName = paths.length > 1
+            ? firstPath.split(Platform.pathSeparator).last.split('/').last
+            : (filename.toLowerCase().endsWith('.mp4') ? filename : '$filename.mp4');
+
+        final uploaded = await api.uploadAttachment(
+          filePath: firstPath,
+          filename: firstName,
+          onProgress: (sent, total) {
+            if (item.cancelled || total <= 0) return;
+            item.progress = (0.45 + (sent / total) * 0.55).clamp(0.45, 1.0);
+            _emitAggregateUploadProgress();
+            if (mounted) setState(() {});
+          },
+        );
+        item.progress = 1.0;
+        item.uploaded = uploaded;
+        _emitAggregateUploadProgress();
+        if (!completer.isCompleted) completer.complete(uploaded);
+        if (mounted) setState(() {});
+      } catch (e) {
+        item.optimizing = false;
+        item.error = errorText(e);
+        if (!completer.isCompleted) completer.completeError(e);
+        if (mounted) setState(() {});
+      }
+    }());
   }
 
   _PendingAttachment _startBackgroundUpload({
@@ -278,6 +536,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         _aspectRatio = style.preferredAspectRatio!;
       }
       if (widget.initialVoiceMode == null &&
+          !_voiceCustomizedByUser &&
           style.preferredVoiceMode != null &&
           const {'ai_voice', 'original_audio', 'custom_audio', 'silent'}
               .contains(style.preferredVoiceMode)) {
@@ -334,75 +593,127 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     setState(() => _selectedProvider = provider);
   }
 
-  Future<void> _pickAttachments() async {
+  Future<void> _pickAttachments({List<String>? allowedExtensions}) async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: [..._videoExts, ..._imageExts, ..._audioExts],
+      allowedExtensions: allowedExtensions ?? [..._videoExts, ..._imageExts, ..._audioExts],
     );
     if (files.isEmpty) return;
 
-    int vCount = _pendingAttachments.where((a) => a.category == 'video').length;
-    int iCount = _pendingAttachments.where((a) => a.category == 'image').length;
-    int aCount = _pendingAttachments.where((a) => a.category == 'audio').length;
     final api = ref.read(videoAgentApiProvider);
-
     try {
+      final entries = <({String filename, String ext, int sizeBytes, String? localPath, Uint8List? bytes})>[];
       for (final f in files) {
         final ext = (f.extension ?? f.name.split('.').last).toLowerCase();
-        String? cat;
-        int maxBytes = 0;
-        if (_videoExts.contains(ext)) {
-          if (vCount >= _maxVideos) throw Exception('Max $_maxVideos videos allowed.');
-          cat = 'video';
-          maxBytes = _maxVideoBytes;
-          vCount++;
-        } else if (_imageExts.contains(ext)) {
-          if (iCount >= _maxImages) throw Exception('Max $_maxImages images allowed.');
-          cat = 'image';
-          maxBytes = _maxImageBytes;
-          iCount++;
-        } else if (_audioExts.contains(ext)) {
-          if (aCount >= _maxAudios) throw Exception('Max $_maxAudios audio files allowed.');
-          cat = 'audio';
-          maxBytes = _maxAudioBytes;
-          aCount++;
-        } else {
-          throw Exception('Unsupported format ".$ext" for "${f.name}".');
-        }
-
         final fileSize = await f.length() ?? 0;
-        if (fileSize <= 0 || fileSize > maxBytes) {
-          final maxMb = maxBytes ~/ (1024 * 1024);
-          throw Exception('"${f.name}" exceeds $maxMb MB limit for $cat files.');
-        }
-
         final localPath = f.path;
         final fileBytes = localPath == null ? await f.readAsBytes() : null;
-        _startBackgroundUpload(
-          api: api,
-          category: cat,
+        entries.add((
           filename: f.name,
+          ext: ext,
           sizeBytes: fileSize,
           localPath: localPath,
           bytes: fileBytes,
-        );
+        ));
       }
+      await _handleSelectedFiles(api: api, entries: entries);
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     }
   }
 
+  Future<void> _openAdvancedSettings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      builder: (_) => _AdvancedVideoSettingsSheet(
+        inputMode: _inputMode,
+        aspectRatio: _aspectRatio,
+        durationSec: _durationSec,
+        stylePreset: _stylePreset,
+        selectedCustomStyle: _selectedCustomStyle,
+        voiceMode: _voiceMode,
+        voiceId: _voiceId,
+        voiceStyleController: _voiceStyleController,
+        selectedSkillIds: _selectedSkillIds,
+        builtInStylePresets: _builtInStylePresets,
+        onAspectRatioChanged: (v) => setState(() => _aspectRatio = v),
+        onDurationChanged: (v) => setState(() => _durationSec = v),
+        onCustomStyleSelected: _applyCustomStyle,
+        onPresetStyleSelected: (preset) {
+          setState(() {
+            _selectedCustomStyle = null;
+            _stylePreset = preset;
+            if (preset == '3d_studio') {
+              _selectedSkillIds = {
+                ..._selectedSkillIds,
+                'builtin:3d-pbr-cinematic-engine',
+              };
+            }
+          });
+        },
+        onSkillsChanged: (next) => setState(() => _selectedSkillIds = next),
+        onVoiceModeChanged: (v) => setState(() {
+          _voiceCustomizedByUser = true;
+          _voiceMode = v;
+        }),
+        onVoiceIdChanged: (v) => setState(() => _voiceId = v),
+      ),
+    );
+  }
+
+  String _activeStyleDisplayName() {
+    if (_selectedCustomStyle != null) return _selectedCustomStyle!.name;
+    return _builtInStylePresets
+        .firstWhere((e) => e.$1 == _stylePreset, orElse: () => ('', _stylePreset))
+        .$2;
+  }
+
+  String _voiceModeSummaryLabel() {
+    return switch (_voiceMode) {
+      'original_audio' => 'Keep Video Speech',
+      'custom_audio' => 'My Audio File',
+      'silent' => 'Music / Silent',
+      _ => 'AI Voice',
+    };
+  }
+
   void _submit() {
-    final prompt = _promptController.text.trim();
-    if (prompt.length < 5) {
-      setState(() => _error = 'Describe the animation you want to create.');
-      return;
-    }
     final activeItems = _pendingAttachments.where((a) => !a.cancelled).toList();
     if (activeItems.any((a) => a.error != null)) {
       setState(() => _error = 'Remove failed attachment(s) before creating video.');
       return;
     }
+
+    var prompt = _promptController.text.trim();
+    final hasVideo = activeItems.any((a) => a.category == 'video');
+    final hasAudio = activeItems.any((a) => a.category == 'audio');
+
+    if (_inputMode == Create2dInputMode.script) {
+      if (prompt.length < 5) {
+        setState(() => _error = 'Enter your video script or describe what to create.');
+        return;
+      }
+    } else if (_inputMode == Create2dInputMode.video) {
+      if (prompt.isEmpty) prompt = kDefaultVideoEnhancePrompt;
+      if (!hasVideo && prompt == kDefaultVideoEnhancePrompt) {
+        setState(() => _error = 'Upload a video clip first, or switch to Script mode.');
+        return;
+      }
+    } else if (_inputMode == Create2dInputMode.voice) {
+      if (!hasAudio && prompt.length < 5) {
+        setState(() => _error = 'Upload a voice / audio file first.');
+        return;
+      }
+      if (prompt.length < 5) {
+        prompt = _kDefaultVoiceVisualsPrompt;
+      }
+    }
+
     final effectiveProjectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
     final api = ref.read(videoAgentApiProvider);
     final overlayNotifier =
@@ -432,8 +743,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       styleId: _selectedCustomStyle?.id,
       skillIds: _selectedSkillIds.toList(),
       instructions: {
+        'inputMode': _inputMode.name,
         'aspectRatio': _aspectRatio,
-        'durationSec': _durationSec,
+        if (_inputMode == Create2dInputMode.script) 'durationSec': _durationSec,
         'style': _stylePreset,
         'voiceMode': _voiceMode,
         'voiceId': _voiceId,
@@ -485,6 +797,38 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
         );
+
+    final primaryExts = switch (_inputMode) {
+      Create2dInputMode.video => [..._videoExts, ..._imageExts, ..._audioExts],
+      Create2dInputMode.voice => [..._audioExts, ..._imageExts, ..._videoExts],
+      Create2dInputMode.script => [..._imageExts, ..._videoExts, ..._audioExts],
+    };
+
+    final mediaHelperText = switch (_inputMode) {
+      Create2dInputMode.video => 'Large 500 MB–1 GB+ videos auto-compress & upload in chunks under 300 MB',
+      Create2dInputMode.voice => 'Upload MP3, WAV, M4A, AAC or OGG (up to 10 MB) — AI syncs visuals to your voice',
+      Create2dInputMode.script => 'Optional B-roll videos, images (2 MB) or voice reference (10 MB)',
+    };
+
+    final promptLabel = switch (_inputMode) {
+      Create2dInputMode.video => 'Enhancement Instructions',
+      Create2dInputMode.script => 'Script / Prompt',
+      Create2dInputMode.voice => 'Visual Notes (Optional)',
+    };
+
+    final promptHint = switch (_inputMode) {
+      Create2dInputMode.video => 'Keep defaults or describe edits, captions & graphics on top of your video...',
+      Create2dInputMode.script => 'Paste your spoken script or describe scenes, hook, motion graphics & 3D objects...',
+      Create2dInputMode.voice => 'Optional: leave blank and AI creates visuals & captions directly from your voiceover',
+    };
+
+    final summaryParts = <String>[
+      _activeStyleDisplayName(),
+      '6 Base + ${_selectedSkillIds.length}',
+      _aspectRatio,
+      if (_inputMode == Create2dInputMode.script) '${_durationSec}s',
+      _voiceModeSummaryLabel(),
+    ];
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
@@ -549,6 +893,75 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       },
                     ),
                   ] else ...[
+                    // 3-Way Creation Mode Switcher (Video Upload | Script/Prompt | Voice/Audio)
+                    Container(
+                      key: const Key('videoAgent.modeSelector'),
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: border),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _ModePillButton(
+                              key: const Key('videoAgent.mode.video'),
+                              icon: Icons.video_file_rounded,
+                              label: 'Video',
+                              selected: _inputMode == Create2dInputMode.video,
+                              textPrimary: textPrimary,
+                              textSecondary: textSecondary,
+                              onTap: () => _selectInputMode(Create2dInputMode.video),
+                            ),
+                          ),
+                          Expanded(
+                            child: _ModePillButton(
+                              key: const Key('videoAgent.mode.script'),
+                              icon: Icons.edit_note_rounded,
+                              label: 'Script',
+                              selected: _inputMode == Create2dInputMode.script,
+                              textPrimary: textPrimary,
+                              textSecondary: textSecondary,
+                              onTap: () => _selectInputMode(Create2dInputMode.script),
+                            ),
+                          ),
+                          Expanded(
+                            child: _ModePillButton(
+                              key: const Key('videoAgent.mode.voice'),
+                              icon: Icons.mic_rounded,
+                              label: 'Voice',
+                              selected: _inputMode == Create2dInputMode.voice,
+                              textPrimary: textPrimary,
+                              textSecondary: textSecondary,
+                              onTap: () => _selectInputMode(Create2dInputMode.voice),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Apply user's default saved Editing Style silently if available
+                    Consumer(
+                      builder: (_, ref, _) {
+                        final rawStyles =
+                            ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
+                        final visibleStyles =
+                            rawStyles.where((s) => !s.name.toLowerCase().contains('dark cyan')).toList();
+                        if (!_appliedDefaultStyle && rawStyles.isNotEmpty) {
+                          _appliedDefaultStyle = true;
+                          final def = visibleStyles.where((s) => s.isDefault).firstOrNull;
+                          if (def != null) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) _applyCustomStyle(def);
+                            });
+                          }
+                        }
+                        return const SizedBox.shrink();
+                      },
+                    ),
+
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
@@ -598,278 +1011,55 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       ),
                     ],
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: _promptController,
-                      maxLines: 3,
-                      style: TextStyle(color: textPrimary, fontSize: 13.5),
-                      decoration: fieldDeco(
-                        'Prompt',
-                        hint: 'Describe your video scenes, hook, motion graphics, or 3D objects...',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: _aspectRatio,
-                            isExpanded: true,
-                            dropdownColor: surface,
-                            style: TextStyle(color: textPrimary, fontSize: 13),
-                            decoration: fieldDeco('Aspect Ratio'),
-                            items: const [
-                              DropdownMenuItem(value: '9:16', child: Text('9:16 (Reels/Shorts)', overflow: TextOverflow.ellipsis)),
-                              DropdownMenuItem(value: '16:9', child: Text('16:9 (YouTube)', overflow: TextOverflow.ellipsis)),
-                              DropdownMenuItem(value: '1:1', child: Text('1:1 (Square)', overflow: TextOverflow.ellipsis)),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) setState(() => _aspectRatio = v);
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: DropdownButtonFormField<int>(
-                            initialValue: _durationSec,
-                            isExpanded: true,
-                            dropdownColor: surface,
-                            style: TextStyle(color: textPrimary, fontSize: 13),
-                            decoration: fieldDeco('Target Length'),
-                            items: const [
-                              DropdownMenuItem(value: 15, child: Text('15 seconds')),
-                              DropdownMenuItem(value: 30, child: Text('30 seconds')),
-                              DropdownMenuItem(value: 60, child: Text('60 seconds (1 min)')),
-                              DropdownMenuItem(value: 90, child: Text('90 seconds')),
-                              DropdownMenuItem(value: 120, child: Text('2 minutes')),
-                              DropdownMenuItem(value: 180, child: Text('3 minutes')),
-                              DropdownMenuItem(value: 300, child: Text('5 minutes (max)')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) setState(() => _durationSec = v);
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
 
-                    // Style Dropdown + Skills Dropdown side-by-side
-                    Consumer(
-                      builder: (_, ref, _) {
-                        final rawStyles = ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
-                        final visibleStyles = rawStyles
-                            .where((s) => !s.name.toLowerCase().contains('dark cyan'))
-                            .toList();
-
-                        if (!_appliedDefaultStyle && rawStyles.isNotEmpty) {
-                          _appliedDefaultStyle = true;
-                          final def = visibleStyles.where((s) => s.isDefault).firstOrNull;
-                          if (def != null) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) _applyCustomStyle(def);
-                            });
-                          }
-                        }
-
-                        final currentStyleValue = _selectedCustomStyle != null &&
-                                visibleStyles.any((s) => s.id == _selectedCustomStyle!.id)
-                            ? 'custom:${_selectedCustomStyle!.id}'
-                            : 'preset:$_stylePreset';
-
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  DropdownButtonFormField<String>(
-                                    initialValue: currentStyleValue,
-                                    isExpanded: true,
-                                    dropdownColor: surface,
-                                    style: TextStyle(color: textPrimary, fontSize: 13),
-                                    decoration: fieldDeco('Editing Style'),
-                                    items: [
-                                      for (final entry in _builtInStylePresets)
-                                        DropdownMenuItem(
-                                          value: 'preset:${entry.$1}',
-                                          child: Text(entry.$2, overflow: TextOverflow.ellipsis),
-                                        ),
-                                      for (final s in visibleStyles)
-                                        DropdownMenuItem(
-                                          value: 'custom:${s.id}',
-                                          child: Text('My: ${s.name}', overflow: TextOverflow.ellipsis),
-                                        ),
-                                      const DropdownMenuItem(
-                                        value: '__manage__',
-                                        child: Text('+ Manage / Create Style...', style: TextStyle(fontWeight: FontWeight.w600)),
-                                      ),
-                                    ],
-                                    onChanged: (val) async {
-                                      if (val == null) return;
-                                      if (val == '__manage__') {
-                                        final picked = await EditingStylesManagerSheet.show(
-                                          context,
-                                          selectedStyleId: _selectedCustomStyle?.id,
-                                        );
-                                        ref.invalidate(videoAgentStylesProvider);
-                                        if (picked != null && mounted) _applyCustomStyle(picked);
-                                        return;
-                                      }
-                                      if (val.startsWith('custom:')) {
-                                        final id = val.substring(7);
-                                        final found = visibleStyles.where((s) => s.id == id).firstOrNull;
-                                        if (found != null) _applyCustomStyle(found);
-                                      } else if (val.startsWith('preset:')) {
-                                        final preset = val.substring(7);
-                                        setState(() {
-                                          _selectedCustomStyle = null;
-                                          _stylePreset = preset;
-                                          if (preset == '3d_studio') {
-                                            _selectedSkillIds = {
-                                              ..._selectedSkillIds,
-                                              'builtin:3d-pbr-cinematic-engine',
-                                            };
-                                          }
-                                        });
-                                      }
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: InkWell(
-                                onTap: () async {
-                                  final picked = await SkillsPickerSheet.show(
-                                    context,
-                                    initialSelectedIds: _selectedSkillIds,
-                                  );
-                                  if (picked != null && mounted) {
-                                    setState(() => _selectedSkillIds = picked);
-                                  }
-                                },
-                                borderRadius: BorderRadius.circular(12),
-                                child: InputDecorator(
-                                  decoration: fieldDeco('Editing Skills').copyWith(
-                                    suffixIcon: Icon(Icons.arrow_drop_down_rounded, color: textSecondary),
-                                  ),
-                                  child: Text(
-                                    '6 Base + ${_selectedSkillIds.length}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: textPrimary, fontSize: 13),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: _voiceMode,
-                            isExpanded: true,
-                            dropdownColor: surface,
-                            style: TextStyle(color: textPrimary, fontSize: 13),
-                            decoration: fieldDeco('Voiceover'),
-                            items: const [
-                              DropdownMenuItem(value: 'ai_voice', child: Text('AI Voice (Free)')),
-                              DropdownMenuItem(value: 'original_audio', child: Text('Keep Video Speech')),
-                              DropdownMenuItem(value: 'custom_audio', child: Text('My Audio File')),
-                              DropdownMenuItem(value: 'silent', child: Text('Music / Silent')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) setState(() => _voiceMode = v);
-                            },
-                          ),
-                        ),
-                        if (_voiceMode == 'ai_voice') ...[
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
-                              isExpanded: true,
-                              dropdownColor: surface,
-                              style: TextStyle(color: textPrimary, fontSize: 13),
-                              decoration: fieldDeco('Voice Actor'),
-                              items: kVideoAgentVoices
-                                  .map((v) => DropdownMenuItem(
-                                        value: v.id,
-                                        child: Text(v.label, overflow: TextOverflow.ellipsis),
-                                      ))
-                                  .toList(),
-                              onChanged: (v) {
-                                if (v != null) setState(() => _voiceId = v);
-                              },
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (_voiceMode == 'ai_voice' && _voiceId.startsWith('gemini_')) ...[
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _voiceStyleController,
-                        style: TextStyle(color: textPrimary, fontSize: 12.5),
-                        decoration: fieldDeco(
-                          'Gemini Voice Mood (optional)',
-                          hint: 'e.g. calm confident narrator, punchy energetic hook',
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    Text(
-                      'Media & Reference (${_pendingAttachments.length})',
-                      style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      key: const Key('videoAgent.mediaPreviewStrip'),
-                      height: 82,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _pendingAttachments.length + 1,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (_, idx) {
-                          if (idx == 0) {
-                            return _AddMediaTile(
-                              onTap: _pickAttachments,
-                              surface: surface,
-                              border: border,
-                              textSecondary: textSecondary,
-                            );
-                          }
-                          final item = _pendingAttachments[idx - 1];
-                          return _AttachmentPreviewTile(
-                            key: ValueKey('att_${item.id}'),
-                            item: item,
-                            surface: surface,
-                            border: border,
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                            onRemove: () {
-                              item.cancelled = true;
-                              setState(() => _pendingAttachments.remove(item));
-                            },
-                          );
+                    // Primary Upload Area first for Video & Voice modes
+                    if (_inputMode != Create2dInputMode.script) ...[
+                      _MediaSectionBlock(
+                        inputMode: _inputMode,
+                        pendingAttachments: _pendingAttachments,
+                        helperText: mediaHelperText,
+                        surface: surface,
+                        border: border,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
+                        onRemoveItem: (item) {
+                          item.cancelled = true;
+                          setState(() => _pendingAttachments.remove(item));
                         },
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        'Up to 3 videos (300 MB), 10 images (2 MB), 5 audio (10 MB)',
-                        style: TextStyle(fontSize: 11, color: textSecondary),
-                      ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    TextField(
+                      key: const Key('videoAgent.promptField'),
+                      controller: _promptController,
+                      maxLines: _inputMode == Create2dInputMode.script ? 4 : (_inputMode == Create2dInputMode.voice ? 2 : 3),
+                      style: TextStyle(color: textPrimary, fontSize: 13.5),
+                      decoration: fieldDeco(promptLabel, hint: promptHint),
                     ),
                     const SizedBox(height: 12),
+
+                    // Optional reference media strip in Script mode
+                    if (_inputMode == Create2dInputMode.script) ...[
+                      _MediaSectionBlock(
+                        inputMode: _inputMode,
+                        pendingAttachments: _pendingAttachments,
+                        helperText: mediaHelperText,
+                        surface: surface,
+                        border: border,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
+                        onRemoveItem: (item) {
+                          item.cancelled = true;
+                          setState(() => _pendingAttachments.remove(item));
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // Auto-Enhance, Upscale & Volume Stabilization Card
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
@@ -1004,28 +1194,62 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         ],
                       ),
                     ),
-                    if (_selectedSkillIds.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Consumer(
-                        builder: (_, ref, _) {
-                          final catalog = ref.watch(videoAgentSkillsProvider).valueOrNull;
-                          return Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: _selectedSkillIds.map((id) {
-                              final match = catalog?.skills.where((s) => s.id == id).firstOrNull;
-                              final label = match?.name ?? id.replaceFirst('builtin:', '');
-                              return InputChip(
-                                label: Text(label, style: TextStyle(fontSize: 11, color: textPrimary)),
-                                backgroundColor: surface,
-                                deleteIconColor: textSecondary,
-                                onDeleted: () => setState(() => _selectedSkillIds.remove(id)),
-                              );
-                            }).toList(),
-                          );
-                        },
+                    const SizedBox(height: 12),
+
+                    // Advanced Settings Trigger Row (opens separate modal sheet)
+                    InkWell(
+                      key: const Key('videoAgent.advancedSettingsButton'),
+                      onTap: _openAdvancedSettings,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: surface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: border),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.tune_rounded, size: 18, color: AppTheme.primary),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Advanced Settings',
+                                    style: TextStyle(
+                                      color: textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    summaryParts.join(' · '),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: textSecondary, fontSize: 11.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Edit',
+                              style: TextStyle(
+                                color: AppTheme.primary,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.primary),
+                          ],
+                        ),
                       ),
-                    ],
+                    ),
+
                     if (_error != null) ...[
                       const SizedBox(height: 10),
                       Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12)),
@@ -1055,6 +1279,520 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ModePillButton extends StatelessWidget {
+  const _ModePillButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final Color textPrimary;
+  final Color textSecondary;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: selected ? Colors.white : textSecondary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? Colors.white : textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MediaSectionBlock extends StatelessWidget {
+  const _MediaSectionBlock({
+    required this.inputMode,
+    required this.pendingAttachments,
+    required this.helperText,
+    required this.surface,
+    required this.border,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.onPickMedia,
+    required this.onRemoveItem,
+  });
+
+  final Create2dInputMode inputMode;
+  final List<_PendingAttachment> pendingAttachments;
+  final String helperText;
+  final Color surface;
+  final Color border;
+  final Color textPrimary;
+  final Color textSecondary;
+  final VoidCallback onPickMedia;
+  final ValueChanged<_PendingAttachment> onRemoveItem;
+
+  @override
+  Widget build(BuildContext context) {
+    final headerText = switch (inputMode) {
+      Create2dInputMode.video => 'Upload Video (${pendingAttachments.length})',
+      Create2dInputMode.voice => 'Upload Voice / Audio (${pendingAttachments.length})',
+      Create2dInputMode.script => 'Media & Reference (${pendingAttachments.length})',
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          headerText,
+          style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          key: const Key('videoAgent.mediaPreviewStrip'),
+          height: 82,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: pendingAttachments.length + 1,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              if (idx == 0) {
+                return _AddMediaTile(
+                  label: inputMode == Create2dInputMode.video
+                      ? '+ Video'
+                      : (inputMode == Create2dInputMode.voice ? '+ Audio' : '+ Add'),
+                  icon: inputMode == Create2dInputMode.voice
+                      ? Icons.audio_file_outlined
+                      : Icons.add_photo_alternate_outlined,
+                  onTap: onPickMedia,
+                  surface: surface,
+                  border: border,
+                  textSecondary: textSecondary,
+                );
+              }
+              final item = pendingAttachments[idx - 1];
+              return _AttachmentPreviewTile(
+                key: ValueKey('att_${item.id}'),
+                item: item,
+                surface: surface,
+                border: border,
+                textPrimary: textPrimary,
+                textSecondary: textSecondary,
+                onRemove: () => onRemoveItem(item),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            helperText,
+            style: TextStyle(fontSize: 11, color: textSecondary),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
+  const _AdvancedVideoSettingsSheet({
+    required this.inputMode,
+    required this.aspectRatio,
+    required this.durationSec,
+    required this.stylePreset,
+    required this.selectedCustomStyle,
+    required this.voiceMode,
+    required this.voiceId,
+    required this.voiceStyleController,
+    required this.selectedSkillIds,
+    required this.builtInStylePresets,
+    required this.onAspectRatioChanged,
+    required this.onDurationChanged,
+    required this.onCustomStyleSelected,
+    required this.onPresetStyleSelected,
+    required this.onSkillsChanged,
+    required this.onVoiceModeChanged,
+    required this.onVoiceIdChanged,
+  });
+
+  final Create2dInputMode inputMode;
+  final String aspectRatio;
+  final int durationSec;
+  final String stylePreset;
+  final VideoAgentEditingStyle? selectedCustomStyle;
+  final String voiceMode;
+  final String voiceId;
+  final TextEditingController voiceStyleController;
+  final Set<String> selectedSkillIds;
+  final List<(String, String)> builtInStylePresets;
+  final ValueChanged<String> onAspectRatioChanged;
+  final ValueChanged<int> onDurationChanged;
+  final ValueChanged<VideoAgentEditingStyle> onCustomStyleSelected;
+  final ValueChanged<String> onPresetStyleSelected;
+  final ValueChanged<Set<String>> onSkillsChanged;
+  final ValueChanged<String> onVoiceModeChanged;
+  final ValueChanged<String> onVoiceIdChanged;
+
+  @override
+  ConsumerState<_AdvancedVideoSettingsSheet> createState() => _AdvancedVideoSettingsSheetState();
+}
+
+class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSettingsSheet> {
+  late String _aspectRatio = widget.aspectRatio;
+  late int _durationSec = widget.durationSec;
+  late String _stylePreset = widget.stylePreset;
+  late VideoAgentEditingStyle? _selectedCustomStyle = widget.selectedCustomStyle;
+  late String _voiceMode = widget.voiceMode;
+  late String _voiceId = widget.voiceId;
+  late Set<String> _selectedSkillIds = Set<String>.from(widget.selectedSkillIds);
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
+    InputDecoration fieldDeco(String label, {String? hint}) => InputDecoration(
+          labelText: label,
+          hintText: hint,
+          hintStyle: TextStyle(color: textSecondary, fontSize: 12),
+          labelStyle: TextStyle(color: textSecondary, fontSize: 12),
+          filled: true,
+          fillColor: surface,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+        );
+
+    final rawStyles = ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
+    final visibleStyles = rawStyles.where((s) => !s.name.toLowerCase().contains('dark cyan')).toList();
+    final currentStyleValue =
+        _selectedCustomStyle != null && visibleStyles.any((s) => s.id == _selectedCustomStyle!.id)
+            ? 'custom:${_selectedCustomStyle!.id}'
+            : 'preset:$_stylePreset';
+    final skillCatalog = ref.watch(videoAgentSkillsProvider).valueOrNull;
+
+    return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 14,
+        bottom: MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 20,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: border)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, color: AppTheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Advanced Settings',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: textPrimary),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text('Done', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('videoAgent.adv.aspectRatio'),
+                          initialValue: _aspectRatio,
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 13),
+                          decoration: fieldDeco('Aspect Ratio'),
+                          items: const [
+                            DropdownMenuItem(value: '9:16', child: Text('9:16 (Reels/Shorts)', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: '16:9', child: Text('16:9 (YouTube)', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: '1:1', child: Text('1:1 (Square)', overflow: TextOverflow.ellipsis)),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _aspectRatio = v);
+                              widget.onAspectRatioChanged(v);
+                            }
+                          },
+                        ),
+                      ),
+                      if (widget.inputMode == Create2dInputMode.script) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            key: const Key('videoAgent.adv.targetLength'),
+                            initialValue: _durationSec,
+                            isExpanded: true,
+                            dropdownColor: surface,
+                            style: TextStyle(color: textPrimary, fontSize: 13),
+                            decoration: fieldDeco('Target Length'),
+                            items: const [
+                              DropdownMenuItem(value: 15, child: Text('15 seconds')),
+                              DropdownMenuItem(value: 30, child: Text('30 seconds')),
+                              DropdownMenuItem(value: 60, child: Text('60 seconds (1 min)')),
+                              DropdownMenuItem(value: 90, child: Text('90 seconds')),
+                              DropdownMenuItem(value: 120, child: Text('2 minutes')),
+                              DropdownMenuItem(value: 180, child: Text('3 minutes')),
+                              DropdownMenuItem(value: 300, child: Text('5 minutes (max)')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() => _durationSec = v);
+                                widget.onDurationChanged(v);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('videoAgent.adv.editingStyle'),
+                          initialValue: currentStyleValue,
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 13),
+                          decoration: fieldDeco('Editing Style'),
+                          items: [
+                            for (final entry in widget.builtInStylePresets)
+                              DropdownMenuItem(
+                                value: 'preset:${entry.$1}',
+                                child: Text(entry.$2, overflow: TextOverflow.ellipsis),
+                              ),
+                            for (final s in visibleStyles)
+                              DropdownMenuItem(
+                                value: 'custom:${s.id}',
+                                child: Text('My: ${s.name}', overflow: TextOverflow.ellipsis),
+                              ),
+                            const DropdownMenuItem(
+                              value: '__manage__',
+                              child: Text('+ Manage / Create Style...', style: TextStyle(fontWeight: FontWeight.w600)),
+                            ),
+                          ],
+                          onChanged: (val) async {
+                            if (val == null) return;
+                            if (val == '__manage__') {
+                              final picked = await EditingStylesManagerSheet.show(
+                                context,
+                                selectedStyleId: _selectedCustomStyle?.id,
+                              );
+                              ref.invalidate(videoAgentStylesProvider);
+                              if (picked != null && mounted) {
+                                setState(() {
+                                  _selectedCustomStyle = picked;
+                                  _stylePreset = picked.name;
+                                });
+                                widget.onCustomStyleSelected(picked);
+                              }
+                              return;
+                            }
+                            if (val.startsWith('custom:')) {
+                              final id = val.substring(7);
+                              final found = visibleStyles.where((s) => s.id == id).firstOrNull;
+                              if (found != null) {
+                                setState(() {
+                                  _selectedCustomStyle = found;
+                                  _stylePreset = found.name;
+                                });
+                                widget.onCustomStyleSelected(found);
+                              }
+                            } else if (val.startsWith('preset:')) {
+                              final preset = val.substring(7);
+                              setState(() {
+                                _selectedCustomStyle = null;
+                                _stylePreset = preset;
+                              });
+                              widget.onPresetStyleSelected(preset);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: InkWell(
+                          key: const Key('videoAgent.adv.skillsPicker'),
+                          onTap: () async {
+                            final picked = await SkillsPickerSheet.show(
+                              context,
+                              initialSelectedIds: _selectedSkillIds,
+                            );
+                            if (picked != null && mounted) {
+                              setState(() => _selectedSkillIds = picked);
+                              widget.onSkillsChanged(picked);
+                            }
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: InputDecorator(
+                            decoration: fieldDeco('Editing Skills').copyWith(
+                              suffixIcon: Icon(Icons.arrow_drop_down_rounded, color: textSecondary),
+                            ),
+                            child: Text(
+                              '6 Base + ${_selectedSkillIds.length}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: textPrimary, fontSize: 13),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('videoAgent.adv.voiceover'),
+                          initialValue: _voiceMode,
+                          isExpanded: true,
+                          dropdownColor: surface,
+                          style: TextStyle(color: textPrimary, fontSize: 13),
+                          decoration: fieldDeco('Voiceover'),
+                          items: const [
+                            DropdownMenuItem(value: 'ai_voice', child: Text('AI Voice (Free)')),
+                            DropdownMenuItem(value: 'original_audio', child: Text('Keep Video Speech')),
+                            DropdownMenuItem(value: 'custom_audio', child: Text('My Audio File')),
+                            DropdownMenuItem(value: 'silent', child: Text('Music / Silent')),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _voiceMode = v);
+                              widget.onVoiceModeChanged(v);
+                            }
+                          },
+                        ),
+                      ),
+                      if (_voiceMode == 'ai_voice') ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            key: const Key('videoAgent.adv.voiceActor'),
+                            initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
+                            isExpanded: true,
+                            dropdownColor: surface,
+                            style: TextStyle(color: textPrimary, fontSize: 13),
+                            decoration: fieldDeco('Voice Actor'),
+                            items: kVideoAgentVoices
+                                .map((v) => DropdownMenuItem(
+                                      value: v.id,
+                                      child: Text(v.label, overflow: TextOverflow.ellipsis),
+                                    ))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() => _voiceId = v);
+                                widget.onVoiceIdChanged(v);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (_voiceMode == 'ai_voice' && _voiceId.startsWith('gemini_')) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: widget.voiceStyleController,
+                      style: TextStyle(color: textPrimary, fontSize: 12.5),
+                      decoration: fieldDeco(
+                        'Gemini Voice Mood (optional)',
+                        hint: 'e.g. calm confident narrator, punchy energetic hook',
+                      ),
+                    ),
+                  ],
+                  if (_selectedSkillIds.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'Active Editing Skills',
+                      style: TextStyle(color: textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _selectedSkillIds.map((id) {
+                        final match = skillCatalog?.skills.where((s) => s.id == id).firstOrNull;
+                        final label = match?.name ?? id.replaceFirst('builtin:', '');
+                        return InputChip(
+                          label: Text(label, style: TextStyle(fontSize: 11, color: textPrimary)),
+                          backgroundColor: surface,
+                          deleteIconColor: textSecondary,
+                          onDeleted: () {
+                            setState(() => _selectedSkillIds.remove(id));
+                            widget.onSkillsChanged(Set<String>.from(_selectedSkillIds));
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1216,7 +1954,7 @@ class _SameScreenJobTracker extends ConsumerWidget {
                   },
                 ),
               ],
-                  if (job.isCompleted && job.outputVideoUrl != null) ...[
+              if (job.isCompleted && job.outputVideoUrl != null) ...[
                 const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
@@ -1390,6 +2128,8 @@ class _PendingAttachment {
   final Future<UploadedVideoAsset> uploadFuture;
   final String? localPath;
   final Uint8List? bytes;
+  bool optimizing = false;
+  double optimizeProgress = 0.0;
   double progress = 0.0;
   UploadedVideoAsset? uploaded;
   String? error;
@@ -1402,12 +2142,16 @@ class _AddMediaTile extends StatelessWidget {
     required this.surface,
     required this.border,
     required this.textSecondary,
+    this.label = '+ Add',
+    this.icon = Icons.add_photo_alternate_outlined,
   });
 
   final VoidCallback onTap;
   final Color surface;
   final Color border;
   final Color textSecondary;
+  final String label;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -1426,10 +2170,12 @@ class _AddMediaTile extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.add_photo_alternate_outlined, size: 22, color: AppTheme.primary),
+            Icon(icon, size: 22, color: AppTheme.primary),
             const SizedBox(height: 4),
             Text(
-              '+ Add',
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(color: textSecondary, fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
           ],
@@ -1459,7 +2205,12 @@ class _AttachmentPreviewTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isUploading = item.uploaded == null && item.error == null;
+    final isWorking = item.uploaded == null && item.error == null;
+    final pct = item.optimizing
+        ? (item.optimizeProgress * 100).round().clamp(0, 100)
+        : (item.progress * 100).round().clamp(0, 100);
+    final statusLabel = item.optimizing ? 'Opt $pct%' : '$pct%';
+
     return Container(
       width: 82,
       height: 82,
@@ -1476,9 +2227,9 @@ class _AttachmentPreviewTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             _buildThumb(),
-            if (isUploading)
+            if (isWorking)
               Container(
-                color: Colors.black.withValues(alpha: 0.58),
+                color: Colors.black.withValues(alpha: 0.62),
                 alignment: Alignment.center,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1490,8 +2241,8 @@ class _AttachmentPreviewTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${(item.progress * 100).round().clamp(0, 100)}%',
-                      style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                      statusLabel,
+                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),

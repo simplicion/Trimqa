@@ -134,7 +134,19 @@ export function validateJobInstructionsAndAssets(params: {
 }): { instructions: Record<string, unknown>; assets: ValidatedAttachment[] } {
     const raw = params.instructions && typeof params.instructions === 'object' ? { ...params.instructions } : {};
 
-    const rawDur = raw.durationSec !== undefined ? Number(raw.durationSec) : 30;
+    const rawInputMode = raw.inputMode !== undefined ? String(raw.inputMode).toLowerCase().trim() : undefined;
+    if (rawInputMode !== undefined && !['video', 'script', 'voice'].includes(rawInputMode)) {
+        throw new VideoAgentGuardError(
+            400,
+            'INVALID_INPUT_MODE',
+            'inputMode must be video, script, or voice.'
+        );
+    }
+    if (rawInputMode) {
+        raw.inputMode = rawInputMode;
+    }
+
+    const rawDur = raw.durationSec !== undefined ? Number(raw.durationSec) : (rawInputMode === 'script' ? 30 : 60);
     if (!Number.isFinite(rawDur) || rawDur < VIDEO_DURATION_MIN_SEC || rawDur > VIDEO_DURATION_MAX_SEC) {
         throw new VideoAgentGuardError(
             400,

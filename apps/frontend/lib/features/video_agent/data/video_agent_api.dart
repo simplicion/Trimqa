@@ -130,6 +130,9 @@ class VideoAgentApi {
     };
   }
 
+  static const int _multipartThresholdBytes = 20 * 1024 * 1024;
+  static const int _defaultPartSizeBytes = 16 * 1024 * 1024;
+
   Future<UploadedVideoAsset> uploadAttachment({
     required String filePath,
     List<int>? fileBytes,
@@ -144,7 +147,22 @@ class VideoAgentApi {
       sizeBytes = await File(filePath).length();
     }
 
-    // Direct-to-R2 Presigned PUT bypasses Cloudflare's 100 MB proxy cap so up to 300 MB videos upload cleanly.
+    // 1) Resilient Chunked Multipart Upload directly to Cloudflare R2 (16 MB chunks, per-chunk retry)
+    //    for files > 20 MB — avoids single-shot TCP drops and Cloudflare's 100 MB proxy cap.
+    if (sizeBytes > _multipartThresholdBytes && !kIsWeb && filePath.isNotEmpty) {
+      final multipartAsset = await _tryUploadMultipartChunked(
+        filePath: filePath,
+        filename: filename,
+        mimeType: mimeStr,
+        sizeBytes: sizeBytes,
+        onProgress: onProgress,
+      );
+      if (multipartAsset != null) {
+        return multipartAsset;
+      }
+    }
+
+    // 2) Direct-to-R2 Presigned Single PUT for medium/small files
     if (sizeBytes > 0) {
       try {
         final presign = await _client.post(
@@ -202,6 +220,120 @@ class VideoAgentApi {
       timeout: const Duration(minutes: 10),
     );
     return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(json['asset'] as Map));
+  }
+
+  Future<UploadedVideoAsset?> _tryUploadMultipartChunked({
+    required String filePath,
+    required String filename,
+    required String mimeType,
+    required int sizeBytes,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    Map<String, dynamic>? startRes;
+    try {
+      startRes = await _client.post(
+        '$_base/uploads/multipart/start',
+        body: {
+          'filename': filename,
+          'mimeType': mimeType,
+          'sizeBytes': sizeBytes,
+          'partSizeBytes': _defaultPartSizeBytes,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+
+    final key = startRes['key']?.toString() ?? '';
+    final uploadId = startRes['uploadId']?.toString() ?? '';
+    final partSize = (startRes['partSizeBytes'] as num?)?.toInt() ?? _defaultPartSizeBytes;
+    final rawParts = (startRes['parts'] as List?)?.whereType<Map>().toList() ?? const [];
+    final rawAsset = startRes['asset'];
+    if (key.isEmpty || uploadId.isEmpty || rawParts.isEmpty || rawAsset is! Map) {
+      return null;
+    }
+
+    final chunkDio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(minutes: 10),
+        receiveTimeout: const Duration(minutes: 3),
+      ),
+    );
+
+    final raf = await File(filePath).open();
+    final completedParts = <Map<String, dynamic>>[];
+    int uploadedSoFar = 0;
+
+    try {
+      for (final p in rawParts) {
+        final partNumber = (p['partNumber'] as num).toInt();
+        final partUrl = p['uploadUrl']?.toString() ?? '';
+        if (partUrl.isEmpty) {
+          throw Exception('Missing uploadUrl for part $partNumber');
+        }
+        final offset = (partNumber - 1) * partSize;
+        final length = (offset + partSize <= sizeBytes) ? partSize : (sizeBytes - offset);
+        if (length <= 0) break;
+
+        await raf.setPosition(offset);
+        final chunkBytes = await raf.read(length);
+
+        String? etag;
+        Object? lastErr;
+        for (int attempt = 0; attempt < 3; attempt++) {
+          try {
+            final res = await chunkDio.put<void>(
+              partUrl,
+              data: chunkBytes,
+              options: Options(
+                headers: {
+                  'Content-Length': chunkBytes.length,
+                  'Content-Type': 'application/octet-stream',
+                },
+              ),
+              onSendProgress: (sent, _) {
+                if (onProgress != null) {
+                  onProgress((uploadedSoFar + sent).clamp(0, sizeBytes), sizeBytes);
+                }
+              },
+            );
+            etag = res.headers.value('etag') ?? res.headers.value('ETag');
+            if (etag != null && etag.trim().isNotEmpty) break;
+          } catch (e) {
+            lastErr = e;
+            await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+          }
+        }
+        if (etag == null || etag.trim().isEmpty) {
+          throw lastErr ?? Exception('Chunk $partNumber upload did not return ETag.');
+        }
+
+        uploadedSoFar += chunkBytes.length;
+        onProgress?.call(uploadedSoFar.clamp(0, sizeBytes), sizeBytes);
+        completedParts.add({'partNumber': partNumber, 'etag': etag.trim()});
+      }
+
+      await _client.post(
+        '$_base/uploads/multipart/complete',
+        body: {
+          'key': key,
+          'uploadId': uploadId,
+          'parts': completedParts,
+        },
+      );
+      return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(rawAsset));
+    } catch (_) {
+      try {
+        await _client.post(
+          '$_base/uploads/multipart/abort',
+          body: {'key': key, 'uploadId': uploadId},
+        );
+      } catch (_) {}
+      rethrow;
+    } finally {
+      await raf.close();
+    }
   }
 
   Future<VideoSkillsCatalog> listSkills({String? projectId, String? search, String? category}) async {

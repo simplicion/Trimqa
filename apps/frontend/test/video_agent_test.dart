@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:go_router/go_router.dart';
+import 'package:social_studio_mobile/core/native_engine/media_engine_service.dart';
 import 'package:social_studio_mobile/core/services/active_tasks_service.dart';
 import 'package:social_studio_mobile/core/services/push_notifications.dart';
 import 'package:social_studio_mobile/core/widgets/common.dart';
@@ -598,8 +600,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('AI 2D Motion Studio'), findsOneWidget);
-      expect(find.text('White & Orange (Default)'), findsOneWidget);
-      expect(find.text('6 Base + 2'), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.mode.video')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.mode.script')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.mode.voice')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.advancedSettingsButton')), findsOneWidget);
+      expect(find.textContaining('White & Orange (Default)'), findsOneWidget);
+      expect(find.textContaining('6 Base + 2'), findsOneWidget);
       expect(find.textContaining('Dark Cyan'), findsNothing);
       expect(find.byKey(const Key('videoAgent.mediaPreviewStrip')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.addMediaTile')), findsOneWidget);
@@ -619,6 +625,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(enhanceSwitch).value, isFalse);
       expect(find.byKey(const Key('videoAgent.upscale1080p')), findsNothing);
+
+      // Tap Advanced Settings to customize Aspect Ratio, Target Length (Script mode), Style, Skills, Voiceover
+      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
+      await tester.ensureVisible(advBtn);
+      await tester.tap(advBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('videoAgent.adv.aspectRatio')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.adv.editingStyle')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.adv.skillsPicker')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.adv.voiceover')), findsOneWidget);
+      expect(find.text('White & Orange (Default)'), findsOneWidget);
+      expect(find.text('6 Base + 2'), findsOneWidget);
     });
 
     testWidgets('Create2dVideoSheet pops immediately and queues optimistic render job in background', (tester) async {
@@ -1115,11 +1135,184 @@ void main() {
       expect(find.text('Why Viewers Drop in 3 Seconds'), findsOneWidget);
       expect(find.textContaining('Fix your opening 3 seconds'), findsOneWidget);
     });
+
+    testWidgets('Video/Voice modes hide Target Length in Advanced Settings and Script mode shows empty prompt',
+        (tester) async {
+      final snap = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+          ),
+        ],
+      );
+      final api = _CapturingVideoAgentApi();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(api),
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+            videoAgentStylesProvider.overrideWith((ref) async => const []),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+          ],
+          child: MaterialApp(
+            home: Scaffold(body: Create2dVideoSheet(snapshot: snap, projectId: 'p1')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default Script mode starts with an empty prompt
+      final promptField = find.byKey(const Key('videoAgent.promptField'));
+      expect(tester.widget<TextField>(promptField).controller?.text ?? '', isEmpty);
+
+      // Switch to Video mode -> prefills enhancement prompt and hides Target Length in Advanced Settings
+      await tester.tap(find.byKey(const Key('videoAgent.mode.video')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(promptField).controller?.text,
+        contains('Enhance my attached video clip'),
+      );
+
+      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
+      await tester.ensureVisible(advBtn);
+      await tester.tap(advBtn);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsNothing);
+      expect(find.text('Keep Video Speech'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      // Switch to Voice mode -> prompt clears back to optional, Voiceover defaults to My Audio File, Target Length hidden
+      final voicePill = find.byKey(const Key('videoAgent.mode.voice'));
+      await tester.ensureVisible(voicePill);
+      await tester.tap(voicePill);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(promptField).controller?.text ?? '', isEmpty);
+
+      await tester.ensureVisible(advBtn);
+      await tester.tap(advBtn);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsNothing);
+      expect(find.text('My Audio File'), findsOneWidget);
+    });
+
+    testWidgets('Create2dVideoSheet accepts >300 MB video, compresses automatically on-device, and uploads compressed segments',
+        (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('trimqa_big_vid_test_');
+      try {
+        // Sparse 420 MB dummy file to simulate oversized phone recording
+        final bigFile = File('${tmp.path}/big_4k_shoot.mp4');
+        final raf = bigFile.openSync(mode: FileMode.write);
+        raf.truncateSync(420 * 1024 * 1024);
+        raf.closeSync();
+
+        final compressedFile = File('${tmp.path}/compressed_under_300.mp4');
+        compressedFile.writeAsBytesSync(List<int>.filled(4096, 7));
+
+        bool compressCalled = false;
+        MediaEngineService.testVoiceoverDirOverride = tmp.path;
+        MediaEngineService.testCompressVideoOverride = ({
+          required String sourcePath,
+          required String destPath,
+          int maxBytes = 280 * 1024 * 1024,
+          int maxChunks = 3,
+          void Function(double progress)? onProgress,
+        }) async {
+          compressCalled = true;
+          onProgress?.call(0.5);
+          onProgress?.call(1.0);
+          return (
+            paths: [compressedFile.path],
+            compressed: true,
+            chunked: false,
+            totalBytes: 4096,
+          );
+        };
+
+        final snap = VideoAgentAccountsSnapshot(
+          hasConnectedAgent: true,
+          defaultProvider: VideoAgentProvider.antigravity,
+          accounts: const [
+            VideoAgentAccount(
+              provider: VideoAgentProvider.antigravity,
+              connected: true,
+              status: 'CONNECTED',
+              isDefault: true,
+            ),
+          ],
+        );
+        final api = _CapturingVideoAgentApi();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              videoAgentApiProvider.overrideWithValue(api),
+              videoAgentAccountsProvider.overrideWith((ref) async => snap),
+              videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+              videoAgentStylesProvider.overrideWith((ref) async => const []),
+              videoRenderJobsProvider.overrideWith((ref) async => const []),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Create2dVideoSheet(
+                  snapshot: snap,
+                  projectId: 'p1',
+                  initialAttachmentPaths: [bigFile.path],
+                ),
+              ),
+            ),
+          ),
+        );
+        // First pump fires addPostFrameCallback -> _enqueueLocalPaths -> _startCompressAndUploadVideo
+        await tester.pump();
+        await tester.runAsync(() async {
+          for (int i = 0; i < 60 && api.uploadedPaths.isEmpty; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(compressCalled, isTrue);
+        expect(find.textContaining('exceeds 300 MB'), findsNothing);
+        expect(api.uploadedPaths, contains(compressedFile.path));
+      } finally {
+        MediaEngineService.testCompressVideoOverride = null;
+        MediaEngineService.testVoiceoverDirOverride = null;
+        tmp.deleteSync(recursive: true);
+      }
+    });
   });
 }
 
 class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
   Map<String, dynamic>? lastInstructions;
+  final List<String> uploadedPaths = [];
+
+  @override
+  Future<UploadedVideoAsset> uploadAttachment({
+    required String filePath,
+    List<int>? fileBytes,
+    required String filename,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    uploadedPaths.add(filePath);
+    onProgress?.call(100, 100);
+    return UploadedVideoAsset(
+      key: 'video-agent-uploads/u1/${uploadedPaths.length}/$filename',
+      url: 'https://cdn.example.com/$filename',
+      category: filename.endsWith('.mp3') || filename.endsWith('.m4a') ? 'audio' : 'video',
+      filename: filename,
+      mimeType: 'video/mp4',
+      sizeBytes: 4096,
+    );
+  }
 
   @override
   Future<VideoRenderJob> createJob({

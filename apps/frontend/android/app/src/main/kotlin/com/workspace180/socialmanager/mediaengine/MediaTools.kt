@@ -10,6 +10,8 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
@@ -19,11 +21,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -621,6 +626,176 @@ object MediaTools {
             })
             .build()
             .start(item, destPath)
+    }
+
+    /**
+     * Hardware-compresses oversized videos (e.g. 500 MB – 1 GB+ 4K recordings) so the output
+     * stays safely under [maxBytes] (default ~280 MB for 300 MB server limit) with crisp H.264/AAC.
+     * If a multi-hour video still exceeds [maxBytes] at minimum readable bitrate, it automatically
+     * falls back to GOP-aligned MP4 chunks under [maxBytes] (up to [maxChunks]).
+     * Must be called on the main thread (Media3 Transformer requirement).
+     */
+    fun compressVideoForUpload(
+        context: Context,
+        sourcePath: String,
+        destPath: String,
+        maxBytes: Long = 280L * 1024L * 1024L,
+        maxChunks: Int = 3,
+        onProgress: (Double) -> Unit,
+        onDone: (Result<Map<String, Any>>) -> Unit,
+    ) {
+        requireFile(sourcePath)
+        val srcFile = File(sourcePath)
+        val srcBytes = srcFile.length()
+        if (srcBytes <= maxBytes && srcFile.extension.lowercase() == "mp4") {
+            onDone(
+                Result.success(
+                    mapOf(
+                        "paths" to listOf(sourcePath),
+                        "compressed" to false,
+                        "chunked" to false,
+                        "totalBytes" to srcBytes,
+                    )
+                )
+            )
+            return
+        }
+
+        val info = getVideoInfo(sourcePath)
+        val durationMs = ((info["durationMs"] as? Number)?.toLong() ?: 60_000L).coerceAtLeast(1000L)
+        val srcH = (info["displayHeight"] as? Int) ?: (info["height"] as? Int) ?: 1080
+        val durationSec = max(1.0, durationMs / 1000.0)
+
+        // Target ~84% of maxBytes to leave safe room for container + AAC audio overhead
+        val videoBudgetBytes = (maxBytes * 0.84).toLong()
+        val audioBps = 128_000.0
+        val rawVideoBps = ((videoBudgetBytes * 8.0) / durationSec - audioBps)
+        val targetBitrate = rawVideoBps.roundToInt().coerceIn(700_000, 9_000_000)
+
+        val targetHeight = when {
+            targetBitrate < 2_000_000 -> minOf(if (srcH > 0) srcH else 720, 720)
+            srcH > 1080 -> 1080
+            srcH > 0 -> srcH
+            else -> 1080
+        }
+
+        val effects = if (targetHeight in 1 until srcH) {
+            Effects(emptyList(), listOf(Presentation.createForHeight(targetHeight)))
+        } else {
+            Effects.EMPTY
+        }
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(srcFile)))
+            .setEffects(effects)
+            .build()
+
+        val outFile = File(destPath)
+        outFile.parentFile?.mkdirs()
+        outFile.delete()
+
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(
+                VideoEncoderSettings.Builder()
+                    .setBitrate(targetBitrate)
+                    .build()
+            )
+            .build()
+
+        val mainHandler = Handler(Looper.getMainLooper())
+        val progressHolder = ProgressHolder()
+        var finished = false
+        lateinit var transformer: Transformer
+
+        val pollRunnable = object : Runnable {
+            override fun run() {
+                if (finished) return
+                val state = transformer.getProgress(progressHolder)
+                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress((progressHolder.progress / 100.0).coerceIn(0.0, 0.99))
+                }
+                mainHandler.postDelayed(this, 300L)
+            }
+        }
+
+        transformer = Transformer.Builder(context)
+            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoderFactory)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    finished = true
+                    mainHandler.removeCallbacks(pollRunnable)
+                    val outSize = outFile.length()
+                    if (outSize in 1..maxBytes) {
+                        onProgress(1.0)
+                        onDone(
+                            Result.success(
+                                mapOf(
+                                    "paths" to listOf(destPath),
+                                    "compressed" to true,
+                                    "chunked" to false,
+                                    "totalBytes" to outSize,
+                                )
+                            )
+                        )
+                        return
+                    }
+                    // Rare multi-hour extreme edge case: compressed file still exceeds maxBytes -> slice into <=maxBytes chunks
+                    try {
+                        val neededChunks = (((outSize.toDouble() / (maxBytes * 0.9)).roundToInt()) + 1)
+                            .coerceIn(2, maxChunks.coerceAtLeast(2))
+                        val chunkDurMs = (durationMs / neededChunks).coerceAtLeast(1000L)
+                        val chunkPaths = mutableListOf<String>()
+                        var totalChunkBytes = 0L
+                        for (idx in 0 until neededChunks) {
+                            val start = idx * chunkDurMs
+                            val end = if (idx == neededChunks - 1) 0L else (idx + 1) * chunkDurMs
+                            val partFile = File(outFile.parentFile, "${outFile.nameWithoutExtension}_part${idx + 1}.mp4")
+                            partFile.delete()
+                            sliceVideo(destPath, partFile.absolutePath, start, end)
+                            if (partFile.length() > maxBytes) {
+                                throw MediaEngineError(
+                                    "CHUNK_TOO_LARGE",
+                                    "Video segment ${idx + 1} still exceeds ${maxBytes / (1024 * 1024)} MB after compression."
+                                )
+                            }
+                            chunkPaths.add(partFile.absolutePath)
+                            totalChunkBytes += partFile.length()
+                        }
+                        outFile.delete()
+                        onProgress(1.0)
+                        onDone(
+                            Result.success(
+                                mapOf(
+                                    "paths" to chunkPaths,
+                                    "compressed" to true,
+                                    "chunked" to true,
+                                    "totalBytes" to totalChunkBytes,
+                                )
+                            )
+                        )
+                    } catch (e: Exception) {
+                        onDone(Result.failure(MediaEngineError("COMPRESS_FAILED", e.message ?: e.toString())))
+                    }
+                }
+
+                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                    finished = true
+                    mainHandler.removeCallbacks(pollRunnable)
+                    outFile.delete()
+                    onDone(
+                        Result.failure(
+                            MediaEngineError(
+                                "COMPRESS_FAILED",
+                                "${exportException.errorCodeName}: ${exportException.message}"
+                            )
+                        )
+                    )
+                }
+            })
+            .build()
+
+        transformer.start(item, destPath)
+        mainHandler.postDelayed(pollRunnable, 300L)
     }
 
     // -----------------------------------------------------------------------------------------

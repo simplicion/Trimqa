@@ -574,3 +574,116 @@ test('POST /api/v1/video-agent/jobs/:id/social-copy never leaks render prompts a
         (prisma as any).brandVoiceProfile = orig.brandVoice;
     }
 });
+
+test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation without manual script prompt', async () => {
+    process.env.R2_ENDPOINT = 'https://acct123.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY = 'test-access-key';
+    process.env.R2_SECRET_KEY = 'test-secret-key';
+    process.env.R2_BUCKET_NAME = 'trimqa-media';
+
+    const orig = {
+        user: (prisma as any).user,
+        account: (prisma as any).userVideoAgentAccount,
+        job: (prisma as any).videoRenderJob,
+        skill: (prisma as any).videoAgentSkill,
+        style: (prisma as any).videoAgentStyle,
+    };
+
+    const createdJobs: any[] = [];
+    (prisma as any).user = {
+        findFirst: async () => ({ id: 'voice_u1', email: 'v@trimqa.app', role: 'user' }),
+    };
+    (prisma as any).userVideoAgentAccount = {
+        findFirst: async () => ({
+            id: 'acc_voice_1',
+            userId: 'voice_u1',
+            provider: 'ANTIGRAVITY',
+            status: 'CONNECTED',
+            isDefault: true,
+        }),
+    };
+    (prisma as any).videoAgentSkill = {
+        findMany: async () => [],
+    };
+    (prisma as any).videoAgentStyle = {
+        findFirst: async () => null,
+    };
+    (prisma as any).videoRenderJob = {
+        count: async () => 0,
+        create: async ({ data }: any) => {
+            const row = {
+                id: 'job_voice_1',
+                ...data,
+                status: 'QUEUED',
+                queuedAt: new Date(),
+                updatedAt: new Date(),
+            };
+            createdJobs.push(row);
+            return row;
+        },
+    };
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/video-agent',
+        (req: any, _res, next) => {
+            req.user = { id: 'voice_u1', email: 'v@trimqa.app', role: 'user' };
+            next();
+        },
+        videoAgentRouter,
+    );
+
+    try {
+        await withServer(app, async (base) => {
+            // Cross-user multipart complete must be blocked with 403
+            const crossRes = await fetch(`${base}/api/v1/video-agent/uploads/multipart/complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    key: 'video-agent-uploads/other_user/up1/clip.mp4',
+                    uploadId: 'up_123',
+                    parts: [{ partNumber: 1, etag: '"etag1"' }],
+                }),
+            });
+            assert.equal(crossRes.status, 403);
+
+            // Empty prompt allowed in Voice mode when uploaded audio attachment is present
+            const voiceJobRes = await fetch(`${base}/api/v1/video-agent/jobs`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    prompt: '',
+                    provider: 'antigravity',
+                    projectId: 'proj_v1',
+                    instructions: {
+                        inputMode: 'voice',
+                        voiceMode: 'custom_audio',
+                        stabilizeVolume: true,
+                    },
+                    sourceAssets: [
+                        {
+                            key: 'video-agent-uploads/voice_u1/aud_1/voiceover.m4a',
+                            url: 'https://cdn.trimqa.app/video-agent-uploads/voice_u1/aud_1/voiceover.m4a',
+                            category: 'audio',
+                            filename: 'voiceover.m4a',
+                            mimeType: 'audio/mp4',
+                            sizeBytes: 2_000_000,
+                        },
+                    ],
+                }),
+            });
+            assert.equal(voiceJobRes.status, 201);
+            const voiceJson: any = await voiceJobRes.json();
+            assert.equal(voiceJson.success, true);
+            assert.equal(voiceJson.job.instructions.inputMode, 'voice');
+            assert.ok(voiceJson.job.prompt.length >= 20);
+        });
+    } finally {
+        (prisma as any).user = orig.user;
+        (prisma as any).userVideoAgentAccount = orig.account;
+        (prisma as any).videoRenderJob = orig.job;
+        (prisma as any).videoAgentSkill = orig.skill;
+        (prisma as any).videoAgentStyle = orig.style;
+    }
+});

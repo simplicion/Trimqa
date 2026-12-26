@@ -150,6 +150,48 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                         }
                     }
                 }
+                "compressVideoForUpload" -> {
+                    val src = call.req<String>("sourcePath")
+                    val dest = call.req<String>("destPath")
+                    val maxBytes = call.argument<Number>("maxBytes")?.toLong() ?: (280L * 1024L * 1024L)
+                    val maxChunks = (call.argument<Number>("maxChunks")?.toInt() ?: 3).coerceIn(1, 3)
+                    val jobId = call.argument<String>("jobId")
+                    main.post {
+                        try {
+                            MediaTools.compressVideoForUpload(
+                                context = context,
+                                sourcePath = src,
+                                destPath = dest,
+                                maxBytes = maxBytes,
+                                maxChunks = maxChunks,
+                                onProgress = { p ->
+                                    if (jobId != null) {
+                                        main.post {
+                                            eventSink?.success(
+                                                mapOf(
+                                                    "jobId" to jobId,
+                                                    "kind" to "compression",
+                                                    "state" to "progress",
+                                                    "progress" to p,
+                                                )
+                                            )
+                                        }
+                                    }
+                                },
+                                onDone = { r ->
+                                    main.post {
+                                        r.fold(
+                                            { result.success(it) },
+                                            { e -> result.error((e as? MediaEngineError)?.code ?: "COMPRESS_FAILED", e.message, null) },
+                                        )
+                                    }
+                                },
+                            )
+                        } catch (e: Exception) {
+                            result.error((e as? MediaEngineError)?.code ?: "COMPRESS_FAILED", e.message ?: e.toString(), null)
+                        }
+                    }
+                }
                 "sliceVideo" -> {
                     val src = call.req<String>("sourcePath")
                     val dest = call.req<String>("destPath")

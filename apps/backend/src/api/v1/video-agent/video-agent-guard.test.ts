@@ -9,7 +9,7 @@ import {
     validateStyleReferenceAssets,
 } from './video-agent-guard';
 import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
-import { createR2PresignedPutUrl } from '../../../services/storage/r2-storage';
+import { createR2PresignedPartUrl, createR2PresignedPutUrl } from '../../../services/storage/r2-storage';
 
 test('allows legitimate 2D video creation and revision prompts', () => {
     assert.equal(
@@ -236,5 +236,37 @@ test('defaults auto-enhance/upscale/voice-clean ON and disables sub-flags cleanl
     assert.throws(
         () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { upscaleQuality: '8k_ultra' } }),
         { code: 'INVALID_UPSCALE_QUALITY' }
+    );
+});
+
+test('generates valid S3/R2 SigV4 presigned multipart chunk URLs and validates inputMode defaults', () => {
+    process.env.R2_ENDPOINT = 'https://acct123.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY = 'test-access-key';
+    process.env.R2_SECRET_KEY = 'test-secret-key';
+    process.env.R2_BUCKET_NAME = 'trimqa-media';
+
+    const part = createR2PresignedPartUrl('video-agent-uploads/u_1/mp_1/big.mp4', 'upload_abc', 2, 1800);
+    assert.equal(part.partNumber, 2);
+    assert.ok(part.uploadUrl.includes('partNumber=2'));
+    assert.ok(part.uploadUrl.includes('uploadId=upload_abc'));
+    assert.ok(part.uploadUrl.includes('X-Amz-Signature='));
+
+    const videoMode = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { inputMode: 'video', voiceMode: 'original_audio' },
+    });
+    assert.equal(videoMode.instructions.inputMode, 'video');
+    assert.equal(videoMode.instructions.durationSec, 60);
+
+    const voiceMode = validateJobInstructionsAndAssets({
+        userId: 'u1',
+        instructions: { inputMode: 'voice', voiceMode: 'custom_audio' },
+    });
+    assert.equal(voiceMode.instructions.inputMode, 'voice');
+    assert.equal(voiceMode.instructions.durationSec, 60);
+
+    assert.throws(
+        () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { inputMode: 'invalid_mode' } }),
+        { code: 'INVALID_INPUT_MODE' }
     );
 });

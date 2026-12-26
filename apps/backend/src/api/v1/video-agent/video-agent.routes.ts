@@ -7,7 +7,17 @@ import multer from 'multer';
 import { prisma } from '@workspace/db';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { redis } from '../../../config/redis';
-import { createR2PresignedPutUrl, getR2ObjectStream, getR2PublicUrl, isR2Configured, streamFileToR2 } from '../../../services/storage/r2-storage';
+import {
+    abortR2MultipartUpload,
+    completeR2MultipartUpload,
+    createR2PresignedPartUrl,
+    createR2PresignedPutUrl,
+    getR2ObjectStream,
+    getR2PublicUrl,
+    initR2MultipartUpload,
+    isR2Configured,
+    streamFileToR2,
+} from '../../../services/storage/r2-storage';
 import { isVaultConfigured } from './video-agent-vault';
 import {
     ATTACHMENT_LIMITS,
@@ -512,6 +522,109 @@ router.post('/uploads/presign', async (req: AuthenticatedRequest, res: Response)
                 sizeBytes,
             },
         });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+const MULTIPART_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MB S3/R2 chunks (>= 5 MB minimum)
+
+router.post('/uploads/multipart/start', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        if (!isR2Configured()) {
+            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'File upload storage is temporarily unavailable.');
+        }
+        const filename = String(req.body?.filename || '').trim();
+        const mimeType = String(req.body?.mimeType || 'application/octet-stream').trim();
+        const sizeBytes = Number(req.body?.sizeBytes || 0);
+        const requestedChunk = Number(req.body?.partSizeBytes || MULTIPART_CHUNK_BYTES);
+        const partSizeBytes = Math.min(
+            64 * 1024 * 1024,
+            Math.max(5 * 1024 * 1024, Number.isFinite(requestedChunk) ? Math.round(requestedChunk) : MULTIPART_CHUNK_BYTES)
+        );
+
+        const { category, safeFilename } = classifyAndValidateUpload({
+            filename,
+            mimeType,
+            sizeBytes,
+        });
+
+        const partCount = Math.max(1, Math.ceil(sizeBytes / partSizeBytes));
+        const uploadIdUuid = crypto.randomUUID();
+        const r2Key = `video-agent-uploads/${userId}/${uploadIdUuid}/${safeFilename}`;
+        const init = await initR2MultipartUpload(r2Key, mimeType);
+        const parts = Array.from({ length: partCount }, (_, idx) =>
+            createR2PresignedPartUrl(init.key, init.uploadId, idx + 1, 3600)
+        );
+
+        return res.status(201).json({
+            success: true,
+            key: init.key,
+            uploadId: init.uploadId,
+            partSizeBytes,
+            parts,
+            asset: {
+                key: init.key,
+                url: init.publicUrl,
+                category,
+                filename: safeFilename,
+                mimeType: mimeType || 'application/octet-stream',
+                sizeBytes,
+            },
+        });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/uploads/multipart/complete', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        if (!isR2Configured()) {
+            throw new VideoAgentError(503, 'STORAGE_UNAVAILABLE', 'File upload storage is temporarily unavailable.');
+        }
+        const key = String(req.body?.key || '').trim();
+        const uploadId = String(req.body?.uploadId || '').trim();
+        const expectedPrefix = `video-agent-uploads/${userId}/`;
+        if (!key.startsWith(expectedPrefix) || key.includes('..') || !uploadId) {
+            throw new VideoAgentError(403, 'ATTACHMENT_OWNERSHIP_DENIED', 'Invalid multipart upload key or uploadId.');
+        }
+        const rawParts = Array.isArray(req.body?.parts) ? (req.body.parts as Array<{ partNumber?: unknown; etag?: unknown }>) : [];
+        const parts = rawParts
+            .map((p) => ({
+                partNumber: Number(p?.partNumber || 0),
+                etag: String(p?.etag || '').trim(),
+            }))
+            .filter((p) => Number.isFinite(p.partNumber) && p.partNumber >= 1 && p.etag.length > 0);
+        if (parts.length === 0) {
+            throw new VideoAgentError(400, 'INVALID_PARTS', 'Completed multipart upload parts are required.');
+        }
+        const out = await completeR2MultipartUpload(key, uploadId, parts);
+        return res.json({
+            success: true,
+            key: out.key,
+            url: out.publicUrl,
+        });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/uploads/multipart/abort', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        if (!isR2Configured()) {
+            return res.json({ success: true });
+        }
+        const key = String(req.body?.key || '').trim();
+        const uploadId = String(req.body?.uploadId || '').trim();
+        const expectedPrefix = `video-agent-uploads/${userId}/`;
+        if (!key.startsWith(expectedPrefix) || key.includes('..') || !uploadId) {
+            throw new VideoAgentError(403, 'ATTACHMENT_OWNERSHIP_DENIED', 'Invalid multipart upload key or uploadId.');
+        }
+        await abortR2MultipartUpload(key, uploadId);
+        return res.json({ success: true });
     } catch (err) {
         return handleError(res, err);
     }
