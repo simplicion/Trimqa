@@ -54,7 +54,7 @@ const userBillingLocks = new Map<string, Promise<unknown>>();
 async function withUserBillingLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = userBillingLocks.get(key) ?? Promise.resolve();
     const run = prev.catch(() => undefined).then(fn);
-    const tracked = run.finally(() => {
+    const tracked = run.catch(() => undefined).finally(() => {
         if (userBillingLocks.get(key) === tracked) {
             userBillingLocks.delete(key);
         }
@@ -201,6 +201,59 @@ export class SocialBillingService {
         }
 
         const expiredDateStr = pass?.expiresAt ? new Date(pass.expiresAt).toISOString() : null;
+
+        // 3-Day Free Trial (strictly server-enforced via User.trialEndDate granted ONLY on new account creation)
+        if (user?.trialEndDate) {
+            const trialEndMs = new Date(user.trialEndDate).getTime();
+            if (Number.isFinite(trialEndMs) && trialEndMs > now) {
+                const msRemaining = trialEndMs - now;
+                const hoursRemaining = Math.max(0, Math.floor(msRemaining / (1000 * 60 * 60)));
+                const trialDaysRemaining = Math.max(1, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)));
+                return {
+                    canAccess: true,
+                    isTrial: true,
+                    trialDaysRemaining,
+                    trialEndDate: new Date(trialEndMs).toISOString(),
+                    hasActiveSubscription: false,
+                    hasActivePass: false,
+                    passDaysRemaining: 0,
+                    hoursRemaining,
+                    subscriptionEndDate: null,
+                    planName: '3-Day Free Trial Plan (All Features)',
+                    dailyRate: DAILY_RATE_INR,
+                    monthlyRate: MONTHLY_PRICE_INR,
+                    message: `You are currently on the 3-day free trial plan with full access to all features (${trialDaysRemaining}d remaining).`,
+                    passDetails: null,
+                };
+            }
+            // Trial expired -> persist expired status once on server and lock until subscription/recharge
+            if (user?.id && user?.subscriptionStatus !== 'expired') {
+                try {
+                    await (prisma as any).user.update({
+                        where: { id: user.id },
+                        data: { subscriptionStatus: 'expired' },
+                    });
+                } catch (_) {}
+            }
+            return {
+                canAccess: false,
+                isTrial: false,
+                trialDaysRemaining: 0,
+                trialEndDate: Number.isFinite(trialEndMs) ? new Date(trialEndMs).toISOString() : null,
+                hasActiveSubscription: false,
+                hasActivePass: false,
+                passDaysRemaining: 0,
+                hoursRemaining: 0,
+                subscriptionEndDate: expiredDateStr,
+                planName: null,
+                dailyRate: DAILY_RATE_INR,
+                monthlyRate: MONTHLY_PRICE_INR,
+                lockReason: 'subscriptionExpired',
+                message: 'Your 3-day free trial has expired. Subscribe or recharge to unlock Trimqa.',
+                passDetails: null,
+            };
+        }
+
         return {
             canAccess: false,
             isTrial: false,

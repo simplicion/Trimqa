@@ -162,6 +162,8 @@ class ServerNotificationItem {
         'auto_post_scheduled' => Icons.schedule_send_rounded,
         'auto_post_ready' => Icons.view_carousel_rounded,
         'auto_post_failed' || 'social_publish_failed' => Icons.error_outline_rounded,
+        'trial_active' => Icons.workspace_premium_rounded,
+        'trial_expired' => Icons.lock_clock_rounded,
         _ => Icons.notifications_rounded,
       };
 }
@@ -207,6 +209,11 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
         }
       }
     });
+    ref.listenManual(sessionProvider, (prev, next) {
+      if (prev?.valueOrNull?.user.id != next.valueOrNull?.user.id && next.valueOrNull != null) {
+        unawaited(_pollOnce());
+      }
+    });
     ref.listenManual(activeProjectProvider, (prev, next) {
       if (prev?.valueOrNull?.id != next.valueOrNull?.id && next.valueOrNull != null) {
         unawaited(_pollOnce());
@@ -224,22 +231,26 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (_foreground) unawaited(_pollOnce());
+    if (_foreground) {
+      unawaited(_pollOnce());
+      unawaited(ref.read(sessionProvider.notifier).refreshEntitlement());
+    }
   }
 
   Future<void> _pollOnce() async {
     if (_inFlight || !mounted) return;
     final session = ref.read(sessionProvider).valueOrNull;
     final project = ref.read(activeProjectProvider).valueOrNull;
-    if (session == null || project == null) return;
+    if (session == null) return;
     _inFlight = true;
     try {
       final api = ref.read(apiClientProvider);
       final notifier = ref.read(activeTasksProvider.notifier);
 
-      // 1) Hydrate & track Shared Content processing jobs
-      try {
-        final res = await api.get('/api/v1/social-media/shared-content', query: {'projectId': project.id});
+      if (project != null) {
+        // 1) Hydrate & track Shared Content processing jobs
+        try {
+          final res = await api.get('/api/v1/social-media/shared-content', query: {'projectId': project.id});
         final items = res['items'];
         if (items is List) {
           for (final raw in items.whereType<Map>()) {
@@ -268,76 +279,98 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
             }
           }
         }
-      } catch (_) {}
+        } catch (_) {}
 
-      // 2) Hydrate & track active Autopilot Calendar swarm job (discover server-side jobs too)
-      String? activeJobId = ref.read(activeAutopilotJobProvider(project.id));
-      if (activeJobId == null || activeJobId.isEmpty) {
-        try {
-          final calRes = await api.get(
-            '/api/v1/social-media/content-calendar',
-            query: {'projectId': project.id},
-          );
-          final cals = calRes['calendars'];
-          if (cals is List) {
-            for (final raw in cals.whereType<Map>()) {
-              if (raw['status']?.toString() == 'processing') {
-                final meta = raw['metadata'];
-                final discoveredId = meta is Map ? meta['autopilotJobId']?.toString() : null;
-                if (discoveredId != null && discoveredId.isNotEmpty) {
-                  activeJobId = discoveredId;
-                  await ref.read(activeAutopilotJobProvider(project.id).notifier).setActiveJob(discoveredId);
-                  break;
+        // 2) Hydrate & track active Autopilot Calendar swarm job (discover server-side jobs too)
+        String? activeJobId = ref.read(activeAutopilotJobProvider(project.id));
+        if (activeJobId == null || activeJobId.isEmpty) {
+          try {
+            final calRes = await api.get(
+              '/api/v1/social-media/content-calendar',
+              query: {'projectId': project.id},
+            );
+            final cals = calRes['calendars'];
+            if (cals is List) {
+              for (final raw in cals.whereType<Map>()) {
+                if (raw['status']?.toString() == 'processing') {
+                  final meta = raw['metadata'];
+                  final discoveredId = meta is Map ? meta['autopilotJobId']?.toString() : null;
+                  if (discoveredId != null && discoveredId.isNotEmpty) {
+                    activeJobId = discoveredId;
+                    await ref.read(activeAutopilotJobProvider(project.id).notifier).setActiveJob(discoveredId);
+                    break;
+                  }
                 }
               }
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
+        if (activeJobId != null && activeJobId.isNotEmpty) {
+          try {
+            final job = await ref.read(socialApiProvider).getAutopilotJob(project.id, activeJobId);
+            notifier.upsert(ActiveTaskItem(
+              id: 'swarm:$activeJobId',
+              kind: 'calendar_swarm',
+              title: 'Content Calendar Sprint',
+              stage: job.stageLabel,
+              progress: job.progress,
+              status: job.isDone
+                  ? ActiveTaskStatus.completed
+                  : job.isFailed
+                      ? ActiveTaskStatus.failed
+                      : ActiveTaskStatus.running,
+              updatedAt: DateTime.now(),
+              route: '/planner',
+              errorMessage: job.errorMessage,
+            ));
+            if (job.isFinished) {
+              await ref.read(activeAutopilotJobProvider(project.id).notifier).clearActiveJob();
+              ref.invalidate(calendarsProvider);
+            }
+          } catch (_) {}
+        }
       }
-      if (activeJobId != null && activeJobId.isNotEmpty) {
-        try {
-          final job = await ref.read(socialApiProvider).getAutopilotJob(project.id, activeJobId);
-          notifier.upsert(ActiveTaskItem(
-            id: 'swarm:$activeJobId',
-            kind: 'calendar_swarm',
-            title: 'Content Calendar Sprint',
-            stage: job.stageLabel,
-            progress: job.progress,
-            status: job.isDone
-                ? ActiveTaskStatus.completed
-                : job.isFailed
-                    ? ActiveTaskStatus.failed
-                    : ActiveTaskStatus.running,
-            updatedAt: DateTime.now(),
-            route: '/planner',
-            errorMessage: job.errorMessage,
-          ));
-          if (job.isFinished) {
-            await ref.read(activeAutopilotJobProvider(project.id).notifier).clearActiveJob();
-            ref.invalidate(calendarsProvider);
-          }
-        } catch (_) {}
-      }
-      // 3) Hydrate server Notification Center items scoped strictly to the active project
+
+      // 3) Hydrate server Notification Center items scoped strictly to the signed-in user (and active project)
       try {
         final notifRes = await api.get(
           '/api/v1/social-media/notifications',
-          query: {'limit': '25', 'projectId': project.id},
+          query: {'limit': '25', if (project != null) 'projectId': project.id},
         );
         final rawItems = notifRes['items'];
-        if (rawItems is List && mounted) {
-          ref.read(serverNotificationsProvider.notifier).state = rawItems
-              .whereType<Map>()
-              .map((m) => ServerNotificationItem(
-                    id: (m['id'] ?? '').toString(),
-                    type: (m['type'] ?? 'system').toString(),
-                    title: (m['title'] ?? '').toString(),
-                    message: (m['message'] ?? '').toString(),
-                    isRead: m['isRead'] == true,
-                    createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
-                    link: m['link']?.toString(),
-                  ))
-              .toList();
+        final parsed = rawItems is List
+            ? rawItems
+                .whereType<Map>()
+                .map((m) => ServerNotificationItem(
+                      id: (m['id'] ?? '').toString(),
+                      type: (m['type'] ?? 'system').toString(),
+                      title: (m['title'] ?? '').toString(),
+                      message: (m['message'] ?? '').toString(),
+                      isRead: m['isRead'] == true,
+                      createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
+                      link: m['link']?.toString(),
+                    ))
+                .toList()
+            : <ServerNotificationItem>[];
+        final billing = session.entitlement.creatorBilling;
+        if (billing?.isTrial == true &&
+            (billing?.trialDaysRemaining ?? 0) > 0 &&
+            !parsed.any((n) => n.type == 'trial_active')) {
+          parsed.insert(
+            0,
+            ServerNotificationItem(
+              id: 'local_trial_active',
+              type: 'trial_active',
+              title: '3-Day Free Trial Active (${billing!.trialDaysRemaining}d left)',
+              message: 'You are currently on the 3-day free trial plan with full access to all Trimqa features.',
+              isRead: false,
+              createdAt: DateTime.now(),
+              link: '/billing',
+            ),
+          );
+        }
+        if (mounted) {
+          ref.read(serverNotificationsProvider.notifier).state = parsed;
         }
       } catch (_) {}
     } finally {

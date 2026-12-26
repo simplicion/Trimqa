@@ -6,7 +6,12 @@ import { redis } from '../config/redis';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
 import { SocialBillingService } from '../api/v1/social-media/billing/social-billing.service';
 import { clearActiveSession, createSessionId, isSessionActive, setActiveSession } from '../services/session/active-session.service';
-import { resolveCanonicalUser, serializePublicUser } from '../services/identity/canonical-user';
+import {
+    FREE_TRIAL_DURATION_MS,
+    createFreeTrialWelcomeNotification,
+    resolveCanonicalUser,
+    serializePublicUser,
+} from '../services/identity/canonical-user';
 import { hashPassword, validateGuidedPassword, verifyPassword } from '../services/auth/password.service';
 import { EmailDeliveryError, sendAuthOtpEmail } from '../services/auth/auth-email.service';
 import { issueOtp, OtpError, verifyOtp } from '../services/auth/otp.service';
@@ -305,6 +310,7 @@ router.post('/signup/complete', async (req: Request, res: Response) => {
                 },
             });
         } else {
+            const now = Date.now();
             userRecord = await db.user.create({
                 data: {
                     id: crypto.randomUUID(),
@@ -316,12 +322,15 @@ router.post('/signup/complete', async (req: Request, res: Response) => {
                     onboardingCompleted: false,
                     role: 'user',
                     subscriptionStatus: 'trial',
-                    trialEndDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-                    billingMetadata: {},
+                    trialEndDate: new Date(now + FREE_TRIAL_DURATION_MS),
+                    billingMetadata: { trialGrantedAt: new Date(now).toISOString(), trialGrantedOnce: true },
                     ...(typeof req.body?.phone === 'string' && req.body.phone.trim() ? { phone: req.body.phone.trim().slice(0, 32) } : {}),
                     ...(typeof req.body?.country === 'string' && req.body.country.trim() ? { country: req.body.country.trim().slice(0, 80) } : {}),
                 },
             });
+            if (userRecord?.id) {
+                await createFreeTrialWelcomeNotification(String(userRecord.id), db);
+            }
         }
 
         return res.status(201).json(await buildAuthResponse(userRecord));
@@ -427,6 +436,7 @@ router.post('/google', async (req: Request, res: Response) => {
             emailVerifiedAt: new Date(),
             updateProfile: true,
             createIfMissing: true,
+            grantNewAccountTrial: true,
         });
 
         const userObj = canonical || {
@@ -574,6 +584,7 @@ router.get('/google/callback', async (req: Request, res: Response) => {
             emailVerifiedAt: new Date(),
             updateProfile: true,
             createIfMissing: true,
+            grantNewAccountTrial: true,
         });
 
         const oneTimeCode = await storeGoogleAuthCode(String(canonical?.id || uId), normalizedEmail);

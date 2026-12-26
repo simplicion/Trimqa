@@ -52,6 +52,14 @@ router.post('/', async (req: Request, res: Response) => {
         res.status(201).json({ success: true, project });
     } catch (error: any) {
         if (error?.name === 'BrandConsciousnessError') return sendBrandError(res, error, 'create project');
+        if (error?.code === 'PROJECT_LIMIT_REACHED' || error?.status === 403) {
+            return res.status(403).json({
+                success: false,
+                code: error.code || 'PROJECT_LIMIT_REACHED',
+                error: error.message,
+                maxProjects: 2,
+            });
+        }
         res.status(400).json({ success: false, error: error.message });
     }
 });

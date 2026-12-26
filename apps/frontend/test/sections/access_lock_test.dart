@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/network/api_exception.dart';
 import 'package:social_studio_mobile/core/providers.dart';
+import 'package:social_studio_mobile/core/services/active_tasks_service.dart';
 import 'package:social_studio_mobile/features/auth/auth_provider.dart';
 import 'package:social_studio_mobile/features/auth/auth_repository.dart';
 import 'package:social_studio_mobile/features/common/feature_lock_view.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
+import 'package:social_studio_mobile/features/projects/create_project_screen.dart';
+import 'package:social_studio_mobile/features/projects/projects_list_screen.dart';
 
 import '../support/app_harness.dart';
 import '../support/fake_backend.dart';
@@ -214,5 +217,82 @@ void main() {
     expect(projects, isNotEmpty);
     expect(h.container.read(sessionProvider).value, isNotNull);
     expect(b.calls('POST', '/api/auth/refresh'), hasLength(1));
+  });
+
+  appTest('Active 3-day trial unlocks all features, shows notification, and locks to billing on expiry', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': true,
+        'trialDaysRemaining': 3,
+        'hasActiveSubscription': false,
+        'hasActivePass': false,
+        'passDaysRemaining': 0,
+        'message': 'You are currently on the 3-day free trial plan with full access to all features.',
+      })
+      ..json('GET', '$sm/notifications', {
+        'success': true,
+        'items': [
+          {
+            'id': 'n_trial_1',
+            'type': 'trial_active',
+            'title': '3-Day Free Trial Active',
+            'message': 'You are currently on the 3-day free trial plan with full access to all Trimqa features.',
+            'isRead': false,
+            'link': '/billing',
+            'createdAt': DateTime.now().toIso8601String(),
+          }
+        ],
+        'unreadCount': 1,
+      });
+    final h = await pumpApp(tester, b);
+    await settle(tester);
+
+    // Unlocked on Home during 3-day trial and trial notification appears in Notification Center
+    expect(find.byType(StudioDashboardScreen), findsOneWidget);
+    expect(find.byType(FeatureLockView), findsNothing);
+    expect(h.container.read(serverNotificationsProvider).any((n) => n.title.contains('3-Day Free Trial Active')), isTrue);
+
+    // Server expires trial -> refreshEntitlement locks immediately into Billing screen
+    b.json('GET', '$sm/billing/status', {
+      'success': true,
+      'canAccess': false,
+      'isTrial': false,
+      'trialDaysRemaining': 0,
+      'hasActiveSubscription': false,
+      'hasActivePass': false,
+      'passDaysRemaining': 0,
+      'lockReason': 'subscriptionExpired',
+      'message': 'Your 3-day free trial has expired.',
+    });
+    await drive(tester, h.container.read(sessionProvider.notifier).refreshEntitlement());
+    await settle(tester);
+
+    expect(find.byType(FeatureLockView), findsOneWidget);
+    expect(find.byKey(const Key('lock.daysSlider')), findsOneWidget);
+  });
+
+  appTest('ProjectsListScreen and CreateProjectScreen strictly enforce maximum 2 projects per user', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'projects': [
+          projectJson(id: 'p1', name: 'First Brand'),
+          projectJson(id: 'p2', name: 'Second Brand'),
+        ],
+      });
+    final h = await pumpApp(tester, b);
+    await settle(tester);
+
+    h.router.go('/projects');
+    await settle(tester);
+    expect(find.byType(ProjectsListScreen), findsOneWidget);
+    expect(find.text('Projects (2/2)'), findsOneWidget);
+    expect(find.text('Limit Reached (2/2)'), findsOneWidget);
+
+    h.router.push('/projects/new');
+    await settle(tester);
+    expect(find.byType(CreateProjectScreen), findsOneWidget);
+    expect(find.text('Project Limit Reached (2/2)'), findsOneWidget);
   });
 }

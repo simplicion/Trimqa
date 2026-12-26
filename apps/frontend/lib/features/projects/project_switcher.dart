@@ -108,12 +108,24 @@ Future<void> showProjectSwitcherSheet(BuildContext context, WidgetRef ref) {
                 ]),
               ),
             ),
-            ListTile(
-              leading: Icon(Icons.add_circle_outline_rounded, color: AppTheme.primary),
-              title: const Text('New project'),
-              onTap: () {
-                Navigator.pop(ctx);
-                context.push('/projects/new');
+            Builder(
+              builder: (_) {
+                final atLimit = (projects.valueOrNull?.length ?? 0) >= kMaxProjectsPerUser;
+                return ListTile(
+                  leading: Icon(
+                    atLimit ? Icons.lock_outline_rounded : Icons.add_circle_outline_rounded,
+                    color: atLimit ? AppTheme.textMuted : AppTheme.primary,
+                  ),
+                  title: Text(atLimit ? 'Project limit reached (2/2 max)' : 'New project'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    if (atLimit) {
+                      showError(context, 'You can create a maximum of $kMaxProjectsPerUser projects per account.');
+                      return;
+                    }
+                    context.push('/projects/new');
+                  },
+                );
               },
             ),
           ]),

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
+import '../../core/services/active_tasks_service.dart';
 import '../../core/util/json.dart';
 import 'auth_repository.dart';
 
@@ -105,7 +106,32 @@ class SessionController extends AsyncNotifier<Session?> {
 
   void _publishUser(Session s) {
     ref.read(currentUserIdProvider.notifier).state = s.user.id;
+    _syncTrialNotification(s.entitlement);
     ref.read(outboxProvider).resumeAfterAuth();
+  }
+
+  void _syncTrialNotification(Entitlement ent) {
+    final billing = ent.creatorBilling;
+    final current = ref.read(serverNotificationsProvider);
+    if (billing?.isTrial == true && (billing?.trialDaysRemaining ?? 0) > 0) {
+      if (!current.any((n) => n.type == 'trial_active')) {
+        ref.read(serverNotificationsProvider.notifier).state = [
+          ServerNotificationItem(
+            id: 'local_trial_active',
+            type: 'trial_active',
+            title: '3-Day Free Trial Active (${billing!.trialDaysRemaining}d left)',
+            message: 'You are currently on the 3-day free trial plan with full access to all Trimqa features.',
+            isRead: false,
+            createdAt: DateTime.now(),
+            link: '/billing',
+          ),
+          ...current,
+        ];
+      }
+    } else if (current.any((n) => n.id == 'local_trial_active')) {
+      ref.read(serverNotificationsProvider.notifier).state =
+          current.where((n) => n.id != 'local_trial_active').toList();
+    }
   }
 
   Future<LoginResult> login({required String email, required String password, String? mfaToken}) async {
@@ -192,6 +218,7 @@ class SessionController extends AsyncNotifier<Session?> {
     try {
       final ent = await _repo.checkDedicatedBilling();
       if (ent != null) {
+        _syncTrialNotification(ent);
         state = AsyncData(current.copyWith(entitlement: ent));
       }
     } catch (e) {

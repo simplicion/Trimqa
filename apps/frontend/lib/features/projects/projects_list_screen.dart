@@ -31,14 +31,23 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
   Widget build(BuildContext context) {
     final filter = ProjectFilter(search: _search, status: _status);
     final projects = ref.watch(projectListProvider(filter));
+    final allProjects = ref.watch(allProjectsProvider).valueOrNull;
+    final totalCount = allProjects?.length ?? projects.valueOrNull?.length ?? 0;
+    final atProjectLimit = totalCount >= kMaxProjectsPerUser;
     final activeId = ref.watch(activeProjectProvider).valueOrNull?.id;
     return Scaffold(
-      appBar: AppBar(title: Text('Projects')),
+      appBar: AppBar(title: Text('Projects ($totalCount/$kMaxProjectsPerUser)')),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'projects.new',
-        onPressed: () => context.push('/projects/new'),
-        icon: Icon(Icons.add_rounded),
-        label: Text('New project'),
+        onPressed: () {
+          if (atProjectLimit) {
+            showError(context, 'Maximum limit reached: you can create up to $kMaxProjectsPerUser projects per account.');
+            return;
+          }
+          context.push('/projects/new');
+        },
+        icon: Icon(atProjectLimit ? Icons.lock_outline_rounded : Icons.add_rounded),
+        label: Text(atProjectLimit ? 'Limit Reached (2/2)' : 'New project'),
       ),
       body: Column(children: [
         Padding(

@@ -220,6 +220,30 @@ test('createCheckout converts >= 28 days automatically to ₹1,499 INR monthly p
     }
 });
 
+test('getBillingStatus grants access during active 3-day trial and locks cleanly upon expiry', async () => {
+    const dbStub = stubUserDb();
+    dbStub.userRecord.subscriptionStatus = 'trial';
+    dbStub.userRecord.trialEndDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+
+    try {
+        const active = await SocialBillingService.getBillingStatus('user_1');
+        assert.equal(active.canAccess, true);
+        assert.equal(active.isTrial, true);
+        assert.equal(active.trialDaysRemaining, 3);
+
+        // Once expired, server flips status to expired and blocks access
+        dbStub.userRecord.trialEndDate = new Date(Date.now() - 10_000);
+        const expired = await SocialBillingService.getBillingStatus('user_1');
+        assert.equal(expired.canAccess, false);
+        assert.equal(expired.isTrial, false);
+        assert.equal(expired.trialDaysRemaining, 0);
+        assert.equal(expired.lockReason, 'subscriptionExpired');
+        assert.equal(dbStub.userRecord.subscriptionStatus, 'expired');
+    } finally {
+        dbStub.restore();
+    }
+});
+
 test('getBillingStatus marks crossed expiry as EXPIRED in DB and locks access cleanly', async () => {
     const dbStub = stubUserDb();
     dbStub.userRecord.subscriptionStatus = 'active';

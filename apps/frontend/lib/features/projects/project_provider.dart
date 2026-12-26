@@ -6,6 +6,9 @@ import '../../core/util/json.dart';
 import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 
+/// Strict maximum number of brand projects a single user account can create.
+const int kMaxProjectsPerUser = 2;
+
 /// Filter of the projects list screen (search + status chip).
 class ProjectFilter {
   ProjectFilter({this.search = '', this.status});

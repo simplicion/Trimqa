@@ -6,6 +6,7 @@ import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
 import '../automation/content_automation_screen.dart';
+import '../common/feature_lock_view.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../inbox/conversation_screen.dart';
 import '../workspace/engagement_tab.dart';
@@ -81,6 +82,7 @@ class EngagementNavScreen extends ConsumerWidget {
 
 /// Full-screen routes outside the bottom navigation.
 List<RouteBase> extraRoutes() => [
+      GoRoute(path: '/billing', builder: (_, _) => const FeatureLockView()),
       GoRoute(
         path: '/inbox',
         redirect: (_, s) {

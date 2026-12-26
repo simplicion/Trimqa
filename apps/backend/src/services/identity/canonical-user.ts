@@ -1,6 +1,32 @@
 import crypto from 'crypto';
 import { prisma } from '@workspace/db';
 
+export const FREE_TRIAL_DAYS = 3;
+export const FREE_TRIAL_DURATION_MS = FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000;
+
+export async function createFreeTrialWelcomeNotification(
+    userId: string,
+    dbClient: any = prisma,
+): Promise<void> {
+    try {
+        const notifDelegate = (dbClient as any)?.notification;
+        if (!notifDelegate || typeof notifDelegate.create !== 'function') return;
+        await notifDelegate.create({
+            data: {
+                userId,
+                projectId: null,
+                type: 'trial_active',
+                title: '3-Day Free Trial Active',
+                message: 'You are currently on the 3-day free trial plan with full access to all Trimqa features.',
+                link: '/billing',
+                isRead: false,
+            },
+        });
+    } catch {
+        // Non-blocking notification insert
+    }
+}
+
 export interface ResolveCanonicalUserInput {
     userId?: string;
     email?: string;
@@ -10,6 +36,7 @@ export interface ResolveCanonicalUserInput {
     emailVerifiedAt?: Date | null;
     updateProfile?: boolean;
     createIfMissing?: boolean;
+    grantNewAccountTrial?: boolean;
 }
 
 export interface CanonicalUserRecord {
@@ -118,6 +145,8 @@ export async function resolveCanonicalUser(
     const newId = candidateId && !candidateId.includes('@') ? candidateId : crypto.randomUUID();
     const safeEmail = effectiveEmail || `${newId}@180workspace.com`;
     const displayName = input.name || (safeEmail.split('@')[0] || 'Creator');
+    const grantTrial = input.grantNewAccountTrial === true;
+    const now = Date.now();
 
     const created = await db.user.create({
         data: {
@@ -129,11 +158,17 @@ export async function resolveCanonicalUser(
             ...(input.emailVerifiedAt ? { emailVerifiedAt: input.emailVerifiedAt } : {}),
             onboardingCompleted: false,
             ...(input.photoUrl ? { photoUrl: input.photoUrl } : {}),
-            subscriptionStatus: 'trial',
-            trialEndDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-            billingMetadata: {},
+            subscriptionStatus: grantTrial ? 'trial' : 'expired',
+            trialEndDate: grantTrial ? new Date(now + FREE_TRIAL_DURATION_MS) : null,
+            billingMetadata: grantTrial
+                ? { trialGrantedAt: new Date(now).toISOString(), trialGrantedOnce: true }
+                : {},
         },
     });
+
+    if (grantTrial && created?.id) {
+        await createFreeTrialWelcomeNotification(String(created.id), db);
+    }
 
     return created;
 }

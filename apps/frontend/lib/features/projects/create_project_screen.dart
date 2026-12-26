@@ -87,6 +87,20 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final existingCount = ref.watch(allProjectsProvider).valueOrNull?.length ?? 0;
+    if (existingCount >= kMaxProjectsPerUser) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('New Project')),
+        body: EmptyView(
+          icon: Icons.folder_off_rounded,
+          title: 'Project Limit Reached ($existingCount/$kMaxProjectsPerUser)',
+          message: 'Each account can have up to $kMaxProjectsPerUser active projects. Delete or manage an existing project first.',
+          actionLabel: 'Manage Projects',
+          onAction: () => context.pop(),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('New Project'),

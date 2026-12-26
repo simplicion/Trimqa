@@ -48,6 +48,31 @@ export interface CreateSocialProjectDTO {
     };
 }
 
+export const MAX_PROJECTS_PER_USER = 2;
+
+export class SocialProjectLimitError extends Error {
+    status = 403;
+    code = 'PROJECT_LIMIT_REACHED';
+    constructor(message = `You can create a maximum of ${MAX_PROJECTS_PER_USER} projects per account.`) {
+        super(message);
+        this.name = 'SocialProjectLimitError';
+    }
+}
+
+const userProjectCreateLocks = new Map<string, Promise<unknown>>();
+async function withUserProjectLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+    const key = String(userId).trim();
+    const prev = userProjectCreateLocks.get(key) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tracked = run.catch(() => undefined).finally(() => {
+        if (userProjectCreateLocks.get(key) === tracked) {
+            userProjectCreateLocks.delete(key);
+        }
+    });
+    userProjectCreateLocks.set(key, tracked);
+    return run;
+}
+
 export class SocialProjectService {
     /**
      * Lists all social media projects with eager loaded real-time metrics
@@ -197,23 +222,35 @@ export class SocialProjectService {
         if (!data?.name || typeof data.name !== 'string' || !data.name.trim()) throw new Error('Project name is required');
         const brand = brandPatchFromCreateBody(data);
 
-        const project = await (prisma as any).project.create({
-            data: {
-                userId,
-                name: data.name,
-                description: data.description || '',
-                status: 'in_progress',
-                priority: 'medium',
-                projectType: 'social_media',
-                startDate: data.startDate ? new Date(data.startDate) : new Date(),
-                deadline: data.endDate ? new Date(data.endDate) : null,
-                ownerId: userId || null,
-                socialServices: ['content_calendar', 'short_form_video', 'publishing'],
-                socialSettings: {
-                    ...(data.settings || {}),
-                    approvalRequired: false
+        const project = await withUserProjectLock(userId, async () => {
+            const projModel = (prisma as any).project;
+            if (typeof projModel?.count === 'function') {
+                const existingCount = await projModel.count({
+                    where: { userId, deletedAt: null },
+                });
+                if (existingCount >= MAX_PROJECTS_PER_USER) {
+                    throw new SocialProjectLimitError();
                 }
             }
+
+            return projModel.create({
+                data: {
+                    userId,
+                    name: data.name,
+                    description: data.description || '',
+                    status: 'in_progress',
+                    priority: 'medium',
+                    projectType: 'social_media',
+                    startDate: data.startDate ? new Date(data.startDate) : new Date(),
+                    deadline: data.endDate ? new Date(data.endDate) : null,
+                    ownerId: userId || null,
+                    socialServices: ['content_calendar', 'short_form_video', 'publishing'],
+                    socialSettings: {
+                        ...(data.settings || {}),
+                        approvalRequired: false
+                    }
+                }
+            });
         });
 
         const { columns, metadata } = mergeBrandPatch(project, null, brand.patch, brand.extraMetadata);

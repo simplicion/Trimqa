@@ -7,6 +7,7 @@ import { prisma } from '@workspace/db';
 import * as SocialMediaModule from '@workspace/social-media';
 import authRoutes from './routes/auth.routes';
 import billingRouter, { socialBillingWebhookHandler } from './api/v1/social-media/billing/social-billing.routes';
+import socialProjectRoutes from './api/v1/social-media/projects/social-project.routes';
 import videoAgentRouter from './api/v1/video-agent/video-agent.routes';
 import { isRenderDirectiveText } from './api/v1/video-agent/video-agent.service';
 import {
@@ -34,6 +35,7 @@ async function withServer(app: express.Express, fn: (base: string) => Promise<vo
 
 function createInMemoryDbStub() {
     const users = new Map<string, any>();
+    const notifications: any[] = [];
     const otps: any[] = [];
     const projects: any[] = [];
 
@@ -119,9 +121,28 @@ function createInMemoryDbStub() {
     const projectDelegate = {
         count: async ({ where }: any) =>
             projects.filter((p) => p.userId === where.userId && p.deletedAt == null).length,
+        create: async ({ data }: any) => {
+            const p = { id: `proj_${projects.length + 1}`, deletedAt: null, ...data };
+            projects.push(p);
+            return p;
+        },
+        findMany: async ({ where }: any) =>
+            projects.filter((p) => p.userId === where?.userId && p.deletedAt == null),
+        findUnique: async ({ where }: any) =>
+            projects.find((p) => p.id === where?.id) || null,
     };
 
-    return { users, otps, projects, userDelegate, authOtpCodeDelegate, projectDelegate };
+    const notificationDelegate = {
+        create: async ({ data }: any) => {
+            const n = { id: `notif_${notifications.length + 1}`, createdAt: new Date(), ...data };
+            notifications.push(n);
+            return n;
+        },
+        findMany: async ({ where }: any) =>
+            notifications.filter((n) => n.userId === where?.userId),
+    };
+
+    return { users, otps, projects, notifications, userDelegate, authOtpCodeDelegate, projectDelegate, notificationDelegate };
 }
 
 test('INR 1,499 Pricing Table: exact amounts across 1..30 days and /plans response', async () => {
@@ -161,6 +182,7 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
     (prisma as any).user = fakeDb.userDelegate;
     (prisma as any).authOtpCode = fakeDb.authOtpCodeDelegate;
     (prisma as any).project = fakeDb.projectDelegate;
+    (prisma as any).notification = fakeDb.notificationDelegate;
     process.env['180_CLIENT_ID'] = 'test_client_180';
     process.env['180_CLIENT_SECRET'] = 'test_secret_180';
     process.env['180_WEBHOOK_SECRET'] = 'test_webhook_secret_180';
@@ -272,11 +294,35 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
             });
             assert.equal(proj2.status, 403);
 
-            // 3. Downstream gated routes stay 403 SUBSCRIPTION_EXPIRED before payment
-            const gatedBefore = await origFetch(`${base}/api/v1/social-media/projects`, {
+            // 3. New account strictly receives 3-Day Free Trial (~72h) + welcome notification + active access!
+            const createdUser = fakeDb.users.get('founder@trimqa.app');
+            assert.ok(createdUser?.trialEndDate, 'New account must receive trialEndDate');
+            const trialHours = Math.round((new Date(createdUser.trialEndDate).getTime() - Date.now()) / (1000 * 60 * 60));
+            assert.ok(trialHours >= 70 && trialHours <= 72, `Expected 3-day (72h) trial, got ${trialHours}h`);
+            assert.equal(
+                fakeDb.notifications.some((n) => n.userId === c1.user.id && n.type === 'trial_active'),
+                true,
+                'New account must receive 3-day free trial welcome notification'
+            );
+
+            const trialBilling: any = await (await origFetch(`${base}/api/v1/social-media/billing/status`, {
+                headers: { Authorization: `Bearer ${token}` },
+            })).json();
+            assert.equal(trialBilling.canAccess, true);
+            assert.equal(trialBilling.isTrial, true);
+            assert.equal(trialBilling.trialDaysRemaining, 3);
+
+            const duringTrial = await origFetch(`${base}/api/v1/social-media/projects`, {
                 headers: { Authorization: `Bearer ${token}` },
             });
-            assert.equal(gatedBefore.status, 403);
+            assert.equal(duringTrial.status, 200);
+
+            // Once 3-day free trial expires on server DB -> downstream routes strictly lock with 403 SUBSCRIPTION_EXPIRED!
+            createdUser.trialEndDate = new Date(Date.now() - 60_000);
+            const gatedAfterExpiry = await origFetch(`${base}/api/v1/social-media/projects`, {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            assert.equal(gatedAfterExpiry.status, 403);
 
             // 4. Create INR ₹1,499 monthly checkout session
             const coRes = await origFetch(`${base}/api/v1/social-media/billing/checkout`, {
@@ -369,6 +415,7 @@ test('Stress Simulation: 25 concurrent user signups, Google OAuth code replay ra
     (prisma as any).user = fakeDb.userDelegate;
     (prisma as any).authOtpCode = fakeDb.authOtpCodeDelegate;
     (prisma as any).project = fakeDb.projectDelegate;
+    (prisma as any).notification = fakeDb.notificationDelegate;
     process.env.GOOGLE_CLIENT_ID = 'stress-google-id';
     process.env.GOOGLE_CLIENT_SECRET = 'stress-google-secret';
     clearMemoryOtpStore();
@@ -685,5 +732,141 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
         (prisma as any).videoRenderJob = orig.job;
         (prisma as any).videoAgentSkill = orig.skill;
         (prisma as any).videoAgentStyle = orig.style;
+    }
+});
+
+test('Strict Limits E2E: Max 2 Projects per user (including concurrent race) + No duplicate trial on soft-deleted re-signup', async () => {
+    const orig = {
+        user: (prisma as any).user,
+        authOtpCode: (prisma as any).authOtpCode,
+        project: (prisma as any).project,
+        brandVoiceProfile: (prisma as any).brandVoiceProfile,
+        notification: (prisma as any).notification,
+    };
+
+    const fakeDb = createInMemoryDbStub();
+    // Pre-seed a previously deleted user whose 3-day free trial already expired
+    const expiredEmail = 'repeat.trial@trimqa.app';
+    fakeDb.users.set(expiredEmail, {
+        id: 'u_repeat_1',
+        email: expiredEmail,
+        name: 'Repeat User',
+        password: null,
+        deletedAt: new Date(Date.now() - 86_400_000),
+        subscriptionStatus: 'expired',
+        trialEndDate: new Date(Date.now() - 5 * 86_400_000),
+        billingMetadata: { trialGrantedOnce: true },
+    });
+
+    (prisma as any).user = fakeDb.userDelegate;
+    (prisma as any).authOtpCode = fakeDb.authOtpCodeDelegate;
+    (prisma as any).notification = fakeDb.notificationDelegate;
+    (prisma as any).brandVoiceProfile = {
+        create: async ({ data }: any) => ({ id: `bv_${Date.now()}`, ...data }),
+    };
+    (prisma as any).project = {
+        ...fakeDb.projectDelegate,
+        findFirst: async ({ where }: any) => {
+            const id = where?.id;
+            const found = fakeDb.projects.find((p) => p.id === id);
+            if (!found) return null;
+            return {
+                ...found,
+                socialAccounts: [],
+                brandVoiceProfile: null,
+                contentCalendars: [],
+                socialPosts: [],
+                socialConversations: [],
+            };
+        },
+    };
+
+    const emails: AuthEmailMessage[] = [];
+    setAuthEmailSender(async (m) => {
+        emails.push(m);
+    });
+    clearMemoryOtpStore();
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/auth', authRoutes);
+    app.use(
+        '/api/v1/social-media/projects',
+        (req: any, _res, next) => {
+            req.user = { id: 'u_limit_1', email: 'limit@trimqa.app', role: 'user' };
+            next();
+        },
+        socialProjectRoutes,
+    );
+
+    const validBrandBody = (name: string) => ({
+        name,
+        niche: 'Creator Tools',
+        tone: 'Direct & Crisp',
+        targetAudience: 'Video Creators',
+        positioning: 'Fast 2D Motion Studio',
+        pillars: ['Tutorials', 'Case Studies'],
+        colors: { primary: '#EA580C', secondary: '#FFFFFF' },
+    });
+
+    try {
+        await withServer(app, async (base) => {
+            // 1) Project 1 succeeds (201)
+            const r1 = await fetch(`${base}/api/v1/social-media/projects`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(validBrandBody('Brand Alpha')),
+            });
+            assert.equal(r1.status, 201);
+
+            // 2) Concurrent attempt for Project 2 + Project 3: exactly ONE succeeds (201) and ONE is blocked (403 PROJECT_LIMIT_REACHED)
+            const [r2, r3] = await Promise.all([
+                fetch(`${base}/api/v1/social-media/projects`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(validBrandBody('Brand Beta')),
+                }),
+                fetch(`${base}/api/v1/social-media/projects`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(validBrandBody('Brand Gamma')),
+                }),
+            ]);
+            const statuses = [r2.status, r3.status].sort();
+            assert.deepEqual(statuses, [201, 403], `Expected [201, 403], got ${JSON.stringify(statuses)}`);
+            const blockedJson: any = r2.status === 403 ? await r2.json() : await r3.json();
+            assert.equal(blockedJson.code, 'PROJECT_LIMIT_REACHED');
+            assert.equal(blockedJson.maxProjects, 2);
+
+            // 3) Repeat signup with previously expired deleted email MUST NOT grant another 3-day free trial
+            await fetch(`${base}/api/auth/signup/send-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: expiredEmail }),
+            });
+            const vRes: any = await (await fetch(`${base}/api/auth/signup/verify-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: expiredEmail, otp: emails[0].otp }),
+            })).json();
+            const cRes: any = await (await fetch(`${base}/api/auth/signup/complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ signupToken: vRes.signupToken, password: 'RepeatUser2026!', name: 'Repeat' }),
+            })).json();
+            assert.ok(cRes.accessToken);
+
+            const st = await SocialBillingService.getBillingStatus('u_repeat_1', expiredEmail);
+            assert.equal(st.canAccess, false);
+            assert.equal(st.isTrial, false);
+            assert.equal(st.lockReason, 'subscriptionExpired');
+        });
+    } finally {
+        setAuthEmailSender(null);
+        (prisma as any).user = orig.user;
+        (prisma as any).authOtpCode = orig.authOtpCode;
+        (prisma as any).project = orig.project;
+        (prisma as any).brandVoiceProfile = orig.brandVoiceProfile;
+        (prisma as any).notification = orig.notification;
     }
 });
