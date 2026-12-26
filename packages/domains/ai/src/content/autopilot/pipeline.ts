@@ -153,16 +153,19 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
         maxSkills: 5,
     });
 
-    const prompt = [
+    const buildStrategistPrompt = (targetDays: number[], targetPlan: typeof plan, isPartial: boolean) => [
         brandHeader(brand),
         '',
         skillDirectives.promptBlock,
         '',
         `PLAN: ${days} days starting ${input.startDate} (day 1). Platforms: ${platforms.join(', ')}.`,
         `Goals: ${input.goals.length ? input.goals.join('; ') : 'grow an engaged audience that converts'}.`,
-        plan
-            ? `Plan EXACTLY these ${plan.length} slots (one slot per listed format, on that day; no more, no fewer):\n${describePlan(plan)}`
-            : `Plan 1 high-impact content slot per day for days 1 to ${days} (${days} slots total).`,
+        targetPlan
+            ? `Plan EXACTLY these ${targetPlan.length} slots (one slot per listed format, on that day; no more, no fewer):\n${describePlan(targetPlan)}`
+            : isPartial
+                ? `Plan 1 high-impact content slot for each of these ${targetDays.length} days: ${targetDays.join(', ')}.`
+                : `Plan 1 high-impact content slot per day for days 1 to ${days} (${days} slots total).`,
+        isPartial ? `IMPORTANT — ONLY GENERATE SLOTS FOR THESE ${targetDays.length} DAYS: ${targetDays.join(', ')}.` : '',
         `Each slot cross-posts to the platforms that support its format: ${platforms.join(', ')}.`,
         'Formats: "reel" (short vertical video: Reels / Shorts), "carousel", "static" (single image), "text" (text post).',
         `Platform format support: ${platforms.map((p) => `${p}=${PLATFORM_RULES[p].formats.join('/')}`).join('; ')}.`,
@@ -232,12 +235,11 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
         }),
         'Rotate psychological jobs: none may be used for more than a third of the slots. Each slot = one dominant idea.',
         `Replace every <...> with real content for this brand; never copy the placeholders. Pillar percents must sum to 100. Return valid JSON only.`,
-    ].join('\n');
+    ].filter((ln) => ln !== undefined).join('\n');
 
     // Every day of the plan must get content. Without a mix nothing else enforces this, and the model sometimes
     // copies the one-slot example (eval: a 7-day calendar came back with 1 post and no repair).
     const requiredDays = plan ? [...new Set(plan.map((p) => p.day))] : Array.from({ length: days }, (_, i) => i + 1);
-    const slotKey = (s: { day?: number; format?: string }) => (plan ? `${s.day ?? 0}:${s.format || 'reel'}` : String(s.day ?? 0));
     const missingDays = (slots: { day?: number }[] = []) => {
         const have = new Set(slots.map((sl) => sl.day));
         return requiredDays.filter((d) => !have.has(d));
@@ -274,18 +276,9 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
     const callStrategist = (overrideDays?: number[]) => {
         const activeDays = overrideDays && overrideDays.length ? overrideDays : requiredDays;
         const activeSet = new Set(activeDays);
-        const activePlan = plan ? plan.filter((p) => activeSet.has(p.day)) : undefined;
+        const activePlan = plan ? plan.filter((p) => activeSet.has(p.day)) : null;
         const isPartial = Boolean(overrideDays && overrideDays.length && overrideDays.length < requiredDays.length);
-        const activePrompt = isPartial
-            ? [
-                  prompt,
-                  '',
-                  `IMPORTANT — ONLY GENERATE SLOTS FOR THESE ${activeDays.length} DAYS: ${activeDays.join(', ')}.`,
-                  activePlan
-                      ? `Plan EXACTLY these ${activePlan.length} slots:\n${describePlan(activePlan)}`
-                      : `Plan 1 high-impact content slot for each of these days: ${activeDays.join(', ')}.`,
-              ].join('\n')
-            : prompt;
+        const activePrompt = buildStrategistPrompt(activeDays, activePlan, isPartial);
 
         return runJsonAgent({
             llm: deps.llm,
@@ -303,10 +296,19 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
     };
 
     const mergeSlots = (base: StrategySlot[], incoming: StrategySlot[]) => {
+        const occKey = (s: { day?: number; format?: string }, counts: Map<string, number>) => {
+            const baseKey = `${s.day ?? 0}:${s.format || 'reel'}`;
+            const idx = counts.get(baseKey) || 0;
+            counts.set(baseKey, idx + 1);
+            return `${baseKey}#${idx}`;
+        };
+        const baseCounts = new Map<string, number>();
         const map = new Map<string, StrategySlot>();
-        for (const s of base) map.set(slotKey(s), s);
+        for (const s of base) map.set(occKey(s, baseCounts), s);
+        const incCounts = new Map<string, number>();
         for (const s of incoming) {
-            if (!map.has(slotKey(s))) map.set(slotKey(s), s);
+            const k = occKey(s, incCounts);
+            if (!map.has(k)) map.set(k, s);
         }
         return Array.from(map.values());
     };

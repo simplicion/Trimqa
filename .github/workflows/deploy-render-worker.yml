@@ -2,6 +2,13 @@ name: Deploy 2D Render Worker to AWS EC2
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - production
+    paths:
+      - 'services/render-worker/**'
+      - 'packages/video-contracts/**'
+      - 'apps/backend/src/api/v1/video-agent/video-agent-skills-catalog.ts'
 
 concurrency:
   group: render-worker-deploy

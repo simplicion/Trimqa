@@ -124,8 +124,9 @@ test('capabilities: YouTube replies only, TikTok reply only, LinkedIn no DM — 
 
     const li = await EngagementDispatcher.executeEngagement(rule({ id: 'rule-li' }), comment({ socialAccountId: 'acc-li', platform: 'linkedin', senderId: 'u-li' }));
     assert.equal(li.dmSent, undefined);
+    assert.ok(li.actions!.some((a) => a.action === 'dm' && a.status === 'skipped' && /unsupported_on_platform/.test(a.reason!)));
     const log = db.socialInteractionLog.rows.find((l: any) => l.ruleId === 'rule-li');
-    assert.match(log.errorMessage, /dm: unsupported_on_platform/);
+    assert.equal(log.errorMessage, null);
 });
 
 test('capabilities: IG private reply older than 7 days is skipped; provider failure is reported as failed, not sent', async () => {

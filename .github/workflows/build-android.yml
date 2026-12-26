@@ -112,7 +112,7 @@ jobs:
         with:
           name: trimqa-apk
           path: trimqa-release.apk
-          retention-days: 30
+          retention-days: 7
 
       - name: Build Android Release App Bundle (AAB)
         working-directory: apps/frontend
@@ -128,4 +128,4 @@ jobs:
         with:
           name: trimqa-aab
           path: trimqa-release.aab
-          retention-days: 30
+          retention-days: 7
