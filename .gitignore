@@ -110,6 +110,7 @@ apps/desktop-app/dist/
 # Android releases
 *.apk
 *.aab
+.kotlin/
 generated/
 
 
