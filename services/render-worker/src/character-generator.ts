@@ -8,7 +8,7 @@ import { uploadArtifactToR2 } from './r2-uploader';
 import { SANDBOX_IMAGE, getAdapter, runDockerContainer } from './sandbox-runner';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
-const POLL_INTERVAL_MS = Math.max(500, Number(process.env.CHAR_GEN_POLL_INTERVAL_MS || 800));
+const POLL_INTERVAL_MS = Math.max(800, Number(process.env.CHAR_GEN_POLL_INTERVAL_MS || 2000));
 const CHAR_GEN_TIMEOUT_MS = Math.max(60_000, Number(process.env.CHAR_GEN_TIMEOUT_MS || 4 * 60 * 1000));
 const STALE_RUNNING_MS = 6 * 60 * 1000;
 const MAX_CONCURRENT_CHAR_GEN = Math.max(1, Number(process.env.MAX_CONCURRENT_CHAR_GEN || 2));
