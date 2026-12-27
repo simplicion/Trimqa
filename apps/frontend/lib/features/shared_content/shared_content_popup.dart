@@ -229,10 +229,6 @@ class _SharedContentQuickPopupState extends ConsumerState<SharedContentQuickPopu
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
                 ],
               ),
               const SizedBox(height: 14),

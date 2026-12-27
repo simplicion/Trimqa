@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/sync_indicator.dart';
@@ -64,7 +65,41 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
           : AsyncBody<ProjectDetail>(
               value: detail,
               onRetry: () => ref.invalidate(projectDetailProvider(projectId)),
-              builder: (d) => _tabBody(d),
+              builder: (d) => Column(
+                children: [
+                  if (d.project.isBillingPaused)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      color: AppTheme.warning.withValues(alpha: 0.16),
+                      child: Row(
+                        children: [
+                          Icon(Icons.pause_circle_filled_rounded, color: AppTheme.warning, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Project is paused until reactivated. Pay ₹$kExtraProjectPriceInr/mo to resume publishing & AI tools.',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () => context.push('/billing'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.warning,
+                              foregroundColor: Colors.black,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text('Pay ₹650', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(child: _tabBody(d)),
+                ],
+              ),
             ),
       floatingActionButton: (tab == 'content' || tab == 'publishing') && detail.valueOrNull != null
           ? FloatingActionButton.extended(

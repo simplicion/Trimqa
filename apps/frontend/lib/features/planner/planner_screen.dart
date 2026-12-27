@@ -62,7 +62,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    'Select Content Calendar',
+                    'Master Calendar & Batches',
                     style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -149,7 +149,8 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
   Widget build(BuildContext context) {
     ref.watch(themeModeProvider);
     final calendars = ref.watch(calendarsProvider);
-    final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+    final activeProject = ref.watch(activeProjectProvider).valueOrNull;
+    final projectId = activeProject?.id;
     if (projectId != _lastProjectId) {
       _lastProjectId = projectId;
       _selectedCalendarId = null;
@@ -159,6 +160,36 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
       appBar: workspaceAppBar(context, ref),
       body: Column(
         children: [
+          if (activeProject?.isBillingPaused == true)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              color: AppTheme.warning.withValues(alpha: 0.16),
+              child: Row(
+                children: [
+                  Icon(Icons.pause_circle_filled_rounded, color: AppTheme.warning, size: 19),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Project paused — Pay ₹$kExtraProjectPriceInr/mo to generate or auto-publish.',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => context.push('/billing'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.warning,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('Pay ₹650', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: AsyncBody<List<ContentCalendar>>(
               value: calendars,
@@ -178,6 +209,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                 }
 
                 final selected = _resolveSelected(projectCalendars);
+                final masterData = projectId != null ? ref.watch(masterCalendarProvider(projectId)).valueOrNull : null;
+                final masterPieces = (masterData?['pieces'] as List?) ?? const [];
+                final collisionCount = masterPieces.where((p) => p is Map && p['slotCollision'] == true).length;
                 return Column(
                   children: [
                     Padding(
@@ -202,7 +236,9 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        selected.displayName,
+                                        projectCalendars.length == 1
+                                            ? 'Master Calendar · ${selected.displayName}'
+                                            : selected.displayName,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
@@ -211,7 +247,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                                     if (projectCalendars.length > 1) ...[
                                       const SizedBox(width: 6),
                                       Text(
-                                        '${projectCalendars.length}',
+                                        '${projectCalendars.length} batches',
                                         style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                                       ),
                                     ],
@@ -225,7 +261,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                           const SizedBox(width: 8),
                           IconButton.filledTonal(
                             key: const Key('calendar.extendBtn'),
-                            tooltip: 'Extend calendar',
+                            tooltip: 'Extend master calendar',
                             onPressed: () {
                               final full = ref.read(calendarDetailProvider(selected.id)).valueOrNull ?? selected;
                               context.push('/planner/new', extra: full);
@@ -242,6 +278,30 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                         ],
                       ),
                     ),
+                    if (collisionCount > 0)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warning.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.warning_amber_rounded, size: 15, color: AppTheme.warning),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '$collisionCount overlapping same-day platform slot${collisionCount == 1 ? '' : 's'} detected across batches.',
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.warning),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     Expanded(
                       child: CalendarDetailScreen(
                         calendarId: selected.id,

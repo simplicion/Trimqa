@@ -202,10 +202,6 @@ class _AiCommandEditSheetState extends ConsumerState<_AiCommandEditSheet> {
                   style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.close_rounded, size: 20),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
             ],
           ),
           const SizedBox(height: 12),

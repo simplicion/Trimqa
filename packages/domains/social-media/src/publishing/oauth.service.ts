@@ -9,6 +9,7 @@
 import crypto from 'crypto';
 import { PublishPlatform, isPlatformConfigured, isSimulationMode, normalizePlatform, oauthCallbackUrl, requireAppCredentials } from './config';
 import { PublishError, isPublishError } from './errors';
+import { TrialChannelAlreadyUsedError, assertAndRecordTrialChannelClaim, assertProjectActiveForBilling } from '../project-billing-entitlement';
 import { getDb, timing } from './http';
 import { CandidateAccount, getOAuthProvider } from './oauth-providers';
 import { decryptSecret, encryptSecret, stateSigningKey } from './token-crypto';
@@ -346,6 +347,17 @@ export class SocialOAuthService {
     /** Upserts the account row (no tokens on it) and stores the tokens in the vault. */
     static async connectCandidate(userId: string, projectId: string | null, c: CandidateAccount) {
         const db = getDb();
+        if (projectId) {
+            await assertProjectActiveForBilling(db, userId, projectId);
+        }
+        try {
+            await assertAndRecordTrialChannelClaim(db, userId, c.platform, c.platformAccountId);
+        } catch (err: any) {
+            if (err instanceof TrialChannelAlreadyUsedError || err?.code === 'TRIAL_CHANNEL_ALREADY_USED') {
+                throw new PublishError('TRIAL_CHANNEL_ALREADY_USED', err.message, { platform: c.platform });
+            }
+            throw err;
+        }
         const existing = await db.socialAccount.findFirst({ where: { userId, platform: c.platform, platformAccountId: c.platformAccountId } });
         const base = {
             accountName: c.accountName,

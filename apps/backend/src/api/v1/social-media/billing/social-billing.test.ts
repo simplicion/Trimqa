@@ -371,3 +371,635 @@ test('concurrent webhook + verifyCheckoutSession race never double-credits & ord
         dbStub.restore();
     }
 });
+
+function stubMultiProjectBillingEnv(initialProjects: any[] = []) {
+    const db = prisma as any;
+    const saved = {
+        user: db.user,
+        project: db.project,
+        brandVoiceProfile: db.brandVoiceProfile,
+        socialAccount: db.socialAccount,
+        trialChannelClaim: db.trialChannelClaim,
+        contentCalendar: db.contentCalendar,
+        calendarContentPiece: db.calendarContentPiece,
+        $transaction: db.$transaction,
+    };
+
+    const userRecord: any = {
+        id: 'user_multi_1',
+        email: 'multi@trimqa.app',
+        name: 'Multi Brand Creator',
+        subscriptionStatus: 'active',
+        trialEndDate: null,
+        billingMetadata: {
+            creatorPass: {
+                type: 'monthly',
+                days: 30,
+                startsAt: new Date(Date.now() - 86_400_000).toISOString(),
+                expiresAt: new Date(Date.now() + 29 * 86_400_000).toISOString(),
+                amount: 1499,
+                currency: 'INR',
+                status: 'ACTIVE',
+                activatedSessionIds: ['cs_base_init'],
+            },
+        },
+    };
+    const otherTrialUser: any = {
+        id: 'user_trial_2',
+        email: 'trial2@trimqa.app',
+        name: 'Second Trial User',
+        subscriptionStatus: 'trial',
+        trialEndDate: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        billingMetadata: {},
+    };
+    const users = new Map<string, any>([
+        [userRecord.id, userRecord],
+        [otherTrialUser.id, otherTrialUser],
+    ]);
+
+    const projects: any[] = initialProjects.map((p, idx) => ({
+        projectType: 'social_media',
+        status: 'in_progress',
+        priority: 'medium',
+        deletedAt: null,
+        extraAccessExpiresAt: null,
+        billingSlotType: idx < 2 ? 'base' : 'extra',
+        billingPausedAt: null,
+        lastPaidSessionId: null,
+        socialAccounts: [],
+        socialPosts: [],
+        brandVoiceProfile: null,
+        contentCalendars: [],
+        socialConversations: [],
+        createdAt: new Date(1_700_000_000_000 + idx * 1000),
+        updatedAt: new Date(1_700_000_000_000 + idx * 1000),
+        ...p,
+    }));
+
+    const trialClaims: any[] = [];
+    const calendars: any[] = [];
+    const pieces: any[] = [];
+
+    const matchesProjectWhere = (p: any, where: any = {}) => {
+        if (where.id && typeof where.id === 'string' && p.id !== where.id) return false;
+        if (where.id?.in && !where.id.in.includes(p.id)) return false;
+        if (where.userId && p.userId !== where.userId) return false;
+        if (where.projectType && p.projectType !== where.projectType) return false;
+        if (where.deletedAt === null && p.deletedAt !== null) return false;
+        return true;
+    };
+
+    const userDelegate = {
+        findUnique: async ({ where }: any) => users.get(where?.id) || null,
+        findFirst: async ({ where }: any) => {
+            for (const u of users.values()) {
+                if (where?.id && u.id === where.id) return u;
+                if (where?.email && u.email === where.email) return u;
+            }
+            return null;
+        },
+        update: async ({ where, data }: any) => {
+            const u = users.get(where?.id);
+            if (!u) throw new Error('User not found');
+            if (data.billingMetadata !== undefined) u.billingMetadata = data.billingMetadata;
+            if (data.subscriptionStatus !== undefined) u.subscriptionStatus = data.subscriptionStatus;
+            if (data.trialEndDate !== undefined) u.trialEndDate = data.trialEndDate;
+            return u;
+        },
+    };
+
+    const projectDelegate = {
+        count: async ({ where }: any) => projects.filter((p) => matchesProjectWhere(p, where)).length,
+        findMany: async ({ where, orderBy }: any = {}) => {
+            const rows = projects.filter((p) => matchesProjectWhere(p, where));
+            if (Array.isArray(orderBy)) {
+                rows.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+            }
+            return rows.map((p) => ({ ...p }));
+        },
+        findFirst: async ({ where }: any) => {
+            const found = projects.find((p) => matchesProjectWhere(p, where));
+            return found ? { ...found } : null;
+        },
+        findUnique: async ({ where }: any) => {
+            const found = projects.find((p) => p.id === where?.id);
+            return found ? { ...found } : null;
+        },
+        create: async ({ data }: any) => {
+            const row = {
+                id: data.id || `proj_${projects.length + 1}`,
+                deletedAt: null,
+                extraAccessExpiresAt: null,
+                billingSlotType: 'base',
+                billingPausedAt: null,
+                lastPaidSessionId: null,
+                socialAccounts: [],
+                socialPosts: [],
+                brandVoiceProfile: null,
+                contentCalendars: [],
+                socialConversations: [],
+                createdAt: new Date(1_700_000_000_000 + projects.length * 1000),
+                updatedAt: new Date(1_700_000_000_000 + projects.length * 1000),
+                ...data,
+            };
+            projects.push(row);
+            return { ...row };
+        },
+        update: async ({ where, data }: any) => {
+            const idx = projects.findIndex((p) => p.id === where?.id);
+            if (idx === -1) throw new Error('Project not found');
+            projects[idx] = { ...projects[idx], ...data, updatedAt: new Date() };
+            return { ...projects[idx] };
+        },
+    };
+
+    const trialClaimDelegate = {
+        findUnique: async ({ where }: any) => {
+            const k = where?.platform_platformAccountId;
+            return trialClaims.find((c) => c.platform === k?.platform && c.platformAccountId === k?.platformAccountId) || null;
+        },
+        create: async ({ data }: any) => {
+            const dup = trialClaims.find(
+                (c) => c.platform === data.platform && c.platformAccountId === data.platformAccountId
+            );
+            if (dup) throw new Error('Unique constraint failed');
+            const row = { id: `tc_${trialClaims.length + 1}`, claimedAt: new Date(), ...data };
+            trialClaims.push(row);
+            return row;
+        },
+    };
+
+    db.user = userDelegate;
+    db.project = projectDelegate;
+    db.brandVoiceProfile = {
+        create: async ({ data }: any) => ({ id: `bv_${Date.now()}`, ...data }),
+    };
+    db.socialAccount = {
+        findMany: async () => [],
+        deleteMany: async () => ({ count: 0 }),
+        updateMany: async () => ({ count: 0 }),
+    };
+    db.trialChannelClaim = trialClaimDelegate;
+    db.contentCalendar = {
+        findMany: async ({ where }: any) =>
+            calendars.filter((c) => (!where?.userId || c.userId === where.userId) && (!where?.projectId || c.projectId === where.projectId)),
+    };
+    db.calendarContentPiece = {
+        findMany: async ({ where }: any) =>
+            pieces.filter((p) => (!where?.userId || p.userId === where.userId) && (!where?.calendarId?.in || where.calendarId.in.includes(p.calendarId))),
+    };
+    db.$transaction = async (fn: any) =>
+        fn({
+            user: userDelegate,
+            project: projectDelegate,
+            trialChannelClaim: trialClaimDelegate,
+        });
+
+    return {
+        userRecord,
+        otherTrialUser,
+        users,
+        projects,
+        trialClaims,
+        calendars,
+        pieces,
+        restore: () => {
+            db.user = saved.user;
+            db.project = saved.project;
+            db.brandVoiceProfile = saved.brandVoiceProfile;
+            db.socialAccount = saved.socialAccount;
+            db.trialChannelClaim = saved.trialChannelClaim;
+            db.contentCalendar = saved.contentCalendar;
+            db.calendarContentPiece = saved.calendarContentPiece;
+            db.$transaction = saved.$transaction;
+        },
+    };
+}
+
+test('5 projects with Base active only: 2 active + 3 paused, selective 1-of-3 pay (₹650), bulk pay (₹1,300), idempotency & Base slot promotion', async () => {
+    const env = stubMultiProjectBillingEnv([
+        { id: 'p1', userId: 'user_multi_1', name: 'Brand One' },
+        { id: 'p2', userId: 'user_multi_1', name: 'Brand Two' },
+        { id: 'p3', userId: 'user_multi_1', name: 'Brand Three' },
+        { id: 'p4', userId: 'user_multi_1', name: 'Brand Four' },
+        { id: 'p5', userId: 'user_multi_1', name: 'Brand Five' },
+    ]);
+
+    const origFetch = globalThis.fetch;
+    const origId = process.env['180_CLIENT_ID'];
+    const origSecret = process.env['180_CLIENT_SECRET'];
+    process.env['180_CLIENT_ID'] = 'test_client_id';
+    process.env['180_CLIENT_SECRET'] = 'test_client_secret';
+
+    const checkoutSessions = new Map<string, any>();
+    let seq = 0;
+
+    globalThis.fetch = (async (url: any, init: any) => {
+        const u = String(url);
+        if (u.endsWith('/api/v1/checkout/sessions') && init?.method === 'POST') {
+            const body = JSON.parse(init.body);
+            seq += 1;
+            const sid = `cs_extra_${seq}`;
+            checkoutSessions.set(sid, {
+                id: sid,
+                amount: body.amount,
+                status: 'pending',
+                metadata: body.metadata,
+            });
+            return new Response(JSON.stringify({ sessionId: sid, status: 'pending' }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+        const m = u.match(/\/api\/v1\/checkout\/sessions\/([^/]+)\/status$/);
+        if (m) {
+            const s = checkoutSessions.get(decodeURIComponent(m[1]));
+            return new Response(JSON.stringify({ session: s }), {
+                status: s ? 200 : 404,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+        throw new Error(`Unexpected fetch: ${u}`);
+    }) as any;
+
+    try {
+        // 1) Initial state: first 2 Base projects active, projects 3..5 paused (3 * 650 = 1950)
+        const st1 = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(st1.canAccess, true);
+        assert.equal(st1.baseIncludedProjects, 2);
+        assert.equal(st1.extraProjectPriceInr, 650);
+        assert.equal(st1.pausedExtraProjectsCount, 3);
+        assert.equal(st1.totalReactivateAllInr, 1950);
+        assert.deepEqual(
+            st1.projectsBilling.map((p) => [p.projectId, p.slotKind, p.status]),
+            [
+                ['p1', 'base', 'active'],
+                ['p2', 'base', 'active'],
+                ['p3', 'extra', 'paused'],
+                ['p4', 'extra', 'paused'],
+                ['p5', 'extra', 'paused'],
+            ]
+        );
+
+        // 2) Cannot charge for a Base slot project
+        await assert.rejects(
+            () =>
+                SocialBillingService.createCheckout('user_multi_1', 'multi@trimqa.app', {
+                    checkoutKind: 'extra_projects',
+                    projectIds: ['p1'],
+                }),
+            (err: any) => err?.code === 'CANNOT_CHARGE_BASE_SLOT_PROJECT' && err?.statusCode === 400
+        );
+
+        // 3) Selective payment for ONLY p4 -> ₹650, p3 and p5 remain paused
+        const coSelect1 = await SocialBillingService.createCheckout('user_multi_1', 'multi@trimqa.app', {
+            checkoutKind: 'extra_projects',
+            projectIds: ['p4', 'p4'], // duplicates collapsed server-side
+        });
+        assert.equal(coSelect1.amount, 650);
+        assert.deepEqual(coSelect1.projectIds, ['p4']);
+
+        checkoutSessions.get(coSelect1.sessionId!).status = 'paid';
+        checkoutSessions.get(coSelect1.sessionId!).transactionId = 'tx_p4_1';
+
+        // Simultaneous verify + getBillingStatus auto-recovery idempotency check
+        const [v1, stAfterP4] = await Promise.all([
+            SocialBillingService.verifyCheckoutSession(coSelect1.sessionId!, 'user_multi_1', 'multi@trimqa.app'),
+            SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app'),
+        ]);
+        assert.equal(v1.settled, true);
+        assert.equal(stAfterP4.activeExtraProjectsCount, 1);
+        assert.equal(stAfterP4.pausedExtraProjectsCount, 2);
+        assert.equal(stAfterP4.totalReactivateAllInr, 1300);
+        assert.equal(stAfterP4.projectsBilling.find((p) => p.projectId === 'p4')?.isActive, true);
+        assert.equal(stAfterP4.projectsBilling.find((p) => p.projectId === 'p3')?.isPaused, true);
+        assert.equal(stAfterP4.projectsBilling.find((p) => p.projectId === 'p5')?.isPaused, true);
+
+        // Ensure double-verify did NOT extend p4 beyond 30 days
+        const p4Row = env.projects.find((p) => p.id === 'p4');
+        const p4Days = (new Date(p4Row.extraAccessExpiresAt).getTime() - Date.now()) / 86_400_000;
+        assert.ok(p4Days >= 29.5 && p4Days <= 30.2, `Expected ~30 days for p4, got ${p4Days}`);
+
+        // 4) Paused project guard blocks mutations/publishing on p3 while allowing p4 and Delete on p3
+        const { assertProjectActiveForBilling, ProjectPausedBillingError, SocialProjectService } = await import('@workspace/social-media');
+        await assert.rejects(
+            () => assertProjectActiveForBilling(prisma, 'user_multi_1', 'p3'),
+            (err: any) => err instanceof ProjectPausedBillingError && err.code === 'PROJECT_PAUSED_BILLING' && err.statusCode === 402
+        );
+        await assertProjectActiveForBilling(prisma, 'user_multi_1', 'p4');
+
+        // 5) Pay remaining 2 paused projects (p3 + p5 = ₹1,300)
+        const coAll2 = await SocialBillingService.createCheckout('user_multi_1', 'multi@trimqa.app', {
+            checkoutKind: 'extra_projects',
+            projectIds: ['p3', 'p5'],
+        });
+        assert.equal(coAll2.amount, 1300);
+        checkoutSessions.get(coAll2.sessionId!).status = 'paid';
+        await SocialBillingService.verifyCheckoutSession(coAll2.sessionId!, 'user_multi_1', 'multi@trimqa.app');
+
+        const stAllActive = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stAllActive.pausedExtraProjectsCount, 0);
+        assert.equal(stAllActive.activeExtraProjectsCount, 3);
+        assert.equal(stAllActive.totalReactivateAllInr, 0);
+
+        // 6) Pay-to-create (new_extra_slot) + crash-safe unclaimed slot consumption on concurrent createProject
+        await assert.rejects(
+            () => SocialProjectService.createProject({ name: 'Brand Six Blocked', niche: 'Tech', tone: 'Crisp', targetAudience: 'Devs', positioning: 'AI' }, 'user_multi_1'),
+            (err: any) => err?.code === 'PROJECT_LIMIT_REACHED'
+        );
+
+        const coSlot = await SocialBillingService.createCheckout('user_multi_1', 'multi@trimqa.app', {
+            checkoutKind: 'new_extra_slot',
+            slotCount: 1,
+        });
+        assert.equal(coSlot.amount, 650);
+        checkoutSessions.get(coSlot.sessionId!).status = 'paid';
+        await SocialBillingService.verifyCheckoutSession(coSlot.sessionId!, 'user_multi_1', 'multi@trimqa.app');
+
+        const stWithSlot = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stWithSlot.unclaimedExtraSlotsCount, 1);
+
+        // Concurrent create with 1 unclaimed slot -> exactly 1 succeeds and 1 fails with PROJECT_LIMIT_REACHED
+        const results = await Promise.allSettled([
+            SocialProjectService.createProject({ name: 'Brand Six A', niche: 'Tech', tone: 'Crisp', targetAudience: 'Devs', positioning: 'AI' }, 'user_multi_1'),
+            SocialProjectService.createProject({ name: 'Brand Six B', niche: 'Tech', tone: 'Crisp', targetAudience: 'Devs', positioning: 'AI' }, 'user_multi_1'),
+        ]);
+        const fulfilled = results.filter((r) => r.status === 'fulfilled');
+        const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+        assert.equal(fulfilled.length, 1);
+        assert.equal(rejected.length, 1);
+        assert.equal((rejected[0].reason as any)?.code, 'PROJECT_LIMIT_REACHED');
+
+        const stSlotConsumed = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stSlotConsumed.unclaimedExtraSlotsCount, 0);
+
+        // 7) Deleting Base Project p1 automatically promotes p3 into Base slot #2
+        await SocialProjectService.deleteProject('p1', 'user_multi_1');
+        const stPromoted = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stPromoted.projectsBilling[0].projectId, 'p2');
+        assert.equal(stPromoted.projectsBilling[0].slotKind, 'base');
+        assert.equal(stPromoted.projectsBilling[1].projectId, 'p3');
+        assert.equal(stPromoted.projectsBilling[1].slotKind, 'base');
+    } finally {
+        globalThis.fetch = origFetch;
+        process.env['180_CLIENT_ID'] = origId;
+        process.env['180_CLIENT_SECRET'] = origSecret;
+        env.restore();
+    }
+});
+
+test('Integrity safeguards: Trial channel reuse blocked across accounts, paid accounts allowed, & Master Calendar aggregates collisions', async () => {
+    const env = stubMultiProjectBillingEnv([
+        { id: 'p_master', userId: 'user_multi_1', name: 'Master Brand' },
+    ]);
+    try {
+        const {
+            assertAndRecordTrialChannelClaim,
+            TrialChannelAlreadyUsedError,
+            ContentCalendarService,
+        } = await import('@workspace/social-media');
+
+        // Give user_multi_1 an active 3-day trial first to test trial claim, and keep user_trial_2 on trial
+        env.userRecord.trialEndDate = new Date(Date.now() + 2 * 86_400_000).toISOString();
+        const savedPass = env.userRecord.billingMetadata.creatorPass;
+        env.userRecord.billingMetadata.creatorPass = null;
+
+        // First trial user connects Instagram channel ig_999 -> allowed and recorded
+        await assertAndRecordTrialChannelClaim(prisma, 'user_multi_1', 'instagram', 'ig_999');
+
+        // Second free-trial user tries to connect same ig_999 -> BLOCKED
+        await assert.rejects(
+            () => assertAndRecordTrialChannelClaim(prisma, 'user_trial_2', 'instagram', 'ig_999'),
+            (err: any) => err instanceof TrialChannelAlreadyUsedError && err.code === 'TRIAL_CHANNEL_ALREADY_USED'
+        );
+
+        // Once second user pays for Base Plan, connecting ig_999 is allowed
+        env.otherTrialUser.billingMetadata = {
+            creatorPass: {
+                type: 'monthly',
+                days: 30,
+                startsAt: new Date().toISOString(),
+                expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+            },
+        };
+        await assertAndRecordTrialChannelClaim(prisma, 'user_trial_2', 'instagram', 'ig_999');
+        env.userRecord.billingMetadata.creatorPass = savedPass;
+
+        // Master Calendar aggregation + collision detection
+        env.calendars.push(
+            { id: 'cal_main', userId: 'user_multi_1', projectId: 'p_master', name: 'Q1 Growth', status: 'active', totalPieces: 1, metadata: {} },
+            { id: 'cal_trend', userId: 'user_multi_1', projectId: 'p_master', name: 'Trend Lab', status: 'active', totalPieces: 1, metadata: { kind: 'trend_lab' } }
+        );
+        env.pieces.push(
+            { id: 'pc1', calendarId: 'cal_main', userId: 'user_multi_1', dateScheduled: new Date('2026-12-30T10:00:00Z'), platform: 'instagram', contentType: 'Reel', headline: 'Main Reel' },
+            { id: 'pc2', calendarId: 'cal_trend', userId: 'user_multi_1', dateScheduled: new Date('2026-12-30T14:00:00Z'), platform: 'instagram', contentType: 'Reel', headline: 'Trend Reel' }
+        );
+        const master = await ContentCalendarService.getMasterCalendar('p_master', 'user_multi_1');
+        assert.equal(master.primaryCalendar.id, 'cal_main');
+        assert.equal(master.campaigns.length, 2);
+        assert.equal(master.pieces.length, 2);
+        assert.equal(master.pieces[0].slotCollision, true);
+        assert.equal(master.pieces[1].slotCollision, true);
+    } finally {
+        env.restore();
+    }
+});
+
+test('Base expiry locks paid Extra Project; Base renewal resumes Extra Project without double charge + real guards & webhook replay', async () => {
+    const futureExtraExp = new Date(Date.now() + 25 * 86_400_000);
+    const env = stubMultiProjectBillingEnv([
+        { id: 'p1', userId: 'user_multi_1', name: 'Base One' },
+        { id: 'p2', userId: 'user_multi_1', name: 'Base Two' },
+        { id: 'p3', userId: 'user_multi_1', name: 'Extra Paid', extraAccessExpiresAt: futureExtraExp },
+        { id: 'p4', userId: 'user_multi_1', name: 'Extra Unpaid', extraAccessExpiresAt: null },
+    ]);
+
+    const origPost = (prisma as any).socialPost;
+    const origVariant = (prisma as any).socialPostVariant;
+    const origWebhookSecret = process.env['180_WEBHOOK_SECRET'];
+    const origFetch = globalThis.fetch;
+    const origClientId = process.env['180_CLIENT_ID'];
+    const origClientSecret = process.env['180_CLIENT_SECRET'];
+    process.env['180_WEBHOOK_SECRET'] = 'wh_extra_secret';
+    process.env['180_CLIENT_ID'] = 'test_client_id';
+    process.env['180_CLIENT_SECRET'] = 'test_client_secret';
+
+    try {
+        // 1) Expire Base Plan while p3 still has 25d remaining on extraAccessExpiresAt
+        env.userRecord.billingMetadata.creatorPass = {
+            type: 'monthly',
+            days: 30,
+            startsAt: new Date(Date.now() - 35 * 86_400_000).toISOString(),
+            expiresAt: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+            status: 'ACTIVE',
+            activatedSessionIds: [],
+        };
+
+        const stExpiredBase = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stExpiredBase.canAccess, false);
+        assert.equal(stExpiredBase.projectsBilling.every((p) => p.isPaused && p.pauseReason === 'BASE_PLAN_EXPIRED'), true);
+
+        // 2) Renew Base Plan -> p1, p2 AND p3 immediately become active WITHOUT paying ₹650 again; p4 remains paused
+        await SocialBillingService.activatePass('user_multi_1', {
+            type: 'monthly',
+            days: 30,
+            sessionId: 'cs_base_renew_1',
+            userEmail: 'multi@trimqa.app',
+        });
+        const stRenewed = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stRenewed.canAccess, true);
+        assert.equal(stRenewed.projectsBilling.find((p) => p.projectId === 'p3')?.isActive, true);
+        assert.equal(stRenewed.projectsBilling.find((p) => p.projectId === 'p4')?.isPaused, true);
+        assert.equal(stRenewed.projectsBilling.find((p) => p.projectId === 'p4')?.pauseReason, 'EXTRA_PROJECT_UNPAID');
+
+        // 3) Real callers (PublishDispatcher, AutopilotCalendarService, EngagementDispatcher, SocialPostService, HTTP middleware) block p4
+        const {
+            PublishDispatcher,
+            AutopilotCalendarService,
+            EngagementDispatcher,
+            SocialPostService,
+        } = await import('@workspace/social-media');
+
+        (prisma as any).socialPost = {
+            findFirst: async ({ where }: any) =>
+                where.id === 'post_p4'
+                    ? { id: 'post_p4', userId: 'user_multi_1', projectId: 'p4', status: 'scheduled', content: 'hi', versionNumber: 1 }
+                    : null,
+            update: async () => ({}),
+            updateMany: async () => ({ count: 1 }),
+        };
+        (prisma as any).socialPostVariant = { findMany: async () => [] };
+
+        await assert.rejects(
+            () => PublishDispatcher.publishPost('post_p4', { userId: 'user_multi_1', trigger: 'manual' }),
+            (err: any) => err?.code === 'PROJECT_PAUSED_BILLING' && err?.httpStatus === 402
+        );
+
+        await assert.rejects(
+            () => SocialPostService.createPost({ content: 'Blocked post', projectId: 'p4' }, 'user_multi_1'),
+            (err: any) => err?.code === 'PROJECT_PAUSED_BILLING'
+        );
+
+        const autoSvc = new AutopilotCalendarService({
+            db: prisma as any,
+            createLLM: async () => ({} as any),
+            loadBrand: async () => ({ profile: {} }),
+            search: null,
+            schedule: () => {},
+            now: () => new Date(),
+            log: () => {},
+        });
+        await assert.rejects(
+            () => autoSvc.start({ userId: 'user_multi_1', projectId: 'p4', body: { days: 7 } }),
+            (err: any) => err?.code === 'PROJECT_PAUSED_BILLING'
+        );
+
+        (prisma as any).socialAccount.findFirst = async () => ({
+            id: 'acc_p4',
+            userId: 'user_multi_1',
+            projectId: 'p4',
+            platform: 'instagram',
+        });
+        const engRes = await EngagementDispatcher.executeEngagement(
+            { id: 'rule_1', name: 'DM', projectId: 'p4', userId: 'user_multi_1' },
+            {
+                userId: 'user_multi_1',
+                socialAccountId: 'acc_p4',
+                platform: 'instagram',
+                senderId: 'sender_1',
+                senderHandle: 'fan1',
+                text: 'link',
+                commentId: 'c1',
+                timestamp: new Date(),
+            } as any
+        );
+        assert.equal(engRes.skippedReason, 'project_paused_billing');
+
+        // HTTP middleware test: POST /posts with projectId=p4 -> 402, while DELETE /projects/p4 passes guard
+        const express = (await import('express')).default;
+        const { requireActiveProjectBilling } = await import('../../../../middleware/project-billing-guard');
+        const app = express();
+        app.use(express.json());
+        app.use((req: any, _res, next) => {
+            req.user = { id: 'user_multi_1', email: 'multi@trimqa.app' };
+            next();
+        });
+        app.post('/api/v1/social-media/posts', requireActiveProjectBilling, (_req, res) => res.json({ ok: true }));
+        app.delete('/api/v1/social-media/projects/:id', requireActiveProjectBilling, (_req, res) => res.json({ ok: true }));
+
+        const server = await new Promise<any>((resolve) => {
+            const s = app.listen(0, () => resolve(s));
+        });
+        try {
+            const addr = server.address();
+            const base = `http://127.0.0.1:${addr.port}`;
+            const rPaused = await fetch(`${base}/api/v1/social-media/posts`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ projectId: 'p4', content: 'test' }),
+            });
+            assert.equal(rPaused.status, 402);
+            const jPaused: any = await rPaused.json();
+            assert.equal(jPaused.code, 'PROJECT_PAUSED_BILLING');
+
+            const rDel = await fetch(`${base}/api/v1/social-media/projects/p4`, { method: 'DELETE' });
+            assert.equal(rDel.status, 200);
+        } finally {
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+
+        // 4) Price tampering ignored + signed webhook replay on extra_projects (p4)
+        globalThis.fetch = (async (_u: any, init: any) => {
+            const sent = JSON.parse(init.body);
+            assert.equal(sent.amount, 650);
+            return new Response(JSON.stringify({ sessionId: 'cs_wh_p4', status: 'pending' }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }) as any;
+
+        const co = await SocialBillingService.createCheckout('user_multi_1', 'multi@trimqa.app', {
+            checkoutKind: 'extra_projects',
+            projectIds: ['p4'],
+            amount: 1, // tampered field ignored
+        } as any);
+        assert.equal(co.amount, 650);
+
+        const whBody = Buffer.from(
+            JSON.stringify({
+                type: 'payment.succeeded',
+                data: {
+                    sessionId: 'cs_wh_p4',
+                    paymentId: 'pay_wh_p4',
+                    amount: 650,
+                    metadata: {
+                        userId: 'user_multi_1',
+                        userEmail: 'multi@trimqa.app',
+                        checkoutKind: 'extra_projects',
+                        projectIds: ['p4'],
+                    },
+                },
+            }),
+            'utf8'
+        );
+        const sig = crypto.createHmac('sha256', 'wh_extra_secret').update(whBody).digest('hex');
+
+        // Replay twice -> activates p4 once without extending 60 days
+        await SocialBillingService.handleWebhook(whBody, { 'x-180-signature': sig });
+        await SocialBillingService.handleWebhook(whBody, { 'x-180-signature': sig });
+
+        const p4Updated = env.projects.find((p) => p.id === 'p4');
+        assert.ok(p4Updated.extraAccessExpiresAt);
+        const daysGranted = (new Date(p4Updated.extraAccessExpiresAt).getTime() - Date.now()) / 86_400_000;
+        assert.ok(daysGranted >= 29.5 && daysGranted <= 30.2, `Expected 30d after replay, got ${daysGranted}`);
+        assert.equal(p4Updated.billingPausedAt, null);
+    } finally {
+        (prisma as any).socialPost = origPost;
+        (prisma as any).socialPostVariant = origVariant;
+        globalThis.fetch = origFetch;
+        process.env['180_WEBHOOK_SECRET'] = origWebhookSecret;
+        process.env['180_CLIENT_ID'] = origClientId;
+        process.env['180_CLIENT_SECRET'] = origClientSecret;
+        env.restore();
+    }
+});

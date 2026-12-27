@@ -14,14 +14,15 @@ import '../../data/models/vault_item.dart';
 import 'url_media_import_sheet.dart';
 import 'vault_provider.dart';
 
-void showVaultActionSheet(BuildContext context, WidgetRef ref) {
+void showVaultActionSheet(BuildContext context, WidgetRef ref, {String? targetFolderId}) {
   showModalBottomSheet(
     context: context,
     useRootNavigator: true,
+    isScrollControlled: true,
     backgroundColor: AppTheme.surfaceElevated,
     shape: RoundedRectangleBorder(borderRadius: AppRadius.sheetTop),
     builder: (ctx) => SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -47,63 +48,47 @@ void showVaultActionSheet(BuildContext context, WidgetRef ref) {
             ),
             const Divider(height: 16),
             _ActionTile(
+              key: const Key('library.action.newFolder'),
               icon: Icons.create_new_folder_rounded,
               color: AppTheme.textPrimary,
               title: 'New Folder',
               subtitle: 'Group clips & scripts',
               onTap: () {
                 Navigator.pop(ctx);
-                showCreateFolderDialog(context, ref);
+                showCreateFolderDialog(context, ref, parentId: targetFolderId);
               },
             ),
             _ActionTile(
-              icon: Icons.video_library_rounded,
+              key: const Key('library.action.importFiles'),
+              icon: Icons.upload_file_rounded,
               color: AppTheme.success,
-              title: 'Import Videos & Photos',
-              subtitle: 'Select media from device',
+              title: 'Import Files',
+              subtitle: 'Videos, photos, audio & documents (auto-detected)',
               onTap: () {
                 Navigator.pop(ctx);
-                _pickMediaFiles(context, ref);
+                importAllFilesToLibrary(context, ref, folderId: targetFolderId);
               },
             ),
             _ActionTile(
-              icon: Icons.audiotrack_rounded,
-              color: const Color(0xFF8B5CF6),
-              title: 'Import Audio / Voice',
-              subtitle: 'MP3, M4A, WAV voiceovers & music',
-              onTap: () {
-                Navigator.pop(ctx);
-                importAudioToLibrary(context, ref);
-              },
-            ),
-            _ActionTile(
+              key: const Key('library.action.importUrl'),
               icon: Icons.link_rounded,
               color: AppTheme.accent,
               title: 'Import from URL',
-              subtitle: 'Download video or audio',
+              subtitle: 'Any social link: videos, photos, audio & carousels',
               onTap: () {
                 Navigator.pop(ctx);
-                showUrlMediaImportSheet(context, ref);
+                showUrlMediaImportSheet(context, ref, targetFolderId: targetFolderId);
               },
             ),
             _ActionTile(
+              key: const Key('library.action.newNoteOrScript'),
               icon: Icons.edit_note_rounded,
               color: AppTheme.warning,
               title: 'New Note or Script',
-              subtitle: 'Hooks, hashtags & scripts',
+              subtitle: 'Write a quick note or teleprompter script',
               onTap: () {
                 Navigator.pop(ctx);
-                showCreateNoteDialog(context, ref);
-              },
-            ),
-            _ActionTile(
-              icon: Icons.description_rounded,
-              color: AppTheme.primary,
-              title: 'Import Document',
-              subtitle: 'PDF, TXT & briefs',
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickDocuments(context, ref);
+                showCreateNoteDialog(context, ref, folderId: targetFolderId);
               },
             ),
           ],
@@ -115,6 +100,7 @@ void showVaultActionSheet(BuildContext context, WidgetRef ref) {
 
 class _ActionTile extends StatelessWidget {
   const _ActionTile({
+    super.key,
     required this.icon,
     required this.color,
     required this.title,
@@ -144,8 +130,106 @@ class _ActionTile extends StatelessWidget {
   }
 }
 
-Future<void> _pickMediaFiles(BuildContext context, WidgetRef ref) =>
-    importVideosToLibrary(context, ref);
+/// Unified file importer: accepts videos, photos, audios, and documents in one picker,
+/// automatically detects each file's type, displays exact counts, and uploads to R2 compression.
+Future<List<VaultItem>> importAllFilesToLibrary(
+  BuildContext context,
+  WidgetRef ref, {
+  String? folderId,
+}) async {
+  try {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const [
+        'mp4', 'mov', 'webm', 'mkv', 'm4v', '3gp', 'avi',
+        'png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'heif', 'svg',
+        'mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac', 'opus',
+        'pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'csv', 'pptx', 'xlsx', 'srt', 'vtt',
+      ],
+    );
+    if (picked.isEmpty) return const [];
+
+    final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
+    final itemsNotifier = ref.read(vaultItemsProvider.notifier);
+    final online = ref.read(outboxProvider).online;
+    final detectedTypes = [for (final f in picked) classifyLibraryFileType(f.name)];
+    var summary = LibraryImportDetectionSummary.fromTypes(detectedTypes, completed: 0, active: true);
+    ref.read(libraryImportBatchProvider.notifier).state = summary;
+
+    if (context.mounted) {
+      showInfo(context, 'Detected ${summary.breakdownLabel}');
+    }
+
+    final added = <VaultItem>[];
+    final failedNames = <String>[];
+    for (var i = 0; i < picked.length; i++) {
+      final file = picked[i];
+      final type = detectedTypes[i];
+      try {
+        final length = await file.length() ?? 0;
+        final path = file.path;
+        if (path != null && path.isNotEmpty && length > 0 && online) {
+          final uploaded = await itemsNotifier.addAndUploadCloudFile(
+            folderId: targetFolderId,
+            filename: file.name,
+            type: type,
+            localPath: path,
+            sizeBytes: length,
+            mimeType: _mimeFromFilename(file.name, type),
+            tags: [type.name, 'cloud-library'],
+          );
+          added.add(uploaded);
+        } else {
+          final item = await itemsNotifier.addItem(
+            folderId: targetFolderId,
+            name: file.name,
+            type: type,
+            localPath: path,
+            fileSizeBytes: length,
+            tags: [type.name, 'offline-saved'],
+          );
+          added.add(item);
+        }
+      } on ApiException catch (e) {
+        if (e.statusCode == 413 && context.mounted) {
+          _showStorageFullPrompt(context);
+          break;
+        }
+        failedNames.add(file.name);
+      } catch (_) {
+        failedNames.add(file.name);
+      }
+      summary = LibraryImportDetectionSummary.fromTypes(
+        detectedTypes,
+        completed: i + 1,
+        active: i + 1 < picked.length,
+      );
+      ref.read(libraryImportBatchProvider.notifier).state = summary;
+    }
+
+    ref.read(libraryImportBatchProvider.notifier).state = null;
+    if (added.isNotEmpty && context.mounted) {
+      final addedSummary = LibraryImportDetectionSummary.fromTypes([for (final a in added) a.type]);
+      showSuccess(
+        context,
+        online
+            ? 'Imported ${addedSummary.breakdownLabel} to cloud Library'
+            : 'Saved ${addedSummary.breakdownLabel} offline',
+      );
+    }
+    if (failedNames.isNotEmpty && context.mounted) {
+      showError(
+        context,
+        'Could not import ${failedNames.length} file${failedNames.length == 1 ? '' : 's'}: ${failedNames.take(2).join(', ')}',
+      );
+    }
+    return added;
+  } catch (e) {
+    ref.read(libraryImportBatchProvider.notifier).state = null;
+    if (context.mounted) showError(context, 'Failed to import files: ${errorText(e)}');
+    return const [];
+  }
+}
 
 /// Prompts to pick one or more audio/voice files and uploads them to Library's 2 GB R2 cloud.
 Future<List<VaultItem>> importAudioToLibrary(
@@ -378,66 +462,12 @@ Future<List<VaultItem>> importVideosToLibrary(
   }
 }
 
-Future<void> _pickDocuments(BuildContext context, WidgetRef ref) async {
-  try {
-    final result = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'csv', 'pptx', 'xlsx'],
-    );
-    if (result.isEmpty || !context.mounted) return;
-
-    final activeFolderId = ref.read(activeFolderIdProvider);
-    final itemsNotifier = ref.read(vaultItemsProvider.notifier);
-    final online = ref.read(outboxProvider).online;
-    var addedCount = 0;
-
-    for (final file in result) {
-      var size = 0;
-      if (file.path != null) {
-        try {
-          size = await XFile(file.path!).length();
-        } catch (_) {}
-      }
-      if (file.path != null && file.path!.isNotEmpty && size > 0 && online) {
-        try {
-          await itemsNotifier.addAndUploadCloudFile(
-            folderId: activeFolderId,
-            filename: file.name,
-            type: VaultItemType.document,
-            localPath: file.path!,
-            sizeBytes: size,
-            mimeType: _mimeFromFilename(file.name, VaultItemType.document),
-            tags: ['document', if (file.extension != null) file.extension!],
-          );
-        } on ApiException catch (e) {
-          if (e.statusCode == 413 && context.mounted) {
-            _showStorageFullPrompt(context);
-            break;
-          }
-          rethrow;
-        }
-      } else {
-        await itemsNotifier.addItem(
-          folderId: activeFolderId,
-          name: file.name,
-          type: VaultItemType.document,
-          localPath: file.path,
-          fileSizeBytes: size,
-          tags: ['document', if (file.extension != null) file.extension!],
-        );
-      }
-      addedCount++;
-    }
-
-    if (addedCount > 0 && context.mounted) {
-      showSuccess(context, 'Imported $addedCount document${addedCount > 1 ? 's' : ''}');
-    }
-  } catch (e) {
-    if (context.mounted) showError(context, 'Failed to import documents: ${errorText(e)}');
-  }
-}
-
-Future<void> showCreateFolderDialog(BuildContext context, WidgetRef ref, {VaultFolder? existing}) async {
+Future<void> showCreateFolderDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  VaultFolder? existing,
+  String? parentId,
+}) async {
   final isEdit = existing != null;
   final nameController = TextEditingController(text: existing?.name ?? '');
   const monochromeColor = 0xFF18181B;
@@ -498,7 +528,7 @@ Future<void> showCreateFolderDialog(BuildContext context, WidgetRef ref, {VaultF
           );
       if (context.mounted) showSuccess(context, 'Folder updated');
     } else {
-      final activeFolderId = ref.read(activeFolderIdProvider);
+      final activeFolderId = parentId ?? ref.read(activeFolderIdProvider);
       await ref.read(vaultFoldersProvider.notifier).createFolder(
             name: name,
             colorValue: monochromeColor,
@@ -509,16 +539,22 @@ Future<void> showCreateFolderDialog(BuildContext context, WidgetRef ref, {VaultF
   }
 }
 
-Future<void> showCreateNoteDialog(BuildContext context, WidgetRef ref, {VaultItem? existing}) async {
+Future<void> showCreateNoteDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  VaultItem? existing,
+  String? folderId,
+}) async {
   final isEdit = existing != null;
   final titleController = TextEditingController(text: existing?.name ?? '');
   final contentController = TextEditingController(text: existing?.noteContent ?? '');
-  final tagsController = TextEditingController(text: existing?.tags.join(', ') ?? '');
-  var selectedCategory = existing?.noteCategory ?? VaultNoteCategory.hook;
+  var selectedCategory = existing?.noteCategory == VaultNoteCategory.script
+      ? VaultNoteCategory.script
+      : VaultNoteCategory.general;
 
   final saved = await AppBottomSheet.show<bool>(
     context: context,
-    title: isEdit ? 'Edit Note' : 'Create Note / Hook / Script',
+    title: isEdit ? 'Edit Note / Script' : 'New Note or Script',
     icon: Icon(isEdit ? Icons.edit_note_rounded : Icons.note_add_rounded, color: AppTheme.primary, size: 24),
     actionsBuilder: (sheetCtx) => [
       OutlinedButton(
@@ -531,6 +567,7 @@ Future<void> showCreateNoteDialog(BuildContext context, WidgetRef ref, {VaultIte
       ),
       const SizedBox(width: 12),
       ElevatedButton(
+        key: const Key('library.note.saveBtn'),
         style: ElevatedButton.styleFrom(
           backgroundColor: AppTheme.primary,
           foregroundColor: Colors.white,
@@ -540,68 +577,94 @@ Future<void> showCreateNoteDialog(BuildContext context, WidgetRef ref, {VaultIte
           if (titleController.text.trim().isEmpty && contentController.text.trim().isEmpty) return;
           Navigator.pop(sheetCtx, true);
         },
-        child: Text(isEdit ? 'Save' : 'Create Note'),
+        child: Text(isEdit ? 'Save Changes' : 'Save'),
       ),
     ],
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Category', style: Theme.of(ctx).textTheme.labelMedium),
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: VaultNoteCategory.values.map((cat) {
-                final isSelected = selectedCategory == cat;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
+      builder: (ctx, setState) {
+        final isScript = selectedCategory == VaultNoteCategory.script;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
                   child: ChoiceChip(
-                    label: Text(cat.label),
-                    selected: isSelected,
-                    selectedColor: cat.color.withValues(alpha: 0.25),
-                    labelStyle: TextStyle(
-                      color: isSelected ? cat.color : AppTheme.textSecondary,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                      fontSize: 12,
+                    key: const Key('library.note.toggleNote'),
+                    avatar: Icon(
+                      Icons.sticky_note_2_rounded,
+                      size: 16,
+                      color: !isScript ? AppTheme.primary : AppTheme.textSecondary,
                     ),
-                    onSelected: (_) => setState(() => selectedCategory = cat),
+                    label: const Center(child: Text('Note')),
+                    selected: !isScript,
+                    showCheckmark: false,
+                    selectedColor: AppTheme.primary.withValues(alpha: 0.18),
+                    labelStyle: TextStyle(
+                      color: !isScript ? AppTheme.primary : AppTheme.textSecondary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    onSelected: (_) => setState(() => selectedCategory = VaultNoteCategory.general),
                   ),
-                );
-              }).toList(),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ChoiceChip(
+                    key: const Key('library.note.toggleScript'),
+                    avatar: Icon(
+                      Icons.description_rounded,
+                      size: 16,
+                      color: isScript ? AppTheme.success : AppTheme.textSecondary,
+                    ),
+                    label: const Center(child: Text('Script')),
+                    selected: isScript,
+                    showCheckmark: false,
+                    selectedColor: AppTheme.success.withValues(alpha: 0.18),
+                    labelStyle: TextStyle(
+                      color: isScript ? AppTheme.success : AppTheme.textSecondary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    onSelected: (_) => setState(() => selectedCategory = VaultNoteCategory.script),
+                  ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: titleController,
-            decoration: fieldDecoration('Title', hint: 'Title'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: contentController,
-            maxLines: 5,
-            decoration: fieldDecoration(
-              'Content / Script / Hooks',
-              hint: selectedCategory == VaultNoteCategory.hashtag
-                  ? '#reels #growth #creator'
-                  : 'Enter hooks, keywords, or script...',
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('library.note.titleField'),
+              controller: titleController,
+              decoration: fieldDecoration('Title (optional)', hint: isScript ? 'e.g. Reel Script #1' : 'e.g. Hook Ideas'),
             ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: tagsController,
-            decoration: fieldDecoration('Tags (comma-separated)', hint: 'tags'),
-          ),
-        ],
-      ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('library.note.bodyField'),
+              controller: contentController,
+              minLines: 8,
+              maxLines: 14,
+              autofocus: true,
+              textAlignVertical: TextAlignVertical.top,
+              decoration: fieldDecoration(
+                isScript ? 'Write your script...' : 'Write your note...',
+                hint: isScript
+                    ? 'Hook, body beats, and CTA for teleprompter or 2D studio...'
+                    : 'Drop notes, hooks, captions, or ideas here...',
+              ),
+            ),
+          ],
+        );
+      },
     ),
   );
 
   if (saved == true && context.mounted) {
-    final title = titleController.text.trim().isEmpty ? 'Untitled Note' : titleController.text.trim();
+    final fallbackTitle = selectedCategory == VaultNoteCategory.script ? 'Untitled Script' : 'Untitled Note';
     final content = contentController.text.trim();
-    final tags = splitList(tagsController.text);
+    final autoTitle = content.split('\n').first.trim();
+    final title = titleController.text.trim().isNotEmpty
+        ? titleController.text.trim()
+        : (autoTitle.isNotEmpty ? (autoTitle.length > 48 ? '${autoTitle.substring(0, 48)}...' : autoTitle) : fallbackTitle);
+    final tags = [selectedCategory == VaultNoteCategory.script ? 'script' : 'note'];
 
     if (isEdit) {
       await ref.read(vaultItemsProvider.notifier).updateItem(
@@ -612,18 +675,18 @@ Future<void> showCreateNoteDialog(BuildContext context, WidgetRef ref, {VaultIte
               tags: tags,
             ),
           );
-      if (context.mounted) showSuccess(context, 'Note updated');
+      if (context.mounted) showSuccess(context, 'Saved "$title"');
     } else {
-      final activeFolderId = ref.read(activeFolderIdProvider);
+      final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
       await ref.read(vaultItemsProvider.notifier).addItem(
-            folderId: activeFolderId,
+            folderId: targetFolderId,
             name: title,
             type: VaultItemType.note,
             noteContent: content,
             noteCategory: selectedCategory,
             tags: tags,
           );
-      if (context.mounted) showSuccess(context, 'Note "$title" saved');
+      if (context.mounted) showSuccess(context, '${selectedCategory.label} "$title" saved');
     }
   }
 }

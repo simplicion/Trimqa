@@ -1140,10 +1140,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.close_rounded, color: textSecondary),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
             ],
           ),
           const SizedBox(height: 6),

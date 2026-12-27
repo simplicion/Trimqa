@@ -390,7 +390,6 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                         ],
                       ),
                     ),
-                    IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
                   ],
                 ),
                 if (platforms.isNotEmpty) ...[
@@ -1263,7 +1262,6 @@ class _DayScheduleSheetState extends ConsumerState<DayScheduleSheet> {
                 icon: const Icon(Icons.add_rounded, size: 17),
                 label: const Text('Add'),
               ),
-              IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
             ],
           ),
           if (!isPastDate && dayActive.isNotEmpty && unautomatedPieces.isNotEmpty && templateAutomation != null) ...[
@@ -2452,7 +2450,6 @@ class _AddContentPieceSheetState extends ConsumerState<_AddContentPieceSheet> {
                 const Expanded(
                   child: Text('Add Calendar Content', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                 ),
-                IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context, false)),
               ],
             ),
             const SizedBox(height: 10),

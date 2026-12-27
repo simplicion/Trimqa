@@ -36,8 +36,8 @@ Future<void> showExportSheet(BuildContext context, StudioController c) async {
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
-    isDismissible: false,
-    enableDrag: false,
+    isDismissible: true,
+    enableDrag: true,
     backgroundColor: AppTheme.surface,
     builder: (_) => _ExportSheet(controller: c),
   );
@@ -176,37 +176,37 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
   Widget build(BuildContext context) {
     final e = c.export;
     final result = e?.result;
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    e == null
-                        ? 'Export'
-                        : result != null
-                        ? 'Export ready'
-                        : e.error != null
-                        ? 'Export failed'
-                        : 'Exporting',
-                    style: Theme.of(context).textTheme.titleLarge,
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && (e == null || result != null || e.error != null)) {
+          c.clearExport();
+        }
+      },
+      child: SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Center(child: AppSheetGrabHandle()),
+              SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      e == null
+                          ? 'Export'
+                          : result != null
+                          ? 'Export ready'
+                          : e.error != null
+                          ? 'Export failed'
+                          : 'Exporting',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
                   ),
-                ),
-                if (e == null || result != null || e.error != null)
-                  IconButton(
-                    onPressed: () {
-                      c.clearExport();
-                      Navigator.pop(context);
-                    },
-                    icon: Icon(Icons.close_rounded),
-                  ),
-              ],
-            ),
+                ],
+              ),
             SizedBox(height: 12),
             if (e == null)
               _ExportSettingsForm(c: c)
@@ -461,6 +461,7 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

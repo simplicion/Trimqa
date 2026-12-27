@@ -86,9 +86,36 @@ Future<void> showProjectSwitcherSheet(BuildContext context, WidgetRef ref) {
                 data: (list) => ListView(shrinkWrap: true, children: [
                   for (final Project p in list)
                     ListTile(
-                      leading: Icon(Icons.folder_rounded, size: 18, color: p.id == activeId ? AppTheme.primary : AppTheme.textMuted),
-                      title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${p.socialAccounts.length} social accounts · ${p.metrics.scheduledPosts} scheduled'),
+                      leading: Icon(
+                        p.isBillingPaused ? Icons.pause_circle_filled_rounded : Icons.folder_rounded,
+                        size: 18,
+                        color: p.isBillingPaused
+                            ? AppTheme.warning
+                            : (p.id == activeId ? AppTheme.primary : AppTheme.textMuted),
+                      ),
+                      title: Row(
+                        children: [
+                          Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                          if (p.isBillingPaused)
+                            Container(
+                              margin: const EdgeInsets.only(left: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppTheme.warning.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Paused',
+                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.warning),
+                              ),
+                            ),
+                        ],
+                      ),
+                      subtitle: Text(
+                        p.isBillingPaused
+                            ? 'Paused · Tap Pay on Subscription page (₹$kExtraProjectPriceInr/mo)'
+                            : '${p.socialAccounts.length} social accounts · ${p.metrics.scheduledPosts} scheduled',
+                      ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -110,19 +137,16 @@ Future<void> showProjectSwitcherSheet(BuildContext context, WidgetRef ref) {
             ),
             Builder(
               builder: (_) {
-                final atLimit = (projects.valueOrNull?.length ?? 0) >= kMaxProjectsPerUser;
+                final count = projects.valueOrNull?.length ?? 0;
+                final needsExtra = count >= kMaxProjectsPerUser;
                 return ListTile(
                   leading: Icon(
-                    atLimit ? Icons.lock_outline_rounded : Icons.add_circle_outline_rounded,
-                    color: atLimit ? AppTheme.textMuted : AppTheme.primary,
+                    Icons.add_circle_outline_rounded,
+                    color: AppTheme.primary,
                   ),
-                  title: Text(atLimit ? 'Project limit reached (2/2 max)' : 'New project'),
+                  title: Text(needsExtra ? 'Add Extra Project (₹$kExtraProjectPriceInr/mo)' : 'New project'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    if (atLimit) {
-                      showError(context, 'You can create a maximum of $kMaxProjectsPerUser projects per account.');
-                      return;
-                    }
                     context.push('/projects/new');
                   },
                 );

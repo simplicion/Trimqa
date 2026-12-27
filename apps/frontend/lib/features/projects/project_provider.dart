@@ -6,8 +6,10 @@ import '../../core/util/json.dart';
 import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 
-/// Strict maximum number of brand projects a single user account can create.
+/// Base number of projects included in the ₹1,499/mo Creator Plan.
+/// Extra projects can be added without limit at ₹650/month per project.
 const int kMaxProjectsPerUser = 2;
+const int kExtraProjectPriceInr = 650;
 
 /// Filter of the projects list screen (search + status chip).
 class ProjectFilter {
@@ -146,6 +148,11 @@ final projectMilestonesProvider = FutureProvider.autoDispose.family<List<Map<Str
   } catch (_) {
     return const [];
   }
+});
+
+/// Unified Master Calendar for a project (single timeline + campaign breakdown).
+final masterCalendarProvider = FutureProvider.autoDispose.family<Json, String>((ref, projectId) async {
+  return ref.watch(socialApiProvider).getMasterCalendar(projectId);
 });
 
 /// Captured social leads for a project (used by Home Leads card and LeadsScreen).

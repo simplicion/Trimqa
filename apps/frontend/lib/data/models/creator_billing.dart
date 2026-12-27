@@ -1,5 +1,53 @@
 import '../../core/util/json.dart';
 
+/// Per-project billing slot summary returned by `/billing/status` and `/projects`.
+class ProjectBillingInfo {
+  const ProjectBillingInfo({
+    required this.projectId,
+    required this.name,
+    this.slotIndex = 0,
+    this.slotKind = 'base',
+    this.status = 'active',
+    this.isActive = true,
+    this.isPaused = false,
+    this.pauseReason,
+    this.extraAccessExpiresAt,
+    this.monthlyPriceInr = 0,
+    this.canSelectForPayment = false,
+  });
+
+  final String projectId;
+  final String name;
+  final int slotIndex;
+  final String slotKind; // 'base' | 'extra'
+  final String status; // 'active' | 'paused'
+  final bool isActive;
+  final bool isPaused;
+  final String? pauseReason; // 'BASE_PLAN_EXPIRED' | 'EXTRA_PROJECT_UNPAID'
+  final DateTime? extraAccessExpiresAt;
+  final int monthlyPriceInr;
+  final bool canSelectForPayment;
+
+  bool get isExtra => slotKind == 'extra';
+
+  factory ProjectBillingInfo.fromJson(Json j) {
+    final active = jBool(j['isActive'], jStr(j['status']) != 'paused');
+    return ProjectBillingInfo(
+      projectId: jStrOr(j['projectId'], ''),
+      name: jStrOr(j['name'], 'Untitled Project'),
+      slotIndex: jInt(j['slotIndex']) ?? 0,
+      slotKind: jStrOr(j['slotKind'], 'base'),
+      status: jStrOr(j['status'], active ? 'active' : 'paused'),
+      isActive: active,
+      isPaused: jBool(j['isPaused'], !active),
+      pauseReason: jStr(j['pauseReason']),
+      extraAccessExpiresAt: jDate(j['extraAccessExpiresAt']),
+      monthlyPriceInr: jInt(j['monthlyPriceInr']) ?? 0,
+      canSelectForPayment: jBool(j['canSelectForPayment']),
+    );
+  }
+}
+
 /// Billing and entitlement status for 180 Social Studio Creator plan.
 class CreatorBillingStatus {
   const CreatorBillingStatus({
@@ -15,6 +63,13 @@ class CreatorBillingStatus {
     this.planName,
     this.dailyRate = 54.0,
     this.monthlyRate = 1499.0,
+    this.baseIncludedProjects = 2,
+    this.extraProjectPriceInr = 650,
+    this.unclaimedExtraSlotsCount = 0,
+    this.pausedExtraProjectsCount = 0,
+    this.activeExtraProjectsCount = 0,
+    this.totalReactivateAllInr = 0,
+    this.projectsBilling = const [],
     this.cancelAtPeriodEnd = false,
     this.cancelledAt,
     this.lockReason,
@@ -33,6 +88,13 @@ class CreatorBillingStatus {
   final String? planName;
   final double dailyRate;
   final double monthlyRate;
+  final int baseIncludedProjects;
+  final int extraProjectPriceInr;
+  final int unclaimedExtraSlotsCount;
+  final int pausedExtraProjectsCount;
+  final int activeExtraProjectsCount;
+  final int totalReactivateAllInr;
+  final List<ProjectBillingInfo> projectsBilling;
   final bool cancelAtPeriodEnd;
   final DateTime? cancelledAt;
   final String? lockReason;
@@ -54,6 +116,13 @@ class CreatorBillingStatus {
       planName: jStr(j['planName']),
       dailyRate: (j['dailyRate'] as num?)?.toDouble() ?? 54.0,
       monthlyRate: (j['monthlyRate'] as num?)?.toDouble() ?? 1499.0,
+      baseIncludedProjects: jInt(j['baseIncludedProjects']) ?? 2,
+      extraProjectPriceInr: jInt(j['extraProjectPriceInr']) ?? 650,
+      unclaimedExtraSlotsCount: jInt(j['unclaimedExtraSlotsCount']) ?? 0,
+      pausedExtraProjectsCount: jInt(j['pausedExtraProjectsCount']) ?? 0,
+      activeExtraProjectsCount: jInt(j['activeExtraProjectsCount']) ?? 0,
+      totalReactivateAllInr: jInt(j['totalReactivateAllInr']) ?? 0,
+      projectsBilling: jList(j['projectsBilling'], ProjectBillingInfo.fromJson),
       cancelAtPeriodEnd: jBool(j['cancelAtPeriodEnd']),
       cancelledAt: jDate(j['cancelledAt']),
       lockReason: jStr(j['lockReason']),
@@ -84,6 +153,8 @@ class CreatorCheckoutResult {
     this.title = '',
     this.type = 'monthly',
     this.days = 30,
+    this.checkoutKind = 'base',
+    this.projectIds = const [],
   });
 
   final String checkoutUrl;
@@ -94,6 +165,8 @@ class CreatorCheckoutResult {
   final String title;
   final String type;
   final int days;
+  final String checkoutKind;
+  final List<String> projectIds;
 
   factory CreatorCheckoutResult.fromJson(Json j) {
     return CreatorCheckoutResult(
@@ -105,6 +178,8 @@ class CreatorCheckoutResult {
       title: jStrOr(j['title'], ''),
       type: jStrOr(j['type'], 'monthly'),
       days: jInt(j['days']) ?? 30,
+      checkoutKind: jStrOr(j['checkoutKind'], 'base'),
+      projectIds: jStrList(j['projectIds']),
     );
   }
 }

@@ -217,10 +217,6 @@ class _AiInboxSettingsSheetState extends ConsumerState<AiInboxSettingsSheet> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.pop(context),
-                  ),
                 ],
               ),
               const SizedBox(height: 12),

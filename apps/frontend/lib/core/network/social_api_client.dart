@@ -891,6 +891,25 @@ class SocialApi {
   Future<Json> deleteLibraryCloudAsset(String assetId) =>
       _api.delete('$base/library/assets/$assetId');
 
+  Future<Json> startLibraryUrlImport({
+    required String url,
+    String? projectId,
+    String? folderId,
+    bool extractAudio = false,
+  }) =>
+      _api.post(
+        '$base/library/import-url',
+        body: compact({
+          'url': url,
+          'projectId': projectId,
+          'folderId': folderId,
+          'extractAudio': extractAudio,
+        }),
+      );
+
+  Future<Json> getLibraryUrlImportJob(String jobId) =>
+      _api.get('$base/library/import-url/${Uri.encodeComponent(jobId)}');
+
 
   // ── AI inbox per account ──
   Future<List<AiInboxAccount>> aiInboxSettings({String? projectId}) async {
@@ -1163,18 +1182,29 @@ class SocialApi {
     return await _api.get('$base/billing/plans');
   }
 
-  /// Creates a checkout session via 180 Pay for either monthly subscription or daily recharge.
+  /// Creates a checkout session via 180 Pay for base plan, extra project reactivation, or a new extra slot.
   Future<CreatorCheckoutResult> createBillingCheckout({
-    required String type,
+    String type = 'monthly',
     int? days,
     String? returnUrl,
+    String? checkoutKind,
+    List<String>? projectIds,
+    int? slotCount,
   }) async {
     final r = await _api.post('$base/billing/checkout', body: compact({
       'type': type,
       'days': days,
       'returnUrl': returnUrl,
+      'checkoutKind': checkoutKind,
+      'projectIds': projectIds,
+      'slotCount': slotCount,
     }));
     return CreatorCheckoutResult.fromJson(r);
+  }
+
+  /// Unified Master Project Calendar endpoint (aggregates primary calendar + Trend Lab batches).
+  Future<Json> getMasterCalendar(String projectId) async {
+    return await _api.get('$base/projects/$projectId/master-calendar');
   }
 
   /// Verifies a 180 Pay checkout session with the backend after checkout completion.

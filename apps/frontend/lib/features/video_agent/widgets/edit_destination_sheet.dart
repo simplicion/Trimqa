@@ -66,10 +66,6 @@ Future<void> showEditDestinationSheet(
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.close_rounded, color: textSecondary),
-                onPressed: () => Navigator.of(ctx).pop(),
-              ),
             ],
           ),
           const SizedBox(height: 4),

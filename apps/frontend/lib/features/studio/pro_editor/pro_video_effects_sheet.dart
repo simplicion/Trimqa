@@ -157,10 +157,6 @@ class _ProEffectsSheetState extends State<_ProEffectsSheet> with SingleTickerPro
                             ),
                     child: const Text('Clear All'),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Color(0xFFA1A1AA)),
-                    onPressed: () => Navigator.pop(context),
-                  ),
                 ],
               ),
             ),

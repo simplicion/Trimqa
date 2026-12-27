@@ -16,6 +16,7 @@ import { getPublisher } from '../adapters/registry';
 import type { MediaItem, PublishFormat, PublishInput } from '../adapters/types';
 import { PublishPlatform, intEnv, isPlatformConfigured, isSimulationMode, normalizePlatform, requireAppCredentials, credentialEnvNames } from './config';
 import { PublishError, isPublishError, toPublishError } from './errors';
+import { ProjectPausedBillingError, assertProjectActiveForBilling } from '../project-billing-entitlement';
 import { getDb, guessMime, isPdfUrl, isVideoUrl, timing } from './http';
 import { hasPublishMediaUploader, normalizePublishInputMedia } from './social-media-normalizer';
 import { SocialTokenVault } from './token-vault';
@@ -237,6 +238,22 @@ export class PublishDispatcher {
         if (!post) throw new PublishError('NOT_FOUND', 'Post not found');
 
         const project = post.projectId ? await db.project.findFirst({ where: { id: post.projectId, userId: opts.userId } }) : null;
+        if (post.projectId) {
+            try {
+                await assertProjectActiveForBilling(db, opts.userId, post.projectId);
+            } catch (err: any) {
+                if (err instanceof ProjectPausedBillingError || err?.code === 'PROJECT_PAUSED_BILLING') {
+                    if (opts.claimed && typeof db.socialPost?.update === 'function') {
+                        await db.socialPost.update({ where: { id: post.id }, data: { publishLeaseUntil: null } }).catch(() => {});
+                    }
+                    throw new PublishError('PROJECT_PAUSED_BILLING', err.message, {
+                        retryable: false,
+                        details: err.details,
+                    });
+                }
+                throw err;
+            }
+        }
         if (projectRequiresApproval(project) && !isPostApproved(post)) {
             throw new PublishError('APPROVAL_REQUIRED', 'This project requires approval before publishing; the post has not been approved.');
         }

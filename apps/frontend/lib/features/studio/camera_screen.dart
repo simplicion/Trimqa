@@ -936,8 +936,8 @@ Future<void> showPostShootClipSheet(
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
-    isDismissible: false,
-    enableDrag: false,
+    isDismissible: true,
+    enableDrag: true,
     backgroundColor: Colors.transparent,
     builder: (sheetCtx) {
       bool busyNext = false;
@@ -1174,10 +1174,6 @@ class _ClipSaveOptionsSheetState extends State<_ClipSaveOptionsSheet> {
                   label: widget.displayDuration,
                   icon: Icons.timer_outlined,
                   color: AppTheme.primary,
-                ),
-                IconButton(
-                  icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                  onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),

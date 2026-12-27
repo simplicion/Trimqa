@@ -370,10 +370,6 @@ class _Ai2dCreatorSheetState extends ConsumerState<Ai2dCreatorSheet> {
                         ),
                       ),
                       const AppInfoButton(topicId: 'studio_workflow'),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                        onPressed: _generating ? null : () => Navigator.of(context).pop(),
-                      ),
                     ],
                   ),
                 ],

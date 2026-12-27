@@ -55,10 +55,6 @@ class _ProTemplatesSheet extends StatelessWidget {
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Color(0xFFA1A1AA)),
-                    onPressed: () => Navigator.pop(context),
-                  ),
                 ],
               ),
             ),

@@ -397,10 +397,6 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
                 Icon(Icons.auto_fix_high_rounded, color: AppTheme.primary),
                 const SizedBox(width: 8),
                 Expanded(child: Text('Draft a Post', style: Theme.of(ctx).textTheme.titleLarge)),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
               ],
             ),
             const SizedBox(height: 12),

@@ -364,7 +364,8 @@ test('security: upload-direct blocks unauthenticated/unsigned PUT and accepts va
     // Public plans remain accessible without auth
     const plans = await httpCall('GET', '/api/v1/social-media/billing/plans');
     assert.equal(plans.status, 200);
-    assert.equal(plans.json.plans.length, 2);
+    assert.equal(plans.json.plans.length, 3);
+    assert.equal(plans.json.plans.some((p: any) => p.id === 'extra_project_monthly' && p.price === 650), true);
     assert.ok(os.platform().length > 0);
 });
 

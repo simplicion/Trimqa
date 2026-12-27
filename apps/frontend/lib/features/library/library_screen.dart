@@ -289,20 +289,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
             leading: Icon(Icons.note_add_rounded, color: AppTheme.accent),
-            title: const Text('Add Note'),
+            title: const Text('Add Note or Script'),
             onTap: () {
               Navigator.pop(ctx);
-              ref.read(activeFolderIdProvider.notifier).state = folder.id;
-              showCreateNoteDialog(context, ref);
+              showCreateNoteDialog(context, ref, folderId: folder.id);
             },
           ),
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-            leading: Icon(Icons.video_library_rounded, color: AppTheme.success),
-            title: const Text('Add Video'),
+            leading: Icon(Icons.upload_file_rounded, color: AppTheme.success),
+            title: const Text('Import Files'),
             onTap: () {
               Navigator.pop(ctx);
-              importVideosToLibrary(context, ref, folderId: folder.id);
+              importAllFilesToLibrary(context, ref, folderId: folder.id);
             },
           ),
           ListTile(
@@ -656,6 +655,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     ),
                     const SizedBox(height: 8),
                     const _LibraryStorageQuotaBar(),
+                    const _LibraryBackgroundActivityBanner(),
                     const SizedBox(height: 10),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -724,25 +724,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         infoTopicId: 'library_workspace',
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             _CountBadge(count: folders.length),
-                            const SizedBox(width: 6),
-                            TextButton(
+                            const SizedBox(width: 8),
+                            _SectionActionPill(
                               key: const Key('library.folders.selectBtn'),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                foregroundColor: AppTheme.accent,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                minimumSize: const Size(0, 28),
-                              ),
-                              onPressed: () => setState(() {
+                              label: _selectingFolders ? 'Done' : 'Select',
+                              active: _selectingFolders,
+                              onTap: () => setState(() {
                                 _selectingFolders = !_selectingFolders;
                                 if (!_selectingFolders) _selectedFolderIds.clear();
                               }),
-                              child: Text(
-                                _selectingFolders ? 'Done' : 'Select',
-                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                              ),
                             ),
                           ],
                         ),
@@ -823,26 +816,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         title: 'Files & Scripts',
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             _CountBadge(count: items.length),
                             if (items.isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              TextButton(
+                              const SizedBox(width: 8),
+                              _SectionActionPill(
                                 key: const Key('library.items.selectBtn'),
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  foregroundColor: AppTheme.accent,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  minimumSize: const Size(0, 28),
-                                ),
-                                onPressed: () => setState(() {
+                                label: _selectingItems ? 'Done' : 'Select',
+                                active: _selectingItems,
+                                onTap: () => setState(() {
                                   _selectingItems = !_selectingItems;
                                   if (!_selectingItems) _selectedItemIds.clear();
                                 }),
-                                child: Text(
-                                  _selectingItems ? 'Done' : 'Select',
-                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                                ),
                               ),
                             ],
                           ],
@@ -1072,82 +1058,107 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
         ),
         actions: [
           if (items.isNotEmpty)
-            TextButton(
-              key: const Key('library.folder.selectBtn'),
-              onPressed: () => setState(() {
-                _selecting = !_selecting;
-                if (!_selecting) _selectedIds.clear();
-              }),
-              child: Text(_selecting ? 'Done' : 'Select'),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Center(
+                child: _SectionActionPill(
+                  key: const Key('library.folder.selectBtn'),
+                  label: _selecting ? 'Done' : 'Select',
+                  active: _selecting,
+                  onTap: () => setState(() {
+                    _selecting = !_selecting;
+                    if (!_selecting) _selectedIds.clear();
+                  }),
+                ),
+              ),
             ),
         ],
       ),
-      body: items.isEmpty
-          ? Center(
-              child: EmptyView(
-                icon: Icons.folder_open_rounded,
-                title: 'Folder is empty',
-                message: 'Shoot takes or add notes into this folder.',
-                actionLabel: folder != null ? 'Shoot with Teleprompter' : null,
-                onAction: folder != null ? () => widget.onShootFolder(folder) : null,
-              ),
-            )
-          : Column(
-              children: [
-                if (_selecting)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(AppSpacing.md, 4, AppSpacing.md, 4),
-                    child: _BulkSelectionBar(
-                      selectAllKey: const Key('library.folder.selectAllBtn'),
-                      deleteKey: const Key('library.folder.deleteSelectedBtn'),
-                      selectedCount: selectedVisibleCount,
-                      totalCount: items.length,
-                      onToggleSelectAll: () {
-                        final visibleIds = {for (final it in items) it.id};
-                        final allSelected = visibleIds.every(_selectedIds.contains);
-                        setState(() {
-                          if (allSelected) {
-                            _selectedIds.removeAll(visibleIds);
-                          } else {
-                            _selectedIds.addAll(visibleIds);
-                          }
-                        });
-                      },
-                      onDelete: () => _deleteSelected(items),
+      body: Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            child: _LibraryBackgroundActivityBanner(),
+          ),
+          Expanded(
+            child: items.isEmpty
+                ? Center(
+                    child: EmptyView(
+                      icon: Icons.folder_open_rounded,
+                      title: 'Folder is empty',
+                      message: 'Import files, paste a link, or add a note/script.',
+                      actionLabel: folder != null ? 'Shoot with Teleprompter' : null,
+                      onAction: folder != null ? () => widget.onShootFolder(folder) : null,
                     ),
+                  )
+                : Column(
+                    children: [
+                      if (_selecting)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(AppSpacing.md, 4, AppSpacing.md, 4),
+                          child: _BulkSelectionBar(
+                            selectAllKey: const Key('library.folder.selectAllBtn'),
+                            deleteKey: const Key('library.folder.deleteSelectedBtn'),
+                            selectedCount: selectedVisibleCount,
+                            totalCount: items.length,
+                            onToggleSelectAll: () {
+                              final visibleIds = {for (final it in items) it.id};
+                              final allSelected = visibleIds.every(_selectedIds.contains);
+                              setState(() {
+                                if (allSelected) {
+                                  _selectedIds.removeAll(visibleIds);
+                                } else {
+                                  _selectedIds.addAll(visibleIds);
+                                }
+                              });
+                            },
+                            onDelete: () => _deleteSelected(items),
+                          ),
+                        ),
+                      Expanded(
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xxl),
+                          itemCount: items.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (_, i) {
+                            final item = items[i];
+                            final isSelected = _selectedIds.contains(item.id);
+                            return _VaultItemTile(
+                              item: item,
+                              selecting: _selecting,
+                              selected: isSelected || item.id == widget.highlightItemId,
+                              onTap: () {
+                                if (_selecting) {
+                                  setState(() {
+                                    if (isSelected) {
+                                      _selectedIds.remove(item.id);
+                                    } else {
+                                      _selectedIds.add(item.id);
+                                    }
+                                  });
+                                } else {
+                                  widget.onOpenItem(item);
+                                }
+                              },
+                              onLongPress: () => widget.onHoldItem(item),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                Expanded(
-                  child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm, AppSpacing.md, AppSpacing.xxl),
-                    itemCount: items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (_, i) {
-                      final item = items[i];
-                      final isSelected = _selectedIds.contains(item.id);
-                      return _VaultItemTile(
-                        item: item,
-                        selecting: _selecting,
-                        selected: isSelected || item.id == widget.highlightItemId,
-                        onTap: () {
-                          if (_selecting) {
-                            setState(() {
-                              if (isSelected) {
-                                _selectedIds.remove(item.id);
-                              } else {
-                                _selectedIds.add(item.id);
-                              }
-                            });
-                          } else {
-                            widget.onOpenItem(item);
-                          }
-                        },
-                        onLongPress: () => widget.onHoldItem(item),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'library.folder.fab',
+        elevation: 0,
+        icon: const Icon(Icons.add_rounded, size: 20),
+        label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+        backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        onPressed: () => showVaultActionSheet(context, ref, targetFolderId: widget.folderId),
+      ),
     );
   }
 }
@@ -1215,7 +1226,9 @@ class _CountBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      height: 26,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: AppTheme.surfaceElevated,
         borderRadius: BorderRadius.circular(8),
@@ -1224,10 +1237,193 @@ class _CountBadge extends StatelessWidget {
       child: Text(
         '$count',
         style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
           color: AppTheme.textSecondary,
         ),
+      ),
+    );
+  }
+}
+
+class _SectionActionPill extends StatelessWidget {
+  const _SectionActionPill({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: active ? AppTheme.primary.withValues(alpha: 0.14) : AppTheme.surfaceElevated,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          height: 26,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: active ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.border,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: active ? AppTheme.primary : AppTheme.accent,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LibraryBackgroundActivityBanner extends ConsumerWidget {
+  const _LibraryBackgroundActivityBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final batch = ref.watch(libraryImportBatchProvider);
+    final urlJobs = ref.watch(libraryUrlDownloadsProvider);
+    final uploadProgress = ref.watch(libraryUploadProgressProvider);
+
+    if (batch == null && urlJobs.isEmpty && uploadProgress.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (batch != null)
+            Container(
+              key: const Key('library.importBatchBanner'),
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.upload_file_rounded, size: 15, color: AppTheme.primary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Importing ${batch.total} file${batch.total == 1 ? '' : 's'} (${batch.completed}/${batch.total})',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    batch.breakdownLabel,
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+                  ),
+                  if (batch.total > 0) ...[
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: (batch.completed / batch.total).clamp(0.05, 1.0),
+                        minHeight: 4,
+                        backgroundColor: AppTheme.borderSubtle,
+                        color: AppTheme.primary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          for (final job in urlJobs)
+            Container(
+              key: Key('library.urlJobBanner.${job.jobId}'),
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: (job.status == 'failed'
+                        ? AppTheme.error
+                        : job.status == 'completed'
+                            ? AppTheme.success
+                            : AppTheme.accent)
+                    .withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: (job.status == 'failed'
+                          ? AppTheme.error
+                          : job.status == 'completed'
+                              ? AppTheme.success
+                              : AppTheme.accent)
+                      .withValues(alpha: 0.38),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        job.status == 'failed'
+                            ? Icons.error_outline_rounded
+                            : job.status == 'completed'
+                                ? Icons.check_circle_rounded
+                                : Icons.downloading_rounded,
+                        size: 16,
+                        color: job.status == 'failed'
+                            ? AppTheme.error
+                            : job.status == 'completed'
+                                ? AppTheme.success
+                                : AppTheme.accent,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          job.stage,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                        ),
+                      ),
+                      Text(
+                        '${job.progress}%',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                  if (job.isRunning) ...[
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: (job.progress / 100.0).clamp(0.05, 1.0),
+                        minHeight: 4,
+                        backgroundColor: AppTheme.borderSubtle,
+                        color: AppTheme.accent,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

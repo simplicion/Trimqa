@@ -185,7 +185,12 @@ for (const bot of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'GPTBot', 'ClaudeBot
 }
 
 const aiCatalog = JSON.parse(fs.readFileSync(path.join(distDir, '.well-known/ai-catalog.json'), 'utf8'));
-check(aiCatalog.pricing?.amount === 1499 && aiCatalog.pricing?.maxProjectsPerAccount === 2, 'ai-catalog.json pricing & 2-project parity');
+check(
+  aiCatalog.pricing?.amount === 1499 &&
+    aiCatalog.pricing?.maxProjectsPerAccount === 2 &&
+    aiCatalog.pricing?.extraProjectAmount === 650,
+  'ai-catalog.json pricing & 2-project + ₹650 extra parity',
+);
 
 const ogSize = fs.statSync(path.join(distDir, 'og-image.png')).size;
 check(ogSize > 10_000, `High-DPI og-image.png size valid (${ogSize} bytes)`);

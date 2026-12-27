@@ -283,10 +283,6 @@ class _ProTextStudioSheetState extends State<_ProTextStudioSheet> {
                         Navigator.pop(context);
                       },
                     ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Color(0xFFA1A1AA)),
-                    onPressed: () => Navigator.pop(context),
-                  ),
                 ],
               ),
             ),

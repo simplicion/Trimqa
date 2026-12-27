@@ -438,4 +438,97 @@ export class ContentCalendarService {
         await this.recalculateCalendarCounts(calendarId);
         return { deleted: true, id: existing.id };
     }
+
+    /**
+     * Unified Master Project Calendar view: presents ONE timeline per Project backed by the primary calendar
+     * (and any Trend Lab batches), with collision detection when multiple pieces land on the same day & platform.
+     */
+    static async getMasterCalendar(projectId: string, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        await this.assertOwnedProject(String(projectId), userId);
+        const db = getDb();
+
+        const calendars: any[] = await db.contentCalendar.findMany({
+            where: { userId, projectId: String(projectId) },
+            orderBy: { createdAt: 'desc' },
+        });
+
+        const parsedCalendars = calendars.map((c: any) => {
+            let meta = c.metadata || {};
+            if (typeof meta === 'string') {
+                try { meta = JSON.parse(meta); } catch { meta = {}; }
+            }
+            return { ...c, metadata: meta, _id: c.id };
+        });
+
+        const primaryCalendar =
+            parsedCalendars.find((c: any) => c.metadata?.kind !== 'trend_lab' && c.name !== 'Trend Lab' && c.status !== 'failed') ||
+            parsedCalendars[0] ||
+            null;
+
+        const calendarIds = parsedCalendars.map((c: any) => c.id);
+        const rawPieces: any[] = calendarIds.length
+            ? await db.calendarContentPiece.findMany({
+                  where: { calendarId: { in: calendarIds }, userId },
+                  orderBy: { dateScheduled: 'asc' },
+                  take: 500,
+              })
+            : [];
+
+        const calById = new Map<string, any>(parsedCalendars.map((c: any) => [String(c.id), c]));
+        const slotKeys = new Map<string, number>();
+        for (const p of rawPieces) {
+            if (!p.dateScheduled) continue;
+            const day = new Date(p.dateScheduled).toISOString().slice(0, 10);
+            const plat = String(p.platform || 'multi').toLowerCase().trim();
+            const key = `${day}::${plat}`;
+            slotKeys.set(key, (slotKeys.get(key) || 0) + 1);
+        }
+
+        const pieces = rawPieces.map((p: any) => {
+            const parent = calById.get(String(p.calendarId));
+            const day = p.dateScheduled ? new Date(p.dateScheduled).toISOString().slice(0, 10) : null;
+            const plat = String(p.platform || 'multi').toLowerCase().trim();
+            const slotCollision = Boolean(day && (slotKeys.get(`${day}::${plat}`) || 0) > 1);
+
+            let tags: any[] = [];
+            if (p.hashtagsResearched) {
+                if (typeof p.hashtagsResearched === 'string') {
+                    try { tags = JSON.parse(p.hashtagsResearched); } catch { tags = p.hashtagsResearched.split(',').map((s: string) => s.trim()); }
+                } else if (Array.isArray(p.hashtagsResearched)) {
+                    tags = p.hashtagsResearched;
+                }
+            }
+
+            return expandAutopilotFields({
+                ...p,
+                _id: p.id,
+                campaignId: p.calendarId,
+                campaignName: parent?.name || 'Content Calendar',
+                campaignKind: parent?.metadata?.kind || 'primary',
+                slotCollision,
+                hashtags: tags,
+                engagementTarget: {
+                    estimatedImpressions: p.engagementTargetEstimatedImpressions || 0,
+                    estimatedEngagementPercent: p.engagementTargetEstimatedEngagementPercent || 0,
+                },
+            });
+        });
+
+        return {
+            projectId: String(projectId),
+            primaryCalendar,
+            campaigns: parsedCalendars.map((c: any) => ({
+                id: c.id,
+                name: c.name,
+                kind: c.metadata?.kind || 'primary',
+                status: c.status,
+                totalPieces: c.totalPieces,
+                startDate: c.startDate,
+                endDate: c.endDate,
+            })),
+            pieces,
+            totalPieces: pieces.length,
+        };
+    }
 }

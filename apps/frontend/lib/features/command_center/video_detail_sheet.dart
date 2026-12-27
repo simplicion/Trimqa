@@ -299,10 +299,6 @@ class _VideoDetailSheetState extends ConsumerState<VideoDetailSheet> {
                           icon: Icon(Icons.open_in_new_rounded, size: 19, color: AppTheme.textSecondary),
                           onPressed: () => _openProfile(permalink),
                         ),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
                     ],
                   ),
                 ],

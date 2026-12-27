@@ -135,8 +135,8 @@ void main() {
     await tester.tap(find.text('Apply (4)'));
     await settle(tester);
 
-    // Close DraftPostSheet
-    await tester.tap(find.byIcon(Icons.close_rounded).last);
+    // Close DraftPostSheet by dragging down
+    await tester.drag(find.byType(DraftPostSheet), const Offset(0, 600));
     await settle(tester);
 
     // 2. Check My Content -> Bottom Sheet -> Score & Improve Hook Before/After

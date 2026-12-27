@@ -9,7 +9,9 @@
     "currency": "INR",
     "interval": "month",
     "trialDays": 3,
-    "maxProjectsPerAccount": 2
+    "maxProjectsPerAccount": 2,
+    "extraProjectAmount": 650,
+    "extraProjectCurrency": "INR"
   },
   "resources": [
     { "path": "/", "type": "landing" },

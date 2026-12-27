@@ -11,6 +11,7 @@ import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/services/media_upload_service.dart';
 import '../../core/storage/clip_store.dart';
+import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../auth/auth_provider.dart';
 import '../projects/project_provider.dart';
@@ -602,3 +603,236 @@ class LibraryNavigationTarget {
 }
 
 final pendingLibraryTargetProvider = StateProvider<LibraryNavigationTarget?>((ref) => null);
+
+/// Classifies any local filename into a Library asset type automatically.
+VaultItemType classifyLibraryFileType(String filename) {
+  final lower = filename.toLowerCase().trim();
+  final dot = lower.lastIndexOf('.');
+  final ext = dot >= 0 ? lower.substring(dot) : '';
+  const videoExts = {'.mp4', '.mov', '.webm', '.mkv', '.m4v', '.3gp', '.avi'};
+  const audioExts = {'.mp3', '.m4a', '.wav', '.aac', '.ogg', '.flac', '.opus'};
+  const imageExts = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.heic', '.heif'};
+  if (videoExts.contains(ext)) return VaultItemType.video;
+  if (audioExts.contains(ext)) return VaultItemType.audio;
+  if (imageExts.contains(ext)) return VaultItemType.image;
+  return VaultItemType.document;
+}
+
+class LibraryImportDetectionSummary {
+  const LibraryImportDetectionSummary({
+    this.videos = 0,
+    this.audios = 0,
+    this.images = 0,
+    this.documents = 0,
+    this.completed = 0,
+    this.total = 0,
+    this.active = false,
+  });
+
+  final int videos;
+  final int audios;
+  final int images;
+  final int documents;
+  final int completed;
+  final int total;
+  final bool active;
+
+  factory LibraryImportDetectionSummary.fromTypes(
+    Iterable<VaultItemType> types, {
+    int completed = 0,
+    bool active = false,
+  }) {
+    var v = 0, a = 0, im = 0, d = 0;
+    for (final t in types) {
+      switch (t) {
+        case VaultItemType.video:
+          v++;
+        case VaultItemType.audio:
+          a++;
+        case VaultItemType.image:
+          im++;
+        case VaultItemType.document:
+        case VaultItemType.note:
+          d++;
+      }
+    }
+    final total = v + a + im + d;
+    return LibraryImportDetectionSummary(
+      videos: v,
+      audios: a,
+      images: im,
+      documents: d,
+      completed: completed,
+      total: total,
+      active: active,
+    );
+  }
+
+  String get breakdownLabel =>
+      '$videos video${videos == 1 ? '' : 's'} · $audios audio · $images image${images == 1 ? '' : 's'} · $documents doc${documents == 1 ? '' : 's'}';
+}
+
+final libraryImportBatchProvider = StateProvider<LibraryImportDetectionSummary?>((ref) => null);
+
+class LibraryUrlDownloadTask {
+  const LibraryUrlDownloadTask({
+    required this.jobId,
+    required this.url,
+    required this.status,
+    required this.progress,
+    required this.stage,
+    this.extractAudio = false,
+    this.error,
+  });
+
+  final String jobId;
+  final String url;
+  final String status; // queued | downloading | processing | completed | failed
+  final int progress;
+  final String stage;
+  final bool extractAudio;
+  final String? error;
+
+  bool get isRunning => status == 'queued' || status == 'downloading' || status == 'processing';
+
+  LibraryUrlDownloadTask copyWith({
+    String? status,
+    int? progress,
+    String? stage,
+    String? error,
+  }) =>
+      LibraryUrlDownloadTask(
+        jobId: jobId,
+        url: url,
+        status: status ?? this.status,
+        progress: progress ?? this.progress,
+        stage: stage ?? this.stage,
+        extractAudio: extractAudio,
+        error: error ?? this.error,
+      );
+}
+
+final libraryUrlDownloadsProvider =
+    StateNotifierProvider<LibraryUrlDownloadsNotifier, List<LibraryUrlDownloadTask>>(
+  (ref) => LibraryUrlDownloadsNotifier(ref),
+);
+
+class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadTask>> {
+  LibraryUrlDownloadsNotifier(this._ref) : super(const []);
+  final Ref _ref;
+  final Set<String> _polling = <String>{};
+
+  Future<void> startDownload({
+    required String url,
+    String? folderId,
+    bool extractAudio = false,
+  }) async {
+    final socialApi = _ref.read(socialApiProvider);
+    final projectId = _ref.read(activeProjectProvider).valueOrNull?.id;
+    final res = await socialApi.startLibraryUrlImport(
+      url: url,
+      projectId: projectId,
+      folderId: folderId,
+      extractAudio: extractAudio,
+    );
+    final rawJob = res['job'] is Map ? Map<String, dynamic>.from(res['job'] as Map) : <String, dynamic>{};
+    final jobId = rawJob['id']?.toString() ?? 'url_${DateTime.now().millisecondsSinceEpoch}';
+    final initialTask = LibraryUrlDownloadTask(
+      jobId: jobId,
+      url: url,
+      status: rawJob['status']?.toString() ?? 'queued',
+      progress: (rawJob['progress'] as num?)?.toInt() ?? 10,
+      stage: rawJob['stage']?.toString() ?? 'Downloading from URL...',
+      extractAudio: extractAudio,
+    );
+    state = [initialTask, ...state.where((t) => t.jobId != jobId)].take(8).toList();
+
+    _ref.read(activeTasksProvider.notifier).upsert(
+          ActiveTaskItem(
+            id: 'lib_url:$jobId',
+            kind: 'library_upload',
+            projectId: projectId,
+            title: extractAudio ? 'URL Audio Import' : 'URL Media Import',
+            stage: initialTask.stage,
+            progress: initialTask.progress,
+            status: ActiveTaskStatus.running,
+            updatedAt: DateTime.now(),
+            route: '/library',
+          ),
+        );
+
+    if (_polling.add(jobId)) {
+      unawaited(_pollUntilSettled(jobId));
+    }
+  }
+
+  Future<void> _pollUntilSettled(String jobId) async {
+    try {
+      final socialApi = _ref.read(socialApiProvider);
+      for (var attempt = 0; attempt < 180; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        if (!mounted) return;
+        final res = await socialApi.getLibraryUrlImportJob(jobId);
+        final rawJob = res['job'] is Map ? Map<String, dynamic>.from(res['job'] as Map) : null;
+        if (rawJob == null) continue;
+
+        final status = rawJob['status']?.toString() ?? 'downloading';
+        final progress = (rawJob['progress'] as num?)?.toInt() ?? 25;
+        final stage = rawJob['stage']?.toString() ?? 'Downloading...';
+        final err = rawJob['error']?.toString();
+
+        state = state
+            .map((t) => t.jobId == jobId
+                ? t.copyWith(status: status, progress: progress, stage: stage, error: err)
+                : t)
+            .toList();
+
+        if (status == 'completed') {
+          _ref.read(activeTasksProvider.notifier).complete(
+                'lib_url:$jobId',
+                stage: stage,
+                route: '/library',
+              );
+          await _ref.read(vaultItemsProvider.notifier).refreshFromServer();
+          showGlobalSuccess('Downloaded & optimized media to Library');
+          await Future<void>.delayed(const Duration(seconds: 4));
+          if (mounted) {
+            state = state.where((t) => t.jobId != jobId).toList();
+          }
+          return;
+        }
+        if (status == 'failed') {
+          _ref.read(activeTasksProvider.notifier).fail(
+                'lib_url:$jobId',
+                err ?? 'URL download failed',
+              );
+          showGlobalError(err ?? 'Could not import media from URL');
+          await Future<void>.delayed(const Duration(seconds: 5));
+          if (mounted) {
+            state = state.where((t) => t.jobId != jobId).toList();
+          }
+          return;
+        }
+
+        _ref.read(activeTasksProvider.notifier).upsert(
+              ActiveTaskItem(
+                id: 'lib_url:$jobId',
+                kind: 'library_upload',
+                projectId: _ref.read(activeProjectProvider).valueOrNull?.id,
+                title: 'URL Media Import',
+                stage: stage,
+                progress: progress.clamp(5, 99),
+                status: ActiveTaskStatus.running,
+                updatedAt: DateTime.now(),
+                route: '/library',
+              ),
+              notify: false,
+            );
+      }
+    } catch (e) {
+      _ref.read(activeTasksProvider.notifier).fail('lib_url:$jobId', e.toString());
+    } finally {
+      _polling.remove(jobId);
+    }
+  }
+}

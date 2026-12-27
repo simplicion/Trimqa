@@ -79,10 +79,6 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.close_rounded, color: textSecondary),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
             ],
           ),
           Text(
@@ -509,10 +505,6 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                     widget.existing == null ? 'Create Editing Style' : 'Edit Style Profile',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                   ),
-                ),
-                IconButton(
-                  icon: Icon(Icons.close_rounded, color: textSecondary),
-                  onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),

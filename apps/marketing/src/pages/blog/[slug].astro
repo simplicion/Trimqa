@@ -86,7 +86,7 @@ const related = BLOG_POSTS.filter((p) => p.slug !== post.slug).slice(0, 2);
         <div>
           <h3 class="cta-banner__title">Build this workflow on Android with <span translate="no">{SITE.brand}</span></h3>
           <p class="cta-banner__sub">
-            {SITE.pricing.trialDays}-day free trial · Up to 2 isolated projects · {SITE.pricing.displayPrice}/month after trial.
+            {SITE.pricing.trialDays}-day free trial · {SITE.pricing.maxProjects} isolated projects included (+{SITE.pricing.extraProjectDisplayPrice}/mo extra) · {SITE.pricing.displayPrice}/month after trial.
           </p>
         </div>
         <a

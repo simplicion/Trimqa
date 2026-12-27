@@ -629,10 +629,6 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                   ],
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.close_rounded, color: textSecondary),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
             ],
           ),
           const SizedBox(height: 10),

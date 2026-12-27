@@ -22,6 +22,7 @@ import { intEnv } from './config';
 import { getDb, timing } from './http';
 import { PublishDispatcher, isPostApproved, projectRequiresApproval } from './publish-dispatcher';
 import { SocialTokenVault } from './token-vault';
+import { ProjectPausedBillingError, assertProjectActiveForBilling } from '../project-billing-entitlement';
 
 export interface TickResult {
     claimed: string[];
@@ -111,6 +112,23 @@ export class SocialPublishScheduler {
 
         for (const post of due) {
             try {
+                if (post.projectId) {
+                    try {
+                        await assertProjectActiveForBilling(db, post.userId, post.projectId);
+                    } catch (billErr: any) {
+                        if (billErr instanceof ProjectPausedBillingError || billErr?.code === 'PROJECT_PAUSED_BILLING') {
+                            await db.socialPost.updateMany({
+                                where: { id: post.id, status: post.status },
+                                data: {
+                                    nextPublishAttemptAt: new Date(timing.now() + intEnv('SOCIAL_APPROVAL_RECHECK_MS', 5 * 60 * 1000)),
+                                    errorMessage: JSON.stringify({ billing: billErr.message }),
+                                },
+                            }).catch(() => null);
+                            continue;
+                        }
+                        throw billErr;
+                    }
+                }
                 const isRetry = post.status === 'failed' || post.status === 'partially_published';
                 if (!isRetry) {
                     const project = post.projectId ? await db.project.findFirst({ where: { id: post.projectId, userId: post.userId } }) : null;

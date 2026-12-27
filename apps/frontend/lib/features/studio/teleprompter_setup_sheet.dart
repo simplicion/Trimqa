@@ -318,16 +318,6 @@ class _TeleprompterSetupSheetState extends ConsumerState<TeleprompterSetupSheet>
                     ],
                   ),
                 ),
-                IconButton(
-                  icon: Icon(Icons.close_rounded, size: 20, color: AppTheme.textMuted),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-
-            Row(
-              children: [
                 Icon(Icons.description_rounded, color: AppTheme.accent, size: 18),
                 const SizedBox(width: 8),
                 Text('Script', style: AppTextStyles.sectionTitle(AppTheme.textPrimary)),

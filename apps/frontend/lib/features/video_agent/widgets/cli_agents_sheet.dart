@@ -311,10 +311,6 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                   ],
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.close_rounded, color: textSecondary),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
             ],
           ),
           const SizedBox(height: 10),

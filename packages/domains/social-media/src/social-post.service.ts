@@ -1,4 +1,5 @@
 import { prisma, requestContext } from '@workspace/db';
+import { assertProjectActiveForBilling } from './project-billing-entitlement';
 import { PublishDispatcher } from './publishing/publish-dispatcher';
 import { getDb } from './publishing/http';
 import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, pieceScope, requireUserId } from './tenant-scope';
@@ -41,6 +42,9 @@ export class SocialPostService {
     static async createPost(data: CreateSocialPostDTO, callerUserId?: string) {
         const userId = callerUserId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
+        if (data.projectId) {
+            await assertProjectActiveForBilling(prisma, userId, data.projectId);
+        }
         const scheduledFor = parseScheduledFor(data.scheduledFor);
 
         const post = await (prisma as any).socialPost.create({
@@ -157,6 +161,10 @@ export class SocialPostService {
         const db = getDb();
         const existing = await db.socialPost.findFirst({ where: { id, userId } });
         if (!existing) throw notFound('Post');
+        const targetProjectId = (data as any).projectId || existing.projectId;
+        if (targetProjectId) {
+            await assertProjectActiveForBilling(db, userId, targetProjectId);
+        }
         if (['publishing', 'published'].includes(existing.status)) {
             throw new SocialDomainError('POST_ALREADY_PUBLISHED', 409, 'This post is published (or publishing) and can no longer be edited. Repurpose it to make a new version.');
         }
@@ -208,6 +216,9 @@ export class SocialPostService {
         const db = getDb();
         const existing = await db.socialPost.findFirst({ where: { id, userId } });
         if (!existing) throw notFound('Post');
+        if (existing.projectId) {
+            await assertProjectActiveForBilling(db, userId, existing.projectId);
+        }
         if (existing.status === 'publishing') {
             throw new SocialDomainError('POST_PUBLISHING', 409, 'This post is currently publishing and cannot be deleted yet.');
         }

@@ -4,6 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import 'brand_voice.dart';
 import 'content_calendar.dart';
+import 'creator_billing.dart';
 import 'inbox.dart';
 import 'social_account.dart';
 import 'social_post.dart';
@@ -116,6 +117,7 @@ class Project {
     this.socialAccounts = const [],
     this.brandVoice,
     this.metrics = const ProjectMetrics(),
+    this.billingStatus,
     this.createdAt,
   });
 
@@ -131,10 +133,14 @@ class Project {
   final List<SocialAccount> socialAccounts;
   final BrandVoice? brandVoice;
   final ProjectMetrics metrics;
+  final ProjectBillingInfo? billingStatus;
   final DateTime? createdAt;
+
+  bool get isBillingPaused => billingStatus?.isPaused ?? false;
 
   factory Project.fromJson(Json j) {
     final bv = jMapOrNull(j['brandVoiceProfile']);
+    final bs = jMapOrNull(j['billingStatus']);
     return Project(
       id: jStrOr(j['id'], ''),
       name: jStr(j['name']) ?? 'Untitled project',
@@ -148,6 +154,7 @@ class Project {
       socialAccounts: jList(j['socialAccounts'], SocialAccount.fromJson),
       brandVoice: bv == null ? null : BrandVoice.fromJson(bv, projectId: jStr(j['id'])),
       metrics: ProjectMetrics.fromJson(jMap(j['metrics'])),
+      billingStatus: bs == null ? null : ProjectBillingInfo.fromJson(bs),
       createdAt: jDate(j['createdAt']),
     );
   }

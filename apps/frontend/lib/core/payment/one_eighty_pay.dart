@@ -835,15 +835,16 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
                           : 'Expand to full page',
                       onPressed: _toggleFullScreen,
                     ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        size: 20,
-                        color: Color(0xFFA1A1AA),
+                    if (_isFullScreen)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 20,
+                          color: Color(0xFFA1A1AA),
+                        ),
+                        tooltip: 'Close',
+                        onPressed: () => Navigator.of(context).pop(OneEightyPayResult.cancelled()),
                       ),
-                      tooltip: 'Close',
-                      onPressed: () => Navigator.of(context).pop(OneEightyPayResult.cancelled()),
-                    ),
                   ],
                 ),
               ),

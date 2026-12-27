@@ -22,6 +22,7 @@ import sharedContentRoutes from './shared-content/shared-content.routes';
 import captionTemplatesRoutes from '../media-editor/caption-templates.routes';
 import authRoutes from '../../../routes/auth.routes';
 import { requireActiveSubscriptionOrPass } from '../../../middleware/creator-access-guard';
+import { requireActiveProjectBilling } from '../../../middleware/project-billing-guard';
 
 const router = Router();
 
@@ -38,31 +39,32 @@ router.use('/billing', socialBillingRoutes);
 router.use(requireActiveSubscriptionOrPass);
 
 // Platform Team: craft tools, AI drafting and monitoring for Instagram / LinkedIn / YouTube / X / Facebook
-router.use('/platform-team/:platform', platformTeamRoutes);
+router.use('/platform-team/:platform', requireActiveProjectBilling, platformTeamRoutes);
 
 // Autopilot (WS2) is mounted before the generic project routes so /projects/:id/autopilot/* reaches it.
-router.use('/projects/:id/autopilot', autopilotRoutes);
+router.use('/projects/:id/autopilot', requireActiveProjectBilling, autopilotRoutes);
 // Trend Lab: research a topic, read the report, create a script from it (behind the subscription guard).
-router.use('/projects/:id/trend-lab', trendLabRoutes);
+router.use('/projects/:id/trend-lab', requireActiveProjectBilling, trendLabRoutes);
 // Creative engine (WS3): carousels / static posts, also before the generic project routes.
-router.use('/projects/:id/creative', creativeRoutes);
+router.use('/projects/:id/creative', requireActiveProjectBilling, creativeRoutes);
 // Automated Carousel & Text Post publishing settings, capabilities, manual trigger & history.
-router.use('/projects/:id/automation', contentAutomationRoutes);
+router.use('/projects/:id/automation', requireActiveProjectBilling, contentAutomationRoutes);
 // In-app Notification Center (auto-posted, ready-to-review, failed, scheduled alerts).
 router.use('/notifications', notificationsRoutes);
 // Social OS: run inspector, media index/search, agent memory (/projects/:id/agent-runs, /media-*, /agent-memory).
-router.use('/projects/:id', agentOsRoutes);
+router.use('/projects/:id', requireActiveProjectBilling, agentOsRoutes);
+router.use('/projects/:id/*', requireActiveProjectBilling);
 router.use('/projects', socialProjectRoutes);
-router.use('/content-calendar', contentCalendarRoutes);
-router.use('/posts', socialPostRoutes);
-router.use('/calendar-pieces', calendarPieceRoutes);
-router.use('/accounts', socialAccountRoutes);
-router.use('/brand-voice', brandVoiceRoutes);
-router.use('/inbox', socialInboxRoutes);
-router.use('/engagement', engagementRoutes);
-router.use('/manager', managerRoutes);
+router.use('/content-calendar', requireActiveProjectBilling, contentCalendarRoutes);
+router.use('/posts', requireActiveProjectBilling, socialPostRoutes);
+router.use('/calendar-pieces', requireActiveProjectBilling, calendarPieceRoutes);
+router.use('/accounts', requireActiveProjectBilling, socialAccountRoutes);
+router.use('/brand-voice', requireActiveProjectBilling, brandVoiceRoutes);
+router.use('/inbox', requireActiveProjectBilling, socialInboxRoutes);
+router.use('/engagement', requireActiveProjectBilling, engagementRoutes);
+router.use('/manager', requireActiveProjectBilling, managerRoutes);
 router.use('/library', studioLibraryRoutes);
-router.use('/shared-content', sharedContentRoutes);
+router.use('/shared-content', requireActiveProjectBilling, sharedContentRoutes);
 router.use('/caption-templates', captionTemplatesRoutes);
 router.use('/ai', cloudAiRoutes);
 

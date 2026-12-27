@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { setPublishingDb } from '../../../../../../../packages/domains/social-media/src/publishing/http';
 import {
     LIBRARY_QUOTA_BYTES,
@@ -12,6 +13,7 @@ import {
 import { validateJobInstructionsAndAssets } from '../../video-agent/video-agent-guard';
 import { processNextLibraryCompressionJob } from '../../../../../../../services/render-worker/src/library-compressor';
 import { resolveLibraryKeyForRender } from '../../../../../../../services/render-worker/src/sandbox-runner';
+import { LibraryUrlImportService } from '../../../../services/library/url-import.service';
 
 function createFakeLibraryDb() {
     const assets: any[] = [];
@@ -234,6 +236,159 @@ test('Compression worker compresses raw R2 file, deletes rawR2Key, and frees quo
         // Even if caller passed an older library-raw key before compression finished, resolver returns library-media key cleanly
         const resolved = await resolveLibraryKeyForRender('library-media/u_alice/missing/file.mp4', 'u_alice');
         assert.equal(resolved, 'library-media/u_alice/missing/file.mp4');
+    } finally {
+        setPublishingDb(null);
+    }
+});
+
+test('LibraryUrlImportService downloads multi-slide carousel + audio, compresses to R2 library-media, deletes raw, & sends notification', async () => {
+    const { db } = createFakeLibraryDb();
+    setPublishingDb(db);
+
+    const uploadedKeys: string[] = [];
+    const deletedKeys: string[] = [];
+    const notifications: any[] = [];
+
+    try {
+        // 1) SSRF block on private IP / localhost
+        await assert.rejects(
+            () =>
+                LibraryUrlImportService.startImport(
+                    { userId: 'u_alice', projectId: 'proj_1', url: 'http://127.0.0.1/secret.mp4' },
+                    { r2Configured: () => true },
+                ),
+            (err: any) => err?.code === 'INVALID_URL' && err?.statusCode === 400,
+        );
+
+        // 2) Carousel + video + audio import flow
+        const deps = {
+            db,
+            r2Configured: () => true,
+            resolveDownload: async ({ workDir }: any) => {
+                const vid = path.join(workDir, 'slide_1.mp4');
+                const img = path.join(workDir, 'slide_2.jpg');
+                const aud = path.join(workDir, 'track_3.mp3');
+                fs.writeFileSync(vid, Buffer.alloc(1200, 1));
+                fs.writeFileSync(img, Buffer.alloc(900, 2));
+                fs.writeFileSync(aud, Buffer.alloc(800, 3));
+                return {
+                    title: 'IG Carousel Drop',
+                    items: [
+                        { localPath: vid, filename: 'slide_1.mp4', type: 'video' as const, title: 'Slide 1' },
+                        { localPath: img, filename: 'slide_2.jpg', type: 'image' as const, title: 'Slide 2' },
+                        { localPath: aud, filename: 'track_3.mp3', type: 'audio' as const, title: 'Slide 3' },
+                    ],
+                };
+            },
+            compressAsset: async ({ inputPath, workDir, type }: any) => {
+                const outExt = type === 'video' ? '.mp4' : type === 'image' ? '.webp' : '.m4a';
+                const outPath = path.join(workDir, `compressed_${Math.random().toString(36).slice(2, 7)}${outExt}`);
+                fs.writeFileSync(outPath, Buffer.alloc(300, 9));
+                assert.equal(fs.existsSync(inputPath), true);
+                return {
+                    finalPath: outPath,
+                    finalExt: outExt,
+                    contentType: type === 'video' ? 'video/mp4' : type === 'image' ? 'image/webp' : 'audio/mp4',
+                };
+            },
+            uploadToR2: async (filePath: string, key: string) => {
+                assert.equal(fs.existsSync(filePath), true);
+                assert.ok(key.startsWith('library-media/u_alice/'));
+                uploadedKeys.push(key);
+                return `https://cdn.example.com/${key}`;
+            },
+            deleteFromR2: async (key: string) => {
+                deletedKeys.push(key);
+            },
+            notify: async (n: any) => {
+                notifications.push(n);
+            },
+        };
+
+        const queued = await LibraryUrlImportService.startImport(
+            { userId: 'u_alice', projectId: 'proj_1', url: 'https://www.instagram.com/p/carousel123/' },
+            deps,
+        );
+        assert.equal(queued.status, 'queued');
+
+        const done = await LibraryUrlImportService.processJob(queued.id, deps);
+        assert.equal(done.status, 'completed');
+        assert.equal(done.progress, 100);
+        assert.deepEqual(done.counts, { videos: 1, audios: 1, images: 1, documents: 0 });
+        assert.equal(uploadedKeys.length, 3);
+        assert.equal(deletedKeys.length, 3);
+        assert.equal(done.importedAssets.every((a) => a.compressionStatus === 'ready' && a.rawR2Key === null), true);
+        assert.equal(notifications.length, 1);
+        assert.match(notifications[0].body, /1 video, 1 photo, 1 audio/);
+
+        const pull = await StudioLibraryService.pull('u_alice', { projectId: 'proj_1' });
+        assert.equal(pull.items.length, 3);
+        assert.equal(pull.storage.usedBytes, 900);
+
+        // 3) IDOR guard: u_alice cannot import into u_bob's project (proj_b) or foreign folder
+        await assert.rejects(
+            () =>
+                LibraryUrlImportService.startImport(
+                    { userId: 'u_alice', projectId: 'proj_b', url: 'https://www.instagram.com/p/abc/' },
+                    deps,
+                ),
+            (err: any) => err?.code === 'NOT_FOUND' && err?.statusCode === 404,
+        );
+
+        // 4) Failure path sends notification cleanly
+        const failNotifications: any[] = [];
+        const failJob = await LibraryUrlImportService.startImport(
+            { userId: 'u_alice', projectId: 'proj_1', url: 'https://www.instagram.com/p/private_post/' },
+            {
+                ...deps,
+                resolveDownload: async () => {
+                    throw new Error('Post is private');
+                },
+                notify: async (n: any) => {
+                    failNotifications.push(n);
+                },
+            },
+        );
+        const failDone = await LibraryUrlImportService.processJob(failJob.id, {
+            ...deps,
+            resolveDownload: async () => {
+                throw new Error('Post is private');
+            },
+            notify: async (n: any) => {
+                failNotifications.push(n);
+            },
+        });
+        assert.equal(failDone.status, 'failed');
+        assert.equal(failNotifications.length, 1);
+        assert.match(failNotifications[0].title, /failed/i);
+
+        // 5) Cross-user getJob isolation
+        await assert.rejects(
+            () => LibraryUrlImportService.getJob('u_bob', queued.id),
+            (err: any) => err?.code === 'NOT_FOUND' && err?.statusCode === 404,
+        );
+
+        // 6) Quota full guard blocks startImport with 413 STORAGE_QUOTA_EXCEEDED
+        await db.studioMediaAsset.create({
+            data: {
+                id: 'lib_full_blocker',
+                userId: 'u_alice',
+                projectId: 'proj_1',
+                name: 'huge.mp4',
+                type: 'video',
+                r2Key: 'library-media/u_alice/lib_full_blocker/huge.mp4',
+                fileSizeBytes: BigInt(LIBRARY_QUOTA_BYTES),
+                compressionStatus: 'ready',
+            },
+        });
+        await assert.rejects(
+            () =>
+                LibraryUrlImportService.startImport(
+                    { userId: 'u_alice', projectId: 'proj_1', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+                    deps,
+                ),
+            (err: any) => err?.code === 'STORAGE_QUOTA_EXCEEDED' && err?.statusCode === 413,
+        );
     } finally {
         setPublishingDb(null);
     }

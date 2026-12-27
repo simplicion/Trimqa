@@ -303,10 +303,6 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                   ),
                 ),
-                IconButton(
-                  icon: Icon(Icons.close_rounded, color: textSecondary),
-                  onPressed: () => Navigator.of(context).pop(false),
-                ),
               ],
             ),
             const SizedBox(height: 14),

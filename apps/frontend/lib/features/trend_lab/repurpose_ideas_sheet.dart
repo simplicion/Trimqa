@@ -117,10 +117,6 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
                 Icon(Icons.travel_explore_rounded, color: AppTheme.accent),
                 const SizedBox(width: 8),
                 Expanded(child: Text('Find Content Ideas', style: Theme.of(ctx).textTheme.titleLarge)),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
               ],
             ),
             const SizedBox(height: 4),
@@ -331,10 +327,6 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),

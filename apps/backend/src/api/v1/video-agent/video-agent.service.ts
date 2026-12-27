@@ -15,6 +15,7 @@ import {
 } from './video-agent-identity';
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
+import { assertProjectActiveForBilling, resolveProjectEntitlements } from '@workspace/social-media';
 
 export type VideoAgentProvider =
     | 'ANTIGRAVITY'
@@ -1052,6 +1053,23 @@ export async function createRenderJob(params: {
 
     const db = prisma as any;
     const scopedProjectId = normalizeProjectId(params.projectId);
+    if (scopedProjectId) {
+        await assertProjectActiveForBilling(db, params.userId, scopedProjectId);
+    }
+
+    let effectiveConcurrencyLimit = MAX_CONCURRENT_ACTIVE_JOBS_PER_USER;
+    try {
+        if (typeof db.user?.findUnique === 'function' && typeof db.project?.findMany === 'function') {
+            const [billingUser, billingProjects] = await Promise.all([
+                db.user.findUnique({ where: { id: params.userId } }),
+                db.project.findMany({ where: { userId: params.userId, projectType: 'social_media', deletedAt: null } }),
+            ]);
+            if (billingUser) {
+                const resolved = resolveProjectEntitlements(billingUser, billingProjects);
+                effectiveConcurrencyLimit = Math.min(2 + resolved.activeExtraProjectsCount, 5);
+            }
+        }
+    } catch (_) {}
 
     // Allow queueing additional jobs as Pending (`QUEUED`) per project: at most 1 active build per project
     // runs at a time, while additional renders queue FIFO without throwing 429.
@@ -1098,7 +1116,7 @@ export async function createRenderJob(params: {
         : '';
     const initialProgressMessage = projectBusy
         ? `Pending (#${queuePosition})${switchNote} — waiting for current video in this project...`
-        : totalInFlight >= MAX_CONCURRENT_ACTIVE_JOBS_PER_USER || Number(queuedCount || 0) > 0
+        : totalInFlight >= effectiveConcurrencyLimit || Number(queuedCount || 0) > 0
             ? `Pending (#${queuePosition})${switchNote} — waiting for current renders to finish...`
             : `Queued to start${switchNote}...`;
 

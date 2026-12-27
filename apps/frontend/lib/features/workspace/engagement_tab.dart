@@ -1520,11 +1520,6 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
                   ),
                 ),
-                IconButton(
-                  key: const Key('engagement.form.close'),
-                  icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
               ],
             ),
           ),

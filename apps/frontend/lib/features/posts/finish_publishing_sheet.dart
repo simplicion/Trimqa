@@ -248,10 +248,6 @@ class _CentralizedManualPublishSheetState extends ConsumerState<CentralizedManua
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
-                    onPressed: () => Navigator.pop(context),
-                  ),
                 ],
               ),
             ),

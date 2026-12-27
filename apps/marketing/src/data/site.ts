@@ -17,6 +17,8 @@ export const SITE = {
     dailyEquivalent: '~₹50/day',
     trialDays: 3,
     maxProjects: 2,
+    extraProjectInrMonthly: 650,
+    extraProjectDisplayPrice: '₹650',
     pizzaAnalogy: 'Less than 3 pizzas a month',
   },
   channels: ['YouTube', 'Instagram', 'Facebook', 'LinkedIn'],
@@ -63,10 +65,10 @@ export const CORE_VALUE_PILLARS = [
   {
     id: 'projects-and-publish',
     href: '/features#project-isolation',
-    badge: '2 Isolated Projects',
-    title: 'Keep two creator brands completely separate',
+    badge: '2 Included + Unlimited Extra',
+    title: 'Keep creator brands isolated — scale anytime',
     description:
-      'Run up to 2 project workspaces per account. Each project holds its own YouTube, Instagram, Facebook, and LinkedIn connections, AI accounts, calendar, and inbox.',
+      'Start with 2 isolated project workspaces included and add unlimited extra projects at ₹650/mo each. Every project holds its own YouTube, Instagram, Facebook, and LinkedIn connections, AI accounts, calendar, and inbox.',
   },
 ] as const;
 
@@ -83,8 +85,8 @@ export const WORKFLOW_STEPS = [
   },
   {
     step: '03',
-    title: 'Publish across 2 isolated brands without cross-posting',
-    detail: 'Review or schedule directly to the active project’s YouTube, Instagram, Facebook Pages, and LinkedIn with comment/DM automation ready.',
+    title: 'Publish across isolated brands without cross-posting',
+    detail: 'Review or schedule directly to each project’s YouTube, Instagram, Facebook Pages, and LinkedIn (2 projects included, extra projects ₹650/mo) with comment/DM automation ready.',
   },
 ] as const;
 
@@ -122,9 +124,9 @@ export const FEATURE_GROUPS = [
   {
     id: 'project-isolation',
     tag: 'Workspace Isolation',
-    title: '2 Isolated Projects & Engagement Inbox',
+    title: 'Isolated Projects & Engagement Inbox',
     points: [
-      'Run up to 2 completely separated projects under one Trimqa account for personal and startup channels.',
+      'Includes 2 completely separated projects on every account, plus unlimited extra projects for ₹650/mo each.',
       'Project-scoped comment replies, DM automation rules, lead tracking, and analytics with zero cross-project mixing.',
       'AES-256-GCM encryption for OAuth and CLI tokens plus password-confirmed full project deletion.',
     ],
@@ -155,7 +157,7 @@ export const REPLACED_TOOLS = [
   {
     job: 'Multi-channel scheduler & inbox',
     separateCost: 'Per-brand seat fees + risk of posting to wrong page',
-    trimqa: '2 isolated projects (YT, IG, FB, LI) on 1 account',
+    trimqa: '2 isolated projects included (+₹650/mo per extra)',
   },
 ] as const;
 
@@ -170,7 +172,7 @@ export const HOME_FAQS = [
   },
   {
     q: 'How many projects and social media accounts can I connect?',
-    a: 'One account includes up to 2 completely isolated Projects (such as your personal brand and your business or startup channel). Inside each project you can connect separate YouTube, Instagram, Facebook Pages, and LinkedIn accounts with strict data isolation.',
+    a: 'Your base ₹1,499/month subscription includes 2 completely isolated Projects (such as your personal brand and startup channel), and you can unlock unlimited extra projects at ₹650/month per project. Inside each project you can connect separate YouTube, Instagram, Facebook Pages, and LinkedIn accounts with strict data isolation.',
   },
   {
     q: 'How do 9 AI CLI engines and automatic failover work?',
@@ -285,7 +287,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       {
         heading: 'Predictable ₹1,499/month creator pricing ("3 pizzas a month")',
         paragraphs: [
-          'Trimqa uses one clear subscription: start free for 3 days, then pay ₹1,499/month (~₹50/day, less than three pizzas) for full mobile studio features, 2 isolated projects, per-project social publishing, and Bring-Your-Own AI CLI connections.',
+          'Trimqa uses transparent creator pricing: start free for 3 days, then pay ₹1,499/month (~₹50/day, less than three pizzas) for full mobile studio features, 2 isolated projects, per-project social publishing, and Bring-Your-Own AI CLI connections — plus ₹650/month for each additional project beyond the first 2.',
         ],
       },
     ],

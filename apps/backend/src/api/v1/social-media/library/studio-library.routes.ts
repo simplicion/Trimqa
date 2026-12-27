@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { StudioLibraryService, SocialDomainError } from '@workspace/social-media';
 import { requestContext } from '@workspace/db';
 import { sendRouteError } from '../route-errors';
+import { LibraryUrlImportService } from '../../../../services/library/url-import.service';
 import {
     abortR2MultipartUpload,
     completeR2MultipartUpload,
@@ -36,6 +37,41 @@ router.get('/storage', async (req: Request, res: Response) => {
         res.json({ success: true, ...usage });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
+    }
+});
+
+router.post('/import-url', async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        const b = req.body || {};
+        const job = await LibraryUrlImportService.startImport({
+            userId,
+            projectId: b.projectId ? String(b.projectId) : null,
+            folderId: b.folderId ? String(b.folderId) : null,
+            url: String(b.url || ''),
+            extractAudio: Boolean(b.extractAudio),
+        });
+        res.status(202).json({ success: true, job });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library.import-url');
+    }
+});
+
+router.get('/import-url', async (req: Request, res: Response) => {
+    try {
+        const jobs = await LibraryUrlImportService.listJobs(getUserId(req));
+        res.json({ success: true, jobs });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library.import-url');
+    }
+});
+
+router.get('/import-url/:jobId', async (req: Request, res: Response) => {
+    try {
+        const job = await LibraryUrlImportService.getJob(getUserId(req), String(req.params.jobId));
+        res.json({ success: true, job });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library.import-url');
     }
 });
 

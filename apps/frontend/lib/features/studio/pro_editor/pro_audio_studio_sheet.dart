@@ -257,10 +257,6 @@ class _ProAudioStudioSheetState extends ConsumerState<_ProAudioStudioSheet>
                   const Expanded(
                     child: Text('Audio, Voice & SFX Studio', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Color(0xFFA1A1AA)),
-                    onPressed: () => Navigator.pop(context),
-                  ),
                 ],
               ),
             ),

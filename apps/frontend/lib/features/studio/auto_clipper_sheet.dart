@@ -698,10 +698,6 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
               ],
             ),
           ),

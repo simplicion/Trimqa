@@ -1,5 +1,6 @@
 import { prisma, requestContext } from '@workspace/db';
 import { SocialTokenVault } from './publishing/token-vault';
+import { assertAndRecordTrialChannelClaim, assertProjectActiveForBilling } from './project-billing-entitlement';
 import { normalizePlatform } from './publishing/config';
 import { SocialDomainError, notFound } from './tenant-scope';
 import { getDb } from './publishing/http';
@@ -105,6 +106,10 @@ export class SocialAccountService {
         const platform = normalizePlatform(data.platform);
         if (!platform) throw new SocialDomainError('VALIDATION_FAILED', 400, `Unsupported platform "${data.platform}"`);
         if (!data.platformAccountId || !data.accessToken) throw new SocialDomainError('VALIDATION_FAILED', 400, 'platformAccountId and accessToken are required');
+        if (data.projectId) {
+            await assertProjectActiveForBilling(prisma, userId, data.projectId);
+        }
+        await assertAndRecordTrialChannelClaim(prisma, userId, platform, data.platformAccountId);
 
         const fields = {
             accountName: data.accountName,

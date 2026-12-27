@@ -18,7 +18,9 @@ export type PublishErrorCode =
     | 'PROVIDER_TIMEOUT'
     | 'OUTCOME_UNKNOWN'
     | 'UNSUPPORTED_PLATFORM'
-    | 'NOT_FOUND';
+    | 'NOT_FOUND'
+    | 'PROJECT_PAUSED_BILLING'
+    | 'TRIAL_CHANNEL_ALREADY_USED';
 
 const HTTP_STATUS: Record<PublishErrorCode, number> = {
     PUBLISH_NOT_CONFIGURED: 503,
@@ -37,6 +39,8 @@ const HTTP_STATUS: Record<PublishErrorCode, number> = {
     OUTCOME_UNKNOWN: 409,
     UNSUPPORTED_PLATFORM: 400,
     NOT_FOUND: 404,
+    PROJECT_PAUSED_BILLING: 402,
+    TRIAL_CHANNEL_ALREADY_USED: 403,
 };
 
 export class PublishError extends Error {

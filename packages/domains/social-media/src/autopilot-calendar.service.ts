@@ -10,6 +10,7 @@
  */
 import { randomUUID } from 'crypto';
 import { prisma } from '@workspace/db';
+import { assertProjectActiveForBilling } from './project-billing-entitlement';
 import {
     AutopilotError,
     ContentMixConfig,
@@ -155,6 +156,7 @@ async function loadProject(db: any, projectId: string, userId: string) {
     if (!project || project.projectType !== 'social_media' || project.deletedAt) {
         throw new AutopilotError('NOT_FOUND', 'Social project not found');
     }
+    await assertProjectActiveForBilling(db, userId, projectId);
     return project;
 }
 

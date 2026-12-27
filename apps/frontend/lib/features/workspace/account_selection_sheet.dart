@@ -65,11 +65,12 @@ class _AccountSelectionSheetState extends ConsumerState<AccountSelectionSheet> {
       _picked.addAll(resolved.candidates.map((c) => c.candidateId));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 10),
+      const Center(child: AppSheetGrabHandle()),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
         child: Row(children: [
           Expanded(child: Text('Choose accounts to connect', style: Theme.of(context).textTheme.titleMedium)),
-          IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
         ]),
       ),
       Expanded(

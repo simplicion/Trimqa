@@ -2,11 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/config/app_config.dart';
+import '../../core/network/api_exception.dart';
 import '../../core/network/social_api_client.dart';
+import '../../core/payment/pay_bottom_sheet.dart';
 import '../../core/providers.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
+import '../auth/auth_provider.dart';
 import 'brand_voice_form.dart';
 import 'project_provider.dart';
 
@@ -50,6 +55,44 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
     return validateMandatoryBrandVoice(_voice);
   }
 
+  Future<bool> _unlockExtraSlotViaCheckout() async {
+    final api = ref.read(socialApiProvider);
+    final checkout = await api.createBillingCheckout(
+      checkoutKind: 'new_extra_slot',
+      slotCount: 1,
+      returnUrl: AppConfig.oauthRedirectUri,
+    );
+    if (!mounted) return false;
+    final paid = await PayBottomSheet.show(
+      context,
+      checkoutUrl: Uri.parse(checkout.checkoutUrl),
+      returnUrl: AppConfig.oauthRedirectUri,
+    );
+    final sid = checkout.sessionId;
+    var settled = paid;
+    if (sid != null && sid.isNotEmpty) {
+      for (final delayMs in const [0, 1000, 1500, 2000, 3000]) {
+        if (delayMs > 0) await Future<void>.delayed(Duration(milliseconds: delayMs));
+        try {
+          final res = await api.verifyBillingSession(sid);
+          if (res['settled'] == true) {
+            settled = true;
+            break;
+          }
+          final st = (res['status']?.toString() ?? '').toLowerCase();
+          if (st == 'failed' || st == 'expired' || st == 'cancelled' || st == 'canceled') {
+            settled = false;
+            break;
+          }
+        } catch (_) {}
+      }
+    }
+    if (settled) {
+      await ref.read(sessionProvider.notifier).refreshEntitlement();
+    }
+    return settled;
+  }
+
   Future<void> _create() async {
     setState(() => _saving = true);
     final input = CreateProjectInput(
@@ -60,10 +103,33 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
       connectedAccountIds: const [],
       settings: ProjectSettings(approvalRequired: false, defaultTimezone: _tz),
     );
-    final project = await guarded(
-      context,
-      () => ref.read(socialApiProvider).createProject(input),
-    );
+    Project? project;
+    try {
+      project = await ref.read(socialApiProvider).createProject(input);
+    } on ApiException catch (e) {
+      if (e.code == 'PROJECT_LIMIT_REACHED' && mounted) {
+        final unlock = await confirm(
+          context,
+          title: 'Unlock Extra Project (₹$kExtraProjectPriceInr/mo)',
+          message:
+              'Your base plan includes $kMaxProjectsPerUser active projects. Pay ₹$kExtraProjectPriceInr/month to unlock and create "${input.name}" right now.',
+          action: 'Pay ₹$kExtraProjectPriceInr',
+        );
+        if (unlock == true && mounted) {
+          final unlocked = await _unlockExtraSlotViaCheckout();
+          if (unlocked && mounted) {
+            project = await guarded(
+              context,
+              () => ref.read(socialApiProvider).createProject(input),
+            );
+          }
+        }
+      } else if (mounted) {
+        showError(context, errorText(e));
+      }
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
     if (!mounted) return;
     if (project == null) {
       setState(() => _saving = false);
@@ -79,6 +145,7 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
     setState(() => _saving = false);
     ref.invalidate(allProjectsProvider);
     ref.invalidate(projectListProvider);
+    await ref.read(sessionProvider.notifier).refreshEntitlement();
     await ref.read(activeProjectIdProvider.notifier).select(project.id);
     if (!mounted) return;
     showInfo(context, '${project.name} created');
@@ -88,24 +155,48 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
   @override
   Widget build(BuildContext context) {
     final existingCount = ref.watch(allProjectsProvider).valueOrNull?.length ?? 0;
-    if (existingCount >= kMaxProjectsPerUser) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('New Project')),
-        body: EmptyView(
-          icon: Icons.folder_off_rounded,
-          title: 'Project Limit Reached ($existingCount/$kMaxProjectsPerUser)',
-          message: 'Each account can have up to $kMaxProjectsPerUser active projects. Delete or manage an existing project first.',
-          actionLabel: 'Manage Projects',
-          onAction: () => context.pop(),
-        ),
-      );
-    }
+    final unclaimedSlots =
+        ref.watch(sessionProvider).valueOrNull?.entitlement.creatorBilling?.unclaimedExtraSlotsCount ?? 0;
+    final needsExtraSlotPayment = existingCount >= kMaxProjectsPerUser && unclaimedSlots == 0;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('New Project'),
       ),
-      body: Stepper(
+      body: Column(
+        children: [
+          if (needsExtraSlotPayment)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+              ),
+              child: Text(
+                'Base plan covers $kMaxProjectsPerUser projects. Creating Project #${existingCount + 1} prompts for ₹$kExtraProjectPriceInr/month via 180 Pay.',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
+              ),
+            )
+          else if (existingCount >= kMaxProjectsPerUser && unclaimedSlots > 0)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.success.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.success.withValues(alpha: 0.35)),
+              ),
+              child: Text(
+                'You have $unclaimedSlots paid extra project slot${unclaimedSlots == 1 ? '' : 's'} ready — no extra charge needed.',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.success, fontWeight: FontWeight.w600),
+              ),
+            ),
+          Expanded(
+            child: Stepper(
         currentStep: _step,
         onStepTapped: (i) => i < _step ? setState(() => _step = i) : null,
         onStepCancel: _step == 0 ? null : () => setState(() => _step--),
@@ -169,6 +260,9 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
               onChanged: (v) => _voice = v,
               onLogoPicked: (path) => setState(() => _pickedLogoPath = path),
             ),
+          ),
+        ],
+      ),
           ),
         ],
       ),

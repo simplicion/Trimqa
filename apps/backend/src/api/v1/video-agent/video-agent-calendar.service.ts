@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import { prisma } from '@workspace/db';
 import {
     PublishDispatcher,
+    ProjectPausedBillingError,
+    assertProjectActiveForBilling,
     compileCarousel,
     designCarousel,
     extractSlidesFromPiece,
@@ -283,6 +285,9 @@ export async function scheduleCalendarAi2dBatch(
     }
 
     const scopedProjectId = String(calendar.projectId || '').trim();
+    if (scopedProjectId) {
+        await assertProjectActiveForBilling(db, input.userId, scopedProjectId);
+    }
     const hasVideoPieces = pieces.some((p) => normalizeCalendarContentType(p.contentType) === 'video');
 
     // Only video generation requires a connected Video CLI engine inside THIS project; Text & Carousel run via Brand/AI synthesis directly.
@@ -1319,6 +1324,24 @@ export async function publishDueCalendarPosts(deps: CalendarEngineDeps = {}) {
         if (!claim || Number(claim.count || 0) === 0) continue;
 
         try {
+            if (row.projectId) {
+                try {
+                    await assertProjectActiveForBilling(db, row.userId, row.projectId);
+                } catch (billErr: any) {
+                    if (billErr instanceof ProjectPausedBillingError || billErr?.code === 'PROJECT_PAUSED_BILLING') {
+                        await db.videoCalendarAutomation.update({
+                            where: { id: row.id },
+                            data: {
+                                status: 'READY_TO_POST',
+                                publishingStatus: 'Paused (Billing)',
+                                lastError: billErr.message,
+                            },
+                        });
+                        continue;
+                    }
+                    throw billErr;
+                }
+            }
             // Duplicate-publish guard against underlying SocialPost
             const post = await db.socialPost
                 .findUnique({ where: { id: row.socialPostId }, select: { status: true, title: true } })

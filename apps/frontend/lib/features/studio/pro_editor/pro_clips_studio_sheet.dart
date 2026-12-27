@@ -175,10 +175,6 @@ class _ProClipsStudioSheetState extends State<_ProClipsStudioSheet> {
                       icon: const Icon(Icons.add_to_queue_rounded, size: 16),
                       label: const Text('Add/Merge'),
                     ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Color(0xFFA1A1AA)),
-                    onPressed: () => Navigator.pop(context),
-                  ),
                 ],
               ),
             ),

@@ -408,10 +408,6 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                   ],
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.close_rounded, color: textSecondary),
-                onPressed: () => Navigator.of(context).pop(false),
-              ),
             ],
           ),
           const SizedBox(height: 10),

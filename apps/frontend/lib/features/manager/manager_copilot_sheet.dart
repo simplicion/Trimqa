@@ -378,11 +378,6 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
                     icon: Icon(Icons.history_rounded, size: 21, color: cs.onSurfaceVariant),
                     onPressed: _openHistorySheet,
                   ),
-                  IconButton(
-                    tooltip: 'Close',
-                    icon: Icon(Icons.close_rounded, size: 20, color: cs.onSurfaceVariant),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
                 ],
               ),
             ),

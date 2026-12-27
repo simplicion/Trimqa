@@ -4,6 +4,7 @@ export * from './social-account.service';
 export * from './social-post.service';
 export * from './social-inbox.service';
 export * from './social-project.service';
+export * from './project-billing-entitlement';
 export * from './brand-consciousness';
 export * from './media-platform-guard';
 export * from './smart-timezone-scheduler';

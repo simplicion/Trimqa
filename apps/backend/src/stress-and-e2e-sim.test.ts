@@ -157,13 +157,16 @@ test('INR 1,499 Pricing Table: exact amounts across 1..30 days and /plans respon
     assert.equal(calculatePlanAmountInr('monthly', 30), 1499);
 
     const plans = await SocialBillingService.getPlans();
-    assert.equal(plans.length, 2);
+    assert.equal(plans.length, 3);
     assert.equal(plans[0].id, 'pro_monthly');
     assert.equal(plans[0].price, 1499);
     assert.equal((plans[0] as any).currency, 'INR');
-    assert.equal(plans[1].id, 'daily_pass');
-    assert.equal(plans[1].price, 54);
+    assert.equal(plans[1].id, 'extra_project_monthly');
+    assert.equal(plans[1].price, 650);
     assert.equal((plans[1] as any).currency, 'INR');
+    assert.equal(plans[2].id, 'daily_pass');
+    assert.equal(plans[2].price, 54);
+    assert.equal((plans[2] as any).currency, 'INR');
 });
 
 test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay ₹1,499 Checkout -> Concurrent Webhook & Polling Capture -> Unlocked', async () => {

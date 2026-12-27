@@ -759,8 +759,10 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const SizedBox(height: 10),
+              const Center(child: AppSheetGrabHandle()),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
                 child: Row(
                   children: [
                     Icon(Icons.devices_rounded, color: AppTheme.primary),
@@ -768,7 +770,6 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                     const Expanded(
                       child: Text('Live Cross-Platform Preview', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     ),
-                    IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
                   ],
                 ),
               ),
@@ -2044,10 +2045,6 @@ class _PlatformCustomizationSheetState extends State<_PlatformCustomizationSheet
                       ),
                     ],
                   ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(context),
                 ),
               ],
             ),

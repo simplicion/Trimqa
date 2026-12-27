@@ -50,11 +50,14 @@ router.post('/checkout', protect, async (req: Request, res: Response) => {
         const user = extractUserFromRequest(req);
         const userEmail = user.email || `${user.id}@180workspace.com`;
 
-        const { type, days, returnUrl } = req.body;
+        const { type, days, returnUrl, checkoutKind, projectIds, slotCount } = req.body || {};
         const checkout = await SocialBillingService.createCheckout(user.id, userEmail, {
             type: type === 'recharge' ? 'recharge' : 'monthly',
             days: days ? parseInt(days, 10) : undefined,
             returnUrl,
+            checkoutKind,
+            projectIds: Array.isArray(projectIds) ? projectIds : undefined,
+            slotCount: slotCount !== undefined ? parseInt(slotCount, 10) : undefined,
         });
 
         return res.json({ success: true, ...checkout });
@@ -94,7 +97,12 @@ router.post('/activate', protect, async (req: Request, res: Response) => {
                 });
             }
             const status = await SocialBillingService.getBillingStatus(user.id, user.email);
-            return res.json({ success: true, pass: verification.pass, ...status });
+            return res.json({
+                success: true,
+                pass: verification.pass,
+                extraActivation: verification.extraActivation,
+                ...status,
+            });
         }
 
         const allowUnverifiedDev =
@@ -161,15 +169,25 @@ function safeJsLiteral(raw: unknown): string {
  * In-app HTML checkout modal loaded in Flutter WebView or Web iframe.
  */
 router.get('/pay-modal', (req: Request, res: Response) => {
-    const { session_id, type, days, amount, returnUrl } = req.query;
-    const isMonthly = type === 'monthly';
+    const { session_id, type, days, amount, returnUrl, checkoutKind } = req.query;
+    const isExtraCheckout =
+        checkoutKind === 'extra_projects' ||
+        checkoutKind === 'new_extra_slot' ||
+        checkoutKind === 'base_and_extra';
+    const isMonthly = type === 'monthly' || isExtraCheckout;
     const safeDays = Math.min(Math.max(Number.parseInt(String(days || '1'), 10) || 1, 1), 3650);
     const parsedAmount = Number.parseFloat(String(amount || ''));
     const safeAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 100000
         ? String(Math.round(parsedAmount))
-        : (isMonthly ? '1499' : '375');
+        : (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' ? '650' : (isMonthly ? '1499' : '375'));
     const safeSessionId = String(session_id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-    const planTitle = isMonthly ? 'Trimqa Creator Monthly' : `Creator Recharge Pass (${safeDays} Days)`;
+    const planTitle = checkoutKind === 'new_extra_slot'
+        ? 'Trimqa +1 Extra Project Slot'
+        : checkoutKind === 'extra_projects'
+          ? 'Trimqa Extra Project Reactivation'
+          : checkoutKind === 'base_and_extra'
+            ? 'Trimqa Base + Extra Projects'
+            : (isMonthly ? 'Trimqa Creator Monthly' : `Creator Recharge Pass (${safeDays} Days)`);
     const priceDisplay = `₹${safeAmount}`;
     const retUrl = safeCheckoutReturnUrl(returnUrl);
 

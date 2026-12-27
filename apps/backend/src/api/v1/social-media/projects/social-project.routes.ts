@@ -60,7 +60,10 @@ router.post('/', async (req: Request, res: Response) => {
                 success: false,
                 code: error.code || 'PROJECT_LIMIT_REACHED',
                 error: error.message,
-                maxProjects: 2,
+                maxProjects: error.baseIncludedProjects ?? 2,
+                baseIncludedProjects: error.baseIncludedProjects ?? 2,
+                extraProjectPriceInr: error.extraProjectPriceInr ?? 650,
+                upgradeRequired: true,
             });
         }
         res.status(400).json({ success: false, error: error.message });
@@ -87,6 +90,9 @@ router.put('/:id', async (req: Request, res: Response) => {
         const project = await service.updateProjectSettings(String(req.params.id), req.body, userId);
         res.json({ success: true, project });
     } catch (error: any) {
+        if (error?.code === 'PROJECT_PAUSED_BILLING') {
+            return sendRouteError(res, error, 'projects.update');
+        }
         res.status(400).json({ success: false, error: error.message });
     }
 });
@@ -115,6 +121,18 @@ router.put('/:id/brand-consciousness', async (req: Request, res: Response) => {
 
 // Logo upload (multipart field "logo": PNG/JPEG/WebP/SVG, max 2 MB). Returns { logoUrl, brand }.
 router.post('/:id/brand-consciousness/logo', brandLogoMultipart, (req: Request, res: Response) => brandLogoHandler(defaultBrandLogoDeps())(req, res));
+
+// Unified Master Project Calendar (aggregates primary calendar + Trend Lab batches with collision markers)
+router.get('/:id/master-calendar', async (req: Request, res: Response) => {
+    try {
+        const userId = userOf(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        const masterCalendar = await SocialMediaModule.ContentCalendarService.getMasterCalendar(String(req.params.id), userId);
+        res.json({ success: true, ...masterCalendar });
+    } catch (error: any) {
+        sendRouteError(res, error, 'projects.master-calendar');
+    }
+});
 
 // Get project dashboard metrics & attention items
 router.get('/:id/dashboard', async (req: Request, res: Response) => {

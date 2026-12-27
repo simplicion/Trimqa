@@ -116,9 +116,10 @@ class _DirectorPanelState extends State<DirectorPanel> {
       child: SizedBox(
         height: MediaQuery.of(context).size.height * 0.75,
         child: Column(children: [
+          const SizedBox(height: 10),
+          const Center(child: AppSheetGrabHandle()),
           _Header(
             busy: c.directorBusy,
-            onClose: () => Navigator.pop(context),
             vision: c.vision == null ? null : c.visionConsent,
             looking: c.visionBusy,
             onVision: () => c.setVisionConsent(!(c.visionConsent ?? false)),
@@ -493,9 +494,8 @@ class VisionConsentCard extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.busy, required this.onClose, this.vision, this.looking = false, this.onVision});
+  const _Header({required this.busy, this.vision, this.looking = false, this.onVision});
   final bool busy;
-  final VoidCallback onClose;
 
   /// The vision setting: null = not offered / not decided yet, true = the editor sees stills.
   final bool? vision;
@@ -525,7 +525,6 @@ class _Header extends StatelessWidget {
             onPressed: onVision,
             icon: Icon(vision! ? Icons.visibility_rounded : Icons.visibility_off_outlined, color: vision! ? AppTheme.primary : AppTheme.textMuted),
           ),
-        IconButton(onPressed: onClose, icon: const Icon(Icons.close_rounded)),
       ]),
     );
   }

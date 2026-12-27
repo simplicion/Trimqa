@@ -131,10 +131,6 @@ class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> 
                         ),
                       ),
                       AppInfoButton(topicId: 'platform_rewards_${widget.platform}'),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -607,10 +603,6 @@ class _CompetitorAnalyzerSheetState extends ConsumerState<_CompetitorAnalyzerShe
                         ),
                       ),
                       const AppInfoButton(topicId: 'competitor_analyzer'),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
                     ],
                   ),
                 ],

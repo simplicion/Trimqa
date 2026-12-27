@@ -135,14 +135,15 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   Widget build(BuildContext context) {
     final job = _job;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 10),
+      const Center(child: AppSheetGrabHandle()),
       Padding(
-        padding: EdgeInsets.fromLTRB(16, 8, 8, 0),
+        padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
         child: Row(children: [
           Expanded(
             child: Text(widget.title?.isNotEmpty == true ? widget.title! : 'Carousel',
                 style: Theme.of(context).textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
-          IconButton(tooltip: 'Close', icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
         ]),
       ),
       Expanded(

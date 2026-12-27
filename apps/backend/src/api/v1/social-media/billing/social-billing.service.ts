@@ -1,6 +1,33 @@
 import crypto from 'crypto';
 import { prisma } from '@workspace/db';
 import { resolveCanonicalUser } from '../../../../services/identity/canonical-user';
+import {
+    BASE_INCLUDED_PROJECTS,
+    DAILY_BASE_DAYS,
+    DAILY_RATE_INR,
+    EXTRA_PROJECT_DAYS,
+    EXTRA_PROJECT_PRICE_INR,
+    MONTHLY_PRICE_INR,
+    calculateExtraProjectsAmountInr,
+    calculatePlanAmountInr,
+    parseBillingMetadata,
+    resolveProjectEntitlements,
+    type ProjectBillingSummary,
+    type UnclaimedExtraSlot,
+} from '@workspace/social-media';
+
+export {
+    BASE_INCLUDED_PROJECTS,
+    DAILY_BASE_DAYS,
+    DAILY_RATE_INR,
+    EXTRA_PROJECT_DAYS,
+    EXTRA_PROJECT_PRICE_INR,
+    MONTHLY_PRICE_INR,
+    calculateExtraProjectsAmountInr,
+    calculatePlanAmountInr,
+};
+
+export type CheckoutKind = 'base' | 'extra_projects' | 'new_extra_slot' | 'base_and_extra';
 
 export interface SocialBillingStatus {
     canAccess: boolean;
@@ -15,6 +42,14 @@ export interface SocialBillingStatus {
     planName: string | null;
     dailyRate: number;
     monthlyRate: number;
+    baseIncludedProjects: number;
+    extraProjectPriceInr: number;
+    unclaimedExtraSlotsCount: number;
+    unclaimedExtraSlots: UnclaimedExtraSlot[];
+    pausedExtraProjectsCount: number;
+    activeExtraProjectsCount: number;
+    totalReactivateAllInr: number;
+    projectsBilling: ProjectBillingSummary[];
     lockReason?: string;
     message?: string;
     cancelAtPeriodEnd?: boolean;
@@ -29,25 +64,6 @@ export interface SocialBillingStatus {
         cancelAtPeriodEnd?: boolean;
         cancelledAt?: string | null;
     } | null;
-}
-
-function parseBillingMetadata(raw: any): Record<string, any> {
-    let meta = raw || {};
-    for (let i = 0; i < 2; i++) {
-        if (typeof meta === 'string') {
-            try { meta = JSON.parse(meta); } catch { return {}; }
-        }
-    }
-    return meta && typeof meta === 'object' ? meta : {};
-}
-
-export const MONTHLY_PRICE_INR = 1499;
-export const DAILY_BASE_DAYS = 28;
-export const DAILY_RATE_INR = Math.round(MONTHLY_PRICE_INR / DAILY_BASE_DAYS); // ₹54/day
-
-export function calculatePlanAmountInr(type: 'monthly' | 'recharge', days: number): number {
-    if (type === 'monthly' || days >= DAILY_BASE_DAYS) return MONTHLY_PRICE_INR;
-    return Math.max(DAILY_RATE_INR, Math.round((Math.max(1, days) * MONTHLY_PRICE_INR) / DAILY_BASE_DAYS));
 }
 
 const userBillingLocks = new Map<string, Promise<unknown>>();
@@ -103,6 +119,57 @@ export class SocialBillingService {
         return ['paid', 'completed', 'succeeded', 'active', 'captured', 'settled', 'verified'].includes(state);
     }
 
+    private static async loadUserProjects(userId: string): Promise<any[]> {
+        try {
+            const projModel = (prisma as any).project;
+            if (typeof projModel?.findMany !== 'function') return [];
+            return await projModel.findMany({
+                where: { userId, projectType: 'social_media', deletedAt: null },
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            });
+        } catch {
+            return [];
+        }
+    }
+
+    private static async buildProjectBillingFields(user: any, projects: any[], nowMs: number) {
+        const resolved = resolveProjectEntitlements(user, projects, nowMs);
+        // Best-effort sync of Project.billingSlotType and Project.billingPausedAt audit fields
+        const projModel = (prisma as any).project;
+        if (typeof projModel?.update === 'function') {
+            const byId = new Map<string, any>(projects.map((p) => [String(p.id), p]));
+            for (const summary of resolved.ordered) {
+                const raw = byId.get(summary.projectId);
+                if (!raw) continue;
+                const desiredSlot = summary.slotKind;
+                const shouldHavePausedAt = summary.isPaused && summary.pauseReason === 'EXTRA_PROJECT_UNPAID';
+                const needsSlotSync = raw.billingSlotType && raw.billingSlotType !== desiredSlot;
+                const needsPauseSync = shouldHavePausedAt ? !raw.billingPausedAt : Boolean(raw.billingPausedAt);
+                if (needsSlotSync || needsPauseSync) {
+                    await projModel
+                        .update({
+                            where: { id: summary.projectId },
+                            data: {
+                                billingSlotType: desiredSlot,
+                                billingPausedAt: shouldHavePausedAt ? raw.billingPausedAt || new Date(nowMs) : null,
+                            },
+                        })
+                        .catch(() => {});
+                }
+            }
+        }
+        return {
+            baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+            extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
+            unclaimedExtraSlotsCount: resolved.unclaimedExtraSlotsCount,
+            unclaimedExtraSlots: resolved.unclaimedExtraSlots,
+            pausedExtraProjectsCount: resolved.pausedExtraProjectsCount,
+            activeExtraProjectsCount: resolved.activeExtraProjectsCount,
+            totalReactivateAllInr: resolved.totalReactivateAllInr,
+            projectsBilling: resolved.ordered,
+        };
+    }
+
     static async checkAccess(userId: string, userEmail?: string): Promise<SocialBillingStatus> {
         return this.getBillingStatus(userId, userEmail);
     }
@@ -114,14 +181,27 @@ export class SocialBillingService {
         const now = Date.now();
 
         const hasActiveStoredPass = Boolean(pass?.expiresAt && new Date(pass.expiresAt).getTime() > now);
+        const activatedBaseIds = new Set<string>(
+            Array.isArray(pass?.activatedSessionIds) ? pass.activatedSessionIds : []
+        );
+        const activatedExtraIds = new Set<string>(
+            Array.isArray(metadata.activatedExtraSessionIds) ? metadata.activatedExtraSessionIds : []
+        );
         const pendingSessions: Array<any> = Array.isArray(metadata.pendingCheckoutSessions)
             ? metadata.pendingCheckoutSessions
             : [];
-        if (!hasActiveStoredPass && pendingSessions.length > 0) {
+        if (pendingSessions.length > 0) {
             const cutoff = now - 24 * 60 * 60 * 1000;
             const recentPending = pendingSessions
-                .filter((s) => s?.sessionId && (!s.createdAt || new Date(s.createdAt).getTime() > cutoff))
-                .slice(-3)
+                .filter((s) => {
+                    if (!s?.sessionId) return false;
+                    if (s.createdAt && new Date(s.createdAt).getTime() <= cutoff) return false;
+                    const kind = s.checkoutKind || 'base';
+                    if (kind === 'base' && (hasActiveStoredPass || activatedBaseIds.has(s.sessionId))) return false;
+                    if (kind !== 'base' && activatedExtraIds.has(s.sessionId)) return false;
+                    return true;
+                })
+                .slice(-5)
                 .reverse();
             for (const pending of recentPending) {
                 try {
@@ -134,11 +214,13 @@ export class SocialBillingService {
                         user = await this.resolveUser(user.id, userEmail || user.email);
                         metadata = parseBillingMetadata(user?.billingMetadata);
                         pass = metadata.creatorPass;
-                        break;
                     }
                 } catch (_) {}
             }
         }
+
+        const userProjects = await this.loadUserProjects(user.id);
+        const projectBillingFields = await this.buildProjectBillingFields(user, userProjects, now);
 
         if (pass && pass.expiresAt) {
             const expiresAtMs = new Date(pass.expiresAt).getTime();
@@ -163,6 +245,7 @@ export class SocialBillingService {
                     planName: isMonthly ? 'Monthly Creator Subscription (₹1,499/mo)' : `Recharge Pass (${passDaysRemaining}d remaining)`,
                     dailyRate: DAILY_RATE_INR,
                     monthlyRate: MONTHLY_PRICE_INR,
+                    ...projectBillingFields,
                     cancelAtPeriodEnd: isCancelled,
                     cancelledAt: pass.cancelledAt || null,
                     refundPolicy: 'no_refund',
@@ -222,6 +305,7 @@ export class SocialBillingService {
                     planName: '3-Day Free Trial Plan (All Features)',
                     dailyRate: DAILY_RATE_INR,
                     monthlyRate: MONTHLY_PRICE_INR,
+                    ...projectBillingFields,
                     message: `You are currently on the 3-day free trial plan with full access to all features (${trialDaysRemaining}d remaining).`,
                     passDetails: null,
                 };
@@ -248,6 +332,7 @@ export class SocialBillingService {
                 planName: null,
                 dailyRate: DAILY_RATE_INR,
                 monthlyRate: MONTHLY_PRICE_INR,
+                ...projectBillingFields,
                 lockReason: 'subscriptionExpired',
                 message: 'Your 3-day free trial has expired. Subscribe or recharge to unlock Trimqa.',
                 passDetails: null,
@@ -267,6 +352,7 @@ export class SocialBillingService {
             planName: null,
             dailyRate: DAILY_RATE_INR,
             monthlyRate: MONTHLY_PRICE_INR,
+            ...projectBillingFields,
             lockReason: 'subscriptionExpired',
             message: 'Your creator pass or subscription has ended. Slide to recharge or subscribe to unlock access.',
             passDetails: null,
@@ -371,27 +457,238 @@ export class SocialBillingService {
         });
     }
 
+    static async activateExtraProjects(
+        userId: string,
+        options: {
+            checkoutKind: 'extra_projects' | 'new_extra_slot';
+            projectIds?: string[];
+            slotCount?: number;
+            amount?: number;
+            sessionId?: string;
+            transactionId?: string;
+            userEmail?: string;
+        }
+    ) {
+        const lockKey = String(userId || options.userEmail || 'creator_user').trim().toLowerCase();
+        return withUserBillingLock(lockKey, async () => {
+            const db = prisma as any;
+            const user = await this.resolveUser(userId, options.userEmail);
+            const now = Date.now();
+            const currentMeta = parseBillingMetadata(user?.billingMetadata);
+            const activatedExtraIds: string[] = Array.isArray(currentMeta.activatedExtraSessionIds)
+                ? currentMeta.activatedExtraSessionIds
+                : [];
+
+            if (options.sessionId && activatedExtraIds.includes(options.sessionId)) {
+                return {
+                    alreadyActivated: true,
+                    checkoutKind: options.checkoutKind,
+                    activatedProjectIds: options.projectIds || [],
+                    unclaimedExtraSlots: Array.isArray(currentMeta.unclaimedExtraSlots) ? currentMeta.unclaimedExtraSlots : [],
+                };
+            }
+
+            const durationMs = EXTRA_PROJECT_DAYS * 24 * 60 * 60 * 1000;
+            const activatedProjectIds: string[] = [];
+            const existingSlots: UnclaimedExtraSlot[] = Array.isArray(currentMeta.unclaimedExtraSlots)
+                ? currentMeta.unclaimedExtraSlots
+                : [];
+            let nextUnclaimedSlots = [...existingSlots];
+
+            const applyDbUpdates = async (txDb: any) => {
+                if (options.checkoutKind === 'extra_projects') {
+                    const uniqueIds = Array.from(
+                        new Set((options.projectIds || []).map((id) => String(id).trim()).filter(Boolean))
+                    );
+                    if (uniqueIds.length > 0 && typeof txDb.project?.findMany === 'function') {
+                        const owned = await txDb.project.findMany({
+                            where: { id: { in: uniqueIds }, userId: user.id, deletedAt: null },
+                        });
+                        for (const proj of owned || []) {
+                            const existingExpMs = proj.extraAccessExpiresAt
+                                ? new Date(proj.extraAccessExpiresAt).getTime()
+                                : 0;
+                            const baseMs = Number.isFinite(existingExpMs) && existingExpMs > now ? existingExpMs : now;
+                            const nextExpiry = new Date(baseMs + durationMs);
+                            if (typeof txDb.project?.update === 'function') {
+                                await txDb.project.update({
+                                    where: { id: proj.id },
+                                    data: {
+                                        extraAccessExpiresAt: nextExpiry,
+                                        billingSlotType: 'extra',
+                                        billingPausedAt: null,
+                                        lastPaidSessionId: options.sessionId || null,
+                                    },
+                                });
+                            }
+                            activatedProjectIds.push(String(proj.id));
+                        }
+                    }
+                } else if (options.checkoutKind === 'new_extra_slot') {
+                    const count = Math.max(1, Math.min(50, Math.floor(Number(options.slotCount) || 1)));
+                    const expiresAtIso = new Date(now + durationMs).toISOString();
+                    const grantedAtIso = new Date(now).toISOString();
+                    for (let i = 0; i < count; i++) {
+                        nextUnclaimedSlots.push({
+                            id: crypto.randomUUID(),
+                            sessionId: options.sessionId || `slot_${now}_${i}`,
+                            expiresAt: expiresAtIso,
+                            grantedAt: grantedAtIso,
+                            amountInr: EXTRA_PROJECT_PRICE_INR,
+                        });
+                    }
+                }
+
+                const nextSessionIds = options.sessionId
+                    ? [...activatedExtraIds, options.sessionId].slice(-100)
+                    : activatedExtraIds;
+
+                const remainingPending = Array.isArray(currentMeta.pendingCheckoutSessions)
+                    ? currentMeta.pendingCheckoutSessions.filter((s: any) => !options.sessionId || s?.sessionId !== options.sessionId)
+                    : [];
+
+                const paidCount =
+                    options.checkoutKind === 'extra_projects'
+                        ? Math.max(1, activatedProjectIds.length || (options.projectIds?.length || 1))
+                        : Math.max(1, Math.floor(Number(options.slotCount) || 1));
+
+                await txDb.user.update({
+                    where: { id: user.id },
+                    data: {
+                        billingMetadata: {
+                            ...currentMeta,
+                            unclaimedExtraSlots: nextUnclaimedSlots,
+                            activatedExtraSessionIds: nextSessionIds,
+                            pendingCheckoutSessions: remainingPending,
+                            lastExtraPayment: {
+                                sessionId: options.sessionId || null,
+                                transactionId: options.transactionId || null,
+                                checkoutKind: options.checkoutKind,
+                                projectIds: activatedProjectIds,
+                                slotCount: options.checkoutKind === 'new_extra_slot' ? paidCount : 0,
+                                amount: options.amount || calculateExtraProjectsAmountInr(paidCount),
+                                currency: 'INR',
+                                status: 'CAPTURED',
+                                capturedAt: new Date(now).toISOString(),
+                            },
+                        },
+                    },
+                });
+            };
+
+            if (typeof db.$transaction === 'function') {
+                await db.$transaction(async (tx: any) => applyDbUpdates(tx.user ? tx : db));
+            } else {
+                await applyDbUpdates(db);
+            }
+
+            return {
+                alreadyActivated: false,
+                checkoutKind: options.checkoutKind,
+                activatedProjectIds,
+                unclaimedExtraSlots: nextUnclaimedSlots,
+            };
+        });
+    }
+
     static async createCheckout(
         userId: string,
         userEmail: string | undefined,
-        options: { type: 'monthly' | 'recharge'; days?: number; returnUrl?: string }
+        options: {
+            type?: 'monthly' | 'recharge';
+            days?: number;
+            returnUrl?: string;
+            checkoutKind?: CheckoutKind;
+            projectIds?: string[];
+            slotCount?: number;
+        }
     ) {
         const db = prisma as any;
         const user = await this.resolveUser(userId, userEmail);
         const canonicalUserId = user?.id || userId;
 
+        const rawProjectIds = Array.isArray(options.projectIds)
+            ? Array.from(new Set(options.projectIds.map((id) => String(id).trim()).filter(Boolean)))
+            : [];
+        const checkoutKind: CheckoutKind =
+            options.checkoutKind === 'extra_projects' ||
+            options.checkoutKind === 'new_extra_slot' ||
+            options.checkoutKind === 'base_and_extra'
+                ? options.checkoutKind
+                : rawProjectIds.length > 0
+                  ? 'extra_projects'
+                  : options.slotCount && Number(options.slotCount) > 0
+                    ? 'new_extra_slot'
+                    : 'base';
+
         const rawDays = options.days ? Math.max(1, options.days) : 30;
-        const isMonthly = options.type === 'monthly' || rawDays >= DAILY_BASE_DAYS;
+        const isMonthly = (options.type || 'monthly') === 'monthly' || rawDays >= DAILY_BASE_DAYS;
         const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
         const days = isMonthly ? 30 : rawDays;
-        const amount = calculatePlanAmountInr(type, days);
+
+        let validProjectIds: string[] = [];
+        let slotCount = 0;
+        let amount = calculatePlanAmountInr(type, days);
+        let title = isMonthly ? 'Trimqa Creator Monthly' : `Creator Custom Pass (${days} Days)`;
+        let mode: 'subscription' | 'payment' = isMonthly ? 'subscription' : 'payment';
+        let planId = isMonthly ? 'plan_pro_monthly' : 'daily_pass';
+
+        if (checkoutKind === 'extra_projects' || checkoutKind === 'base_and_extra') {
+            if (rawProjectIds.length === 0) {
+                throw Object.assign(new Error('Select at least one paused extra project to pay for.'), {
+                    statusCode: 400,
+                    code: 'INVALID_PROJECT_SELECTION',
+                });
+            }
+            const userProjects = await this.loadUserProjects(canonicalUserId);
+            const entitlements = resolveProjectEntitlements(user, userProjects);
+            for (const pid of rawProjectIds) {
+                const summary = entitlements.byProjectId.get(pid);
+                if (!summary) {
+                    throw Object.assign(new Error(`Project ${pid} not found for this account.`), {
+                        statusCode: 404,
+                        code: 'PROJECT_NOT_FOUND',
+                    });
+                }
+                if (summary.slotKind === 'base') {
+                    throw Object.assign(
+                        new Error(`Project "${summary.name}" is already included in your ${BASE_INCLUDED_PROJECTS}-project Base Plan.`),
+                        { statusCode: 400, code: 'CANNOT_CHARGE_BASE_SLOT_PROJECT' }
+                    );
+                }
+                validProjectIds.push(pid);
+            }
+            const extraAmount = calculateExtraProjectsAmountInr(validProjectIds.length);
+            if (checkoutKind === 'extra_projects') {
+                amount = extraAmount;
+                title =
+                    validProjectIds.length === 1
+                        ? 'Trimqa Extra Project (1 Month)'
+                        : `Trimqa ${validProjectIds.length} Extra Projects (1 Month)`;
+                mode = 'payment';
+                planId = 'extra_project_monthly';
+            } else {
+                amount = calculatePlanAmountInr(type, days) + extraAmount;
+                title = `Trimqa Base Plan + ${validProjectIds.length} Extra Project${validProjectIds.length > 1 ? 's' : ''}`;
+                mode = 'payment';
+                planId = 'base_and_extra_projects';
+            }
+        } else if (checkoutKind === 'new_extra_slot') {
+            slotCount = Math.max(1, Math.min(50, Math.floor(Number(options.slotCount) || 1)));
+            amount = calculateExtraProjectsAmountInr(slotCount);
+            title =
+                slotCount === 1
+                    ? 'Trimqa +1 Extra Project Slot (₹650/mo)'
+                    : `Trimqa +${slotCount} Extra Project Slots`;
+            mode = 'payment';
+            planId = 'new_extra_project_slot';
+        }
 
         const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
         const payPortalUrl = (process.env.ONE_EIGHTY_PAY_URL || 'https://pay.vaishora.com').replace(/\/+$/, '');
         const clientId = process.env['180_CLIENT_ID'] || process.env.ONE_EIGHTY_CLIENT_ID;
         const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.ONE_EIGHTY_CLIENT_SECRET;
         const returnUrl = options.returnUrl || '180social://oauth-callback';
-        const title = isMonthly ? 'Trimqa Creator Monthly' : `Creator Custom Pass (${days} Days)`;
 
         if (clientId && clientSecret) {
             try {
@@ -401,15 +698,24 @@ export class SocialBillingService {
                     body: JSON.stringify({
                         client_id: clientId,
                         client_secret: clientSecret,
-                        mode: isMonthly ? 'subscription' : 'payment',
-                        planId: isMonthly ? 'plan_pro_monthly' : 'daily_pass',
-                        billingInterval: isMonthly ? 'MONTHLY' : 'ONE_TIME',
+                        mode,
+                        planId,
+                        billingInterval: mode === 'subscription' ? 'MONTHLY' : 'ONE_TIME',
                         amount,
                         currency: 'INR',
                         title,
                         customerEmail: userEmail || user?.email,
                         returnUrl,
-                        metadata: { userId: canonicalUserId, userEmail: userEmail || user?.email, type, days },
+                        metadata: {
+                            userId: canonicalUserId,
+                            userEmail: userEmail || user?.email,
+                            type,
+                            days,
+                            checkoutKind,
+                            projectIds: validProjectIds,
+                            slotCount,
+                            unitPriceInr: EXTRA_PROJECT_PRICE_INR,
+                        },
                     }),
                 });
 
@@ -433,6 +739,9 @@ export class SocialBillingService {
                                     userId: canonicalUserId,
                                     type,
                                     days,
+                                    checkoutKind,
+                                    projectIds: validProjectIds,
+                                    slotCount,
                                     amount,
                                     currency: 'INR',
                                     createdAt: new Date().toISOString(),
@@ -471,6 +780,9 @@ export class SocialBillingService {
                             currency: 'INR',
                             type,
                             days,
+                            checkoutKind,
+                            projectIds: validProjectIds,
+                            slotCount,
                         };
                     }
                 } else {
@@ -496,16 +808,31 @@ export class SocialBillingService {
         }
 
         const sessionId = `sub_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-        const activatedPass = await this.activatePass(canonicalUserId, {
-            type,
-            days,
-            amount,
-            sessionId,
-            userEmail: userEmail || user?.email,
-        });
+        let activatedPass: any = null;
+        let extraActivation: any = null;
+
+        if (checkoutKind === 'base' || checkoutKind === 'base_and_extra') {
+            activatedPass = await this.activatePass(canonicalUserId, {
+                type,
+                days,
+                amount: checkoutKind === 'base' ? amount : calculatePlanAmountInr(type, days),
+                sessionId,
+                userEmail: userEmail || user?.email,
+            });
+        }
+        if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' || checkoutKind === 'base_and_extra') {
+            extraActivation = await this.activateExtraProjects(canonicalUserId, {
+                checkoutKind: checkoutKind === 'new_extra_slot' ? 'new_extra_slot' : 'extra_projects',
+                projectIds: validProjectIds,
+                slotCount,
+                amount: checkoutKind === 'base_and_extra' ? calculateExtraProjectsAmountInr(validProjectIds.length) : amount,
+                sessionId,
+                userEmail: userEmail || user?.email,
+            });
+        }
 
         const baseUrl = process.env.API_BASE_URL || 'https://api.180workspace.com';
-        const checkoutUrl = `${baseUrl}/api/v1/social-media/billing/pay-modal?session_id=${sessionId}&type=${type}&days=${days}&amount=${amount}&returnUrl=${encodeURIComponent(returnUrl)}`;
+        const checkoutUrl = `${baseUrl}/api/v1/social-media/billing/pay-modal?session_id=${sessionId}&type=${type}&days=${days}&amount=${amount}&checkoutKind=${encodeURIComponent(checkoutKind)}&returnUrl=${encodeURIComponent(returnUrl)}`;
 
         return {
             checkoutUrl,
@@ -516,7 +843,11 @@ export class SocialBillingService {
             currency: 'INR',
             type,
             days,
+            checkoutKind,
+            projectIds: validProjectIds,
+            slotCount,
             pass: activatedPass,
+            extraActivation,
         };
     }
 
@@ -576,30 +907,56 @@ export class SocialBillingService {
         }
 
         let pass: any = null;
+        let extraActivation: any = null;
         if (isSettled) {
             const storedPending = Array.isArray(callerMeta.pendingCheckoutSessions)
                 ? callerMeta.pendingCheckoutSessions.find((s: any) => s?.sessionId === sessionId)
                 : null;
 
+            const checkoutKind: CheckoutKind =
+                meta.checkoutKind || storedPending?.checkoutKind || 'base';
             const resolvedType = (meta.type || storedPending?.type) === 'recharge' ? 'recharge' : 'monthly';
             const resolvedDays = meta.days
                 ? parseInt(String(meta.days), 10)
                 : (storedPending?.days ? parseInt(String(storedPending.days), 10) : undefined);
+            const resolvedProjectIds = Array.isArray(meta.projectIds)
+                ? meta.projectIds
+                : (Array.isArray(storedPending?.projectIds) ? storedPending.projectIds : []);
+            const resolvedSlotCount = meta.slotCount
+                ? parseInt(String(meta.slotCount), 10)
+                : (storedPending?.slotCount ? parseInt(String(storedPending.slotCount), 10) : 1);
+            const targetUser = meta.userId || storedPending?.userId || userId;
+            const targetMail = meta.userEmail || userEmail;
+            const txId = data.transactionId || data.paymentId || data.payment_id || rawData.transactionId;
+            const paidAmount = data.amount ? Number(data.amount) : storedPending?.amount;
 
-            pass = await this.activatePass(
-                meta.userId || storedPending?.userId || userId,
-                {
+            if (checkoutKind === 'base' || checkoutKind === 'base_and_extra') {
+                pass = await this.activatePass(targetUser, {
                     type: resolvedType,
                     days: resolvedDays,
-                    amount: data.amount ? Number(data.amount) : storedPending?.amount,
+                    amount: checkoutKind === 'base' ? paidAmount : calculatePlanAmountInr(resolvedType, resolvedDays || 30),
                     sessionId,
-                    transactionId: data.transactionId || data.paymentId || data.payment_id || rawData.transactionId,
-                    userEmail: meta.userEmail || userEmail,
-                }
-            );
+                    transactionId: txId,
+                    userEmail: targetMail,
+                });
+            }
+            if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' || checkoutKind === 'base_and_extra') {
+                extraActivation = await this.activateExtraProjects(targetUser, {
+                    checkoutKind: checkoutKind === 'new_extra_slot' ? 'new_extra_slot' : 'extra_projects',
+                    projectIds: resolvedProjectIds,
+                    slotCount: resolvedSlotCount,
+                    amount:
+                        checkoutKind === 'base_and_extra'
+                            ? calculateExtraProjectsAmountInr(resolvedProjectIds.length)
+                            : paidAmount,
+                    sessionId,
+                    transactionId: txId,
+                    userEmail: targetMail,
+                });
+            }
         }
 
-        return { sessionId, status: state || 'pending', settled: isSettled, pass };
+        return { sessionId, status: state || 'pending', settled: isSettled, pass, extraActivation };
     }
 
     static async handleWebhook(rawOrParsedBody: any, headers?: Record<string, any>): Promise<any> {
@@ -715,14 +1072,34 @@ export class SocialBillingService {
             undefined;
 
         if (targetUserId || targetEmail) {
-            await this.activatePass(targetUserId || String(targetEmail), {
-                type: (meta.type || payload?.type) === 'recharge' ? 'recharge' : 'monthly',
-                days: meta.days || payload?.days ? parseInt(String(meta.days || payload?.days), 10) : undefined,
-                amount: obj?.amount || payload?.amount ? Number(obj?.amount || payload?.amount) : undefined,
-                sessionId: idempotentSessionId,
-                transactionId,
-                userEmail: targetEmail,
-            });
+            const checkoutKind: CheckoutKind = meta.checkoutKind || 'base';
+            const resolvedType = (meta.type || payload?.type) === 'recharge' ? 'recharge' : 'monthly';
+            const resolvedDays = meta.days || payload?.days ? parseInt(String(meta.days || payload?.days), 10) : undefined;
+            const resolvedAmount = obj?.amount || payload?.amount ? Number(obj?.amount || payload?.amount) : undefined;
+            const resolvedProjectIds = Array.isArray(meta.projectIds) ? meta.projectIds : [];
+            const resolvedSlotCount = meta.slotCount ? parseInt(String(meta.slotCount), 10) : 1;
+
+            if (checkoutKind === 'base' || checkoutKind === 'base_and_extra') {
+                await this.activatePass(targetUserId || String(targetEmail), {
+                    type: resolvedType,
+                    days: resolvedDays,
+                    amount: resolvedAmount,
+                    sessionId: idempotentSessionId,
+                    transactionId,
+                    userEmail: targetEmail,
+                });
+            }
+            if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' || checkoutKind === 'base_and_extra') {
+                await this.activateExtraProjects(targetUserId || String(targetEmail), {
+                    checkoutKind: checkoutKind === 'new_extra_slot' ? 'new_extra_slot' : 'extra_projects',
+                    projectIds: resolvedProjectIds,
+                    slotCount: resolvedSlotCount,
+                    amount: resolvedAmount,
+                    sessionId: idempotentSessionId,
+                    transactionId,
+                    userEmail: targetEmail,
+                });
+            }
         }
 
         return { received: true, status: 'processed', eventType: eventType || 'legacy' };
@@ -806,12 +1183,27 @@ export class SocialBillingService {
                 price: MONTHLY_PRICE_INR,
                 currency: 'INR',
                 interval: 'monthly',
-                description: 'Full unlimited access to AI Director, Studio Video Engine, Autopilot Swarm & Multi-Platform Publishing.',
+                baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+                extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
+                description: 'Full unlimited access to AI Director, Studio Video Engine, Autopilot Swarm & Multi-Platform Publishing. Includes 2 active projects.',
                 features: [
-                    'Unlimited Social Accounts (Instagram, YouTube, LinkedIn, Facebook)',
-                    'AI Video Director & Kinetic Auto-Captions',
-                    'Autonomous Autopilot Calendar Generator (7, 14, 30 days & Custom)',
-                    'Direct Video & Reel Auto-Publishing',
+                    'Includes 2 Completely Isolated Projects (Personal + Brand/Startup)',
+                    'Add Unlimited Extra Projects at ₹650/mo per project',
+                    'AI Video Director & 52 Kinetic Auto-Captions',
+                    'Autonomous Autopilot Calendar Generator & Direct Auto-Publishing',
+                ],
+            },
+            {
+                id: 'extra_project_monthly',
+                name: 'Extra Project Slot',
+                price: EXTRA_PROJECT_PRICE_INR,
+                currency: 'INR',
+                interval: 'monthly',
+                description: 'Unlock 1 additional isolated project (YouTube, Instagram, Facebook, LinkedIn, AI CLI engines, and Master Calendar) beyond the 2 included projects.',
+                features: [
+                    '₹650/month per extra project',
+                    'Selectively reactivate paused projects anytime without data loss',
+                    'Full brand isolation, OAuth vault, and AI failover',
                 ],
             },
             {
@@ -820,6 +1212,8 @@ export class SocialBillingService {
                 price: DAILY_RATE_INR,
                 currency: 'INR',
                 interval: 'daily',
+                baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+                extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
                 description: 'Pay as you go per day based on ₹1,499 / 28 days. Exact 24-hour access per day purchased.',
                 features: [
                     'Full Studio Creator Access for Exact 24 Hours per Day',

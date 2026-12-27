@@ -755,6 +755,53 @@ class _OverviewState extends ConsumerState<_Overview> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         children: [
+          if (project.isBillingPaused) ...[
+            Container(
+              key: const Key('dashboard.pausedProjectBanner'),
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.warning.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.warning.withValues(alpha: 0.5)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.pause_circle_filled_rounded, color: AppTheme.warning, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Project is paused until reactivated',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Pay ₹$kExtraProjectPriceInr/month to unlock publishing, AI Studio, and automation for "${project.name}".',
+                          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    key: const Key('dashboard.pausedProjectPayBtn'),
+                    onPressed: () => context.push('/billing'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.warning,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text('Pay ₹$kExtraProjectPriceInr', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                  ),
+                ],
+              ),
+            ),
+          ],
           dashboard.when(
             loading: () =>
                 Padding(padding: EdgeInsets.all(32), child: LoadingView()),
@@ -1203,10 +1250,6 @@ class _OverviewState extends ConsumerState<_Overview> {
                             'Project Milestones (${items.length})',
                             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: textPrimary),
                           ),
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.close_rounded, color: textSecondary),
-                          onPressed: () => Navigator.of(sheetCtx).pop(),
                         ),
                       ],
                     ),

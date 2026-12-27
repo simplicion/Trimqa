@@ -33,21 +33,24 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
     final projects = ref.watch(projectListProvider(filter));
     final allProjects = ref.watch(allProjectsProvider).valueOrNull;
     final totalCount = allProjects?.length ?? projects.valueOrNull?.length ?? 0;
-    final atProjectLimit = totalCount >= kMaxProjectsPerUser;
+    final atBaseLimit = totalCount >= kMaxProjectsPerUser;
     final activeId = ref.watch(activeProjectProvider).valueOrNull?.id;
     return Scaffold(
-      appBar: AppBar(title: Text('Projects ($totalCount/$kMaxProjectsPerUser)')),
+      appBar: AppBar(
+        title: Text('Projects ($totalCount)'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => context.push('/billing'),
+            icon: const Icon(Icons.workspace_premium_rounded, size: 17),
+            label: const Text('Billing'),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'projects.new',
-        onPressed: () {
-          if (atProjectLimit) {
-            showError(context, 'Maximum limit reached: you can create up to $kMaxProjectsPerUser projects per account.');
-            return;
-          }
-          context.push('/projects/new');
-        },
-        icon: Icon(atProjectLimit ? Icons.lock_outline_rounded : Icons.add_rounded),
-        label: Text(atProjectLimit ? 'Limit Reached (2/2)' : 'New project'),
+        onPressed: () => context.push('/projects/new'),
+        icon: const Icon(Icons.add_rounded),
+        label: Text(atBaseLimit ? 'Add Extra Project (₹$kExtraProjectPriceInr)' : 'New project'),
       ),
       body: Column(children: [
         Padding(
@@ -105,7 +108,16 @@ class _ProjectCard extends ConsumerWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text(project.name, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-          if (isActive) Padding(padding: EdgeInsets.only(right: 4), child: StatusChip(label: 'Active', color: AppTheme.primary)),
+          if (project.isBillingPaused)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: GestureDetector(
+                onTap: () => context.push('/billing'),
+                child: StatusChip(label: 'Paused · Pay ₹$kExtraProjectPriceInr', color: AppTheme.warning),
+              ),
+            )
+          else if (isActive)
+            Padding(padding: EdgeInsets.only(right: 4), child: StatusChip(label: 'Active', color: AppTheme.primary)),
           PopupMenuButton<String>(
             iconSize: 20,
             onSelected: (action) async {
