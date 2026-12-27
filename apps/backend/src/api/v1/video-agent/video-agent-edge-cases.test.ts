@@ -352,6 +352,8 @@ test('createRenderJob queues 3rd+ render as Pending (QUEUED) instead of throwing
     const origJob = db.videoRenderJob;
     const origAcc = db.userVideoAgentAccount;
     const origStyle = db.videoAgentStyle;
+    const origUser = db.user;
+    const origProject = db.project;
     const createdRows: any[] = [];
 
     db.videoRenderJob = {
@@ -399,6 +401,8 @@ test('createRenderJob queues 3rd+ render as Pending (QUEUED) instead of throwing
         db.videoRenderJob = origJob;
         db.userVideoAgentAccount = origAcc;
         db.videoAgentStyle = origStyle;
+        db.user = origUser;
+        db.project = origProject;
     }
 });
 
@@ -519,6 +523,8 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
     const origJob = db.videoRenderJob;
     const origAcc = db.userVideoAgentAccount;
     const origStyle = db.videoAgentStyle;
+    const origUser = db.user;
+    const origProject = db.project;
     const futureReset = new Date(Date.now() + 2 * 3600_000);
     const createdRows: any[] = [];
 
@@ -573,6 +579,18 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
             ),
     };
     db.videoAgentStyle = { findFirst: async () => null };
+    db.user = {
+        findUnique: async () => ({
+            id: 'u_failover',
+            trialEndDate: new Date(Date.now() + 2 * 86400_000),
+            billingMetadata: {},
+        }),
+    };
+    db.project = {
+        findMany: async () => [
+            { id: 'proj_A', userId: 'u_failover', projectType: 'social_media', deletedAt: null, createdAt: new Date(0) },
+        ],
+    };
 
     try {
         // Preferred DEVIN is exhausted in proj_A -> auto-switches to CLAUDE_CODE in proj_A (never proj_B's ANTIGRAVITY)
@@ -603,5 +621,7 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
         db.videoRenderJob = origJob;
         db.userVideoAgentAccount = origAcc;
         db.videoAgentStyle = origStyle;
+        db.user = origUser;
+        db.project = origProject;
     }
 });

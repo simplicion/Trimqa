@@ -193,16 +193,11 @@ class VideoAgentApi {
         .toList();
   }
 
-  Future<({
-    String descriptionPrompt,
-    String suggestedName,
-    Map<String, dynamic> visualSpecJson,
-    String? previewImageKey,
-    String? previewImageUrl,
-  })> previewCharacter({
+  Future<CharacterGenerationSession> startCharacterPreviewSession({
     required String descriptionPrompt,
     String? projectId,
     String? existingCharacterId,
+    VideoAgentProvider? preferredProvider,
   }) async {
     final json = await _client.post(
       '$_base/characters/preview',
@@ -211,22 +206,79 @@ class VideoAgentApi {
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (existingCharacterId != null && existingCharacterId.isNotEmpty)
           'existingCharacterId': existingCharacterId,
+        if (preferredProvider != null) 'preferredProvider': preferredProvider.apiValue,
       },
     );
-    final rawSpec = json['visualSpecJson'];
-    return (
-      descriptionPrompt: json['descriptionPrompt']?.toString() ?? descriptionPrompt,
-      suggestedName: json['suggestedName']?.toString() ?? 'Studio Host',
-      visualSpecJson: rawSpec is Map ? Map<String, dynamic>.from(rawSpec) : <String, dynamic>{},
-      previewImageKey: json['previewImageKey']?.toString(),
-      previewImageUrl: json['previewImageUrl']?.toString(),
+    final rawSession = json['session'];
+    if (rawSession is Map) {
+      return CharacterGenerationSession.fromJson(Map<String, dynamic>.from(rawSession));
+    }
+    return CharacterGenerationSession.fromJson(Map<String, dynamic>.from(json));
+  }
+
+  Future<CharacterGenerationSession> getCharacterPreviewSession(
+    String sessionId, {
+    String? projectId,
+  }) async {
+    final json = await _client.get(
+      '$_base/characters/preview/$sessionId',
+      query: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+      },
     );
+    return CharacterGenerationSession.fromJson(
+      Map<String, dynamic>.from((json['session'] as Map?) ?? json),
+    );
+  }
+
+  Future<CharacterGenerationSession> generateCharacterWithCli({
+    required String descriptionPrompt,
+    String? projectId,
+    String? existingCharacterId,
+    VideoAgentProvider? preferredProvider,
+    void Function(CharacterGenerationSession session)? onProgress,
+    bool Function()? isDisposed,
+  }) async {
+    var session = await startCharacterPreviewSession(
+      descriptionPrompt: descriptionPrompt,
+      projectId: projectId,
+      existingCharacterId: existingCharacterId,
+      preferredProvider: preferredProvider,
+    );
+    onProgress?.call(session);
+
+    final deadline = DateTime.now().add(const Duration(minutes: 4, seconds: 15));
+    while (!session.isTerminal) {
+      if (isDisposed?.call() == true) {
+        throw Exception('Character generation cancelled.');
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        throw Exception('Character generation timed out. Check CLI engine status and try again.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      if (isDisposed?.call() == true) {
+        throw Exception('Character generation cancelled.');
+      }
+      session = await getCharacterPreviewSession(session.id, projectId: projectId);
+      onProgress?.call(session);
+    }
+
+    if (session.isFailed) {
+      throw Exception(
+        (session.errorMessage?.trim().isNotEmpty ?? false)
+            ? session.errorMessage!
+            : 'CLI agent failed to generate character.',
+      );
+    }
+    return session;
   }
 
   Future<VideoAgentCharacter> createCharacter({
     required String name,
     required String descriptionPrompt,
     Map<String, dynamic>? visualSpecJson,
+    String? characterCode,
+    String? generatedByProvider,
     String? previewImageKey,
     String? previewImageUrl,
     String? projectId,
@@ -238,6 +290,10 @@ class VideoAgentApi {
         'descriptionPrompt': descriptionPrompt.trim(),
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         'visualSpecJson': ?visualSpecJson,
+        if (characterCode != null && characterCode.trim().isNotEmpty)
+          'characterCode': characterCode.trim(),
+        if (generatedByProvider != null && generatedByProvider.trim().isNotEmpty)
+          'generatedByProvider': generatedByProvider.trim(),
         'previewImageKey': ?previewImageKey,
         'previewImageUrl': ?previewImageUrl,
       },
@@ -248,9 +304,10 @@ class VideoAgentApi {
   Future<VideoAgentCharacter> updateCharacter({
     required String characterId,
     String? name,
-    String? editPrompt,
     String? descriptionPrompt,
     Map<String, dynamic>? visualSpecJson,
+    String? characterCode,
+    String? generatedByProvider,
     String? previewImageKey,
     String? previewImageUrl,
     String? projectId,
@@ -260,9 +317,12 @@ class VideoAgentApi {
       body: {
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (name != null) 'name': name.trim(),
-        if (editPrompt != null) 'editPrompt': editPrompt.trim(),
         if (descriptionPrompt != null) 'descriptionPrompt': descriptionPrompt.trim(),
         'visualSpecJson': ?visualSpecJson,
+        if (characterCode != null && characterCode.trim().isNotEmpty)
+          'characterCode': characterCode.trim(),
+        if (generatedByProvider != null && generatedByProvider.trim().isNotEmpty)
+          'generatedByProvider': generatedByProvider.trim(),
         'previewImageKey': ?previewImageKey,
         'previewImageUrl': ?previewImageUrl,
       },

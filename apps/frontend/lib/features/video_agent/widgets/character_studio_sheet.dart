@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'cli_agents_sheet.dart';
 
 /// Deterministic vector avatar preview matching the server `visualSpecJson` rig
 /// so characters always render crisply offline or while AI PNG portraits load.
@@ -165,8 +166,8 @@ class _CharacterAvatarPainter extends CustomPainter {
   bool shouldRepaint(covariant _CharacterAvatarPainter oldDelegate) => oldDelegate.spec != spec;
 }
 
-/// Modal bottom sheet to build, preview, name, save, AI-edit, and select speaking characters
-/// for AI 2D Studio (available for Script & Voice video modes).
+/// Modal bottom sheet to describe, generate via connected CLI agents, preview, save TSX code,
+/// AI-edit, and select speaking characters strictly for Script and Voice/Audio modes.
 class CharacterStudioSheet extends ConsumerStatefulWidget {
   const CharacterStudioSheet({
     super.key,
@@ -205,68 +206,91 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
   final _nameCtrl = TextEditingController();
   bool _generatingPreview = false;
   bool _saving = false;
+  bool _disposed = false;
+  String? _statusMessage;
   String? _error;
 
-  Map<String, dynamic>? _previewSpec;
-  String? _previewImageKey;
-  String? _previewImageUrl;
-  String? _previewCombinedPrompt;
-
-  static const _archetypes = <(String, String)>[
-    ('Tech Creator Chibi', 'Stylized 2D tech creator character with spiky black hair, short beard, navy hoodie, and orange headphones'),
-    ('Studio Founder', 'Confident startup founder in sharp blazer, neat parted hair, round glasses, warm smile'),
-    ('Friendly Educator', 'Approachable creator in warm orange sweater, subtle glasses, energetic expression'),
-  ];
+  VideoAgentProvider? _selectedProviderOverride;
+  CharacterGenerationSession? _generatedSession;
 
   @override
   void dispose() {
+    _disposed = true;
     _descCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _generatePreview() async {
+  VideoAgentProvider? _resolveActiveProvider(VideoAgentAccountsSnapshot? snap) {
+    if (snap == null) return _selectedProviderOverride;
+    final connected = snap.accounts.where((a) => a.connected).toList();
+    if (_selectedProviderOverride != null &&
+        connected.any((a) => a.provider == _selectedProviderOverride)) {
+      return _selectedProviderOverride;
+    }
+    return snap.bestAvailableProvider ?? snap.defaultProvider;
+  }
+
+  Future<void> _generateCharacterWithCli(VideoAgentProvider? preferredProvider) async {
     final desc = _descCtrl.text.trim();
     if (desc.length < 4) {
-      setState(() => _error = 'Describe your character first (hair, outfit, accessories).');
+      setState(() => _error = 'Describe your character first (appearance, gender, hair, outfit, accessories, vibe).');
       return;
     }
     setState(() {
       _generatingPreview = true;
       _error = null;
+      _statusMessage = preferredProvider != null
+          ? 'Sending character brief to ${preferredProvider.displayName}...'
+          : 'Connecting to your available CLI agent...';
     });
     try {
       final projectId = ref.read(activeVideoAgentProjectIdProvider);
-      final preview = await ref.read(videoAgentApiProvider).previewCharacter(
+      final session = await ref.read(videoAgentApiProvider).generateCharacterWithCli(
             descriptionPrompt: desc,
             projectId: projectId,
+            preferredProvider: preferredProvider,
+            isDisposed: () => _disposed || !mounted,
+            onProgress: (s) {
+              if (!mounted || _disposed) return;
+              setState(() {
+                _statusMessage = s.progressMessage?.trim().isNotEmpty == true
+                    ? s.progressMessage
+                    : 'Building character with ${s.providerLabel ?? s.provider}...';
+              });
+            },
           );
-      if (!mounted) return;
+      if (!mounted || _disposed) return;
       setState(() {
-        _previewSpec = preview.visualSpecJson;
-        _previewImageKey = preview.previewImageKey;
-        _previewImageUrl = preview.previewImageUrl;
-        _previewCombinedPrompt = preview.descriptionPrompt;
-        if (_nameCtrl.text.trim().isEmpty) {
-          _nameCtrl.text = preview.suggestedName;
+        _generatedSession = session;
+        _statusMessage = null;
+        if (_nameCtrl.text.trim().isEmpty && (session.suggestedName?.trim().isNotEmpty ?? false)) {
+          _nameCtrl.text = session.suggestedName!.trim();
         }
       });
     } catch (e) {
-      if (mounted) setState(() => _error = errorText(e));
+      if (mounted && !_disposed) {
+        setState(() {
+          _statusMessage = null;
+          _error = errorText(e);
+        });
+      }
     } finally {
-      if (mounted) setState(() => _generatingPreview = false);
+      if (mounted && !_disposed) {
+        setState(() => _generatingPreview = false);
+      }
     }
   }
 
   Future<void> _saveNewCharacter() async {
-    final name = _nameCtrl.text.trim();
-    final desc = (_previewCombinedPrompt ?? _descCtrl.text).trim();
-    if (name.length < 2) {
-      setState(() => _error = 'Enter a character name (at least 2 chars).');
+    final session = _generatedSession;
+    if (session == null || !session.isReady) {
+      setState(() => _error = 'Generate a character preview with your CLI agent first.');
       return;
     }
-    if (desc.length < 4) {
-      setState(() => _error = 'Describe your character and preview it first.');
+    final name = _nameCtrl.text.trim();
+    if (name.length < 2) {
+      setState(() => _error = 'Enter a character name (at least 2 chars).');
       return;
     }
     setState(() {
@@ -277,10 +301,14 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
       final projectId = ref.read(activeVideoAgentProjectIdProvider);
       final created = await ref.read(videoAgentApiProvider).createCharacter(
             name: name,
-            descriptionPrompt: desc,
-            visualSpecJson: _previewSpec,
-            previewImageKey: _previewImageKey,
-            previewImageUrl: _previewImageUrl,
+            descriptionPrompt: session.descriptionPrompt.isNotEmpty
+                ? session.descriptionPrompt
+                : _descCtrl.text.trim(),
+            visualSpecJson: session.visualSpecJson,
+            characterCode: session.characterCode,
+            generatedByProvider: session.provider,
+            previewImageKey: session.previewImageKey,
+            previewImageUrl: session.previewImageUrl,
             projectId: projectId,
           );
       ref.invalidate(videoAgentCharactersProvider);
@@ -291,10 +319,8 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
         setState(() {
           _descCtrl.clear();
           _nameCtrl.clear();
-          _previewSpec = null;
-          _previewImageKey = null;
-          _previewImageUrl = null;
-          _previewCombinedPrompt = null;
+          _generatedSession = null;
+          _statusMessage = null;
         });
       }
     } catch (e) {
@@ -327,8 +353,13 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
       ),
       builder: (ctx) {
         var workingChar = character;
-        var busy = false;
+        CharacterGenerationSession? editedSession;
+        var modalDisposed = false;
+        var generatingEdit = false;
+        var savingEdit = false;
+        String? editStatus;
         String? localErr;
+
         return StatefulBuilder(
           builder: (ctx, setModalState) => Padding(
             padding: EdgeInsets.only(
@@ -345,9 +376,9 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                   Row(
                     children: [
                       CharacterRigAvatar(
-                        visualSpec: workingChar.visualSpecJson,
-                        previewImageUrl: workingChar.previewImageUrl,
-                        size: 56,
+                        visualSpec: editedSession?.visualSpecJson ?? workingChar.visualSpecJson,
+                        previewImageUrl: editedSession?.previewImageUrl ?? workingChar.previewImageUrl,
+                        size: 64,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -355,14 +386,19 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Edit Character with AI',
+                              'Edit Character via CLI Agent',
                               style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 16),
                             ),
                             Text(
-                              workingChar.descriptionPrompt,
+                              editedSession != null
+                                  ? 'Updated preview & TSX code ready (${editedSession!.providerLabel ?? editedSession!.provider})'
+                                  : workingChar.descriptionPrompt,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: textSecondary, fontSize: 11.5),
+                              style: TextStyle(
+                                color: editedSession != null ? AppTheme.success : textSecondary,
+                                fontSize: 11.5,
+                              ),
                             ),
                           ],
                         ),
@@ -385,10 +421,11 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                   TextField(
                     controller: editCtrl,
                     maxLines: 3,
+                    onChanged: (_) => setModalState(() {}),
                     style: TextStyle(color: textPrimary, fontSize: 13.5),
                     decoration: InputDecoration(
-                      labelText: 'Describe Changes for AI (optional)',
-                      hintText: 'e.g. Add round glasses, change hoodie to orange, remove beard',
+                      labelText: 'Describe Changes for CLI Agent (optional)',
+                      hintText: 'e.g. Give sharp cyberpunk armor, change expression to fierce, add round glasses',
                       hintStyle: TextStyle(color: textSecondary, fontSize: 12),
                       labelStyle: TextStyle(color: textSecondary),
                       filled: true,
@@ -396,47 +433,126 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
                     ),
                   ),
+                  if (editStatus != null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(editStatus!, style: TextStyle(color: AppTheme.primary, fontSize: 12))),
+                      ],
+                    ),
+                  ],
                   if (localErr != null) ...[
                     const SizedBox(height: 8),
                     Text(localErr!, style: TextStyle(color: AppTheme.error, fontSize: 12)),
                   ],
                   const SizedBox(height: 14),
+                  if (editCtrl.text.trim().isNotEmpty && editedSession == null) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: OutlinedButton.icon(
+                        onPressed: (generatingEdit || savingEdit)
+                            ? null
+                            : () async {
+                                final changes = editCtrl.text.trim();
+                                if (changes.length < 3) return;
+                                setModalState(() {
+                                  generatingEdit = true;
+                                  localErr = null;
+                                  editStatus = 'Sending edit to CLI agent...';
+                                });
+                                try {
+                                  final sess = await ref.read(videoAgentApiProvider).generateCharacterWithCli(
+                                        descriptionPrompt: changes,
+                                        existingCharacterId: workingChar.id,
+                                        projectId: ref.read(activeVideoAgentProjectIdProvider),
+                                        isDisposed: () => modalDisposed || !ctx.mounted,
+                                        onProgress: (s) {
+                                          if (!ctx.mounted || modalDisposed) return;
+                                          setModalState(() => editStatus = s.progressMessage ?? 'Updating character code...');
+                                        },
+                                      );
+                                  if (!ctx.mounted || modalDisposed) return;
+                                  setModalState(() {
+                                    generatingEdit = false;
+                                    editStatus = null;
+                                    editedSession = sess;
+                                  });
+                                } catch (e) {
+                                  if (!ctx.mounted || modalDisposed) return;
+                                  setModalState(() {
+                                    generatingEdit = false;
+                                    editStatus = null;
+                                    localErr = errorText(e);
+                                  });
+                                }
+                              },
+                        icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+                        label: const Text('Regenerate Preview with CLI'),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   SizedBox(
                     width: double.infinity,
                     height: 46,
                     child: ElevatedButton.icon(
-                      onPressed: busy
+                      onPressed: (generatingEdit || savingEdit)
                           ? null
                           : () async {
+                              final pendingPrompt = editCtrl.text.trim();
                               setModalState(() {
-                                busy = true;
+                                savingEdit = true;
                                 localErr = null;
                               });
                               try {
+                                var sessToSave = editedSession;
+                                if (pendingPrompt.isNotEmpty && sessToSave == null) {
+                                  setModalState(() => editStatus = 'Updating character via CLI agent...');
+                                  sessToSave = await ref.read(videoAgentApiProvider).generateCharacterWithCli(
+                                        descriptionPrompt: pendingPrompt,
+                                        existingCharacterId: workingChar.id,
+                                        projectId: ref.read(activeVideoAgentProjectIdProvider),
+                                        isDisposed: () => modalDisposed || !ctx.mounted,
+                                        onProgress: (s) {
+                                          if (!ctx.mounted || modalDisposed) return;
+                                          setModalState(() => editStatus = s.progressMessage ?? 'Updating character...');
+                                        },
+                                      );
+                                }
                                 final res = await ref.read(videoAgentApiProvider).updateCharacter(
                                       characterId: workingChar.id,
                                       name: nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : null,
-                                      editPrompt: editCtrl.text.trim().isNotEmpty ? editCtrl.text.trim() : null,
+                                      descriptionPrompt: sessToSave?.descriptionPrompt,
+                                      visualSpecJson: sessToSave?.visualSpecJson,
+                                      characterCode: sessToSave?.characterCode,
+                                      generatedByProvider: sessToSave?.provider,
+                                      previewImageKey: sessToSave?.previewImageKey,
+                                      previewImageUrl: sessToSave?.previewImageUrl,
                                       projectId: ref.read(activeVideoAgentProjectIdProvider),
                                     );
                                 workingChar = res;
                                 ref.invalidate(videoAgentCharactersProvider);
                                 if (ctx.mounted) Navigator.of(ctx).pop(res);
                               } catch (e) {
+                                if (!ctx.mounted || modalDisposed) return;
                                 setModalState(() {
-                                  busy = false;
+                                  savingEdit = false;
+                                  editStatus = null;
                                   localErr = errorText(e);
                                 });
                               }
                             },
-                      icon: busy
+                      icon: savingEdit
                           ? const SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                             )
-                          : const Icon(Icons.auto_fix_high_rounded, size: 18),
-                      label: Text(busy ? 'AI Updating Character...' : 'Update & Preview'),
+                          : const Icon(Icons.save_rounded, size: 18),
+                      label: Text(savingEdit ? 'Saving Character...' : 'Save Changes'),
                       style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
                     ),
                   ),
@@ -452,7 +568,6 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
     editCtrl.dispose();
 
     if (updated != null && mounted && widget.selectionEnabled) {
-      // Refresh list cleanly; user can tap updated card to select or continue editing
       setState(() {});
     }
   }
@@ -460,6 +575,10 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
   @override
   Widget build(BuildContext context) {
     final asyncChars = ref.watch(videoAgentCharactersProvider);
+    final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+    final activeProvider = _resolveActiveProvider(accountsSnap);
+    final hasConnectedCli = accountsSnap?.hasConnectedAgent ?? false;
+
     final isLight = AppTheme.isLightOf(context);
     final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
     final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
@@ -504,7 +623,7 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                       style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.bold, color: textPrimary),
                     ),
                     Text(
-                      'Describe, preview, save & edit presenters for Script and Voice videos.',
+                      'Generated via your CLI agent for Script & Voice videos.',
                       style: TextStyle(fontSize: 11.5, color: textSecondary),
                     ),
                   ],
@@ -520,7 +639,7 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
           Expanded(
             child: ListView(
               children: [
-                // Create & Preview Builder Box
+                // Create & Preview Builder Box (no preset chips — pure custom description)
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
@@ -531,36 +650,77 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Create New Character with AI',
-                        style: TextStyle(color: textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5),
-                      ),
-                      const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final arch in _archetypes)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: ActionChip(
-                                  label: Text(arch.$1, style: const TextStyle(fontSize: 11.5)),
-                                  backgroundColor: bg,
-                                  side: BorderSide(color: border),
-                                  onPressed: () => setState(() => _descCtrl.text = arch.$2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Create Custom Character',
+                              style: TextStyle(color: textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5),
+                            ),
+                          ),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () async {
+                              final projectId = ref.read(activeVideoAgentProjectIdProvider);
+                              if (!hasConnectedCli) {
+                                await CliAgentsManagerSheet.showManager(context, projectId: projectId);
+                              } else {
+                                final picked = await CliAgentsManagerSheet.showSelector(
+                                  context,
+                                  projectId: projectId,
+                                  selectedProvider: activeProvider,
+                                );
+                                if (picked != null && mounted) {
+                                  setState(() => _selectedProviderOverride = picked);
+                                }
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: hasConnectedCli
+                                    ? AppTheme.primary.withValues(alpha: 0.14)
+                                    : AppTheme.warning.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: hasConnectedCli
+                                      ? AppTheme.primary.withValues(alpha: 0.35)
+                                      : AppTheme.warning.withValues(alpha: 0.45),
                                 ),
                               ),
-                          ],
-                        ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    hasConnectedCli ? Icons.terminal_rounded : Icons.link_rounded,
+                                    size: 13,
+                                    color: hasConnectedCli ? AppTheme.primary : AppTheme.warning,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    activeProvider?.displayName ?? 'Connect CLI Agent',
+                                    style: TextStyle(
+                                      color: hasConnectedCli ? AppTheme.primary : AppTheme.warning,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       TextField(
                         key: const Key('characterStudio.descField'),
                         controller: _descCtrl,
-                        maxLines: 2,
+                        maxLines: 3,
                         style: TextStyle(color: textPrimary, fontSize: 13),
                         decoration: InputDecoration(
-                          hintText: 'Describe appearance, outfit, glasses, headphones, beard...',
+                          labelText: 'Describe Appearance, Gender & Vibe',
+                          labelStyle: TextStyle(color: textSecondary, fontSize: 12),
+                          hintText: 'e.g. Young female founder with curly hair, navy blazer, round glasses, warm confident smile...',
                           hintStyle: TextStyle(color: textSecondary, fontSize: 12),
                           filled: true,
                           fillColor: bg,
@@ -573,34 +733,51 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                         width: double.infinity,
                         child: OutlinedButton.icon(
                           key: const Key('characterStudio.previewBtn'),
-                          onPressed: _generatingPreview ? null : _generatePreview,
+                          onPressed: _generatingPreview ? null : () => _generateCharacterWithCli(activeProvider),
                           icon: _generatingPreview
                               ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
                               : const Icon(Icons.auto_awesome_rounded, size: 17),
-                          label: Text(_generatingPreview ? 'Generating Preview...' : 'Generate Character Preview'),
+                          label: Text(_generatingPreview ? 'CLI Agent Generating...' : 'Generate Character'),
                         ),
                       ),
-                      if (_previewSpec != null) ...[
+                      if (_statusMessage != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _statusMessage!,
+                          style: TextStyle(color: AppTheme.primary, fontSize: 12, fontWeight: FontWeight.w500),
+                        ),
+                      ],
+                      if (_generatedSession != null && _generatedSession!.isReady) ...[
                         const SizedBox(height: 12),
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: bg,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppTheme.primary.withValues(alpha: 0.4)),
+                            border: Border.all(color: AppTheme.primary.withValues(alpha: 0.45)),
                           ),
                           child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               CharacterRigAvatar(
-                                visualSpec: _previewSpec!,
-                                previewImageUrl: _previewImageUrl,
-                                size: 76,
+                                visualSpec: _generatedSession!.visualSpecJson,
+                                previewImageUrl: _generatedSession!.previewImageUrl,
+                                size: 84,
                               ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
+                                    Text(
+                                      'Built by ${_generatedSession!.providerLabel ?? _generatedSession!.provider} · TSX code ready',
+                                      style: TextStyle(
+                                        color: AppTheme.success,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
                                     TextField(
                                       key: const Key('characterStudio.nameField'),
                                       controller: _nameCtrl,
@@ -620,7 +797,7 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                                         onPressed: _saving ? null : _saveNewCharacter,
                                         icon: const Icon(Icons.check_rounded, size: 17),
                                         label: Text(_saving
-                                            ? 'Saving...'
+                                            ? 'Saving Code...'
                                             : (widget.selectionEnabled ? 'Save & Use Character' : 'Save Character')),
                                         style: ElevatedButton.styleFrom(
                                           backgroundColor: AppTheme.primary,
@@ -656,7 +833,7 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         child: Text(
-                          'No saved characters yet. Describe one above to generate & save it!',
+                          'No saved characters yet. Describe your character above and tap Generate Character.',
                           style: TextStyle(color: textSecondary, fontSize: 12),
                         ),
                       );
@@ -717,12 +894,19 @@ class _CharacterStudioSheetState extends ConsumerState<CharacterStudioSheet> {
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(color: textSecondary, fontSize: 11.5),
                                         ),
+                                        if (c.hasSavedCode) ...[
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            'Saved TSX code ready${c.generatedByProvider != null ? ' · ${c.generatedByProvider}' : ''}',
+                                            style: TextStyle(color: AppTheme.success, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
                                 ),
                                 IconButton(
-                                  tooltip: 'Edit with AI',
+                                  tooltip: 'Edit Character via CLI',
                                   icon: Icon(Icons.edit_rounded, size: 19, color: AppTheme.primary),
                                   onPressed: () => _editCharacterWithAi(c),
                                 ),

@@ -57,7 +57,8 @@ import {
 } from './video-agent-skills.service';
 import {
     listUserCharacters,
-    generateCharacterPreview,
+    startCharacterPreviewSession,
+    getCharacterPreviewSession,
     createUserCharacter,
     updateUserCharacter,
     deleteUserCharacter,
@@ -1020,14 +1021,30 @@ router.get('/characters', async (req: AuthenticatedRequest, res: Response) => {
 router.post('/characters/preview', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { projectId, descriptionPrompt, existingCharacterId } = req.body || {};
-        const preview = await generateCharacterPreview({
+        const { projectId, descriptionPrompt, existingCharacterId, preferredProvider } = req.body || {};
+        const session = await startCharacterPreviewSession({
             userId,
             projectId: projectId ? String(projectId) : undefined,
             descriptionPrompt: String(descriptionPrompt || ''),
             existingCharacterId: existingCharacterId ? String(existingCharacterId) : undefined,
+            preferredProvider: preferredProvider ? normalizeProvider(String(preferredProvider)) : undefined,
         });
-        return res.json({ success: true, ...preview });
+        return res.status(202).json({ success: true, session });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.get('/characters/preview/:sessionId', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const session = await getCharacterPreviewSession({
+            userId,
+            projectId,
+            sessionId: String(req.params.sessionId),
+        });
+        return res.json({ success: true, session });
     } catch (err) {
         return handleError(res, err);
     }
@@ -1036,13 +1053,24 @@ router.post('/characters/preview', async (req: AuthenticatedRequest, res: Respon
 router.post('/characters', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { projectId, name, descriptionPrompt, visualSpecJson, previewImageKey, previewImageUrl } = req.body || {};
+        const {
+            projectId,
+            name,
+            descriptionPrompt,
+            visualSpecJson,
+            characterCode,
+            generatedByProvider,
+            previewImageKey,
+            previewImageUrl,
+        } = req.body || {};
         const character = await createUserCharacter({
             userId,
             projectId: projectId ? String(projectId) : undefined,
             name: String(name || ''),
             descriptionPrompt: String(descriptionPrompt || ''),
             visualSpecJson,
+            characterCode: characterCode !== undefined ? (characterCode ? String(characterCode) : null) : undefined,
+            generatedByProvider: generatedByProvider !== undefined ? (generatedByProvider ? String(generatedByProvider) : null) : undefined,
             previewImageKey: previewImageKey ? String(previewImageKey) : null,
             previewImageUrl: previewImageUrl ? String(previewImageUrl) : null,
         });
@@ -1055,15 +1083,25 @@ router.post('/characters', async (req: AuthenticatedRequest, res: Response) => {
 router.patch('/characters/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { projectId, name, editPrompt, descriptionPrompt, visualSpecJson, previewImageKey, previewImageUrl } = req.body || {};
+        const {
+            projectId,
+            name,
+            descriptionPrompt,
+            visualSpecJson,
+            characterCode,
+            generatedByProvider,
+            previewImageKey,
+            previewImageUrl,
+        } = req.body || {};
         const character = await updateUserCharacter({
             userId,
             projectId: projectId ? String(projectId) : undefined,
             characterId: String(req.params.id),
             name: name !== undefined ? String(name) : undefined,
-            editPrompt: editPrompt !== undefined ? String(editPrompt) : undefined,
             descriptionPrompt: descriptionPrompt !== undefined ? String(descriptionPrompt) : undefined,
             visualSpecJson,
+            characterCode: characterCode !== undefined ? (characterCode ? String(characterCode) : null) : undefined,
+            generatedByProvider: generatedByProvider !== undefined ? (generatedByProvider ? String(generatedByProvider) : null) : undefined,
             previewImageKey: previewImageKey !== undefined ? (previewImageKey ? String(previewImageKey) : null) : undefined,
             previewImageUrl: previewImageUrl !== undefined ? (previewImageUrl ? String(previewImageUrl) : null) : undefined,
         });

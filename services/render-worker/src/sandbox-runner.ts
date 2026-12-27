@@ -67,7 +67,7 @@ export async function resolveLibraryKeyForRender(rawKey: string, userId: string)
     }
 }
 
-const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
+export const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '4';
 const AUTO_SANDBOX_MEM =
     os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000 && Number(process.env.MAX_CONCURRENT_RENDERS || 2) >= 2
@@ -90,7 +90,7 @@ const PROVIDER_ADAPTERS: Record<AgentProviderId, AgentProviderAdapter> = {
     MISTRAL_VIBE: mistralVibeAdapter,
 };
 
-function getAdapter(provider: AgentProviderId): AgentProviderAdapter {
+export function getAdapter(provider: AgentProviderId): AgentProviderAdapter {
     return PROVIDER_ADAPTERS[provider] || antigravityAdapter;
 }
 
@@ -184,7 +184,7 @@ export function parseStageFromLogs(
     return null;
 }
 
-function runDockerContainer(
+export function runDockerContainer(
     args: string[],
     timeoutMs: number,
     containerName: string,
@@ -627,6 +627,15 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     charPreviewRel = 'character_preview.png';
                 }
             }
+            const rawCharacterCode =
+                typeof speakingChar.characterCode === 'string' ? speakingChar.characterCode.trim() : '';
+            const hasCustomCode = rawCharacterCode.length >= 20;
+            if (hasCustomCode) {
+                await fs.promises.writeFile(path.join(charDir, 'CustomCharacter.tsx'), `${rawCharacterCode}\n`, 'utf8');
+                const projectLibDir = path.join(projectDir, 'src', 'lib');
+                await fs.promises.mkdir(projectLibDir, { recursive: true, mode: 0o700 });
+                await fs.promises.writeFile(path.join(projectLibDir, 'CustomCharacter.tsx'), `${rawCharacterCode}\n`, 'utf8');
+            }
             await fs.promises.writeFile(
                 path.join(charDir, 'character_spec.json'),
                 JSON.stringify(speakingChar.visualSpecJson || {}, null, 2),
@@ -635,10 +644,12 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             const charMd = [
                 `# Speaking Character: ${String(speakingChar.name || 'Creator Host')}`,
                 `- Description: ${String(speakingChar.descriptionPrompt || '')}`,
-                `- Remotion Rig Component: import \`{ SpeakingCharacter }\` from \`./lib/SpeakingCharacter\``,
+                hasCustomCode
+                    ? `- Primary Custom Character Component (MUST USE): import \`{ CustomCharacter }\` from \`./lib/CustomCharacter\` (\`/workspace/character/CustomCharacter.tsx\`)`
+                    : `- Remotion Rig Component: import \`{ SpeakingCharacter }\` from \`./lib/SpeakingCharacter\``,
                 charPreviewRel ? `- Generated Portrait Preview: \`staticFile('${charPreviewRel}')\` (/workspace/character/preview.png)` : '',
                 `- Visual Spec JSON: \`/workspace/character/character_spec.json\``,
-                '- Behavior: Lip-sync mouth to `captions.json` word intervals, blink naturally, and present using split-screen or presenter stage.',
+                '- Behavior: Render this character in Script/Voice videos synced to `captions.json` word intervals (`frame`, `fps`, `captions`, `isSpeaking`), blink naturally, and present using split-screen or presenter stage.',
             ]
                 .filter(Boolean)
                 .join('\n');

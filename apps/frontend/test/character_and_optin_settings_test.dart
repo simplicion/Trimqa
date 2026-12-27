@@ -9,6 +9,7 @@ import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/character_studio_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 
@@ -32,6 +33,93 @@ class _CapturingCharacterApi extends VideoAgentApi {
 
   Map<String, dynamic>? lastInstructions;
   String? lastSpeakingCharacterId;
+  String? lastGeneratedPrompt;
+  String? lastSavedCharacterCode;
+  String? lastSavedByProvider;
+  bool previewPolled = false;
+
+  @override
+  Future<VideoAgentAccountsSnapshot> fetchAccounts({String? projectId}) async =>
+      VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+          ),
+        ],
+      );
+
+  @override
+  Future<CharacterGenerationSession> startCharacterPreviewSession({
+    required String descriptionPrompt,
+    String? projectId,
+    String? existingCharacterId,
+    VideoAgentProvider? preferredProvider,
+  }) async {
+    lastGeneratedPrompt = descriptionPrompt;
+    return CharacterGenerationSession(
+      id: 'csess_1',
+      projectId: projectId ?? 'proj_1',
+      provider: (preferredProvider ?? VideoAgentProvider.antigravity).apiValue,
+      providerLabel: 'Google Antigravity',
+      existingCharacterId: existingCharacterId,
+      descriptionPrompt: descriptionPrompt,
+      status: 'running',
+      progressMessage: 'Building character code & preview with Google Antigravity...',
+    );
+  }
+
+  @override
+  Future<CharacterGenerationSession> getCharacterPreviewSession(
+    String sessionId, {
+    String? projectId,
+  }) async {
+    previewPolled = true;
+    return CharacterGenerationSession(
+      id: sessionId,
+      projectId: projectId ?? 'proj_1',
+      provider: 'ANTIGRAVITY',
+      providerLabel: 'Google Antigravity',
+      descriptionPrompt: lastGeneratedPrompt ?? 'Cyberpunk founder',
+      status: 'ready',
+      progressMessage: 'Generated with Google Antigravity',
+      suggestedName: 'Nova Founder',
+      visualSpecJson: const {'hairStyle': 'bob', 'outfitColor': '#1D4ED8'},
+      characterCode: 'export const CustomCharacter = () => null;',
+      previewImageKey: 'video-agent-characters/u1/proj_1/prev.png',
+      previewImageUrl: null,
+    );
+  }
+
+  @override
+  Future<VideoAgentCharacter> createCharacter({
+    required String name,
+    required String descriptionPrompt,
+    Map<String, dynamic>? visualSpecJson,
+    String? characterCode,
+    String? generatedByProvider,
+    String? previewImageKey,
+    String? previewImageUrl,
+    String? projectId,
+  }) async {
+    lastSavedCharacterCode = characterCode;
+    lastSavedByProvider = generatedByProvider;
+    return VideoAgentCharacter(
+      id: 'char_saved_1',
+      projectId: projectId ?? 'proj_1',
+      name: name,
+      descriptionPrompt: descriptionPrompt,
+      visualSpecJson: visualSpecJson ?? const {},
+      characterCode: characterCode,
+      generatedByProvider: generatedByProvider,
+      previewImageKey: previewImageKey,
+      previewImageUrl: previewImageUrl,
+    );
+  }
 
   @override
   Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search}) async => const [];
@@ -65,6 +153,8 @@ class _CapturingCharacterApi extends VideoAgentApi {
           projectId: 'proj_1',
           name: 'Tech Creator',
           descriptionPrompt: 'Chibi creator with black spiky hair, beard, hoodie and headphones',
+          characterCode: 'export const CustomCharacter = () => null;',
+          generatedByProvider: 'ANTIGRAVITY',
           visualSpecJson: {
             'hairStyle': 'spiky',
             'outfitColor': '#1E3A5F',
@@ -308,6 +398,62 @@ void main() {
     await outbox.onAppResumed();
     expect(outbox.online, isTrue);
     expect(outbox.state, SyncState.idle);
+  });
+
+  testWidgets('CharacterStudioSheet removes preset chips and routes generation via CLI agent + saves code', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final fakeApi = _CapturingCharacterApi();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          videoAgentApiProvider.overrideWithValue(fakeApi),
+          activeVideoAgentProjectIdProvider.overrideWithValue('proj_1'),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: CharacterStudioSheet(selectionEnabled: true),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Preset chips MUST be gone
+    expect(find.text('Tech Creator Chibi'), findsNothing);
+    expect(find.text('Studio Founder'), findsNothing);
+    expect(find.text('Friendly Educator'), findsNothing);
+    expect(find.byType(ActionChip), findsNothing);
+
+    // Connected CLI engine indicator is displayed
+    expect(find.text('Google Antigravity'), findsOneWidget);
+
+    // Enter description & tap Generate Character
+    await tester.enterText(
+      find.byKey(const Key('characterStudio.descField')),
+      'Female cyberpunk founder with silver hair, dark blue jacket, glowing visor, energetic smile',
+    );
+    await tester.tap(find.byKey(const Key('characterStudio.previewBtn')));
+    await tester.pump(const Duration(milliseconds: 1400));
+    await tester.pumpAndSettle();
+
+    expect(fakeApi.lastGeneratedPrompt, contains('cyberpunk founder'));
+    expect(fakeApi.previewPolled, isTrue);
+    expect(find.text('Built by Google Antigravity · TSX code ready'), findsOneWidget);
+
+    // Name prefilled by CLI & user saves character with its generated TSX code
+    final nameField = tester.widget<TextField>(find.byKey(const Key('characterStudio.nameField')));
+    expect(nameField.controller?.text, 'Nova Founder');
+    await tester.tap(find.byKey(const Key('characterStudio.saveBtn')));
+    await tester.pumpAndSettle();
+
+    expect(fakeApi.lastSavedCharacterCode, contains('CustomCharacter'));
+    expect(fakeApi.lastSavedByProvider, 'ANTIGRAVITY');
   });
 }
 

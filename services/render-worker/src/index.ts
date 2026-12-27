@@ -5,6 +5,7 @@ import { PrismaClient } from '../../../packages/db-social-studio/generated/clien
 import { SandboxRenderError, runIsolatedRenderJob } from './sandbox-runner';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
+import { startCharacterGenerationWorker } from './character-generator';
 import { startLibraryCompressionWorker } from './library-compressor';
 import { parseWorkerQuotaError } from './quota-parser';
 import { getProviderDisplayName, providerPriorityRank } from './adapters/types';
@@ -648,6 +649,7 @@ async function main() {
     const orphanInterval = setInterval(() => void recoverOrphanedJobs(ORPHAN_ACTIVE_GRACE_MS), ORPHAN_CHECK_INTERVAL_MS);
     void tick();
     const authInterval = startAuthSessionWorker(prisma);
+    const characterGenInterval = startCharacterGenerationWorker(prisma);
     const libraryCompInterval = startLibraryCompressionWorker(prisma);
 
     const runHealthCheck = async () => {
@@ -669,6 +671,7 @@ async function main() {
         clearInterval(interval);
         clearInterval(orphanInterval);
         clearInterval(authInterval);
+        clearInterval(characterGenInterval);
         clearInterval(libraryCompInterval);
         clearInterval(healthInterval);
         if (redisPubClient) {

@@ -805,10 +805,6 @@ class _RuleDetailSheet extends ConsumerWidget {
                           );
                         },
                       ),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
                     ],
                   ),
                 ],
@@ -1526,7 +1522,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                 ),
                 IconButton(
                   key: const Key('engagement.form.close'),
-                  icon: Icon(Icons.close_rounded, size: 22, color: AppTheme.textSecondary),
+                  icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],

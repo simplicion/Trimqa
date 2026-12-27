@@ -506,3 +506,22 @@ test('detectSavedDeviceCredential immediately finalizes GitHub Copilot & Codex h
         await fs.promises.rm(tmp, { recursive: true, force: true });
     }
 });
+
+test('pickCharacterFallbackAccount skips exhausted accounts and honors provider priority', async () => {
+    const { pickCharacterFallbackAccount } = await import('./character-generator');
+    const now = new Date('2026-12-28T00:00:00.000Z');
+    const futureReset = new Date(now.getTime() + 60 * 60 * 1000);
+    const accounts = [
+        { id: 'acc_devin', provider: 'DEVIN', status: 'CONNECTED', isDefault: false, quotaExhaustedAt: null },
+        { id: 'acc_agy', provider: 'ANTIGRAVITY', status: 'CONNECTED', isDefault: true, quotaExhaustedAt: now, quotaResetAt: futureReset },
+        { id: 'acc_claude', provider: 'CLAUDE_CODE', status: 'CONNECTED', isDefault: false, quotaExhaustedAt: null },
+        { id: 'acc_dis', provider: 'CODEX_CLI', status: 'DISCONNECTED', isDefault: false, quotaExhaustedAt: null },
+    ];
+    // Antigravity is actively exhausted, Codex is disconnected -> picks Claude Code (priority #2 ahead of Devin #3)
+    const first = pickCharacterFallbackAccount(accounts, new Set(), now);
+    assert.equal(first?.id, 'acc_claude');
+
+    // Excluding Claude -> falls back to Devin
+    const second = pickCharacterFallbackAccount(accounts, new Set(['acc_claude']), now);
+    assert.equal(second?.id, 'acc_devin');
+});

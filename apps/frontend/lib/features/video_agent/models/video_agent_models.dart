@@ -1072,6 +1072,8 @@ class VideoAgentCharacter {
     required this.name,
     required this.descriptionPrompt,
     this.visualSpecJson = const {},
+    this.characterCode,
+    this.generatedByProvider,
     this.previewImageKey,
     this.previewImageUrl,
     this.createdAt,
@@ -1083,10 +1085,14 @@ class VideoAgentCharacter {
   final String name;
   final String descriptionPrompt;
   final Map<String, dynamic> visualSpecJson;
+  final String? characterCode;
+  final String? generatedByProvider;
   final String? previewImageKey;
   final String? previewImageUrl;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  bool get hasSavedCode => (characterCode?.trim().isNotEmpty ?? false);
 
   factory VideoAgentCharacter.fromJson(Map<String, dynamic> json) {
     final rawSpec = json['visualSpecJson'];
@@ -1096,6 +1102,8 @@ class VideoAgentCharacter {
       name: json['name']?.toString() ?? 'Character',
       descriptionPrompt: json['descriptionPrompt']?.toString() ?? '',
       visualSpecJson: rawSpec is Map ? Map<String, dynamic>.from(rawSpec) : const {},
+      characterCode: json['characterCode']?.toString(),
+      generatedByProvider: json['generatedByProvider']?.toString(),
       previewImageKey: json['previewImageKey']?.toString(),
       previewImageUrl: json['previewImageUrl']?.toString(),
       createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? ''),
@@ -1109,7 +1117,67 @@ class VideoAgentCharacter {
         'name': name,
         'descriptionPrompt': descriptionPrompt,
         'visualSpecJson': visualSpecJson,
+        'characterCode': characterCode,
+        'generatedByProvider': generatedByProvider,
         'previewImageKey': previewImageKey,
         'previewImageUrl': previewImageUrl,
       };
+}
+
+class CharacterGenerationSession {
+  const CharacterGenerationSession({
+    required this.id,
+    this.projectId = '',
+    required this.provider,
+    this.providerLabel,
+    this.existingCharacterId,
+    required this.descriptionPrompt,
+    required this.status,
+    this.progressMessage,
+    this.suggestedName,
+    this.visualSpecJson = const {},
+    this.characterCode,
+    this.previewImageKey,
+    this.previewImageUrl,
+    this.errorMessage,
+  });
+
+  final String id;
+  final String projectId;
+  final String provider;
+  final String? providerLabel;
+  final String? existingCharacterId;
+  final String descriptionPrompt;
+  final String status;
+  final String? progressMessage;
+  final String? suggestedName;
+  final Map<String, dynamic> visualSpecJson;
+  final String? characterCode;
+  final String? previewImageKey;
+  final String? previewImageUrl;
+  final String? errorMessage;
+
+  bool get isTerminal => status == 'ready' || status == 'failed';
+  bool get isReady => status == 'ready';
+  bool get isFailed => status == 'failed';
+
+  factory CharacterGenerationSession.fromJson(Map<String, dynamic> json) {
+    final rawSpec = json['visualSpecJson'];
+    return CharacterGenerationSession(
+      id: (json['sessionId'] ?? json['id'])?.toString() ?? '',
+      projectId: json['projectId']?.toString() ?? '',
+      provider: json['provider']?.toString() ?? 'ANTIGRAVITY',
+      providerLabel: json['providerLabel']?.toString(),
+      existingCharacterId: json['existingCharacterId']?.toString(),
+      descriptionPrompt: json['descriptionPrompt']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'queued',
+      progressMessage: json['progressMessage']?.toString(),
+      suggestedName: json['suggestedName']?.toString(),
+      visualSpecJson: rawSpec is Map ? Map<String, dynamic>.from(rawSpec) : const {},
+      characterCode: json['characterCode']?.toString(),
+      previewImageKey: json['previewImageKey']?.toString(),
+      previewImageUrl: json['previewImageUrl']?.toString(),
+      errorMessage: json['errorMessage']?.toString(),
+    );
+  }
 }
