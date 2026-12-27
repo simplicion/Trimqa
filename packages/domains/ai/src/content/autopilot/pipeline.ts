@@ -156,6 +156,8 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
     const buildStrategistPrompt = (targetDays: number[], targetPlan: typeof plan, isPartial: boolean) => [
         brandHeader(brand),
         '',
+        'LANGUAGE CONSISTENCY RULE FOR STRATEGY FIELDS: Write topic, angle, pillars, and whatContentDelivers in English (or the format-configured language; NEVER write Devanagari Hindi into strategy fields if Carousel or Text Post language is English or Hinglish, so each format writer cleanly produces its own configured output language).',
+        '',
         skillDirectives.promptBlock,
         '',
         `PLAN: ${days} days starting ${input.startDate} (day 1). Platforms: ${platforms.join(', ')}.`,
@@ -373,7 +375,7 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
     for (const slot of value.slots) {
         slot.platforms = Array.from(new Set(slot.platforms.filter((p) => PLATFORM_RULES[p].formats.includes(slot.format))));
         if (slot.platforms.length === 0) {
-            slot.platforms = [platforms[0]];
+            slot.platforms = [platforms.find((p) => PLATFORM_RULES[p].formats.includes(slot.format)) || platforms[0]];
         }
     }
     value.slots.sort((a, b) => a.day - b.day);
@@ -480,15 +482,36 @@ const MOOD_GUIDE: Record<string, string> = {
 async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput, strategy: Strategy, deps: PipelineDeps, meter: UsageMeter, instruction?: string): Promise<Map<string, HookScriptItem>> {
     const resultMap = new Map<string, HookScriptItem>();
 
-    // Chunk slots into mini-batches of at most 4 slots to prevent LLM token limits and JSON truncation
+    const formatLangKey = (format: WorkingSlot['format']): 'video' | 'carousel' | 'textPost' =>
+        format === 'reel' ? 'video' : format === 'carousel' || format === 'static' ? 'carousel' : 'textPost';
+
+    // Group strictly by resolved content-language setting before chunking so mixed-language formats
+    // never bleed (e.g. Hindi reels vs English carousels), while uniform-language runs stay in 1 pass matching budget.
     const CHUNK_SIZE = AGENT_TOKEN_CAPS.hookChunk;
+    const configuredLangs = input.brand.contentLanguages;
+    const resolvedBucketKey = (s: WorkingSlot): string => {
+        if (instruction || !configuredLangs) return 'default';
+        const fk = formatLangKey(s.format);
+        const spec = configuredLangs[fk];
+        if (!spec || typeof spec !== 'object') return 'default';
+        return `${spec.code || ''}:${spec.scriptMode || ''}:${spec.englishMixLevel || ''}:${spec.customName || ''}`;
+    };
+    const byLang = new Map<string, WorkingSlot[]>();
+    for (const s of slots) {
+        const key = resolvedBucketKey(s);
+        byLang.set(key, [...(byLang.get(key) || []), s]);
+    }
     const chunks: WorkingSlot[][] = [];
-    for (let i = 0; i < slots.length; i += CHUNK_SIZE) {
-        chunks.push(slots.slice(i, i + CHUNK_SIZE));
+    for (const group of byLang.values()) {
+        for (let i = 0; i < group.length; i += CHUNK_SIZE) {
+            chunks.push(group.slice(i, i + CHUNK_SIZE));
+        }
     }
 
-    const callHookChunk = async (subChunk: WorkingSlot[]) =>
-        runJsonAgent({
+    const callHookChunk = async (subChunk: WorkingSlot[]) => {
+        const langKey = formatLangKey(subChunk[0]?.format || 'reel');
+        const langSpec = (instruction ? detectLanguageFromInstruction(instruction) : null) ?? input.brand.contentLanguages?.[langKey];
+        return runJsonAgent({
             llm: deps.llm,
             role: instruction ? 'regenerate' : 'hook_script',
             meter,
@@ -499,14 +522,10 @@ async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput
             system: 'You are a short-form video scriptwriter and hook specialist. You write words people actually say on camera.',
             prompt: [
                 brandHeader(input.brand),
-                buildLanguageDirective(
-                    (instruction ? detectLanguageFromInstruction(instruction) : null) ??
-                        input.brand.contentLanguages?.[subChunk[0]?.format === 'reel' ? 'video' : subChunk[0]?.format === 'carousel' ? 'carousel' : 'textPost'],
-                    subChunk[0]?.format === 'reel' ? 'video' : subChunk[0]?.format === 'carousel' ? 'carousel' : 'textPost',
-                ),
+                buildLanguageDirective(langSpec, langKey),
                 '',
                 skillRegistry.buildSkillDirectives({
-                    format: subChunk[0]?.format === 'carousel' ? 'carousel' : 'reel',
+                    format: langKey === 'carousel' ? 'carousel' : 'reel',
                     platform: subChunk[0]?.platforms?.[0],
                     goal: input.goals.join(' '),
                     mood: subChunk[0]?.mood,
@@ -557,6 +576,7 @@ async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput
             normalize: (raw: any, opts?: { attempt: number }) => normaliseHookScript(raw, subChunk, opts),
             check: (batch) => hookScriptProblems(batch.items, subChunk),
         });
+    };
 
     let realSuccesses = 0;
     const failedSlots: WorkingSlot[] = [];
@@ -630,15 +650,42 @@ function buildFallbackCopyForPiece(piece: AutopilotPiece, input: AutopilotRunInp
 }
 
 async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, deps: PipelineDeps, meter: UsageMeter, instruction?: string): Promise<void> {
+    const captionLangKey = (p: AutopilotPiece): 'carousel' | 'textPost' =>
+        p.format === 'carousel' || p.format === 'static' ? 'carousel' : 'textPost';
+
+    // Group pieces by their resolved caption language (`carousel` vs `textPost`) only when different languages
+    // are actually configured; otherwise keep 1 unified batch matching the budget estimate.
     const CHUNK_SIZE = AGENT_TOKEN_CAPS.copyChunk;
+    const configuredLangs = input.brand.contentLanguages;
+    const resolvedCopyBucket = (p: AutopilotPiece): string => {
+        if (instruction || !configuredLangs) return 'default';
+        const fk = captionLangKey(p);
+        const spec = fk === 'carousel'
+            ? (configuredLangs.carousel ?? configuredLangs.textPost)
+            : configuredLangs.textPost;
+        if (!spec || typeof spec !== 'object') return 'default';
+        return `${spec.code || ''}:${spec.scriptMode || ''}:${spec.englishMixLevel || ''}:${spec.customName || ''}`;
+    };
+    const byLang = new Map<string, AutopilotPiece[]>();
+    for (const p of pieces) {
+        const key = resolvedCopyBucket(p);
+        byLang.set(key, [...(byLang.get(key) || []), p]);
+    }
     const chunks: AutopilotPiece[][] = [];
-    for (let i = 0; i < pieces.length; i += CHUNK_SIZE) {
-        chunks.push(pieces.slice(i, i + CHUNK_SIZE));
+    for (const group of byLang.values()) {
+        for (let i = 0; i < group.length; i += CHUNK_SIZE) {
+            chunks.push(group.slice(i, i + CHUNK_SIZE));
+        }
     }
 
     const callCopyChunk = async (subChunk: AutopilotPiece[]) => {
         const subWant = new Map(subChunk.map((p) => [p.slotId, p]));
         const copies = subChunk.reduce((n, p) => n + p.platforms.length, 0);
+        const langKey = captionLangKey(subChunk[0]!);
+        const langSpec = (instruction ? detectLanguageFromInstruction(instruction) : null) ??
+            (langKey === 'carousel'
+                ? (input.brand.contentLanguages?.carousel ?? input.brand.contentLanguages?.textPost)
+                : input.brand.contentLanguages?.textPost);
         return runJsonAgent({
             llm: deps.llm,
             role: instruction ? 'regenerate' : 'copy',
@@ -650,11 +697,8 @@ async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, 
             system: 'You are a social media copywriter. Each platform gets copy written for how people use that platform.',
             prompt: [
                 brandHeader(input.brand),
-                buildLanguageDirective(
-                    (instruction ? detectLanguageFromInstruction(instruction) : null) ??
-                        input.brand.contentLanguages?.textPost,
-                    'textPost',
-                ),
+                buildLanguageDirective(langSpec, langKey),
+                'NOTE: Even if the video script/hook topic summary is in another language, write the caption, CTA, and hashtags strictly in the OUTPUT LANGUAGE above.',
                 '',
                 `Timezone for posting times: ${input.timezone}. Pick the best local time (HH:mm, 24h) for each platform and audience.`,
                 'Platform rules (caption length includes hashtags):',

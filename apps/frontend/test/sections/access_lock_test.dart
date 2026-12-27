@@ -273,7 +273,7 @@ void main() {
     expect(find.byKey(const Key('lock.daysSlider')), findsOneWidget);
   });
 
-  appTest('ProjectsListScreen and CreateProjectScreen strictly enforce maximum 2 projects per user', (tester) async {
+  appTest('ProjectsListScreen and CreateProjectScreen enforce 2 base included projects + paid extra slot option', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/projects', {
         'projects': [
@@ -287,12 +287,12 @@ void main() {
     h.router.go('/projects');
     await settle(tester);
     expect(find.byType(ProjectsListScreen), findsOneWidget);
-    expect(find.text('Projects (2/2)'), findsOneWidget);
-    expect(find.text('Limit Reached (2/2)'), findsOneWidget);
+    expect(find.text('Projects (2)'), findsOneWidget);
+    expect(find.textContaining('Add Extra Project'), findsOneWidget);
 
     h.router.push('/projects/new');
     await settle(tester);
     expect(find.byType(CreateProjectScreen), findsOneWidget);
-    expect(find.text('Project Limit Reached (2/2)'), findsOneWidget);
+    expect(find.textContaining('Creating Project #3 prompts for ₹650/month'), findsOneWidget);
   });
 }

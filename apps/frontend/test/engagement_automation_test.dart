@@ -63,8 +63,8 @@ void main() {
     expect(find.text('Auto-Like Comment'), findsNothing);
     expect(find.text('Universal (All)'), findsOneWidget);
 
-    // Close sheet cleanly and test Existing Post -> Choose Channel (YouTube supported!) -> Pre-bound form
-    await tester.tap(find.byKey(const Key('engagement.form.close')));
+    // Close sheet cleanly via route pop (drag-to-dismiss sheet) and test Existing Post -> Choose Channel
+    Navigator.of(tester.element(find.text('DM Keyword Funnel'))).pop();
     await settle(tester);
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
     await tapVisible(tester, find.byKey(const Key('engagement.fab.existingPost')));
@@ -77,7 +77,7 @@ void main() {
     expect(find.text('Auto-Like Comment'), findsNothing);
     expect(find.text('Private DM Delivery'), findsNothing);
 
-    await tester.tap(find.byKey(const Key('engagement.form.close')));
+    Navigator.of(tester.element(find.text('Existing Post Funnel'))).pop();
     await settle(tester);
 
     // 3. Comment Funnel supports Universal targeting, rotating reply variations, and explicit Off/Custom/AI control

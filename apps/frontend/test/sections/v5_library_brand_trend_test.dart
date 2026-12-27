@@ -72,8 +72,8 @@ void main() {
 
       await tester.longPress(find.text('Shots'));
       await settle(tester);
-      expect(find.text('Add Note'), findsOneWidget);
-      expect(find.text('Add Video'), findsOneWidget);
+      expect(find.text('Add Note or Script'), findsOneWidget);
+      expect(find.text('Import Files'), findsOneWidget);
       expect(find.text('Rename Folder'), findsOneWidget);
       expect(find.text('Delete Folder'), findsOneWidget);
       expect(find.text('Edit in Studio'), findsNothing);
