@@ -127,7 +127,7 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   DEVIN)
     if command -v devin >/dev/null 2>&1; then
-      devin --respect-workspace-trust false -p "$(cat "$PROMPT_FILE")" </dev/null
+      devin --permission-mode dangerous --respect-workspace-trust false -p "$(cat "$PROMPT_FILE")" </dev/null
       AGENT_EXIT=$?
     else
       echo "ERROR: devin CLI is not installed in sandbox image." >&2
@@ -176,7 +176,7 @@ case "${AGENT_PROVIDER:-}" in
     ;;
   OPENCODE)
     if command -v opencode >/dev/null 2>&1; then
-      opencode run --standalone --auto "$(cat "$PROMPT_FILE")" </dev/null
+      opencode run --auto "$(cat "$PROMPT_FILE")" </dev/null
       AGENT_EXIT=$?
     else
       echo "ERROR: opencode CLI is not installed in sandbox image." >&2
