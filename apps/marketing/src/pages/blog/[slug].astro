@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import PlayStoreIcon from '../../components/PlayStoreIcon.astro';
 import { BLOG_POSTS, formatDisplayDate, SITE, type BlogPostEntry } from '../../data/site';
 
 export function getStaticPaths() {
@@ -94,7 +95,8 @@ const related = BLOG_POSTS.filter((p) => p.slug !== post.slug).slice(0, 2);
           target="_blank"
           rel="noopener noreferrer"
         >
-          Download on Google Play
+          <PlayStoreIcon size={18} />
+          <span>Download on Google Play</span>
         </a>
       </div>
 

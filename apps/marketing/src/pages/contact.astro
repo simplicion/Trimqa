@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import PlayStoreIcon from '../components/PlayStoreIcon.astro';
 import { SITE } from '../data/site';
 
 const SUPPORT_TOPICS = [
@@ -66,7 +67,8 @@ const SUPPORT_TOPICS = [
             target="_blank"
             rel="noopener noreferrer"
           >
-            Download on Google Play
+            <PlayStoreIcon size={18} />
+            <span>Download on Google Play</span>
           </a>
         </div>
 

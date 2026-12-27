@@ -7,7 +7,6 @@ export const SITE = {
   playStoreUrl: 'https://play.google.com/store/apps/details?id=com.workspace180.social_studio_mobile',
   privacyReferenceUrl: 'https://simplicion.com/trimqa/privacy',
   termsReferenceUrl: 'https://simplicion.com/trimqa/terms',
-  productHuntBadge: 'Launched on Product Hunt: Trimqa AI Social Studio',
   productHuntUrl: 'https://www.producthunt.com/products/trimqa-ai-social-studio?launch=trimqa-ai-social-studio',
   productHuntEmbedUrl: 'https://www.producthunt.com/products/trimqa-ai-social-studio?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-trimqa-ai-social-studio',
   productHuntBadgeSrc: 'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1385112&theme=light&t=1798370356192',

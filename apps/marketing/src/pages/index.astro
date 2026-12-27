@@ -1,5 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import LaunchBadges from '../components/LaunchBadges.astro';
+import PlayStoreIcon from '../components/PlayStoreIcon.astro';
 import {
   BLOG_POSTS,
   CORE_VALUE_PILLARS,
@@ -23,24 +25,12 @@ import {
     <div class="hero__glow" aria-hidden="true"></div>
     <div class="container hero__inner">
       <div class="hero__copy">
-        <div class="hero__badges">
-          <a
-            class="eyebrow eyebrow--ph"
-            href={SITE.productHuntUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {SITE.productHuntBadge}
-          </a>
-          <span class="eyebrow eyebrow--accent">3-Day Free Trial · Android</span>
-        </div>
-
         <h1 class="h1-hero">
           One mobile studio instead of six creator apps.
         </h1>
 
         <p class="lead hero__lead">
-          Stop exporting heavy clips between teleprompters, subtitle apps, audio denoisers, 2D motion editors, and social schedulers. Film on Android with an on-screen script, render AI 2D videos in the background across 9 CLI engines, and publish to YouTube, Instagram, Facebook, and LinkedIn across 2 completely isolated creator brands.
+          Film with a teleprompter, generate AI 2D videos and captions, and publish across YouTube, Instagram, Facebook, and LinkedIn — all in one Android app.
         </p>
 
         <div class="hero__cta-row">
@@ -50,7 +40,8 @@ import {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Download App on Google Play
+            <PlayStoreIcon size={18} />
+            <span>Download App on Google Play</span>
           </a>
           <a class="btn btn--secondary btn--lg" href="/features">
             Explore Features
@@ -58,54 +49,10 @@ import {
           <ul class="trust-strip" aria-label="Plan highlights">
             <li><span class="trust-dot" aria-hidden="true"></span><span>3-day free trial</span></li>
             <li><span class="trust-dot" aria-hidden="true"></span><span class="tabular-nums">{SITE.pricing.displayPrice}/mo (~₹50/day)</span></li>
-            <li><span class="trust-dot" aria-hidden="true"></span><span>2 isolated projects</span></li>
           </ul>
         </div>
 
-        <div class="launch-badges" aria-label="Launch directories">
-          <a
-            class="fazier-badge-link"
-            href="https://fazier.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Launched on Fazier"
-          >
-            <img
-              src="https://fazier.com/api/v1/public/badges/launch_badges.svg?badge_type=launched&theme=light"
-              width="103"
-              height="44"
-              alt="Fazier badge"
-            />
-          </a>
-          <a
-            class="tinylaunch-badge-link"
-            href="https://tinylaunch.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Launching soon on TinyLaunch"
-          >
-            <img
-              src="https://tinylaunch.com/tinylaunch_badge_launching_soon.svg"
-              width="145"
-              height="44"
-              alt="TinyLaunch Badge"
-            />
-          </a>
-          <a
-            class="smollaunch-badge-link"
-            href="https://smollaunch.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Trimqa — Featured on Smol Launch"
-          >
-            <img
-              src="https://smollaunch.com/badges/featured.svg"
-              alt="Trimqa — Featured on Smol Launch"
-              width="183"
-              height="44"
-            />
-          </a>
-        </div>
+        <LaunchBadges ariaLabel="Launch directories" />
 
         <div class="hero-metrics" aria-label="Key capabilities">
           <div class="hero-metric">
@@ -282,7 +229,8 @@ import {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Start 3-Day Free Trial
+            <PlayStoreIcon size={18} />
+            <span>Start 3-Day Free Trial</span>
           </a>
         </div>
 

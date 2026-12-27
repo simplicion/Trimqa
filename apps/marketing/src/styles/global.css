@@ -152,18 +152,6 @@ button {
   color: var(--brand-accent);
 }
 
-.eyebrow--ph {
-  border-color: #fed7aa;
-  background: #fff7ed;
-  color: #c2410c;
-  transition: border-color var(--dur-fast), background-color var(--dur-fast);
-}
-
-.eyebrow--ph:hover {
-  border-color: #fdba74;
-  background: #ffedd5;
-}
-
 h1,
 h2,
 h3,
@@ -379,6 +367,10 @@ h4 {
   min-height: 36px;
   padding: 0.45rem 0.9rem;
   font-size: 0.82rem;
+}
+
+.play-store-icon {
+  flex-shrink: 0;
 }
 
 /* Cards & Glass Surfaces */
@@ -600,18 +592,94 @@ h4 {
   font-size: clamp(1.04rem, 1.45vw, 1.2rem);
 }
 
-.hero__badges {
+.launch-badges-marquee {
+  max-width: 100%;
+}
+
+.launch-badges-track {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
 }
 
 .launch-badges {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-3);
+}
+
+.launch-badges--clone {
+  display: none;
+}
+
+.launch-badges a {
+  flex-shrink: 0;
+}
+
+.launch-badges img {
+  max-width: none;
+  height: 44px;
+  width: auto;
+}
+
+@keyframes launch-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@media (max-width: 820px) {
+  .launch-badges-marquee {
+    width: 100%;
+    overflow: hidden;
+    padding-block: 2px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 5%, #000 95%, transparent);
+    mask-image: linear-gradient(to right, transparent, #000 5%, #000 95%, transparent);
+  }
+
+  .launch-badges-track {
+    width: max-content;
+    will-change: transform;
+    animation: launch-marquee 18s linear infinite;
+  }
+
+  .launch-badges {
+    padding-right: var(--space-3);
+  }
+
+  .launch-badges--clone {
+    display: flex;
+  }
+
+  .launch-badges-marquee:hover .launch-badges-track,
+  .launch-badges-marquee:focus-within .launch-badges-track,
+  .launch-badges-marquee:active .launch-badges-track {
+    animation-play-state: paused;
+  }
+}
+
+@media (max-width: 820px) and (prefers-reduced-motion: reduce) {
+  .launch-badges-marquee {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .launch-badges-track {
+    animation: none;
+  }
+
+  .launch-badges {
+    padding-right: 0;
+  }
+
+  .launch-badges--clone {
+    display: none;
+  }
 }
 
 .fazier-badge-link {

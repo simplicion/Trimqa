@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import PlayStoreIcon from '../components/PlayStoreIcon.astro';
 import { BLOG_POSTS, FEATURE_GROUPS, SITE } from '../data/site';
 
 const relatedGuideByFeature: Record<string, string> = {
@@ -78,7 +79,8 @@ const relatedGuideByFeature: Record<string, string> = {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Download on Google Play
+            <PlayStoreIcon size={18} />
+            <span>Download on Google Play</span>
           </a>
         </div>
       </div>

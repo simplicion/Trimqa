@@ -1,5 +1,6 @@
 ---
 import { SITE } from '../data/site';
+import PlayStoreIcon from './PlayStoreIcon.astro';
 
 interface Props {
   currentPath?: string;
@@ -41,7 +42,8 @@ const navItems = [
         target="_blank"
         rel="noopener noreferrer"
       >
-        Download App
+        <PlayStoreIcon size={15} />
+        <span>Download App</span>
       </a>
 
       <button
@@ -71,7 +73,8 @@ const navItems = [
       target="_blank"
       rel="noopener noreferrer"
     >
-      Download App on Google Play
+      <PlayStoreIcon size={18} />
+      <span>Download App on Google Play</span>
     </a>
   </nav>
 </header>

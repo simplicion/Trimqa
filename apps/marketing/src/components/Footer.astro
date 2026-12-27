@@ -1,5 +1,7 @@
 ---
 import { SITE } from '../data/site';
+import LaunchBadges from './LaunchBadges.astro';
+import PlayStoreIcon from './PlayStoreIcon.astro';
 ---
 
 <footer class="site-footer">
@@ -19,7 +21,8 @@ import { SITE } from '../data/site';
           target="_blank"
           rel="noopener noreferrer"
         >
-          Get Trimqa on Google Play
+          <PlayStoreIcon size={15} />
+          <span>Get Trimqa on Google Play</span>
         </a>
       </div>
 
@@ -63,68 +66,7 @@ import { SITE } from '../data/site';
 
     <div class="footer-launch-bar" aria-label="Featured creator launch platforms">
       <span class="footer-launch-bar__label">Launched &amp; Featured On</span>
-      <div class="launch-badges">
-        <a
-          class="ph-badge-link"
-          href={SITE.productHuntEmbedUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Trimqa | AI Social Studio on Product Hunt"
-        >
-          <img
-            src={SITE.productHuntBadgeSrc}
-            alt="Trimqa | AI Social Studio - AI social media manager Create, edit, animate, and publish | Product Hunt"
-            width="204"
-            height="44"
-            loading="lazy"
-          />
-        </a>
-        <a
-          class="fazier-badge-link"
-          href="https://fazier.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Launched on Fazier"
-        >
-          <img
-            src="https://fazier.com/api/v1/public/badges/launch_badges.svg?badge_type=launched&theme=light"
-            width="103"
-            height="44"
-            alt="Fazier badge"
-            loading="lazy"
-          />
-        </a>
-        <a
-          class="tinylaunch-badge-link"
-          href="https://tinylaunch.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Launching soon on TinyLaunch"
-        >
-          <img
-            src="https://tinylaunch.com/tinylaunch_badge_launching_soon.svg"
-            width="145"
-            height="44"
-            alt="TinyLaunch Badge"
-            loading="lazy"
-          />
-        </a>
-        <a
-          class="smollaunch-badge-link"
-          href="https://smollaunch.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Trimqa — Featured on Smol Launch"
-        >
-          <img
-            src="https://smollaunch.com/badges/featured.svg"
-            alt="Trimqa — Featured on Smol Launch"
-            loading="lazy"
-            width="183"
-            height="44"
-          />
-        </a>
-      </div>
+      <LaunchBadges lazy={true} />
     </div>
 
     <div class="footer-bottom">

@@ -1,0 +1,94 @@
+---
+import { SITE } from '../data/site';
+
+interface Props {
+  lazy?: boolean;
+  ariaLabel?: string;
+}
+
+const { lazy = false, ariaLabel } = Astro.props;
+const loadingAttr = lazy ? 'lazy' : undefined;
+
+const badges = [
+  {
+    className: 'ph-badge-link',
+    href: SITE.productHuntEmbedUrl,
+    ariaLabel: 'Trimqa | AI Social Studio on Product Hunt',
+    src: SITE.productHuntBadgeSrc,
+    alt: 'Trimqa | AI Social Studio - AI social media manager Create, edit, animate, and publish | Product Hunt',
+    width: 204,
+    height: 44,
+  },
+  {
+    className: 'fazier-badge-link',
+    href: 'https://fazier.com',
+    ariaLabel: 'Launched on Fazier',
+    src: 'https://fazier.com/api/v1/public/badges/launch_badges.svg?badge_type=launched&theme=light',
+    alt: 'Fazier badge',
+    width: 103,
+    height: 44,
+  },
+  {
+    className: 'tinylaunch-badge-link',
+    href: 'https://tinylaunch.com',
+    ariaLabel: 'Launching soon on TinyLaunch',
+    src: 'https://tinylaunch.com/tinylaunch_badge_launching_soon.svg',
+    alt: 'TinyLaunch Badge',
+    width: 145,
+    height: 44,
+  },
+  {
+    className: 'smollaunch-badge-link',
+    href: 'https://smollaunch.com',
+    ariaLabel: 'Trimqa — Featured on Smol Launch',
+    src: 'https://smollaunch.com/badges/featured.svg',
+    alt: 'Trimqa — Featured on Smol Launch',
+    width: 183,
+    height: 44,
+  },
+];
+---
+
+<div class="launch-badges-marquee" aria-label={ariaLabel}>
+  <div class="launch-badges-track">
+    <div class="launch-badges">
+      {badges.map((badge) => (
+        <a
+          class={badge.className}
+          href={badge.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={badge.ariaLabel}
+        >
+          <img
+            src={badge.src}
+            alt={badge.alt}
+            width={badge.width}
+            height={badge.height}
+            loading={loadingAttr}
+          />
+        </a>
+      ))}
+    </div>
+    <div class="launch-badges launch-badges--clone" aria-hidden="true">
+      {badges.map((badge) => (
+        <a
+          class={badge.className}
+          href={badge.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          tabindex="-1"
+          aria-hidden="true"
+        >
+          <img
+            src={badge.src}
+            alt={badge.alt}
+            width={badge.width}
+            height={badge.height}
+            loading={loadingAttr}
+          />
+        </a>
+      ))}
+    </div>
+  </div>
+</div>

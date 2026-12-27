@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import PlayStoreIcon from '../components/PlayStoreIcon.astro';
 import { SITE } from '../data/site';
 ---
 
@@ -55,7 +56,8 @@ import { SITE } from '../data/site';
           target="_blank"
           rel="noopener noreferrer"
         >
-          Download Trimqa on Google Play
+          <PlayStoreIcon size={18} />
+          <span>Download Trimqa on Google Play</span>
         </a>
         <a class="btn btn--secondary" href="/contact">Contact Support</a>
       </div>
