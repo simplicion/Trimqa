@@ -639,12 +639,15 @@ Future<VideoRenderJob?> _executeResumeOptimistic(
   final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
   final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
   final effectiveProvider = provider ?? job.provider;
+  final nowUtc = DateTime.now().toUtc();
   final optimistic = job.copyWith(
     provider: effectiveProvider,
     status: 'QUEUED',
     progressPercent: job.progressPercent < 5 ? 5 : job.progressPercent,
     progressMessage: 'Resuming from checkpoint...',
     clearError: true,
+    clearCompletedAt: true,
+    updatedAt: nowUtc,
   );
   final epoch = overlay.applyPatch(job.id, optimistic);
 
@@ -654,7 +657,10 @@ Future<VideoRenderJob?> _executeResumeOptimistic(
           provider: provider,
           projectId: effectiveProjectId,
         );
-    overlay.commitSuccess(job.id, epoch, serverItem: resumed);
+    final settledResumed = resumed.updatedAt != null
+        ? resumed
+        : resumed.copyWith(updatedAt: DateTime.now().toUtc());
+    overlay.commitSuccess(job.id, epoch, serverItem: settledResumed);
     ref.invalidate(videoRenderJobsProvider);
     ref.invalidate(videoAgentAccountsProvider);
     showGlobalSuccess('Resuming video from saved checkpoint!');
@@ -798,11 +804,14 @@ Future<void> cancelVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) asy
         showGlobalSuccess('Upload & render cancelled');
         return;
       }
+      final nowUtc = DateTime.now().toUtc();
       final epoch = overlay.applyPatch(
         job.id,
         job.copyWith(
           status: 'CANCELLED',
           progressMessage: 'Cancelled by user',
+          completedAt: nowUtc,
+          updatedAt: nowUtc,
         ),
       );
       try {
@@ -897,6 +906,9 @@ Future<void> batchDeleteVideoJobsOptimistically(
           target: target,
           projectId: effectiveProjectId,
         );
+    for (final entry in epochs.entries) {
+      overlay.commitSuccess(entry.key, entry.value);
+    }
     final deleted = (res['deletedIds'] as List?)?.length ?? targets.length;
     ref.invalidate(videoRenderJobsProvider);
     ref.invalidate(videoAgentAccountsProvider);

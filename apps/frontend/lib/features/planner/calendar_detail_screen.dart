@@ -469,6 +469,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                                               optimisticCalendarAutomationsOverlayProvider(c.id).notifier,
                                             );
                                             final isPublish = item.isReadyDelayedApproval;
+                                            final nowUtc = DateTime.now().toUtc();
                                             final epoch = overlay.applyPatch(
                                               item.id,
                                               item.copyWith(
@@ -476,6 +477,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                                                 generationStatus: isPublish ? 'Ready' : 'Validating',
                                                 publishingStatus: isPublish ? 'Published' : 'Scheduled',
                                                 clearLastError: true,
+                                                updatedAt: nowUtc,
                                               ),
                                             );
                                             try {

@@ -406,11 +406,14 @@ class VideoRenderJob {
     this.socialTitle,
     this.socialCaption,
     this.hasSourceBundle = false,
+    this.attemptCount = 0,
     this.durationMs,
     this.computeDurationMs,
     this.fileSizeBytes,
     this.queuedAt,
+    this.startedAt,
     this.completedAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -428,11 +431,14 @@ class VideoRenderJob {
   final String? socialTitle;
   final String? socialCaption;
   final bool hasSourceBundle;
+  final int attemptCount;
   final int? durationMs;
   final int? computeDurationMs;
   final int? fileSizeBytes;
   final DateTime? queuedAt;
+  final DateTime? startedAt;
   final DateTime? completedAt;
+  final DateTime? updatedAt;
 
   bool get isCompleted => status == 'COMPLETED';
   bool get isFailed => status == 'FAILED';
@@ -458,11 +464,16 @@ class VideoRenderJob {
     String? socialTitle,
     String? socialCaption,
     bool? hasSourceBundle,
+    int? attemptCount,
     int? durationMs,
     int? computeDurationMs,
     int? fileSizeBytes,
     DateTime? queuedAt,
+    DateTime? startedAt,
+    bool clearStartedAt = false,
     DateTime? completedAt,
+    bool clearCompletedAt = false,
+    DateTime? updatedAt,
   }) {
     return VideoRenderJob(
       id: id,
@@ -480,11 +491,14 @@ class VideoRenderJob {
       socialTitle: socialTitle ?? this.socialTitle,
       socialCaption: socialCaption ?? this.socialCaption,
       hasSourceBundle: hasSourceBundle ?? this.hasSourceBundle,
+      attemptCount: attemptCount ?? this.attemptCount,
       durationMs: durationMs ?? this.durationMs,
       computeDurationMs: computeDurationMs ?? this.computeDurationMs,
       fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
       queuedAt: queuedAt ?? this.queuedAt,
-      completedAt: completedAt ?? this.completedAt,
+      startedAt: clearStartedAt ? null : (startedAt ?? this.startedAt),
+      completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -530,11 +544,14 @@ class VideoRenderJob {
       socialTitle: json['socialTitle']?.toString(),
       socialCaption: json['socialCaption']?.toString(),
       hasSourceBundle: json['hasSourceBundle'] == true,
+      attemptCount: (json['attemptCount'] as num?)?.toInt() ?? 0,
       durationMs: (json['durationMs'] as num?)?.toInt(),
       computeDurationMs: (json['computeDurationMs'] as num?)?.toInt(),
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
       queuedAt: DateTime.tryParse(json['queuedAt']?.toString() ?? ''),
+      startedAt: DateTime.tryParse(json['startedAt']?.toString() ?? ''),
       completedAt: DateTime.tryParse(json['completedAt']?.toString() ?? ''),
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
     );
   }
 }
@@ -880,6 +897,7 @@ class VideoCalendarAutomation {
     String? lastError,
     bool clearLastError = false,
     DateTime? actualPublishedAt,
+    DateTime? updatedAt,
   }) {
     return VideoCalendarAutomation(
       id: id,
@@ -913,7 +931,7 @@ class VideoCalendarAutomation {
       renderJobId: renderJobId,
       socialPostId: socialPostId,
       lastError: clearLastError ? null : (lastError ?? this.lastError),
-      updatedAt: updatedAt,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 

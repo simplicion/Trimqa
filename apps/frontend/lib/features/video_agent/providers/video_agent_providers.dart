@@ -30,7 +30,14 @@ final videoAgentAccountsProvider = FutureProvider.autoDispose<VideoAgentAccounts
 
 final videoRenderJobsProvider = FutureProvider.autoDispose<List<VideoRenderJob>>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
-  return ref.read(videoAgentApiProvider).listJobs(projectId: projectId);
+  final list = await ref.read(videoAgentApiProvider).listJobs(projectId: projectId);
+  final projectKey = projectId ?? '';
+  scheduleMicrotask(() {
+    try {
+      ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier).pruneReconciled(list);
+    } catch (_) {}
+  });
+  return list;
 });
 
 final videoAgentSkillsProvider = FutureProvider.autoDispose<VideoSkillsCatalog>((ref) async {
@@ -45,7 +52,13 @@ final videoAgentStylesProvider = FutureProvider.autoDispose<List<VideoAgentEditi
 
 final videoAgentCalendarAutomationsProvider =
     FutureProvider.autoDispose.family<CalendarAutomationOverview, String>((ref, calendarId) async {
-  return ref.read(videoAgentApiProvider).listCalendarAutomations(calendarId);
+  final overview = await ref.read(videoAgentApiProvider).listCalendarAutomations(calendarId);
+  scheduleMicrotask(() {
+    try {
+      ref.read(optimisticCalendarAutomationsOverlayProvider(calendarId).notifier).pruneReconciled(overview.automations);
+    } catch (_) {}
+  });
+  return overview;
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -53,11 +66,81 @@ final videoAgentCalendarAutomationsProvider =
 // and calendar automations instant on tap and 100% isolated per projectId.
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Determines when an authoritative [server] job snapshot is strictly fresher than
+/// an in-flight or settled [patch] so live server progress & completion ALWAYS flow through.
+bool shouldRenderJobYieldToServer(
+  VideoRenderJob patch,
+  VideoRenderJob server,
+  bool settled,
+) {
+  // Always yield when server has strictly newer timestamp or higher attempt count.
+  if (server.updatedAt != null &&
+      patch.updatedAt != null &&
+      server.updatedAt!.isAfter(patch.updatedAt!)) {
+    return true;
+  }
+  if (server.attemptCount > patch.attemptCount) {
+    return true;
+  }
+  if (server.completedAt != null && patch.completedAt == null) {
+    return true;
+  }
+  if (server.progressPercent > patch.progressPercent) {
+    return true;
+  }
+  // If patch is waiting in QUEUED and server already entered an active rendering stage or completed:
+  if (patch.status == 'QUEUED' &&
+      (server.isCompleted || (server.isActive && server.status != 'QUEUED'))) {
+    return true;
+  }
+
+  if (!settled) {
+    // While the API request is still in-flight, keep hiding stale FAILED / prior-attempt responses.
+    return false;
+  }
+
+  // Once settled, yield as soon as server matches checkpoint/terminal mutations or differs post-update.
+  if (patch.hasSourceBundle == false && server.hasSourceBundle == false) {
+    return true;
+  }
+  if (server.status == patch.status &&
+      server.progressPercent == patch.progressPercent &&
+      server.progressMessage == patch.progressMessage &&
+      server.hasSourceBundle == patch.hasSourceBundle) {
+    return true;
+  }
+  if (server.updatedAt != null && patch.updatedAt == null) {
+    return true;
+  }
+  return false;
+}
+
+/// Determines when a server calendar automation row is fresher than an optimistic patch.
+bool shouldCalendarAutomationYieldToServer(
+  VideoCalendarAutomation patch,
+  VideoCalendarAutomation server,
+  bool settled,
+) {
+  if (server.updatedAt != null &&
+      patch.updatedAt != null &&
+      server.updatedAt!.isAfter(patch.updatedAt!)) {
+    return true;
+  }
+  if (!settled) return false;
+  if (server.status == patch.status) return true;
+  if (server.isPosted && !patch.isPosted) return true;
+  if (server.updatedAt != null && patch.updatedAt == null) return true;
+  return false;
+}
+
 final optimisticVideoJobsOverlayForProjectProvider = StateNotifierProvider.family<
     OptimisticOverlayNotifier<VideoRenderJob>,
     OptimisticOverlayState<VideoRenderJob>,
     String>(
-  (ref, projectKey) => OptimisticOverlayNotifier<VideoRenderJob>(idOf: (j) => j.id),
+  (ref, projectKey) => OptimisticOverlayNotifier<VideoRenderJob>(
+    idOf: (j) => j.id,
+    shouldYieldToServer: shouldRenderJobYieldToServer,
+  ),
 );
 
 /// Default-keyed overlay provider scoped automatically to the active project.
@@ -115,8 +198,10 @@ final optimisticCalendarAutomationsOverlayProvider = StateNotifierProvider.famil
     OptimisticOverlayNotifier<VideoCalendarAutomation>,
     OptimisticOverlayState<VideoCalendarAutomation>,
     String>(
-  (ref, calendarId) =>
-      OptimisticOverlayNotifier<VideoCalendarAutomation>(idOf: (a) => a.id),
+  (ref, calendarId) => OptimisticOverlayNotifier<VideoCalendarAutomation>(
+    idOf: (a) => a.id,
+    shouldYieldToServer: shouldCalendarAutomationYieldToServer,
+  ),
 );
 
 final optimisticCalendarAutomationsProvider = Provider.autoDispose
@@ -384,7 +469,7 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
         tasksNotifier.dismiss('video:$tempId');
         return;
       }
-      overlayNotifier.applyUpsert(created);
+      overlayNotifier.applyServerInsert(created);
       tasksNotifier.dismiss('video:$tempId');
       invalidateJobs();
     } catch (e) {

@@ -188,5 +188,148 @@ void main() {
       expect(mergedA.map((j) => j.id).toList(), ['job_a']);
       expect(mergedB, isEmpty);
     });
+
+    test('applyServerInsert shows created job immediately then yields to live server RENDERING and COMPLETED polls', () {
+      final overlay = OptimisticOverlayNotifier<VideoRenderJob>(
+        idOf: (j) => j.id,
+        shouldYieldToServer: shouldRenderJobYieldToServer,
+      );
+
+      final t0 = DateTime.utc(2026, 12, 27, 10, 1, 44);
+      final createdQueued = _sampleJob(
+        id: 'srv_job_created',
+        status: 'QUEUED',
+        progressPercent: 0,
+        errorMessage: null,
+      ).copyWith(
+        progressMessage: 'Pending (#1) — waiting for current video in this project...',
+        queuedAt: t0,
+        updatedAt: t0,
+      );
+
+      // Simulate post-createJob commit
+      overlay.applyServerInsert(createdQueued);
+
+      // 1. Before next GET /jobs includes srv_job_created, UI shows it immediately
+      final beforePoll = overlay.merge(const []);
+      expect(beforePoll.length, 1);
+      expect(beforePoll.first.status, 'QUEUED');
+
+      // 2. Poll returns active RENDERING progress from server
+      final serverRendering = createdQueued.copyWith(
+        status: 'RENDERING',
+        progressPercent: 68,
+        progressMessage: 'Rendering video frames: 1020/1500 (68%)',
+        attemptCount: 1,
+        updatedAt: t0.add(const Duration(minutes: 13)),
+      );
+      final duringRender = overlay.merge([serverRendering]);
+      expect(duringRender.first.status, 'RENDERING');
+      expect(duringRender.first.progressPercent, 68);
+
+      // 3. Poll returns COMPLETED from server
+      final serverDone = createdQueued.copyWith(
+        status: 'COMPLETED',
+        progressPercent: 100,
+        progressMessage: 'Your 2D video is ready!',
+        outputVideoUrl: 'https://cdn.test/final.mp4',
+        attemptCount: 1,
+        completedAt: t0.add(const Duration(minutes: 20)),
+        updatedAt: t0.add(const Duration(minutes: 20)),
+      );
+      final afterComplete = overlay.merge([serverDone]);
+      expect(afterComplete.first.status, 'COMPLETED');
+      expect(afterComplete.first.progressPercent, 100);
+      expect(afterComplete.first.outputVideoUrl, 'https://cdn.test/final.mp4');
+
+      // 4. Prune removes stale inserted copy once serverItems has absorbed it
+      overlay.pruneReconciled([serverDone]);
+      expect(overlay.state.inserted, isEmpty);
+      expect(overlay.state.patches, isEmpty);
+    });
+
+    test('shouldRenderJobYieldToServer blocks stale in-flight resume poll yet yields to subsequent server progress', () {
+      final overlay = OptimisticOverlayNotifier<VideoRenderJob>(
+        idOf: (j) => j.id,
+        shouldYieldToServer: shouldRenderJobYieldToServer,
+      );
+
+      final tFailed = DateTime.utc(2026, 12, 27, 9, 0, 0);
+      final failedOnServer = _sampleJob(
+        id: 'j_resume',
+        status: 'FAILED',
+        progressPercent: 25,
+        errorMessage: 'Interrupted',
+      ).copyWith(attemptCount: 1, updatedAt: tFailed);
+
+      // T=0: User taps Continue Video -> in-flight optimistic patch
+      final tTap = DateTime.utc(2026, 12, 27, 9, 5, 0);
+      final epoch = overlay.applyPatch(
+        'j_resume',
+        failedOnServer.copyWith(
+          status: 'QUEUED',
+          progressMessage: 'Resuming from checkpoint...',
+          clearError: true,
+          updatedAt: tTap,
+        ),
+      );
+
+      // Stale in-flight poll returns old FAILED state -> MUST be blocked
+      expect(overlay.merge([failedOnServer]).first.status, 'QUEUED');
+
+      // Backend resumeJob resolves -> commitSuccess(settled = true)
+      final resumed = failedOnServer.copyWith(
+        status: 'QUEUED',
+        progressMessage: 'Queued to start...',
+        clearError: true,
+        updatedAt: tTap.add(const Duration(seconds: 1)),
+      );
+      overlay.commitSuccess('j_resume', epoch, serverItem: resumed);
+
+      // Late stale FAILED poll (with older timestamp) is STILL blocked
+      expect(overlay.merge([failedOnServer]).first.status, 'QUEUED');
+
+      // Worker picks up job and advances to RENDERING -> server wins immediately
+      final rendering = resumed.copyWith(
+        status: 'RENDERING',
+        progressPercent: 72,
+        attemptCount: 2,
+        updatedAt: tTap.add(const Duration(seconds: 30)),
+      );
+      final mergedRendering = overlay.merge([rendering]);
+      expect(mergedRendering.first.status, 'RENDERING');
+      expect(mergedRendering.first.progressPercent, 72);
+
+      // Server finishes -> COMPLETED wins immediately
+      final completed = rendering.copyWith(
+        status: 'COMPLETED',
+        progressPercent: 100,
+        outputVideoUrl: 'https://cdn.test/resumed.mp4',
+        completedAt: tTap.add(const Duration(minutes: 4)),
+        updatedAt: tTap.add(const Duration(minutes: 4)),
+      );
+      expect(overlay.merge([completed]).first.status, 'COMPLETED');
+
+      overlay.pruneReconciled([completed]);
+      expect(overlay.state.patches, isEmpty);
+    });
+
+    test('clearSettled drops settled patches on manual refresh while preserving in-flight mutations', () {
+      final overlay = OptimisticOverlayNotifier<VideoRenderJob>(
+        idOf: (j) => j.id,
+        shouldYieldToServer: shouldRenderJobYieldToServer,
+      );
+
+      final settledJob = _sampleJob(id: 'j_settled', status: 'FAILED');
+      final inFlightJob = _sampleJob(id: 'j_inflight', status: 'FAILED');
+
+      final e1 = overlay.applyPatch('j_settled', settledJob.copyWith(status: 'QUEUED'));
+      overlay.commitSuccess('j_settled', e1, serverItem: settledJob.copyWith(status: 'QUEUED'));
+      overlay.applyPatch('j_inflight', inFlightJob.copyWith(status: 'QUEUED'));
+
+      overlay.clearSettled();
+      expect(overlay.state.patches.containsKey('j_settled'), isFalse);
+      expect(overlay.state.patches.containsKey('j_inflight'), isTrue);
+    });
   });
 }

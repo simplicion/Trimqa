@@ -48,11 +48,26 @@ class OptimisticPatch<T> {
     required this.epoch,
     this.item,
     this.deleted = false,
+    this.settled = false,
   });
 
   final int epoch;
   final T? item;
   final bool deleted;
+  final bool settled;
+
+  OptimisticPatch<T> copyWith({
+    int? epoch,
+    T? item,
+    bool? deleted,
+    bool? settled,
+  }) =>
+      OptimisticPatch<T>(
+        epoch: epoch ?? this.epoch,
+        item: item ?? this.item,
+        deleted: deleted ?? this.deleted,
+        settled: settled ?? this.settled,
+      );
 }
 
 /// Overlay state holding optimistic updates, insertions, and deletions by ID.
@@ -78,21 +93,32 @@ class OptimisticOverlayState<T> {
 }
 
 /// Coordinates optimistic patches, background server reconciliation, and clean
-/// automatic rollback on failure without clobbering newer concurrent edits.
+/// automatic rollback on failure without clobbering newer concurrent edits or
+/// pinning stale snapshots over asynchronous server state transitions.
 class OptimisticOverlayNotifier<T> extends StateNotifier<OptimisticOverlayState<T>> {
-  OptimisticOverlayNotifier({required this.idOf}) : super(OptimisticOverlayState<T>());
+  OptimisticOverlayNotifier({
+    required this.idOf,
+    this.shouldYieldToServer,
+  }) : super(OptimisticOverlayState<T>());
 
   final String Function(T item) idOf;
+
+  /// Optional predicate returning `true` when [serverItem] is authoritatively
+  /// fresher than [patchItem] (so [merge] yields to live server state instead
+  /// of pinning an older optimistic/initial snapshot).
+  final bool Function(T patchItem, T serverItem, bool settled)? shouldYieldToServer;
+
   int _nextEpoch = 1;
 
   int nextEpoch() => _nextEpoch++;
 
-  /// Synchronously inserts or replaces an item at the top of the merged list.
+  /// Synchronously inserts or replaces an in-flight local item at the top of
+  /// the merged list (and patches matching ID if already present).
   int applyUpsert(T item) {
     final epoch = nextEpoch();
     final id = idOf(item);
     final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches)
-      ..[id] = OptimisticPatch<T>(epoch: epoch, item: item);
+      ..[id] = OptimisticPatch<T>(epoch: epoch, item: item, settled: false);
     final nextInserted = [
       item,
       ...state.inserted.where((e) => idOf(e) != id),
@@ -101,11 +127,26 @@ class OptimisticOverlayNotifier<T> extends StateNotifier<OptimisticOverlayState<
     return epoch;
   }
 
+  /// Inserts a newly created authoritative server item into [inserted] without
+  /// pinning a sticky entry in [patches]. The item stays immediately visible
+  /// until the next list poll returns it in [serverItems], after which live
+  /// server updates flow through uninhibited.
+  void applyServerInsert(T item) {
+    if (!mounted) return;
+    final id = idOf(item);
+    final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches)..remove(id);
+    final nextInserted = [
+      item,
+      ...state.inserted.where((e) => idOf(e) != id),
+    ];
+    state = state.copyWith(patches: nextPatches, inserted: nextInserted);
+  }
+
   /// Synchronously applies a transformed replacement for [id].
   int applyPatch(String id, T replacement) {
     final epoch = nextEpoch();
     final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches)
-      ..[id] = OptimisticPatch<T>(epoch: epoch, item: replacement);
+      ..[id] = OptimisticPatch<T>(epoch: epoch, item: replacement, settled: false);
     final nextInserted = state.inserted
         .map((e) => idOf(e) == id ? replacement : e)
         .toList();
@@ -117,27 +158,28 @@ class OptimisticOverlayNotifier<T> extends StateNotifier<OptimisticOverlayState<
   int markDeleted(String id) {
     final epoch = nextEpoch();
     final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches)
-      ..[id] = OptimisticPatch<T>(epoch: epoch, deleted: true);
+      ..[id] = OptimisticPatch<T>(epoch: epoch, deleted: true, settled: false);
     final nextInserted = state.inserted.where((e) => idOf(e) != id).toList();
     state = state.copyWith(patches: nextPatches, inserted: nextInserted);
     return epoch;
   }
 
-  /// Reconciles an entry after the background API succeeds. Updates the patch
-  /// with authoritative server state (if supplied) so stale polling responses
-  /// cannot overwrite fresh UI state, or retains deletion until server catches up.
+  /// Reconciles an entry after the background API succeeds, marking the patch
+  /// settled so fresher server polls can cleanly supersede it.
   void commitSuccess(String id, int epoch, {T? serverItem}) {
     if (!mounted) return;
     final current = state.patches[id];
     if (current != null && current.epoch != epoch) return;
-    if (serverItem != null) {
-      final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches)
-        ..[id] = OptimisticPatch<T>(epoch: epoch, item: serverItem);
-      final nextInserted = state.inserted
-          .map((e) => idOf(e) == id ? serverItem : e)
-          .toList();
-      state = state.copyWith(patches: nextPatches, inserted: nextInserted);
-    }
+    if (current == null) return;
+    final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches)
+      ..[id] = current.copyWith(
+        item: serverItem ?? current.item,
+        settled: true,
+      );
+    final nextInserted = serverItem != null
+        ? state.inserted.map((e) => idOf(e) == id ? serverItem : e).toList()
+        : state.inserted;
+    state = state.copyWith(patches: nextPatches, inserted: nextInserted);
   }
 
   /// Clears a settled patch once upstream provider refresh has delivered matching state.
@@ -148,6 +190,61 @@ class OptimisticOverlayNotifier<T> extends StateNotifier<OptimisticOverlayState<
     final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches)..remove(id);
     final nextInserted = state.inserted.where((e) => idOf(e) != id).toList();
     state = state.copyWith(patches: nextPatches, inserted: nextInserted);
+  }
+
+  /// Clears all settled patches & tombstones (preserving any still-in-flight
+  /// mutations whose API requests have not returned yet).
+  void clearSettled() {
+    if (!mounted) return;
+    if (state.patches.isEmpty && state.inserted.isEmpty) return;
+    final nextPatches = <String, OptimisticPatch<T>>{
+      for (final entry in state.patches.entries)
+        if (!entry.value.settled) entry.key: entry.value,
+    };
+    final keepIds = nextPatches.keys.toSet();
+    final nextInserted = state.inserted.where((e) => keepIds.contains(idOf(e))).toList();
+    state = state.copyWith(patches: nextPatches, inserted: nextInserted);
+  }
+
+  /// Garbage-collects settled patches/inserts/tombstones that [serverItems] has
+  /// already absorbed or superseded. Safe to call outside widget `build` after
+  /// an upstream fetch completes.
+  void pruneReconciled(List<T> serverItems) {
+    if (!mounted) return;
+    if (state.patches.isEmpty && state.inserted.isEmpty) return;
+
+    final serverById = <String, T>{for (final item in serverItems) idOf(item): item};
+    bool changed = false;
+
+    final nextPatches = Map<String, OptimisticPatch<T>>.from(state.patches);
+    for (final entry in state.patches.entries) {
+      final id = entry.key;
+      final patch = entry.value;
+      if (!patch.settled) continue;
+
+      final serverItem = serverById[id];
+      if (patch.deleted) {
+        if (serverItem == null) {
+          nextPatches.remove(id);
+          changed = true;
+        }
+      } else if (serverItem != null && patch.item != null) {
+        final shouldYield = shouldYieldToServer?.call(patch.item as T, serverItem, true) ?? false;
+        if (shouldYield) {
+          nextPatches.remove(id);
+          changed = true;
+        }
+      }
+    }
+
+    final nextInserted = state.inserted.where((e) => !serverById.containsKey(idOf(e))).toList();
+    if (nextInserted.length != state.inserted.length) {
+      changed = true;
+    }
+
+    if (changed) {
+      state = state.copyWith(patches: nextPatches, inserted: nextInserted);
+    }
   }
 
   /// Reverts a failed optimistic mutation if no newer edit has superseded [epoch].
@@ -186,6 +283,9 @@ class OptimisticOverlayNotifier<T> extends StateNotifier<OptimisticOverlayState<
         out.add(item);
       } else if (patch.deleted) {
         continue;
+      } else if (patch.item != null &&
+          (shouldYieldToServer?.call(patch.item as T, item, patch.settled) ?? false)) {
+        out.add(item);
       } else {
         out.add(patch.item ?? item);
       }

@@ -60,6 +60,9 @@ class StudioScreen extends ConsumerWidget {
             )
           : RefreshIndicator(
               onRefresh: () async {
+                ref
+                    .read(optimisticVideoJobsOverlayForProjectProvider(projectId ?? '').notifier)
+                    .clearSettled();
                 ref.invalidate(videoAgentAccountsProvider);
                 ref.invalidate(videoRenderJobsProvider);
                 if (projectId != null) {
