@@ -185,6 +185,20 @@ class MainActivity : FlutterActivity() {
                         val taskId = call.argument<String>("taskId").orEmpty()
                         result.success(MediaUploadService.getSnapshot(applicationContext, taskId))
                     }
+                    "attachPendingJobBatch" -> {
+                        val batchSpecJson = call.argument<String>("batchSpecJson").orEmpty()
+                        MediaUploadService.attachPendingJobBatch(applicationContext, batchSpecJson)
+                        result.success(true)
+                    }
+                    "cancelPendingJobBatch" -> {
+                        val batchId = call.argument<String>("batchId").orEmpty()
+                        MediaUploadService.cancelPendingJobBatch(applicationContext, batchId)
+                        result.success(null)
+                    }
+                    "getPendingJobBatchStatus" -> {
+                        val batchId = call.argument<String>("batchId").orEmpty()
+                        result.success(MediaUploadService.getPendingJobBatchStatus(applicationContext, batchId))
+                    }
                     "isNetworkConnected" -> {
                         result.success(checkDeviceNetworkConnected())
                     }

@@ -97,6 +97,56 @@ class MediaUploadBridge {
     } catch (_) {}
   }
 
+  /// Registers a server-side job creation batch directly inside Android's Foreground
+  /// Upload Service so that even if the user swipes/kills the app mid-upload or turns
+  /// the phone off after uploads finish, native Kotlin immediately POSTs the job to the server.
+  static Future<bool> attachPendingJobBatch({
+    required String batchId,
+    required List<String> taskIds,
+    required List<Map<String, dynamic>> readyAssets,
+    required String createJobUrl,
+    required Map<String, dynamic> createJobBody,
+    required String? authToken,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid || taskIds.isEmpty) return false;
+    try {
+      final batchSpecJson = jsonEncode({
+        'batchId': batchId,
+        'taskIds': taskIds,
+        'readyAssets': readyAssets,
+        'createJobUrl': createJobUrl,
+        'createJobBody': createJobBody,
+        'authToken': authToken ?? '',
+      });
+      final ok = await _methodChannel.invokeMethod<bool>(
+        'attachPendingJobBatch',
+        {'batchSpecJson': batchSpecJson},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> cancelPendingJobBatch(String batchId) async {
+    if (kIsWeb || !Platform.isAndroid || batchId.isEmpty) return;
+    try {
+      await _methodChannel.invokeMethod<void>('cancelPendingJobBatch', {'batchId': batchId});
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>?> getPendingJobBatchStatus(String batchId) async {
+    if (kIsWeb || !Platform.isAndroid || batchId.isEmpty) return null;
+    try {
+      final raw = await _methodChannel.invokeMethod<dynamic>(
+        'getPendingJobBatchStatus',
+        {'batchId': batchId},
+      );
+      if (raw is Map) return Map<String, dynamic>.from(raw);
+    } catch (_) {}
+    return null;
+  }
+
   /// Attempts native Android Foreground Service multipart upload. Returns `null` if native
   /// service is unavailable (web, desktop, or headless tests without Android plugin).
   static Future<Map<String, dynamic>?> tryUploadMultipartNatively({

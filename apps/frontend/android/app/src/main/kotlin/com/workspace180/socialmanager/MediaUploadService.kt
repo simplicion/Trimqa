@@ -73,6 +73,263 @@ class MediaUploadService : Service() {
         private val snapshots = ConcurrentHashMap<String, UploadSnapshot>()
         private val activeTaskIds = ConcurrentHashMap.newKeySet<String>()
         private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
+        private val batchLock = Any()
+
+        private fun normalizeUploadedAsset(context: Context, taskId: String, snapMap: Map<String, Any?>): JSONObject? {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val resultRaw = snapMap["resultJson"]?.toString().orEmpty()
+            val specRaw = prefs.getString("spec_$taskId", null)
+            val resultJson = try {
+                if (resultRaw.isNotBlank()) JSONObject(resultRaw) else JSONObject()
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val specMeta = try {
+                if (!specRaw.isNullOrBlank()) JSONObject(specRaw).optJSONObject("uploadedAssetMeta") else null
+            } catch (_: Exception) {
+                null
+            }
+            val resAsset = resultJson.optJSONObject("asset")
+            val key = resAsset?.optString("key")?.takeIf { it.isNotBlank() }
+                ?: resAsset?.optString("r2Key")?.takeIf { it.isNotBlank() }
+                ?: resultJson.optString("key").takeIf { it.isNotBlank() }
+                ?: specMeta?.optString("key")?.takeIf { it.isNotBlank() }
+                ?: return null
+            val url = resAsset?.optString("url")?.takeIf { it.isNotBlank() }
+                ?: resAsset?.optString("r2Url")?.takeIf { it.isNotBlank() }
+                ?: resultJson.optString("url").takeIf { it.isNotBlank() }
+                ?: specMeta?.optString("url")?.takeIf { it.isNotBlank() }
+                ?: return null
+            val rawType = (resAsset?.optString("category")?.takeIf { it.isNotBlank() }
+                ?: resAsset?.optString("type")?.takeIf { it.isNotBlank() }
+                ?: specMeta?.optString("category")?.takeIf { it.isNotBlank() }
+                ?: "video").lowercase()
+            val category = when (rawType) {
+                "audio", "image", "video" -> rawType
+                else -> "video"
+            }
+            val filename = resAsset?.optString("filename")?.takeIf { it.isNotBlank() }
+                ?: resAsset?.optString("name")?.takeIf { it.isNotBlank() }
+                ?: specMeta?.optString("filename")?.takeIf { it.isNotBlank() }
+                ?: "media_$taskId"
+            val mimeType = resAsset?.optString("mimeType")?.takeIf { it.isNotBlank() }
+                ?: specMeta?.optString("mimeType")?.takeIf { it.isNotBlank() }
+                ?: when (category) {
+                    "audio" -> "audio/mpeg"
+                    "image" -> "image/jpeg"
+                    else -> "video/mp4"
+                }
+            val sizeBytes = when {
+                (resAsset?.optLong("sizeBytes", 0L) ?: 0L) > 0L -> resAsset!!.optLong("sizeBytes", 0L)
+                (resAsset?.optLong("fileSizeBytes", 0L) ?: 0L) > 0L -> resAsset!!.optLong("fileSizeBytes", 0L)
+                (specMeta?.optLong("sizeBytes", 0L) ?: 0L) > 0L -> specMeta!!.optLong("sizeBytes", 0L)
+                else -> (snapMap["totalBytes"] as? Number)?.toLong() ?: 1024L
+            }
+            return JSONObject().apply {
+                put("key", key)
+                put("url", url)
+                put("category", category)
+                put("filename", filename)
+                put("mimeType", mimeType)
+                put("sizeBytes", sizeBytes)
+            }
+        }
+
+        fun attachPendingJobBatch(context: Context, batchSpecJson: String) {
+            val parsed = JSONObject(batchSpecJson)
+            val batchId = parsed.optString("batchId")
+            if (batchId.isBlank()) return
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(batchLock) {
+                parsed.put("submitted", false)
+                parsed.put("submitting", false)
+                parsed.put("cancelled", false)
+                prefs.edit().putString("batch_$batchId", parsed.toString()).apply()
+            }
+            pool.execute { tryAdvancePendingBatches(context.applicationContext, null) }
+        }
+
+        fun cancelPendingJobBatch(context: Context, batchId: String) {
+            if (batchId.isBlank()) return
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(batchLock) {
+                val raw = prefs.getString("batch_$batchId", null) ?: return
+                try {
+                    val j = JSONObject(raw)
+                    j.put("cancelled", true)
+                    j.put("submitting", false)
+                    prefs.edit().putString("batch_$batchId", j.toString()).apply()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        fun getPendingJobBatchStatus(context: Context, batchId: String): Map<String, Any?>? {
+            if (batchId.isBlank()) return null
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString("batch_$batchId", null) ?: return null
+            return try {
+                val j = JSONObject(raw)
+                mapOf(
+                    "batchId" to j.optString("batchId"),
+                    "submitted" to j.optBoolean("submitted", false),
+                    "cancelled" to j.optBoolean("cancelled", false),
+                    "createdJobJson" to (if (j.isNull("createdJobJson")) null else j.optString("createdJobJson")),
+                    "error" to (if (j.isNull("error")) null else j.optString("error")),
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun tryAdvancePendingBatches(context: Context, triggerTaskId: String?) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val toSubmit = mutableListOf<Triple<String, JSONObject, JSONArray>>()
+            synchronized(batchLock) {
+                for ((k, v) in prefs.all) {
+                    if (!k.startsWith("batch_") || v !is String) continue
+                    val batch = try {
+                        JSONObject(v)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    if (batch.optBoolean("cancelled", false) ||
+                        batch.optBoolean("submitted", false) ||
+                        batch.optBoolean("submitting", false)
+                    ) {
+                        continue
+                    }
+                    val taskIds = batch.optJSONArray("taskIds") ?: JSONArray()
+                    if (triggerTaskId != null) {
+                        var matches = false
+                        for (i in 0 until taskIds.length()) {
+                            if (taskIds.optString(i) == triggerTaskId) {
+                                matches = true
+                                break
+                            }
+                        }
+                        if (!matches) continue
+                    }
+                    var failedMsg: String? = null
+                    var allDone = true
+                    val collected = JSONArray()
+                    val readyArr = batch.optJSONArray("readyAssets")
+                    if (readyArr != null) {
+                        for (i in 0 until readyArr.length()) {
+                            readyArr.optJSONObject(i)?.let { collected.put(it) }
+                        }
+                    }
+                    for (i in 0 until taskIds.length()) {
+                        val tid = taskIds.optString(i)
+                        if (tid.isBlank()) continue
+                        val snap = getSnapshot(context, tid)
+                        if (snap == null) {
+                            allDone = false
+                            break
+                        }
+                        when (snap["status"]?.toString()) {
+                            "failed" -> {
+                                failedMsg = snap["error"]?.toString() ?: "Upload failed."
+                                break
+                            }
+                            "cancelled" -> {
+                                failedMsg = "Upload cancelled."
+                                break
+                            }
+                            "completed" -> {
+                                val asset = normalizeUploadedAsset(context, tid, snap)
+                                if (asset == null) {
+                                    failedMsg = "Completed upload metadata missing for $tid."
+                                    break
+                                }
+                                collected.put(asset)
+                            }
+                            else -> {
+                                allDone = false
+                                break
+                            }
+                        }
+                    }
+                    if (failedMsg != null) {
+                        batch.put("error", failedMsg)
+                        prefs.edit().putString(k, batch.toString()).apply()
+                        continue
+                    }
+                    if (allDone) {
+                        batch.put("submitting", true)
+                        prefs.edit().putString(k, batch.toString()).apply()
+                        toSubmit.add(Triple(k, batch, collected))
+                    }
+                }
+            }
+
+            for ((prefKey, batch, collected) in toSubmit) {
+                try {
+                    val createUrl = batch.optString("createJobUrl")
+                    val authToken = batch.optString("authToken")
+                    val body = JSONObject(batch.optJSONObject("createJobBody")?.toString() ?: "{}")
+                    if (collected.length() > 0) {
+                        body.put("sourceAssets", collected)
+                    }
+                    val respText = postJsonStatic(createUrl, body.toString(), authToken)
+                    synchronized(batchLock) {
+                        val latestRaw = prefs.getString(prefKey, null)
+                        val latest = if (!latestRaw.isNullOrBlank()) JSONObject(latestRaw) else batch
+                        latest.put("submitting", false)
+                        latest.put("submitted", true)
+                        latest.put("createdJobJson", respText)
+                        latest.remove("error")
+                        prefs.edit().putString(prefKey, latest.toString()).apply()
+                    }
+                    instance?.notifyDone(
+                        prefKey,
+                        "2D Video Queued",
+                        "Uploaded media synced — rendering on server",
+                        false,
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Pending batch job submit failed for $prefKey", e)
+                    synchronized(batchLock) {
+                        val latestRaw = prefs.getString(prefKey, null)
+                        val latest = if (!latestRaw.isNullOrBlank()) JSONObject(latestRaw) else batch
+                        latest.put("submitting", false)
+                        latest.put("error", e.message ?: "Failed to queue video job on server")
+                        prefs.edit().putString(prefKey, latest.toString()).apply()
+                    }
+                }
+            }
+        }
+
+        private fun postJsonStatic(url: String, body: String, authToken: String): String {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 20_000
+                readTimeout = 45_000
+                setRequestProperty("Content-Type", "application/json")
+                if (authToken.isNotBlank()) {
+                    setRequestProperty(
+                        "Authorization",
+                        if (authToken.startsWith("Bearer ")) authToken else "Bearer $authToken",
+                    )
+                }
+            }
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
+                    w.write(body)
+                    w.flush()
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader()?.readText().orEmpty()
+                if (code !in 200..299) {
+                    throw RuntimeException("Server finalize HTTP $code: ${text.take(200)}")
+                }
+                return text
+            } finally {
+                conn.disconnect()
+            }
+        }
 
         @Volatile
         private var eventSink: EventChannel.EventSink? = null
@@ -113,6 +370,10 @@ class MediaUploadService : Service() {
             if (taskId.isBlank()) return
 
             cancelledTaskIds.remove(taskId)
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("spec_$taskId", specJson)
+                .apply()
             val initial = UploadSnapshot(
                 taskId = taskId,
                 title = title,
@@ -416,6 +677,7 @@ class MediaUploadService : Service() {
             )
             saveSnapshot(this, doneSnap)
             emit(doneSnap)
+            tryAdvancePendingBatches(this, taskId)
             notifyDone(taskId, doneTitle, title, false)
         } catch (e: InterruptedException) {
             prefs.edit().remove("parts_$taskId").apply()
@@ -432,6 +694,7 @@ class MediaUploadService : Service() {
             )
             saveSnapshot(this, failSnap)
             emit(failSnap)
+            tryAdvancePendingBatches(this, taskId)
             notifyDone(taskId, "Upload paused / failed", "${title.take(40)}: ${e.message ?: "Network error"}", true)
         } finally {
             activeTaskIds.remove(taskId)
@@ -482,33 +745,8 @@ class MediaUploadService : Service() {
         }
     }
 
-    private fun postJson(url: String, body: String, authToken: String): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 20_000
-            readTimeout = 45_000
-            setRequestProperty("Content-Type", "application/json")
-            if (authToken.isNotBlank()) {
-                setRequestProperty("Authorization", if (authToken.startsWith("Bearer ")) authToken else "Bearer $authToken")
-            }
-        }
-        try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
-                w.write(body)
-                w.flush()
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.readText().orEmpty()
-            if (code !in 200..299) {
-                throw RuntimeException("Server finalize HTTP $code: ${text.take(200)}")
-            }
-            return text
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun postJson(url: String, body: String, authToken: String): String =
+        postJsonStatic(url, body, authToken)
 
     private fun ensureChannels() {
         if (Build.VERSION.SDK_INT >= 26) {

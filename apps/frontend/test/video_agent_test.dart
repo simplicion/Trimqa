@@ -2121,6 +2121,7 @@ class _FailingOnceVideoAgentApi extends _CapturingVideoAgentApi {
     required String filePath,
     List<int>? fileBytes,
     required String filename,
+    String? nativeTaskId,
     void Function(int sent, int total)? onProgress,
   }) async {
     if (_shouldFail()) {
@@ -2130,6 +2131,7 @@ class _FailingOnceVideoAgentApi extends _CapturingVideoAgentApi {
       filePath: filePath,
       fileBytes: fileBytes,
       filename: filename,
+      nativeTaskId: nativeTaskId,
       onProgress: onProgress,
     );
   }
@@ -2145,6 +2147,7 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
     required String filePath,
     List<int>? fileBytes,
     required String filename,
+    String? nativeTaskId,
     void Function(int sent, int total)? onProgress,
   }) async {
     uploadedPaths.add(filePath);
@@ -2229,6 +2232,7 @@ class _DelayedUploadVideoAgentApi extends _CapturingVideoAgentApi {
     required String filePath,
     List<int>? fileBytes,
     required String filename,
+    String? nativeTaskId,
     void Function(int sent, int total)? onProgress,
   }) async {
     startedUploads.add(filePath);

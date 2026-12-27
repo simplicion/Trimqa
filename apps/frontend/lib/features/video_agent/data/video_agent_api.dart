@@ -14,6 +14,47 @@ class VideoAgentApi {
   final Dio? _directDioOverride;
   static const _base = '/api/v1/video-agent';
 
+  String? get apiBaseUrl {
+    try {
+      return _client.dio.options.baseUrl.replaceAll(RegExp(r'/+$'), '');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> getCurrentAccessToken() async {
+    try {
+      return await _client.tokens.accessToken;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> buildCreateJobPayload({
+    required String prompt,
+    VideoAgentProvider? provider,
+    Map<String, dynamic>? instructions,
+    String? projectId,
+    String? calendarPieceId,
+    List<String>? skillIds,
+    List<UploadedVideoAsset>? sourceAssets,
+    String? styleId,
+  }) {
+    final charId = instructions?['speakingCharacterId']?.toString().trim();
+    return {
+      'prompt': prompt.trim(),
+      if (provider != null) 'provider': provider.apiValue,
+      'instructions': ?instructions,
+      'projectId': ?projectId,
+      'calendarPieceId': ?calendarPieceId,
+      if (styleId != null && styleId.isNotEmpty) 'styleId': styleId,
+      if (charId != null && charId.isNotEmpty) 'speakingCharacterId': charId,
+      if (skillIds != null && skillIds.isNotEmpty) 'skillIds': skillIds,
+      if (sourceAssets != null && sourceAssets.isNotEmpty)
+        'sourceAssets': sourceAssets.map((a) => a.toJson()).toList(),
+    };
+  }
+
   Future<VideoAgentAccountsSnapshot> fetchAccounts({String? projectId}) async {
     final json = await _client.get(
       '$_base/accounts',
@@ -119,21 +160,18 @@ class VideoAgentApi {
     List<UploadedVideoAsset>? sourceAssets,
     String? styleId,
   }) async {
-    final charId = instructions?['speakingCharacterId']?.toString().trim();
     final json = await _client.post(
       '$_base/jobs',
-      body: {
-        'prompt': prompt.trim(),
-        if (provider != null) 'provider': provider.apiValue,
-        'instructions': ?instructions,
-        'projectId': ?projectId,
-        'calendarPieceId': ?calendarPieceId,
-        if (styleId != null && styleId.isNotEmpty) 'styleId': styleId,
-        if (charId != null && charId.isNotEmpty) 'speakingCharacterId': charId,
-        if (skillIds != null && skillIds.isNotEmpty) 'skillIds': skillIds,
-        if (sourceAssets != null && sourceAssets.isNotEmpty)
-          'sourceAssets': sourceAssets.map((a) => a.toJson()).toList(),
-      },
+      body: buildCreateJobPayload(
+        prompt: prompt,
+        provider: provider,
+        instructions: instructions,
+        projectId: projectId,
+        calendarPieceId: calendarPieceId,
+        skillIds: skillIds,
+        sourceAssets: sourceAssets,
+        styleId: styleId,
+      ),
     );
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
@@ -292,6 +330,7 @@ class VideoAgentApi {
     required String filePath,
     List<int>? fileBytes,
     required String filename,
+    String? nativeTaskId,
     void Function(int sent, int total)? onProgress,
   }) async {
     final mediaType = _mediaTypeFor(filename);
@@ -304,15 +343,18 @@ class VideoAgentApi {
 
     Object? multipartError;
 
-    // 1) Resilient Chunked Multipart Upload directly to Cloudflare R2 (16 MB chunks, per-chunk retry)
-    //    for files > 20 MB — avoids single-shot TCP drops and Cloudflare's 100 MB proxy cap.
-    if (sizeBytes > _multipartThresholdBytes && !kIsWeb && filePath.isNotEmpty) {
+    // 1) Resilient Chunked Multipart Upload directly to Cloudflare R2 (16 MB chunks, per-chunk retry).
+    //    Used on Android for ALL local files (or >20 MB elsewhere) so native Foreground Service
+    //    keeps uploads alive across screen-off / app-kill and supports native job-batch chaining.
+    final preferNativeForeground = !kIsWeb && Platform.isAndroid && filePath.isNotEmpty && sizeBytes > 0;
+    if ((preferNativeForeground || sizeBytes > _multipartThresholdBytes) && !kIsWeb && filePath.isNotEmpty) {
       try {
         final multipartAsset = await _tryUploadMultipartChunked(
           filePath: filePath,
           filename: filename,
           mimeType: mimeStr,
           sizeBytes: sizeBytes,
+          nativeTaskId: nativeTaskId,
           onProgress: onProgress,
         );
         if (multipartAsset != null) {
@@ -398,6 +440,7 @@ class VideoAgentApi {
     required String filename,
     required String mimeType,
     required int sizeBytes,
+    String? nativeTaskId,
     void Function(int sent, int total)? onProgress,
   }) async {
     Map<String, dynamic>? startRes;
@@ -428,7 +471,9 @@ class VideoAgentApi {
       final token = await _client.tokens.accessToken;
       final baseUrl = _client.dio.options.baseUrl.replaceAll(RegExp(r'/+$'), '');
       final nativeDone = await MediaUploadBridge.tryUploadMultipartNatively(
-        taskId: 'studio_${uploadId}_${DateTime.now().millisecondsSinceEpoch}',
+        taskId: (nativeTaskId != null && nativeTaskId.isNotEmpty)
+            ? nativeTaskId
+            : 'studio_${uploadId}_${DateTime.now().millisecondsSinceEpoch}',
         title: filename,
         filePath: filePath,
         sizeBytes: sizeBytes,

@@ -484,6 +484,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         // and are awaited together in uploadAllFuture before backend job creation runs.
         item.optimizing = false;
         item.optimizeProgress = 1.0;
+        if (!kIsWeb && Platform.isAndroid && paths.length == 1 && (item.nativeTaskId == null || item.nativeTaskId!.isEmpty)) {
+          item.nativeTaskId = 'studio_cmp_${item.id}';
+        }
 
         final extraSegmentFutures = <Future<UploadedVideoAsset>>[];
         for (int idx = 1; idx < paths.length; idx++) {
@@ -510,6 +513,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         final uploaded = await api.uploadAttachment(
           filePath: firstPath,
           filename: firstName,
+          nativeTaskId: item.nativeTaskId,
           onProgress: (sent, total) {
             if (item.cancelled || total <= 0) return;
             item.progress = (0.45 + (sent / total) * 0.55).clamp(0.45, 1.0);
@@ -587,8 +591,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     final allFuture = completer.future.then((u) => [u]);
     completer.future.ignore();
     allFuture.ignore();
+    final itemId = '${DateTime.now().microsecondsSinceEpoch}_${_pendingAttachments.length}';
+    final nativeTaskId = (!kIsWeb && Platform.isAndroid && localPath != null && localPath.isNotEmpty)
+        ? 'studio_$itemId'
+        : null;
     item = _PendingAttachment(
-      id: '${DateTime.now().microsecondsSinceEpoch}_${_pendingAttachments.length}',
+      id: itemId,
       category: category,
       filename: filename,
       sizeBytes: sizeBytes,
@@ -597,6 +605,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       localPath: localPath,
       bytes: bytes,
       isAutoChildSegment: isAutoChildSegment,
+      nativeTaskId: nativeTaskId,
     );
     _refreshAttachmentsUi(() {
       _error = null;
@@ -608,6 +617,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           filePath: localPath ?? '',
           fileBytes: bytes,
           filename: filename,
+          nativeTaskId: nativeTaskId,
           onProgress: (sent, total) {
             if (item.cancelled || total <= 0) return;
             item.progress = (sent / total).clamp(0.0, 1.0);
@@ -801,6 +811,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           uploadFuture: completer.future,
           uploadAllFuture: allFuture,
           localPath: it.localPath,
+          nativeTaskId: (!kIsWeb && Platform.isAndroid) ? it.id : null,
         )..progress = 0.25;
         _refreshAttachmentsUi(() {
           _error = null;
@@ -974,11 +985,15 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
     final readyAssets = <UploadedVideoAsset>[];
     final pendingUploadBatches = <Future<List<UploadedVideoAsset>>>[];
+    final pendingNativeTaskIds = <String>[];
     for (final item in activeItems.where((a) => !a.isAutoChildSegment)) {
       if (item.allUploaded != null) {
         readyAssets.addAll(item.allUploaded!);
       } else {
         pendingUploadBatches.add(item.uploadAllFuture);
+        if (!item.optimizing && item.nativeTaskId != null && item.nativeTaskId!.isNotEmpty) {
+          pendingNativeTaskIds.add(item.nativeTaskId!);
+        }
       }
     }
 
@@ -1021,6 +1036,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       readyAssets: readyAssets,
       pendingUploads: const [],
       pendingUploadBatches: pendingUploadBatches,
+      pendingNativeTaskIds: pendingNativeTaskIds,
       uploadProgressStream: pendingUploadBatches.isEmpty ? null : _uploadProgressController.stream,
     );
 
@@ -2711,6 +2727,7 @@ class _PendingAttachment {
     this.localPath,
     this.bytes,
     this.isAutoChildSegment = false,
+    this.nativeTaskId,
   });
 
   final String id;
@@ -2722,6 +2739,7 @@ class _PendingAttachment {
   final String? localPath;
   final Uint8List? bytes;
   final bool isAutoChildSegment;
+  String? nativeTaskId;
   bool optimizing = false;
   double optimizeProgress = 0.0;
   double progress = 0.0;

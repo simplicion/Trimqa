@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/providers.dart';
 import '../../../core/services/active_tasks_service.dart';
+import '../../../core/services/media_upload_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/widgets/common.dart';
 import '../../projects/project_provider.dart';
@@ -180,7 +183,29 @@ Future<void> _hydratePersistedOptimisticJobs(
         modified = true;
         continue;
       }
-      if (job.isActive && ageMins >= 20 && job.id.startsWith('opt_render_')) {
+      if (job.id.startsWith('opt_render_') && !kIsWeb && Platform.isAndroid) {
+        final nativeBatch = await MediaUploadBridge.getPendingJobBatchStatus(job.id);
+        if (nativeBatch != null) {
+          if (nativeBatch['submitted'] == true || nativeBatch['cancelled'] == true) {
+            modified = true;
+            continue;
+          }
+          final nativeErr = nativeBatch['error']?.toString();
+          if (nativeErr != null && nativeErr.isNotEmpty) {
+            final failedRecover = job.copyWith(
+              status: 'FAILED',
+              errorMessage: nativeErr,
+              progressMessage: 'Upload or creation failed',
+            );
+            notifier.applyUpsert(failedRecover);
+            surviving.add({...entry, 'status': 'FAILED', 'errorMessage': nativeErr});
+            modified = true;
+            continue;
+          }
+        }
+      }
+      final staleLimitMins = (!kIsWeb && Platform.isAndroid) ? 120 : 20;
+      if (job.isActive && ageMins >= staleLimitMins && job.id.startsWith('opt_render_')) {
         final failedRecover = job.copyWith(
           status: 'FAILED',
           errorMessage: 'Upload interrupted while app was closed. Retry from Studio.',
@@ -445,6 +470,7 @@ final Set<String> _cancelledOptimisticSubmissions = <String>{};
 void cancelOptimisticVideoSubmission(String tempId, {String? projectId}) {
   if (tempId.isNotEmpty) {
     _cancelledOptimisticSubmissions.add(tempId);
+    unawaited(MediaUploadBridge.cancelPendingJobBatch(tempId));
     unawaited(_removePersistedOptimisticJob(projectId, tempId));
   }
 }
@@ -469,6 +495,7 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
   required List<UploadedVideoAsset> readyAssets,
   required List<Future<UploadedVideoAsset>> pendingUploads,
   List<Future<List<UploadedVideoAsset>>> pendingUploadBatches = const [],
+  List<String> pendingNativeTaskIds = const [],
   required Stream<double>? uploadProgressStream,
 }) {
   final tempId = 'opt_render_${DateTime.now().microsecondsSinceEpoch}';
@@ -528,6 +555,37 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
 
   unawaited(() async {
     try {
+      // Arm native Android job-batch chaining before awaiting uploads so even if the user
+      // kills/swipes the app mid-upload or turns off their phone, MediaUploadService still
+      // finishes uploading chunks and immediately POSTs /video-agent/jobs to the server.
+      bool nativeBatchArmed = false;
+      if (!kIsWeb &&
+          Platform.isAndroid &&
+          pendingUploads.isEmpty &&
+          pendingNativeTaskIds.isNotEmpty &&
+          pendingNativeTaskIds.length == pendingUploadBatches.length) {
+        final baseUrl = api.apiBaseUrl;
+        final authToken = await api.getCurrentAccessToken();
+        if (baseUrl != null && baseUrl.isNotEmpty) {
+          nativeBatchArmed = await MediaUploadBridge.attachPendingJobBatch(
+            batchId: tempId,
+            taskIds: pendingNativeTaskIds,
+            readyAssets: readyAssets.map((a) => a.toJson()).toList(),
+            createJobUrl: '$baseUrl/api/v1/video-agent/jobs',
+            createJobBody: api.buildCreateJobPayload(
+              prompt: prompt,
+              provider: provider,
+              instructions: instructions,
+              projectId: projectId,
+              calendarPieceId: calendarPieceId,
+              skillIds: skillIds,
+              styleId: styleId,
+            ),
+            authToken: authToken,
+          );
+        }
+      }
+
       final uploaded = <UploadedVideoAsset>[...readyAssets];
       for (final f in pendingUploads) {
         if (isOptimisticVideoSubmissionCancelled(tempId)) {
@@ -564,7 +622,51 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
         ),
       );
 
-      final created = await api.createJob(
+      VideoRenderJob? created;
+      var nativeSubmittedWithoutBody = false;
+      if (nativeBatchArmed) {
+        for (int poll = 0; poll < 130; poll++) {
+          if (isOptimisticVideoSubmissionCancelled(tempId)) {
+            tasksNotifier.dismiss('video:$tempId');
+            return;
+          }
+          final status = await MediaUploadBridge.getPendingJobBatchStatus(tempId);
+          if (status != null) {
+            if (status['submitted'] == true) {
+              if (status['createdJobJson'] != null) {
+                try {
+                  final decoded = jsonDecode(status['createdJobJson'].toString());
+                  if (decoded is Map && decoded['job'] is Map) {
+                    created = VideoRenderJob.fromJson(Map<String, dynamic>.from(decoded['job'] as Map));
+                  }
+                } catch (_) {}
+              }
+              nativeSubmittedWithoutBody = created == null;
+              break;
+            }
+            if (status['cancelled'] == true) {
+              tasksNotifier.dismiss('video:$tempId');
+              return;
+            }
+            final batchErr = status['error']?.toString();
+            if (batchErr != null && batchErr.isNotEmpty) {
+              // e.g. JWT refreshed in Dart while upload ran — fall through to api.createJob()
+              break;
+            }
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+        }
+      }
+
+      if (nativeSubmittedWithoutBody) {
+        overlayNotifier.rollback(tempId, tempEpoch);
+        unawaited(_removePersistedOptimisticJob(projectId, tempId));
+        tasksNotifier.dismiss('video:$tempId');
+        invalidateJobs();
+        return;
+      }
+
+      created ??= await api.createJob(
         prompt: prompt,
         provider: provider,
         projectId: projectId,
