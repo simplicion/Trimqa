@@ -614,19 +614,22 @@ h4 {
   margin-top: var(--space-3);
 }
 
-.tinylaunch-badge-link {
+.tinylaunch-badge-link,
+.smollaunch-badge-link {
   display: inline-flex;
   align-items: center;
   border-radius: var(--radius-sm);
   transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast);
 }
 
-.tinylaunch-badge-link:hover {
+.tinylaunch-badge-link:hover,
+.smollaunch-badge-link:hover {
   transform: translateY(-1px);
   opacity: 0.94;
 }
 
-.tinylaunch-badge-link--footer {
+.tinylaunch-badge-link--footer,
+.smollaunch-badge-link--footer {
   margin-top: var(--space-3);
 }
 
