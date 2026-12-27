@@ -6,6 +6,10 @@ interface Props {
   description: string;
   path?: string;
   type?: 'website' | 'article';
+  schemaPageType?: 'WebPage' | 'AboutPage' | 'ContactPage' | 'CollectionPage';
+  includeAppSchema?: boolean;
+  faqItems?: ReadonlyArray<{ q: string; a: string }>;
+  collectionItems?: ReadonlyArray<{ name: string; url: string }>;
   publishedTime?: string;
   modifiedTime?: string;
   breadcrumbs?: Array<{ name: string; path: string }>;
@@ -18,6 +22,10 @@ const {
   description,
   path = '/',
   type = 'website',
+  schemaPageType = 'WebPage',
+  includeAppSchema = false,
+  faqItems = [],
+  collectionItems = [],
   publishedTime,
   modifiedTime,
   breadcrumbs = [],
@@ -29,86 +37,136 @@ const base = (Astro.site?.toString() || 'https://trimqa.com').replace(/\/+$/, ''
 const cleanPath = path === '/' ? '/' : `/${path.replace(/^\/+|\/+$/g, '')}`;
 const canonicalUrl = `${base}${cleanPath}`;
 const ogImage = `${base}/og-image.png`;
+const ogAlt = `${SITE.brand} — Mobile AI 2D Video Studio, Teleprompter & Social App`;
 
-const graph: Array<Record<string, unknown>> = [
-  {
-    '@type': 'Organization',
-    '@id': `${base}/#organization`,
-    name: SITE.legalEntity,
-    alternateName: SITE.brand,
-    url: base,
-    logo: `${base}/favicon-512x512.png`,
-    email: SITE.email,
-    sameAs: [SITE.playStoreUrl, SITE.privacyReferenceUrl],
-    contactPoint: {
-      '@type': 'ContactPoint',
-      contactType: 'customer support',
-      email: SITE.email,
-      availableLanguage: ['English', 'Hindi'],
-    },
-  },
-  {
-    '@type': 'WebSite',
-    '@id': `${base}/#website`,
-    url: base,
-    name: `${SITE.brand} — AI Video Studio & Multi-Channel Creator App`,
-    publisher: { '@id': `${base}/#organization` },
-  },
-  {
-    '@type': 'MobileApplication',
-    '@id': `${base}/#app`,
-    name: SITE.brand,
-    operatingSystem: 'Android',
-    applicationCategory: 'MultimediaApplication',
-    downloadUrl: SITE.playStoreUrl,
-    installUrl: SITE.playStoreUrl,
-    publisher: { '@id': `${base}/#organization` },
-    description:
-      'Mobile AI 2D Motion Studio, Teleprompter Camera, Multi-Track Video Editor, Word-Level Captions, Content Calendar, and Multi-Platform Social Publishing for up to 2 isolated creator projects.',
-    offers: {
-      '@type': 'Offer',
-      price: String(SITE.pricing.inrMonthly),
-      priceCurrency: SITE.pricing.currency,
-      description: '3-day free trial for new accounts, then ₹1,499/month for up to 2 isolated projects.',
-    },
-  },
-];
+const graph: Array<Record<string, unknown>> = [];
 
-if (breadcrumbs.length > 0) {
-  graph.push({
-    '@type': 'BreadcrumbList',
-    itemListElement: breadcrumbs.map((crumb, idx) => ({
-      '@type': 'ListItem',
-      position: idx + 1,
-      name: crumb.name,
-      item: `${base}${crumb.path === '/' ? '/' : crumb.path}`,
-    })),
-  });
-}
-
-if (type === 'article') {
-  graph.push({
-    '@type': 'BlogPosting',
-    headline: title,
-    description,
-    url: canonicalUrl,
-    mainEntityOfPage: canonicalUrl,
-    image: ogImage,
-    datePublished: publishedTime || '2026-12-27',
-    dateModified: modifiedTime || publishedTime || '2026-12-27',
-    author: {
+if (!noindex) {
+  graph.push(
+    {
       '@type': 'Organization',
+      '@id': `${base}/#organization`,
       name: SITE.legalEntity,
+      alternateName: SITE.brand,
       url: base,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${base}/favicon-512x512.png`,
+        width: 512,
+        height: 512,
+      },
+      email: SITE.email,
+      sameAs: [SITE.playStoreUrl, SITE.privacyReferenceUrl],
+      contactPoint: {
+        '@type': 'ContactPoint',
+        contactType: 'customer support',
+        email: SITE.email,
+        availableLanguage: ['English', 'Hindi'],
+      },
     },
-    publisher: { '@id': `${base}/#organization` },
-  });
+    {
+      '@type': 'WebSite',
+      '@id': `${base}/#website`,
+      url: base,
+      name: SITE.brand,
+      publisher: { '@id': `${base}/#organization` },
+    },
+    {
+      '@type': schemaPageType,
+      '@id': `${canonicalUrl}#webpage`,
+      url: canonicalUrl,
+      name: title,
+      description,
+      isPartOf: { '@id': `${base}/#website` },
+    },
+  );
+
+  if (includeAppSchema) {
+    graph.push({
+      '@type': 'MobileApplication',
+      '@id': `${base}/#app`,
+      name: SITE.brand,
+      operatingSystem: 'Android',
+      applicationCategory: 'MultimediaApplication',
+      downloadUrl: SITE.playStoreUrl,
+      installUrl: SITE.playStoreUrl,
+      publisher: { '@id': `${base}/#organization` },
+      screenshot: ogImage,
+      description:
+        'Mobile AI 2D Motion Studio, Teleprompter Camera, Multi-Track Video Editor, Word-Level Captions, Content Calendar, and Multi-Platform Social Publishing for up to 2 isolated creator projects.',
+      offers: {
+        '@type': 'Offer',
+        price: String(SITE.pricing.inrMonthly),
+        priceCurrency: SITE.pricing.currency,
+        description: '3-day free trial for new accounts, then ₹1,499/month for up to 2 isolated projects.',
+      },
+    });
+  }
+
+  if (breadcrumbs.length > 0) {
+    graph.push({
+      '@type': 'BreadcrumbList',
+      itemListElement: breadcrumbs.map((crumb, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: crumb.name,
+        item: `${base}${crumb.path === '/' ? '/' : crumb.path}`,
+      })),
+    });
+  }
+
+  if (faqItems.length > 0) {
+    graph.push({
+      '@type': 'FAQPage',
+      mainEntity: faqItems.map((item) => ({
+        '@type': 'Question',
+        name: item.q,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.a,
+        },
+      })),
+    });
+  }
+
+  if (collectionItems.length > 0) {
+    graph.push({
+      '@type': 'ItemList',
+      itemListElement: collectionItems.map((entry, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: entry.name,
+        url: `${base}${entry.url}`,
+      })),
+    });
+  }
+
+  if (type === 'article') {
+    graph.push({
+      '@type': 'BlogPosting',
+      headline: title,
+      description,
+      url: canonicalUrl,
+      mainEntityOfPage: { '@id': `${canonicalUrl}#webpage` },
+      image: {
+        '@type': 'ImageObject',
+        url: ogImage,
+        width: 1200,
+        height: 630,
+      },
+      datePublished: publishedTime || '2026-12-27',
+      dateModified: modifiedTime || publishedTime || '2026-12-27',
+      author: {
+        '@type': 'Organization',
+        name: SITE.legalEntity,
+        url: base,
+      },
+      publisher: { '@id': `${base}/#organization` },
+    });
+  }
 }
 
-const jsonLd = JSON.stringify({
-  '@context': 'https://schema.org',
-  '@graph': graph,
-});
+const jsonLd = graph.length > 0 ? JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }) : '';
 ---
 
 <meta charset="utf-8" />
@@ -133,25 +191,38 @@ const jsonLd = JSON.stringify({
 
 <!-- Open Graph -->
 <meta property="og:type" content={type === 'article' ? 'article' : 'website'} />
+<meta property="og:locale" content="en_IN" />
 <meta property="og:site_name" content={SITE.brand} />
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
 <meta property="og:url" content={canonicalUrl} />
 <meta property="og:image" content={ogImage} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={ogAlt} />
 
 <!-- Twitter / X -->
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content={title} />
 <meta name="twitter:description" content={description} />
 <meta name="twitter:image" content={ogImage} />
-<meta name="theme-color" content="#09090b" />
+<meta name="twitter:image:alt" content={ogAlt} />
+<meta id="theme-color-meta" name="theme-color" content="#09090b" />
 
-<!-- Inter Typography with fast swap -->
+<!-- Inter Typography loaded non-blocking with fast swap -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link
-  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+  id="google-fonts-css"
   rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+  media="print"
 />
+<noscript>
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+  />
+</noscript>
 
-<script type="application/ld+json" set:html={jsonLd} />
+{jsonLd && <script type="application/ld+json" set:html={jsonLd} />}

@@ -20,10 +20,12 @@ import { SITE } from '../data/site';
         <span>Terms of Service</span>
       </nav>
 
-      <h1 class="h2-section" style="margin-bottom: 0.5rem;">Trimqa Terms of Service</h1>
-      <p class="muted" style="font-size: 0.85rem; margin-bottom: var(--space-8);">
-        Effective Date: December 26, 2026 · App: {SITE.brand} ({SITE.appId}) · Operated by {SITE.legalEntity}
-      </p>
+      <header class="article-header">
+        <h1 class="h2-section card__title">Trimqa Terms of Service</h1>
+        <p class="article-meta">
+          Effective Date: December 26, 2026 · App: <span translate="no">{SITE.brand}</span> (<span translate="no">{SITE.appId}</span>) · Operated by {SITE.legalEntity}
+        </p>
+      </header>
 
       <div class="prose">
         <p>
@@ -42,7 +44,7 @@ import { SITE } from '../data/site';
 
         <h2>3. Support</h2>
         <p>
-          Questions regarding these Terms may be directed to <a href={`mailto:${SITE.email}`}>{SITE.email}</a>.
+          Questions regarding these Terms may be directed to <a href={`mailto:${SITE.email}`}>{SITE.email}</a> or via our <a href="/contact">Contact page</a>.
         </p>
       </div>
     </div>

@@ -1,6 +1,6 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import { BLOG_POSTS } from '../../data/site';
+import { BLOG_POSTS, formatDisplayDate } from '../../data/site';
 
 const categories = ['All', ...Array.from(new Set(BLOG_POSTS.map((p) => p.category)))];
 ---
@@ -9,6 +9,8 @@ const categories = ['All', ...Array.from(new Set(BLOG_POSTS.map((p) => p.categor
   title="Creator Blog & Video Workflow Guides — Trimqa"
   description="Practical guides on AI 2D animated videos on Android, teleprompter filming, word-level captions, isolated brand workspaces, and multi-channel social calendars."
   path="/blog"
+  schemaPageType="CollectionPage"
+  collectionItems={BLOG_POSTS.map((p) => ({ name: p.title, url: `/blog/${p.slug}` }))}
   breadcrumbs={[
     { name: 'Home', path: '/' },
     { name: 'Blog', path: '/blog' },
@@ -22,7 +24,7 @@ const categories = ['All', ...Array.from(new Set(BLOG_POSTS.map((p) => p.categor
         <span>Blog</span>
       </nav>
 
-      <div class="section-head" style="margin-bottom: var(--space-6);">
+      <div class="section-head section-head--compact">
         <span class="eyebrow eyebrow--accent">Creator Playbooks</span>
         <h1 class="h1-hero">Practical guides for solo creators and founders.</h1>
         <p class="lead">
@@ -49,25 +51,19 @@ const categories = ['All', ...Array.from(new Set(BLOG_POSTS.map((p) => p.categor
 
       <div id="blog-posts-grid" class="grid-2">
         {BLOG_POSTS.map((post) => (
-          <article
-            class="card card--interactive blog-card"
-            data-category={post.category}
-            style="display: flex; flex-direction: column; justify-content: space-between; gap: 1rem;"
-          >
+          <article class="card card--interactive card--blog blog-card" data-category={post.category}>
             <div>
-              <div style="font-size: 0.75rem; font-weight: 700; color: var(--brand-accent); margin-bottom: 0.5rem;">
-                {post.category} · {post.readTime} · Updated {post.updatedAt}
+              <div class="card__meta">
+                {post.category} · {post.readTime} · Updated {formatDisplayDate(post.updatedAt)}
               </div>
-              <h2 class="h3-card" style="margin-bottom: 0.6rem;">
+              <h2 class="h3-card card__title">
                 <a href={`/blog/${post.slug}`}>{post.title}</a>
               </h2>
-              <p class="muted" style="font-size: 0.92rem; margin: 0;">
-                {post.description}
-              </p>
+              <p class="card__body">{post.description}</p>
             </div>
             <div>
               <a class="btn btn--secondary btn--sm" href={`/blog/${post.slug}`}>
-                Read Guide
+                Read Guide →
               </a>
             </div>
           </article>
@@ -91,7 +87,7 @@ const categories = ['All', ...Array.from(new Set(BLOG_POSTS.map((p) => p.categor
         });
         cards.forEach((c) => {
           const match = chosen === 'All' || c.getAttribute('data-category') === chosen;
-          c.style.display = match ? 'flex' : 'none';
+          c.hidden = !match;
           if (match) visible++;
         });
         if (status) {

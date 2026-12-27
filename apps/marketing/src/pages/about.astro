@@ -4,9 +4,10 @@ import { SITE } from '../data/site';
 ---
 
 <BaseLayout
-  title="About Trimqa — Simplicion Private Limited"
-  description="Learn why Simplicion Private Limited built Trimqa: giving creators one mobile studio with strict 2-project isolation, ephemeral sandbox rendering, and encrypted OAuth connections."
+  title="About Trimqa — Built by Simplicion Private Limited"
+  description="Learn why Simplicion Private Limited built Trimqa: giving creators one Android studio with strict 2-project isolation, ephemeral sandbox rendering, and AES-256-GCM encrypted OAuth."
   path="/about"
+  schemaPageType="AboutPage"
   breadcrumbs={[
     { name: 'Home', path: '/' },
     { name: 'About', path: '/about' },
@@ -24,26 +25,30 @@ import { SITE } from '../data/site';
         <span class="eyebrow eyebrow--accent">Built by {SITE.legalEntity}</span>
         <h1 class="h1-hero">Designed to simplify how solo creators publish.</h1>
         <p class="lead">
-          Trimqa was created by {SITE.legalEntity} to remove the daily tool-switching between teleprompters, video editors, subtitle generators, cloud animators, and schedulers.
+          Trimqa was created by {SITE.legalEntity} to remove daily app-switching across teleprompters, subtitle generators, audio tools, 2D motion apps, and social schedulers.
         </p>
       </div>
 
       <div class="prose">
         <h2>Why we focus on real creator constraints</h2>
         <p>
-          Independent creators and startup founders shoot on their phones, edit between meetings, and manage at least two distinct identities—a personal channel and a product or brand channel. Most software stacks either force desktop exports or mix every account into one shared queue.
+          Independent creators and startup founders film on Android phones, edit between meetings, and manage two separate identities: a personal channel and a product or business channel. Most software stacks either force desktop transfers or mix every social account into one shared feed.
         </p>
 
         <h2>Security &amp; isolation architecture</h2>
         <ul>
-          <li><strong>AES-256-GCM Encrypted Vault:</strong> Social OAuth tokens (YouTube, Instagram, Facebook, LinkedIn) and connected AI CLI credentials are encrypted at rest and never exposed across projects.</li>
+          <li><strong>AES-256-GCM Encrypted Vault:</strong> Social OAuth tokens (YouTube, Instagram, Facebook, LinkedIn) and connected AI CLI credentials are encrypted at rest and never shared across projects.</li>
           <li><strong>Ephemeral Render Sandboxes:</strong> Each AI 2D render runs inside an isolated single-job container without database or cross-user access.</li>
-          <li><strong>Strict Per-Project Scoping:</strong> Up to 2 project workspaces per account remain isolated across uploads, calendars, engagement automation, and analytics.</li>
-          <li><strong>Password-Confirmed Deletion:</strong> Deleting a project requires password verification and clears associated server storage objects and channel links cleanly.</li>
+          <li><strong>Strict Per-Project Scoping:</strong> Up to 2 project workspaces per account stay separated across uploads, calendars, engagement automation, and analytics.</li>
+          <li><strong>Password-Confirmed Deletion:</strong> Deleting a project requires password verification and clears associated server storage objects and social links.</li>
         </ul>
+
+        <p>
+          Explore <a href="/features">all mobile studio features</a> or read our <a href="/privacy">Privacy Policy</a>.
+        </p>
       </div>
 
-      <div style="margin-top: var(--space-8); display: flex; flex-wrap: wrap; gap: var(--space-3);">
+      <div class="action-row action-row--spaced">
         <a
           class="btn btn--primary"
           href={SITE.playStoreUrl}

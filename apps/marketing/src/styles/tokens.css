@@ -13,7 +13,7 @@
   --bg-elevated: #18181b;
   --bg-elevated-2: #222226;
   --bg-glass: rgba(18, 18, 20, 0.78);
-  --bg-header: rgba(9, 9, 11, 0.84);
+  --bg-header: rgba(9, 9, 11, 0.86);
 
   /* Borders */
   --border-subtle: #1f1f23;
@@ -34,6 +34,16 @@
   --brand-tint: rgba(0, 102, 255, 0.14);
   --brand-glow: rgba(0, 102, 255, 0.22);
 
+  /* Phone Showcase Dedicated Dark Surface (renders app preview accurately in both themes) */
+  --phone-chassis: linear-gradient(155deg, #27272a, #121214 45%, #18181b);
+  --phone-bg: #09090b;
+  --phone-surface: #121214;
+  --phone-elevated: #18181b;
+  --phone-border: #27272a;
+  --phone-ink: #fafafa;
+  --phone-ink-muted: #a1a1aa;
+  --phone-ink-dim: #71717a;
+
   /* Semantic Status */
   --status-success: #10b981;
   --status-success-tint: rgba(16, 185, 129, 0.14);
@@ -53,7 +63,7 @@
   --text-xl: 1.25rem;
   --text-2xl: clamp(1.5rem, 2.4vw, 2rem);
   --text-3xl: clamp(1.875rem, 3.2vw, 2.5rem);
-  --text-hero: clamp(2.15rem, 4.6vw, 3.55rem);
+  --text-hero: clamp(2.15rem, 4.6vw, 3.5rem);
 
   /* Spacing & Layout */
   --container-max: 1120px;
@@ -93,12 +103,12 @@
   --bg-surface: #ffffff;
   --bg-elevated: #f4f4f5;
   --bg-elevated-2: #e4e4e7;
-  --bg-glass: rgba(255, 255, 255, 0.86);
-  --bg-header: rgba(248, 250, 252, 0.88);
+  --bg-glass: rgba(255, 255, 255, 0.88);
+  --bg-header: rgba(248, 250, 252, 0.9);
 
-  --border-subtle: #f4f4f5;
-  --border-default: #e4e4e7;
-  --border-strong: #d4d4d8;
+  --border-subtle: #e4e4e7;
+  --border-default: #d4d4d8;
+  --border-strong: #a1a1aa;
 
   --text-primary: #09090b;
   --text-secondary: #52525b;
@@ -106,7 +116,7 @@
 
   --brand-primary: #0066ff;
   --brand-primary-hover: #0052cc;
-  --brand-accent: #2563eb;
+  --brand-accent: #1d4ed8;
   --brand-tint: #eff6ff;
   --brand-glow: rgba(0, 102, 255, 0.14);
 

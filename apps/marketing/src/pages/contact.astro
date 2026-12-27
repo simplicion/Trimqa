@@ -1,12 +1,24 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { SITE } from '../data/site';
+
+const SUPPORT_TOPICS = [
+  {
+    title: 'Billing & 3-Day Trial',
+    detail: 'Subscription activations, Google Play billing checks, or ₹1,499/month renewal help.',
+  },
+  {
+    title: 'OAuth & Privacy Requests',
+    detail: 'YouTube, Instagram, Facebook, or LinkedIn token revocation and account deletion support.',
+  },
+];
 ---
 
 <BaseLayout
-  title="Contact Us — Trimqa Support"
+  title="Contact Us — Trimqa Support & Simplicion Private Limited"
   description="Contact Trimqa and Simplicion Private Limited at simplicion.com@gmail.com for product help, account billing, or API data inquiries, and download the Android app."
   path="/contact"
+  schemaPageType="ContactPage"
   breadcrumbs={[
     { name: 'Home', path: '/' },
     { name: 'Contact', path: '/contact' },
@@ -24,24 +36,19 @@ import { SITE } from '../data/site';
         <span class="eyebrow eyebrow--accent">Direct Support</span>
         <h1 class="h1-hero">Get in touch with the Trimqa team.</h1>
         <p class="lead">
-          For support, subscription questions, data deletion requests, or partnership inquiries, email us directly.
+          For product help, subscription questions, data deletion requests, or partnerships, email our support desk directly.
         </p>
       </div>
 
-      <div class="glass-panel" style="padding: var(--space-8); display: flex; flex-direction: column; gap: var(--space-5);">
+      <div class="glass-panel panel-pad contact-panel">
         <div>
-          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 0.35rem;">
-            Support Email
-          </div>
-          <a
-            href={`mailto:${SITE.email}`}
-            style="font-size: clamp(1.2rem, 2.5vw, 1.65rem); font-weight: 800; color: var(--brand-accent); word-break: break-all;"
-          >
+          <div class="contact-label">Support Email</div>
+          <a class="contact-email-link" href={`mailto:${SITE.email}`}>
             {SITE.email}
           </a>
         </div>
 
-        <div style="display: flex; flex-wrap: wrap; gap: var(--space-3);">
+        <div class="action-row">
           <a class="btn btn--primary" href={`mailto:${SITE.email}`}>
             Email {SITE.email}
           </a>
@@ -63,8 +70,17 @@ import { SITE } from '../data/site';
           </a>
         </div>
 
-        <p class="muted" style="font-size: 0.86rem; margin: 0;">
-          Operated by {SITE.legalEntity} · Legal policies: <a href="/privacy" style="color: var(--text-primary); text-decoration: underline;">Privacy Policy</a> &amp; <a href="/terms" style="color: var(--text-primary); text-decoration: underline;">Terms of Service</a>.
+        <div class="grid-2 grid-2--tight">
+          {SUPPORT_TOPICS.map((topic) => (
+            <div class="card card--compact">
+              <h2 class="h3-card card__title">{topic.title}</h2>
+              <p class="card__body">{topic.detail}</p>
+            </div>
+          ))}
+        </div>
+
+        <p class="muted card__body">
+          Operated by {SITE.legalEntity} · Legal policies: <a class="text-link" href="/privacy">Privacy Policy</a> &amp; <a class="text-link" href="/terms">Terms of Service</a>.
         </p>
         <p id="copy-status" class="sr-only" aria-live="polite"></p>
       </div>

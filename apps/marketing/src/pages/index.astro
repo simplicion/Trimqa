@@ -7,13 +7,16 @@ import {
   HOME_FAQS,
   REPLACED_TOOLS,
   SITE,
+  WORKFLOW_STEPS,
 } from '../data/site';
 ---
 
 <BaseLayout
-  title="Trimqa — AI 2D Video Studio, Teleprompter & Social App for Creators"
-  description="Replace six fragmented creator tools with one Android studio. Shoot with a teleprompter, create 2D animated videos, sync word-level captions, and publish across 2 isolated projects for ₹1,499/month after a 3-day free trial."
+  title="Trimqa — AI 2D Video Studio, Teleprompter & Social App for Android"
+  description="Replace six fragmented creator tools with one Android studio. Shoot with a teleprompter, turn scripts or clips into 2D animations, sync word-level captions, and publish across 2 isolated projects for ₹1,499/month after a 3-day free trial."
   path="/"
+  includeAppSchema={true}
+  faqItems={HOME_FAQS}
   markdownAltPath="/llms.txt"
 >
   <!-- Hero Section -->
@@ -38,7 +41,7 @@ import {
         </h1>
 
         <p class="lead">
-          Creators lose hours bouncing scripts, footage, captions, voice cleanup, 2D animations, and scheduling across disconnected tools. Trimqa combines filming, AI 2D video creation, captions, and publishing across up to 2 isolated projects in one Android app.
+          Stop exporting heavy clips between teleprompters, caption tools, audio denoisers, 2D motion apps, and schedulers. Film on mobile, render AI 2D videos in the background, and manage 2 isolated creator brands in one Android app.
         </p>
 
         <div class="hero__cta-row">
@@ -55,9 +58,12 @@ import {
           </a>
         </div>
 
-        <p class="hero__meta-note">
-          Includes a 3-day free trial, then {SITE.pricing.displayPrice}/month ({SITE.pricing.pizzaAnalogy.toLowerCase()}).
-        </p>
+        <ul class="trust-strip" aria-label="Plan highlights">
+          <li><span class="trust-dot" aria-hidden="true"></span><span>3-day free trial</span></li>
+          <li><span class="trust-dot" aria-hidden="true"></span><span class="tabular-nums">{SITE.pricing.displayPrice}/mo (~₹50/day)</span></li>
+          <li><span class="trust-dot" aria-hidden="true"></span><span>2 isolated projects</span></li>
+          <li><span class="trust-dot" aria-hidden="true"></span><span>YouTube, IG, FB &amp; LinkedIn OAuth</span></li>
+        </ul>
       </div>
 
       <HeroShowcase />
@@ -71,22 +77,43 @@ import {
         <span class="eyebrow">What Trimqa Delivers</span>
         <h2 class="h2-section">Built for creators who film, edit, and ship weekly.</h2>
         <p class="lead">
-          Practical workflows engineered for Android creators and founders rather than bloated desktop timelines.
+          Focused mobile workflows engineered for Android solo creators and founders rather than bloated desktop timelines.
         </p>
       </div>
 
       <div class="grid-3">
         {CORE_VALUE_PILLARS.map((pillar) => (
-          <article class="card card--interactive">
-            <span class="eyebrow eyebrow--accent" style="margin-bottom: 1rem;">
+          <a class="card card--interactive" href={pillar.href}>
+            <span class="eyebrow eyebrow--accent card__eyebrow">
               {pillar.badge}
             </span>
-            <h3 class="h3-card" style="margin-bottom: 0.6rem;">
+            <h3 class="h3-card card__title">
               {pillar.title}
             </h3>
-            <p class="muted" style="font-size: 0.92rem; margin: 0;">
+            <p class="card__body">
               {pillar.description}
             </p>
+            <div class="card__link-foot">View details →</div>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- 3-Step Workflow -->
+  <section class="section section--tight">
+    <div class="container">
+      <div class="section-head">
+        <span class="eyebrow">How It Works</span>
+        <h2 class="h2-section">From raw idea to published post in three steps.</h2>
+      </div>
+
+      <div class="grid-3">
+        {WORKFLOW_STEPS.map((item) => (
+          <article class="card">
+            <div class="step-num tabular-nums">{item.step}</div>
+            <h3 class="h3-card card__title">{item.title}</h3>
+            <p class="card__body">{item.detail}</p>
           </article>
         ))}
       </div>
@@ -107,7 +134,7 @@ import {
             <tr>
               <th>Creator Job</th>
               <th>Fragmented Stack</th>
-              <th>Inside Trimqa</th>
+              <th>Inside <span translate="no">{SITE.brand}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -115,7 +142,7 @@ import {
               <tr>
                 <td><strong>{row.job}</strong></td>
                 <td class="muted">{row.separateCost}</td>
-                <td style="color: var(--brand-accent); font-weight: 600;">{row.trimqa}</td>
+                <td class="clean-table__win">{row.trimqa}</td>
               </tr>
             ))}
           </tbody>
@@ -127,16 +154,16 @@ import {
   <!-- 2 Isolated Projects Highlight -->
   <section class="section section--tight">
     <div class="container">
-      <div class="glass-panel" style="padding: var(--space-8);">
-        <div class="grid-2" style="align-items: center;">
+      <div class="glass-panel panel-pad">
+        <div class="grid-2 grid-2--center">
           <div>
-            <span class="eyebrow eyebrow--accent" style="margin-bottom: 0.9rem;">
+            <span class="eyebrow eyebrow--accent card__eyebrow">
               Strict Workspace Separation
             </span>
-            <h2 class="h2-section" style="margin-bottom: 0.75rem;">
+            <h2 class="h2-section card__title">
               Run 2 completely isolated projects on one login.
             </h2>
-            <p class="lead" style="margin-bottom: 1rem;">
+            <p class="lead card__eyebrow">
               Keep your personal creator brand and your startup or product channel cleanly separated inside one Trimqa account.
             </p>
             <ul class="checklist">
@@ -151,22 +178,18 @@ import {
             </ul>
           </div>
 
-          <div class="grid-2" style="gap: var(--space-4);">
-            <div class="card" style="padding: var(--space-5);">
-              <div style="font-size: 0.75rem; font-weight: 700; color: var(--brand-accent); margin-bottom: 0.35rem;">
-                PROJECT 1
-              </div>
-              <h3 style="font-size: 1.05rem; margin-bottom: 0.5rem;">Personal Brand</h3>
-              <p class="muted" style="font-size: 0.84rem; margin: 0;">
+          <div class="grid-2 grid-2--tight">
+            <div class="card card--compact">
+              <div class="card__meta">PROJECT 1</div>
+              <h3 class="h3-card card__title">Personal Brand</h3>
+              <p class="card__body">
                 Own YouTube &amp; Instagram OAuth, teleprompter scripts, personal editing style, and independent calendar.
               </p>
             </div>
-            <div class="card" style="padding: var(--space-5);">
-              <div style="font-size: 0.75rem; font-weight: 700; color: var(--status-success); margin-bottom: 0.35rem;">
-                PROJECT 2
-              </div>
-              <h3 style="font-size: 1.05rem; margin-bottom: 0.5rem;">Business / Startup</h3>
-              <p class="muted" style="font-size: 0.84rem; margin: 0;">
+            <div class="card card--compact">
+              <div class="card__meta card__meta--success">PROJECT 2</div>
+              <h3 class="h3-card card__title">Business / Startup</h3>
+              <p class="card__body">
                 Separate LinkedIn, Facebook &amp; Shorts channels, dedicated 2D render queue, and clean engagement inbox.
               </p>
             </div>
@@ -181,18 +204,18 @@ import {
     <div class="container">
       <div class="glass-panel pricing-box">
         <div>
-          <span class="eyebrow eyebrow--accent" style="margin-bottom: 0.9rem;">
+          <span class="eyebrow eyebrow--accent card__eyebrow">
             Simple, Honest Pricing
           </span>
-          <h2 class="h2-section" style="margin-bottom: 0.5rem;">
+          <h2 class="h2-section card__title">
             Costs less than 3 pizzas a month.
           </h2>
           <div class="price-figure tabular-nums">
             <span class="price-amount">{SITE.pricing.displayPrice}</span>
             <span class="muted">/ month · {SITE.pricing.dailyEquivalent}</span>
           </div>
-          <p class="muted" style="margin: 0 0 1.4rem; font-size: 0.95rem;">
-            Start with a full {SITE.pricing.trialDays}-day free trial on every new account. Replace scattered editing, captioning, and scheduling tools without paying per channel.
+          <p class="pricing-copy">
+            Start with a full {SITE.pricing.trialDays}-day free trial on every new account. Replace scattered editing, captioning, and scheduling tools without per-channel markups.
           </p>
           <a
             class="btn btn--primary btn--lg"
@@ -233,23 +256,38 @@ import {
   <!-- Recent Creator Guides (Blog Preview) -->
   <section class="section section--tight">
     <div class="container">
-      <div class="section-head" style="margin-bottom: var(--space-8);">
+      <div class="section-head">
         <span class="eyebrow">Creator Guides</span>
         <h2 class="h2-section">Practical workflows from the Trimqa blog.</h2>
       </div>
 
       <div class="grid-3">
         {BLOG_POSTS.slice(0, 3).map((post) => (
-          <a class="card card--interactive" href={`/blog/${post.slug}`} style="display: flex; flex-direction: column; gap: 0.65rem;">
-            <span style="font-size: 0.75rem; font-weight: 700; color: var(--brand-accent);">
-              {post.category} · {post.readTime}
-            </span>
-            <h3 style="font-size: 1.08rem; line-height: 1.3;">{post.title}</h3>
-            <p class="muted" style="font-size: 0.87rem; margin: 0;">
-              {post.description}
-            </p>
+          <a class="card card--interactive card--blog" href={`/blog/${post.slug}`}>
+            <div>
+              <div class="card__meta">
+                {post.category} · {post.readTime}
+              </div>
+              <h3 class="h3-card card__title">{post.title}</h3>
+              <p class="card__body">{post.description}</p>
+            </div>
+            <div class="card__link-foot">Read guide →</div>
           </a>
         ))}
+      </div>
+
+      <div class="cta-banner card card--compact">
+        <div class="action-row">
+          <span class="muted">More guides:</span>
+          {BLOG_POSTS.slice(3).map((post) => (
+            <a class="text-link" href={`/blog/${post.slug}`}>
+              {post.category}
+            </a>
+          ))}
+        </div>
+        <a class="btn btn--secondary btn--sm" href="/blog">
+          Browse All {BLOG_POSTS.length} Guides →
+        </a>
       </div>
     </div>
   </section>

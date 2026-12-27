@@ -10,6 +10,10 @@ interface Props {
   description: string;
   path?: string;
   type?: 'website' | 'article';
+  schemaPageType?: 'WebPage' | 'AboutPage' | 'ContactPage' | 'CollectionPage';
+  includeAppSchema?: boolean;
+  faqItems?: ReadonlyArray<{ q: string; a: string }>;
+  collectionItems?: ReadonlyArray<{ name: string; url: string }>;
   publishedTime?: string;
   modifiedTime?: string;
   breadcrumbs?: Array<{ name: string; path: string }>;
@@ -23,14 +27,23 @@ const props = Astro.props;
 <!doctype html>
 <html lang="en">
   <head>
-    <script is:inline>
-      try {
-        if (localStorage.getItem('trimqa_theme') === 'light') {
-          document.documentElement.setAttribute('data-theme', 'light');
-        }
-      } catch {}
-    </script>
     <SeoHead {...props} />
+    <script is:inline>
+      (() => {
+        const fonts = document.getElementById('google-fonts-css');
+        if (fonts) {
+          if (fonts.sheet) fonts.media = 'all';
+          else fonts.addEventListener('load', () => { fonts.media = 'all'; }, { once: true });
+        }
+        try {
+          if (localStorage.getItem('trimqa_theme') === 'light') {
+            document.documentElement.setAttribute('data-theme', 'light');
+            const m = document.getElementById('theme-color-meta');
+            if (m) m.setAttribute('content', '#f8fafc');
+          }
+        } catch {}
+      })();
+    </script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>

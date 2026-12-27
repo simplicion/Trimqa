@@ -20,10 +20,12 @@ import { SITE } from '../data/site';
         <span>Privacy Policy</span>
       </nav>
 
-      <h1 class="h2-section" style="margin-bottom: 0.5rem;">Trimqa Privacy Policy</h1>
-      <p class="muted" style="font-size: 0.85rem; margin-bottom: var(--space-8);">
-        Effective Date: December 26, 2026 · App: {SITE.brand} ({SITE.appId}) · Operated by {SITE.legalEntity}
-      </p>
+      <header class="article-header">
+        <h1 class="h2-section card__title">Trimqa Privacy Policy</h1>
+        <p class="article-meta">
+          Effective Date: December 26, 2026 · App: <span translate="no">{SITE.brand}</span> (<span translate="no">{SITE.appId}</span>) · Operated by {SITE.legalEntity}
+        </p>
+      </header>
 
       <div class="prose">
         <p>
@@ -44,7 +46,7 @@ import { SITE } from '../data/site';
 
         <h2>3. Deletion &amp; Contact</h2>
         <p>
-          You can disconnect any social platform or delete an entire project workspace (requiring password confirmation) directly inside Trimqa. For privacy requests, contact <a href={`mailto:${SITE.email}`}>{SITE.email}</a>.
+          You can disconnect any social platform or delete an entire project workspace (requiring password confirmation) directly inside Trimqa. For privacy requests, email <a href={`mailto:${SITE.email}`}>{SITE.email}</a> or visit our <a href="/contact">Contact page</a>.
         </p>
       </div>
     </div>

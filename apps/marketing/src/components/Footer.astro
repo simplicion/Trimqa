@@ -6,12 +6,12 @@ import { SITE } from '../data/site';
   <div class="container">
     <div class="footer-grid">
       <div>
-        <a class="brand-link" href="/" style="margin-bottom: 0.75rem;">
-          <img src="/logo.svg" alt="Trimqa logo" width="28" height="28" />
-          <span>{SITE.brand}</span>
+        <a class="brand-link brand-link--footer" href="/">
+          <img src="/logo.svg" alt="Trimqa logo" width="28" height="28" loading="lazy" />
+          <span translate="no">{SITE.brand}</span>
         </a>
-        <p class="muted" style="font-size: 0.875rem; max-width: 300px; margin: 0 0 1rem;">
-          All-in-one mobile AI 2D video studio, teleprompter, captions, and social publishing across up to 2 isolated creator projects.
+        <p class="footer-blurb">
+          Mobile AI 2D video studio, teleprompter camera, Whisper captions, and social publishing across 2 isolated creator projects.
         </p>
         <a
           class="btn btn--secondary btn--sm"
@@ -62,7 +62,9 @@ import { SITE } from '../data/site';
 
     <div class="footer-bottom">
       <span>© {new Date().getFullYear()} {SITE.legalEntity}. All rights reserved.</span>
-      <span>Package: {SITE.appId} · Official OAuth 2.0 integrations for YouTube, Instagram, Facebook &amp; LinkedIn.</span>
+      <span>
+        Android Package: <span translate="no">{SITE.appId}</span> · Official OAuth 2.0 integrations for YouTube, Instagram, Facebook &amp; LinkedIn.
+      </span>
     </div>
   </div>
 </footer>

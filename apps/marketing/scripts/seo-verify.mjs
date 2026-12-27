@@ -58,6 +58,15 @@ const EXPECTED_STATIC_ASSETS = [
   'logo.svg',
 ];
 
+const BANNED_AI_TELLS = [
+  /\bit['’]s not just\b/i,
+  /\bsay goodbye to\b/i,
+  /\bunlock the power of\b/i,
+  /\btake it to the next level\b/i,
+  /\bin today['’]s fast-paced\b/i,
+  /\bstreamline your\b/i,
+];
+
 let failures = 0;
 function check(cond, msg) {
   if (!cond) {
@@ -74,6 +83,23 @@ for (const asset of EXPECTED_STATIC_ASSETS) {
 }
 
 const seenTitles = new Set();
+const seenDescriptions = new Set();
+const htmlCache = new Map();
+
+function resolveDistTarget(urlPath) {
+  const [pathname, hash] = urlPath.split('#');
+  if (pathname === '/' || pathname === '') {
+    return { file: path.join(distDir, 'index.html'), hash };
+  }
+  const clean = pathname.replace(/^\/+|\/+$/g, '');
+  const candidates = [
+    path.join(distDir, clean),
+    path.join(distDir, `${clean}.html`),
+    path.join(distDir, clean, 'index.html'),
+  ];
+  const file = candidates.find((c) => fs.existsSync(c) && fs.statSync(c).isFile()) || null;
+  return { file, hash };
+}
 
 for (const rel of EXPECTED_HTML_PAGES) {
   const direct = path.join(distDir, rel);
@@ -83,13 +109,22 @@ for (const rel of EXPECTED_HTML_PAGES) {
   if (!fs.existsSync(target)) continue;
 
   const html = fs.readFileSync(target, 'utf8');
+  htmlCache.set(target, html);
+
   const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
   const title = titleMatch ? titleMatch[1].trim() : '';
-  check(title.length >= 10 && !seenTitles.has(title), `Unique <title> on ${rel}: "${title}"`);
+  check(title.length >= 10 && !seenTitles.has(title), `Unique <title> on ${rel}`);
   seenTitles.add(title);
 
-  check(/<meta\s+name="description"\s+content="[^"]{30,}"/i.test(html), `Meta description present on ${rel}`);
+  const descMatch = html.match(/<meta\s+name="description"\s+content="([^"]{30,})"/i);
+  const desc = descMatch ? descMatch[1].trim() : '';
+  check(desc.length >= 30 && !seenDescriptions.has(desc), `Unique meta description on ${rel}`);
+  seenDescriptions.add(desc);
+
   check(/<link\s+rel="canonical"\s+href="https:\/\/trimqa\.com/i.test(html), `Canonical URL present on ${rel}`);
+  check(/<meta\s+property="og:image:width"\s+content="1200"/i.test(html), `og:image:width present on ${rel}`);
+  check(/<meta\s+property="og:image:height"\s+content="630"/i.test(html), `og:image:height present on ${rel}`);
+  check(/<meta\s+property="og:image:alt"\s+content="[^"]+"/i.test(html), `og:image:alt present on ${rel}`);
 
   const h1Count = (html.match(/<h1[\s>]/gi) || []).length;
   check(h1Count === 1, `Exactly 1 <h1> on ${rel} (found ${h1Count})`);
@@ -100,22 +135,41 @@ for (const rel of EXPECTED_HTML_PAGES) {
     check(/\bwidth="\d+"/i.test(img) && /\bheight="\d+"/i.test(img), `Image has width/height on ${rel}`);
   }
 
-  const ldMatches = [...html.matchAll(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
-  check(ldMatches.length >= 1, `JSON-LD present on ${rel}`);
-  for (const m of ldMatches) {
-    try {
-      const parsed = JSON.parse(m[1]);
-      check(Boolean(parsed['@graph'] || parsed['@type']), `Valid JSON-LD @graph/@type on ${rel}`);
-    } catch (e) {
-      check(false, `JSON-LD parse failed on ${rel}: ${e.message}`);
-    }
+  for (const pattern of BANNED_AI_TELLS) {
+    check(!pattern.test(html), `No AI-tell pattern (${pattern}) on ${rel}`);
   }
 
+  const ldMatches = [...html.matchAll(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
   if (rel !== '404.html') {
+    check(ldMatches.length >= 1, `JSON-LD present on ${rel}`);
+    for (const m of ldMatches) {
+      try {
+        const parsed = JSON.parse(m[1]);
+        check(Boolean(parsed['@graph'] || parsed['@type']), `Valid JSON-LD @graph/@type on ${rel}`);
+      } catch (e) {
+        check(false, `JSON-LD parse failed on ${rel}: ${e.message}`);
+      }
+    }
     check(!html.includes('content="noindex'), `Indexable robots directive on ${rel}`);
     check(html.includes('com.workspace180.social_studio_mobile'), `Play Store link present on ${rel}`);
   } else {
     check(html.includes('content="noindex, nofollow"'), `404 page marked noindex`);
+    check(ldMatches.length === 0, `404 page omits structured JSON-LD`);
+  }
+}
+
+// Verify all internal <a href="/..."> and fragment anchors across every built page
+for (const [pageFile, html] of htmlCache.entries()) {
+  const rel = path.relative(distDir, pageFile);
+  const hrefs = [...html.matchAll(/<a\b[^>]*\bhref="(\/[^"]*)"/gi)].map((m) => m[1]);
+  for (const href of hrefs) {
+    const resolved = resolveDistTarget(href);
+    check(Boolean(resolved.file), `Internal link target exists: "${href}" (linked from ${rel})`);
+    if (resolved.file && resolved.hash && resolved.file.endsWith('.html')) {
+      const targetHtml = htmlCache.get(resolved.file) || fs.readFileSync(resolved.file, 'utf8');
+      const hasAnchor = new RegExp(`\\bid=["']${resolved.hash.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`, 'i').test(targetHtml);
+      check(hasAnchor, `Anchor "#${resolved.hash}" exists in target for "${href}" (from ${rel})`);
+    }
   }
 }
 
@@ -140,4 +194,4 @@ if (failures > 0) {
   console.error(`\nSEO verification failed with ${failures} issue(s).`);
   process.exit(1);
 }
-console.log(`\nALL SEO, AI-AGENT DISCOVERY, SITEMAP & HTML CHECKS PASSED (${EXPECTED_HTML_PAGES.length} pages, ${EXPECTED_STATIC_ASSETS.length} assets).`);
+console.log(`\nALL SEO, AI-AGENT DISCOVERY, ANCHOR, SITEMAP & HTML CHECKS PASSED (${EXPECTED_HTML_PAGES.length} pages, ${EXPECTED_STATIC_ASSETS.length} assets).`);

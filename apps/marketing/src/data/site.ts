@@ -1,13 +1,13 @@
 export const SITE = {
   brand: 'Trimqa',
-  tagline: 'One Mobile Creator Studio Instead of Six Creator Apps',
+  tagline: 'Mobile AI 2D Video Studio, Teleprompter & Social App',
   legalEntity: 'Simplicion Private Limited',
   email: 'simplicion.com@gmail.com',
   appId: 'com.workspace180.social_studio_mobile',
   playStoreUrl: 'https://play.google.com/store/apps/details?id=com.workspace180.social_studio_mobile',
   privacyReferenceUrl: 'https://simplicion.com/trimqa/privacy',
   termsReferenceUrl: 'https://simplicion.com/trimqa/terms',
-  productHuntBadge: 'Launching on Product Hunt · Trimqa AI Social Studio',
+  productHuntBadge: 'Launching on Product Hunt: Trimqa AI Social Studio',
   productHuntUrl: 'https://www.producthunt.com/',
   pricing: {
     inrMonthly: 1499,
@@ -33,6 +33,8 @@ export interface BlogPostEntry {
   readTime: string;
   author: string;
   authorRole: string;
+  relatedFeatureAnchor: string;
+  relatedFeatureLabel: string;
   sections: Array<{
     heading: string;
     paragraphs: string[];
@@ -43,6 +45,7 @@ export interface BlogPostEntry {
 export const CORE_VALUE_PILLARS = [
   {
     id: 'ai-2d-studio',
+    href: '/features#ai-2d-studio',
     badge: 'AI 2D Motion Studio',
     title: 'Turn scripts, clips, or voice into 2D animations',
     description:
@@ -50,48 +53,131 @@ export const CORE_VALUE_PILLARS = [
   },
   {
     id: 'shoot-and-edit',
-    badge: 'Shoot + Pro Editor',
+    href: '/features#teleprompter-editor',
+    badge: 'Teleprompter + Editor',
     title: 'Film with a teleprompter and cut on one timeline',
     description:
-      'Record confidently with an on-screen teleprompter, trim and speed-ramp multi-track timelines, style 52 word-level Whisper caption templates, and master clean -14 LUFS voice audio.',
+      'Record directly on your phone with a scrolling script, trim and speed-ramp clips, apply 52 word-level Whisper caption presets, and normalize speech to -14 LUFS.',
   },
   {
     id: 'projects-and-publish',
-    badge: '2 Projects · Multi-Channel',
-    title: 'Keep two creator brands completely isolated',
+    href: '/features#project-isolation',
+    badge: '2 Isolated Projects',
+    title: 'Keep two creator brands completely separate',
     description:
-      'Run up to 2 separate project workspaces per account—each with its own YouTube, Instagram, Facebook, and LinkedIn connections, calendars, styles, and engagement inbox.',
+      'Run up to 2 project workspaces per account. Each project holds its own YouTube, Instagram, Facebook, and LinkedIn connections, AI accounts, calendar, and inbox.',
+  },
+] as const;
+
+export const WORKFLOW_STEPS = [
+  {
+    step: '01',
+    title: 'Shoot on teleprompter or drop existing clips',
+    detail: 'Read your script straight into the Android camera, paste spoken copy, or select up to 12 clips (1 GB total) right from your gallery.',
+  },
+  {
+    step: '02',
+    title: 'Render 2D motion, clean voice, and captions in background',
+    detail: 'Upload runs cleanly in multipart chunks while AI 2D Studio upscales video, filters fan noise, stabilizes volume, and aligns word-level captions.',
+  },
+  {
+    step: '03',
+    title: 'Publish across 2 isolated brands without cross-posting',
+    detail: 'Review or schedule directly to the active project’s YouTube, Instagram, Facebook Pages, and LinkedIn with comment/DM automation ready.',
+  },
+] as const;
+
+export const FEATURE_GROUPS = [
+  {
+    id: 'ai-2d-studio',
+    tag: 'Creation Engine',
+    title: 'AI 2D Motion Studio',
+    points: [
+      'Three focused modes: Video (up to 12 clips / 1 GB total), Script (Auto pacing or flexible 15s to 300s), and Voice (MP3/WAV/M4A up to 10 MB).',
+      'Toggleable 1080p/2K upscaling, DeepFilterNet3 background noise cleanup, and -14 LUFS loudness stabilization.',
+      'Connect up to 9 AI CLI engines per project (Antigravity, Claude Code, Devin, Codex CLI, Kilo Code, GitHub Copilot, Gemini CLI, OpenCode, Mistral Vibe) with checkpoint failover.',
+    ],
+  },
+  {
+    id: 'teleprompter-editor',
+    tag: 'Filming & Editing',
+    title: 'Teleprompter Camera & Multi-Track Editor',
+    points: [
+      'Adjustable mobile teleprompter camera so you record talking-head videos smoothly in one take.',
+      '52 flat, legible caption styles synced at word level with Whisper across 9:16 Reels/Shorts, 16:9 YouTube, and 1:1 posts.',
+      'Built-in voice leveling and direct publishing to your project library or connected social feeds.',
+    ],
+  },
+  {
+    id: 'content-calendar',
+    tag: 'Planning & Auto-Post',
+    title: 'Server-Side Content Calendar & Publishing',
+    points: [
+      'Monthly content calendars generate on the server so background synthesis completes reliably even if your phone screen locks.',
+      'Launch any calendar slot straight into Shoot with Teleprompter or Create with AI 2D Studio pre-filled with the piece script.',
+      'Official OAuth 2.0 integrations for YouTube, Instagram, Facebook Pages, and LinkedIn.',
+    ],
+  },
+  {
+    id: 'project-isolation',
+    tag: 'Workspace Isolation',
+    title: '2 Isolated Projects & Engagement Inbox',
+    points: [
+      'Run up to 2 completely separated projects under one Trimqa account for personal and startup channels.',
+      'Project-scoped comment replies, DM automation rules, lead tracking, and analytics with zero cross-project mixing.',
+      'AES-256-GCM encryption for OAuth and CLI tokens plus password-confirmed full project deletion.',
+    ],
   },
 ] as const;
 
 export const REPLACED_TOOLS = [
-  { job: 'Teleprompter recording app', separateCost: 'Separate subscription & file exports', trimqa: 'Built-in teleprompter shoot camera' },
-  { job: '2D animation freelancer / motion tool', separateCost: 'Desktop timeline + per-clip cost', trimqa: 'AI 2D Motion Studio (Video / Script / Voice)' },
-  { job: 'Word-level subtitle generator', separateCost: 'Extra monthly caption tool limit', trimqa: '52 caption templates + Whisper alignment' },
-  { job: 'Voice denoiser & leveler', separateCost: 'Manual audio export & cleanup', trimqa: 'DeepFilterNet3 noise clean & volume stabilize' },
-  { job: 'Multi-channel scheduler & inbox', separateCost: 'Per-channel agency seat pricing', trimqa: 'Calendar Auto-Post & Engagement across 2 Projects' },
+  {
+    job: 'Teleprompter recording app',
+    separateCost: 'Separate app login + camera roll exports',
+    trimqa: 'Built-in Android teleprompter shoot camera',
+  },
+  {
+    job: '2D animation & motion graphics',
+    separateCost: 'Desktop timeline + per-clip freelancer wait',
+    trimqa: 'AI 2D Motion Studio (Video / Script / Voice)',
+  },
+  {
+    job: 'Word-level caption generator',
+    separateCost: 'Separate subtitle app + monthly export caps',
+    trimqa: '52 caption styles + Whisper word timing',
+  },
+  {
+    job: 'Background noise & audio leveling',
+    separateCost: 'Re-uploading 500 MB footage to audio tools',
+    trimqa: 'DeepFilterNet3 noise clean & -14 LUFS stabilize',
+  },
+  {
+    job: 'Multi-channel scheduler & inbox',
+    separateCost: 'Per-brand seat fees + risk of posting to wrong page',
+    trimqa: '2 isolated projects (YT, IG, FB, LI) on 1 account',
+  },
 ] as const;
 
 export const HOME_FAQS = [
   {
-    q: 'What does Trimqa actually replace for a solo creator?',
-    a: 'Trimqa replaces fragmented mobile recording, teleprompter, word-level captioning, audio cleaning, 2D motion rendering, content calendar scheduling, and comment/DM workflows inside one Android studio—so you do not bounce footage between five apps.',
+    q: 'What does Trimqa replace for an Android creator?',
+    a: 'Trimqa unifies mobile teleprompter shooting, word-level captioning, audio cleanup, AI 2D animated video creation, content calendar scheduling, and comment/DM automation in one Android app so you do not transfer large clips between disconnected tools.',
   },
   {
-    q: 'How much does Trimqa cost and is there a free trial?',
-    a: 'Every new account starts with a 3-day free trial with full workflow access. After the trial, the subscription is ₹1,499 per month—roughly the cost of three pizzas a month (~₹50/day)—managed cleanly via billing.',
+    q: 'How much does Trimqa cost and how does the 3-day free trial work?',
+    a: 'Every newly created account begins with a 3-day free trial with full studio access. After the trial ends, the subscription is ₹1,499 per month (~₹50/day, less than three pizzas a month) billed clearly inside the app.',
   },
   {
     q: 'How many projects and social media accounts can I connect?',
-    a: 'One Trimqa account supports up to 2 isolated Projects (for example, a personal brand and a startup or client brand). Inside each project, you can connect your dedicated YouTube, Instagram, Facebook, and LinkedIn channels without any data, media, or analytics mixing between projects.',
+    a: 'One account includes up to 2 completely isolated Projects (such as your personal brand and your business or startup channel). Inside each project you can connect separate YouTube, Instagram, Facebook Pages, and LinkedIn accounts with strict data isolation.',
   },
   {
-    q: 'How does the AI 2D Motion Studio handle credits across 9 AI CLIs?',
-    a: 'Instead of locking you into one expensive markup, Trimqa lets each project connect its own supported AI CLI agents (Antigravity, Claude Code, Devin, Codex CLI, Kilo Code, GitHub Copilot, Gemini CLI, OpenCode, and Mistral Vibe). If one engine hits its credit/quota limit mid-render, Trimqa checkpoints progress and fails over to your next connected healthy engine inside the same project.',
+    q: 'How do 9 AI CLI engines and automatic failover work?',
+    a: 'Each project can connect supported AI CLI accounts including Antigravity, Claude Code, Devin, Codex CLI, Kilo Code, GitHub Copilot, Gemini CLI, OpenCode, and Mistral Vibe. When one provider hits quota mid-render, Trimqa saves a checkpoint archive and switches automatically to the next healthy engine inside that project.',
   },
   {
-    q: 'How does Trimqa protect my YouTube, Instagram, Facebook, and LinkedIn tokens?',
-    a: 'All connections use official OAuth 2.0 APIs, tokens are encrypted at rest with AES-256-GCM, 2D renders run inside isolated ephemeral sandboxes, and you can disconnect any channel or delete a project cleanly at any time.',
+    q: 'How are YouTube, Instagram, Facebook, and LinkedIn credentials secured?',
+    a: 'Channel connections use official OAuth 2.0 APIs encrypted at rest with AES-256-GCM. AI 2D renders execute inside isolated ephemeral containers, and deleting a project with password confirmation removes its connected links, media objects, and project history.',
   },
 ] as const;
 
@@ -109,29 +195,31 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     readTime: '4 min read',
     author: 'Trimqa Editorial',
     authorRole: 'Simplicion Product Engineering',
+    relatedFeatureAnchor: '/features#ai-2d-studio',
+    relatedFeatureLabel: 'Explore AI 2D Motion Studio',
     sections: [
       {
         heading: 'Why creators stall before hitting record or post',
         paragraphs: [
-          'Most creators have finished talking-head footage sitting in their camera roll or half-written scripts in notes. What slows down publishing is not ideas—it is turning flat clips into high-retention visual stories with callout cards, clean voice audio, and timed captions.',
-          'Desktop motion tools require exporting large files off your phone, building compositions manually, and rendering at your desk. Trimqa moves that workflow into one background cloud pipeline triggered directly from Android.',
+          'Most creators already have talking-head clips in their gallery or rough scripts in their notes. What delays publishing is turning flat footage into engaging reels with clean voice audio, timed captions, and visual callouts.',
+          'Desktop motion editors force you to copy large files off your phone and animate keyframes manually. Trimqa moves that pipeline into background cloud rendering triggered straight from Android.',
         ],
       },
       {
         heading: 'Three input modes built for real creator habits',
         paragraphs: [
-          'Instead of forcing a blank text prompt every time, AI 2D Studio starts from whichever asset you already have ready:',
+          'Instead of forcing a blank text box every time, AI 2D Studio adapts to whichever asset you have ready:',
         ],
         bullets: [
-          'Video Mode: Upload up to 12 clips (up to 1 GB total; oversized 4K files auto-compress safely on-device) to overlay 2D callouts, framing, and captions while keeping your real spoken voice clear.',
-          'Script Mode: Paste a spoken script and pick Auto pacing (matched to your script length) or a flexible guide up to 5 minutes.',
-          'Voice Mode: Drop an MP3, WAV, or M4A recording and let the pipeline build kinetic 2D visuals synced to your exact narration.',
+          'Video Mode: Upload up to 12 clips (up to 1 GB total; oversized 4K files auto-compress on-device) to overlay 2D callouts, framing, and captions while keeping your real spoken voice.',
+          'Script Mode: Paste your script and select Auto pacing (matched to script length) or a flexible guide up to 5 minutes.',
+          'Voice Mode: Upload an MP3, WAV, or M4A recording and generate synced 2D visuals around your narration.',
         ],
       },
       {
         heading: 'Background rendering with automatic engine failover',
         paragraphs: [
-          'Once submitted, media uploads run in the background with resumable multipart chunks directly to cloud storage. Each project supports connecting multiple AI CLI engines; if your primary provider hits quota mid-render, saved progress transfers to your next connected engine inside the same project.',
+          'Uploads run with resumable multipart chunks directly to cloud storage. Each project supports connecting multiple AI CLI engines; if your primary provider reaches its credit cap mid-render, saved progress continues on your next connected engine in that project.',
         ],
       },
     ],
@@ -142,29 +230,31 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     description:
       'How strict per-project isolation keeps YouTube, Instagram, Facebook, LinkedIn, AI credits, and drafts separated across 2 projects on one Trimqa account.',
     quickAnswer:
-      'Sharing one global feed across personal and startup channels causes accidental cross-posts and leaked analytics. Trimqa isolates each of your 2 projects at the database, channel-OAuth, AI style, and queue level.',
+      'Sharing one global feed across personal and startup channels invites accidental cross-posts and mixed analytics. Trimqa isolates each of your 2 projects across OAuth tokens, AI accounts, media libraries, and render queues.',
     publishedAt: '2026-12-27',
     updatedAt: '2026-12-27',
     category: 'Workspace Architecture',
     readTime: '3 min read',
     author: 'Trimqa Editorial',
     authorRole: 'Simplicion Product Engineering',
+    relatedFeatureAnchor: '/features#project-isolation',
+    relatedFeatureLabel: 'See 2-Project Isolation Architecture',
     sections: [
       {
         heading: 'The risk of mixed creator dashboards',
         paragraphs: [
-          'Solo founders and creators rarely operate a single channel. Usually there is a personal founder account alongside a product or brand channel. When scheduling tools dump drafts, OAuth tokens, and analytics into one shared list, posting the wrong reel to the wrong Instagram page is only one mis-tap away.',
+          'Solo founders and creators often run both a personal account and a company or product channel. When tools store all drafts, tokens, and analytics inside one shared list, one mis-tap can publish a reel to the wrong page.',
         ],
       },
       {
         heading: 'How Trimqa isolates up to 2 projects inside one login',
         paragraphs: [
-          'Every Trimqa subscription supports up to 2 independent projects under one login while enforcing strict boundaries across all screens:',
+          'Every Trimqa subscription includes up to 2 independent project workspaces under one login with clear boundaries across every screen:',
         ],
         bullets: [
-          'Channel OAuth isolation: YouTube, Instagram, Facebook, and LinkedIn tokens connected in Project 1 never appear in Project 2.',
-          'AI engine & style isolation: Connected CLI credentials, custom editing styles, and personal learned notes remain project-scoped.',
-          'Separate parallel render queues: Both projects can build one active video simultaneously without mixing drafts, shared links, or notifications.',
+          'Channel OAuth isolation: YouTube, Instagram, Facebook, and LinkedIn accounts linked to Project 1 never appear in Project 2.',
+          'AI engine & style isolation: Connected CLI credentials, saved styles, and brand voice rules stay scoped to each project.',
+          'Parallel project queues: Both projects can run their own active 2D render simultaneously without mixing drafts or notifications.',
         ],
       },
     ],
@@ -173,26 +263,28 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     slug: 'all-in-one-mobile-video-workflow-vs-6-apps',
     title: 'The Real Cost of Stitching Six Creator Apps Together vs One Studio',
     description:
-      'A practical breakdown comparing separate subscriptions for teleprompters, captions, audio cleanup, 2D motion, and social scheduling against ₹1,499/month.',
+      'A practical breakdown comparing separate workflows for teleprompters, captions, audio cleanup, 2D motion, and social scheduling against ₹1,499/month.',
     quickAnswer:
-      'Paying separately for a teleprompter, caption tool, audio denoiser, stock/motion editor, and social scheduler easily multiplies cost and file-transfer friction. Trimqa unifies all five layers for ₹1,499/month—less than 3 pizzas—after a 3-day free trial.',
+      'Paying separately for a teleprompter, subtitle editor, audio denoiser, 2D motion tool, and social scheduler multiplies cost and file-transfer friction. Trimqa unifies them in one Android studio for ₹1,499/month (less than 3 pizzas) after a 3-day free trial.',
     publishedAt: '2026-12-27',
     updatedAt: '2026-12-27',
     category: 'Creator Economics',
     readTime: '4 min read',
     author: 'Trimqa Editorial',
     authorRole: 'Simplicion Product Engineering',
+    relatedFeatureAnchor: '/#pricing',
+    relatedFeatureLabel: 'Compare Trimqa ₹1,499/mo Plan',
     sections: [
       {
-        heading: 'Hidden friction costs more than software fees',
+        heading: 'File-transfer friction slows down consistency',
         paragraphs: [
-          'Beyond individual monthly subscriptions, the real tax on creators is exporting 500 MB clips across five apps just to film, remove fan noise, burn dynamic captions, schedule across four platforms, and reply to comments.',
+          'Beyond overlapping monthly charges, exporting 500 MB clips across multiple apps just to read a script, filter background hum, burn captions, schedule posts, and answer comments eats hours every week.',
         ],
       },
       {
-        heading: 'Transparent ₹1,499/month creator pricing ("3 pizzas a month")',
+        heading: 'Predictable ₹1,499/month creator pricing ("3 pizzas a month")',
         paragraphs: [
-          'Instead of complex per-seat or surprise per-minute credit tiers, Trimqa uses one predictable plan: start free for 3 days, then pay ₹1,499/month (~₹50/day, about the price of three pizzas) for full mobile studio access, up to 2 projects, social connections per project, and Bring-Your-Own AI CLI engines.',
+          'Trimqa uses one clear subscription: start free for 3 days, then pay ₹1,499/month (~₹50/day, less than three pizzas) for full mobile studio features, 2 isolated projects, per-project social publishing, and Bring-Your-Own AI CLI connections.',
         ],
       },
     ],
@@ -201,26 +293,28 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     slug: 'word-level-captions-audio-cleaning-workflow',
     title: 'How Word-Level Captions and Voice Stabilization Improve Short-Form Retention',
     description:
-      'Using neural voice cleanup, loudness normalization (-14 LUFS), and 52 Whisper-aligned caption templates to keep viewers watching without sound.',
+      'Using neural voice cleanup, loudness normalization (-14 LUFS), and 52 Whisper-aligned caption presets to hold attention on Reels, Shorts, and LinkedIn video.',
     quickAnswer:
-      'Clean voice clarity and tightly synced word-level captions eliminate early drop-off in Reels, Shorts, and LinkedIn video. Trimqa automates background noise reduction, volume leveling, and Whisper caption timing inside every render.',
+      'Clean speech and tightly synced word-level captions stop viewers from swiping past muffled mobile audio. Trimqa automates background noise cleanup, -14 LUFS loudness stabilization, and Whisper word alignment.',
     publishedAt: '2026-12-27',
     updatedAt: '2026-12-27',
     category: 'Audio & Captions',
     readTime: '3 min read',
     author: 'Trimqa Editorial',
     authorRole: 'Simplicion Product Engineering',
+    relatedFeatureAnchor: '/features#teleprompter-editor',
+    relatedFeatureLabel: 'Explore Teleprompter & Captions',
     sections: [
       {
-        heading: 'Audio quality decides the first 3 seconds',
+        heading: 'Audio clarity decides the opening seconds',
         paragraphs: [
-          'Room echo, traffic hum, or overly quiet mic levels cause viewers to swipe before the first point lands. Trimqa includes toggleable neural voice denoising and automatic volume stabilization (-14 LUFS mastering) before final export.',
+          'Ceiling fan noise, street traffic, or quiet microphone gain makes viewers leave before your main point starts. Trimqa provides toggleable DeepFilterNet3 noise cleanup and -14 LUFS loudness stabilization before final export.',
         ],
       },
       {
-        heading: '52 flat, readable caption styles powered by word timestamps',
+        heading: '52 flat, legible caption presets synced to every word',
         paragraphs: [
-          'Word-level alignment ensures animated highlights hit the exact syllable spoken—not half a second late. Creators can pick from 52 pre-tuned caption styles tailored for vertical 9:16, widescreen 16:9, and square 1:1 exports.',
+          'Word-level timing highlights each word right when spoken rather than lagging behind in chunky blocks. Pick from 52 caption presets built for vertical 9:16 Reels/Shorts, 16:9 YouTube, and 1:1 posts.',
         ],
       },
     ],
@@ -229,28 +323,41 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     slug: 'ai-content-calendar-for-solo-creators',
     title: 'Building a 30-Day Multi-Platform Content Calendar Without Agency Overhead',
     description:
-      'How to generate structured monthly Reels, Shorts, Carousels, and text hooks scoped directly to your brand voice and connected channels.',
+      'How server-side content calendars turn your brand voice into structured monthly Reels, Shorts, and Carousels ready for Teleprompter shooting or AI 2D rendering.',
     quickAnswer:
-      'Server-side calendar generation builds your full multi-week mix of scripts, Reels, and carousels using your project brand voice, then connects each calendar slot directly to the Teleprompter or AI 2D Studio.',
+      'Server-side calendar synthesis creates a full monthly plan of Reels, Carousels, and hooks aligned to your saved brand positioning, then opens each slot straight into Teleprompter Shoot or AI 2D Studio.',
     publishedAt: '2026-12-27',
     updatedAt: '2026-12-27',
     category: 'Content Strategy',
     readTime: '4 min read',
     author: 'Trimqa Editorial',
     authorRole: 'Simplicion Product Engineering',
+    relatedFeatureAnchor: '/features#content-calendar',
+    relatedFeatureLabel: 'Explore Server-Side Calendar',
     sections: [
       {
-        heading: 'From empty spreadsheet to actionable daily pieces',
+        heading: 'Consistent execution beats blank spreadsheets',
         paragraphs: [
-          'Staring at a blank calendar stalls consistency faster than filming. Trimqa runs server-side calendar synthesis so generation completes reliably even if your phone locks, producing hooks, scripts, and carousel angles tuned to your saved brand positioning.',
+          'Staring at an empty planner stalls weekly posting faster than editing. Trimqa builds your calendar on the server so generation finishes reliably even when your phone locks, producing daily briefs aligned to your saved project voice.',
         ],
       },
       {
-        heading: 'Direct handoff into Teleprompter or AI 2D Studio',
+        heading: 'One-tap handoff into filming or 2D creation',
         paragraphs: [
-          'Every calendar slot opens straight into either Shoot with Teleprompter (to record yourself reading the hook cleanly) or Create with 2D Studio (pre-filled with the piece script and timing guidance).',
+          'Tap any scheduled piece to launch Shoot with Teleprompter for talking-head recording, or Create with 2D Studio with your script and editing instructions already loaded.',
         ],
       },
     ],
   },
 ];
+
+export function formatDisplayDate(isoDate: string): string {
+  const parsed = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return isoDate;
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(parsed);
+}
