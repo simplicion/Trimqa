@@ -315,3 +315,86 @@ test('generates valid S3/R2 SigV4 presigned multipart chunk URLs and validates i
         { code: 'TOTAL_ATTACHMENTS_TOO_LARGE' }
     );
 });
+
+test('SigV4 presigned multipart chunk URL matches official AWS SignatureV4 byte-order & signature', async () => {
+    process.env.R2_ENDPOINT = 'https://acct123.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY = 'test-access-key';
+    process.env.R2_SECRET_KEY = 'test-secret-key';
+    process.env.R2_BUCKET_NAME = 'trimqa-media';
+
+    // Special characters in uploadId (+, ~, /, =) exercise RFC 3986 encoding + byte-order sort.
+    const specialUploadId = 'up~abc+def/ghi=123';
+    const part = createR2PresignedPartUrl(
+        'video-agent-uploads/u_1/mp_sig/my clip!.mp4',
+        specialUploadId,
+        3,
+        1800
+    );
+    const parsed = new URL(part.uploadUrl);
+    const paramNames = parsed.search
+        .slice(1)
+        .split('&')
+        .map((kv) => kv.split('=')[0]);
+    // X-Amz-* MUST precede lowercase partNumber/uploadId per AWS SigV4 byte sorting (NOT localeCompare).
+    assert.deepEqual(paramNames.slice(0, 7), [
+        'X-Amz-Algorithm',
+        'X-Amz-Credential',
+        'X-Amz-Date',
+        'X-Amz-Expires',
+        'X-Amz-SignedHeaders',
+        'partNumber',
+        'uploadId',
+    ]);
+
+    // Compare cryptographic signature against @smithy/signature-v4 using the exact same timestamp.
+    const crypto = await import('node:crypto');
+    const { SignatureV4 } = await import('@smithy/signature-v4');
+    class NodeSha256 {
+        private h = crypto.createHash('sha256');
+        constructor(secret?: Uint8Array | string) {
+            if (secret) this.h = crypto.createHmac('sha256', secret);
+        }
+        update(data: Uint8Array | string) {
+            this.h.update(data);
+        }
+        async digest() {
+            return new Uint8Array(this.h.digest());
+        }
+    }
+
+    const amzDate = parsed.searchParams.get('X-Amz-Date')!;
+    const isoDate = `${amzDate.slice(0, 4)}-${amzDate.slice(4, 6)}-${amzDate.slice(6, 8)}T${amzDate.slice(9, 11)}:${amzDate.slice(11, 13)}:${amzDate.slice(13, 15)}Z`;
+
+    const signer = new SignatureV4({
+        credentials: { accessKeyId: 'test-access-key', secretAccessKey: 'test-secret-key' },
+        region: 'auto',
+        service: 's3',
+        sha256: NodeSha256 as any,
+        uriEscapePath: false,
+        applyChecksum: false,
+    });
+
+    const signed = await signer.presign(
+        {
+            method: 'PUT',
+            protocol: 'https:',
+            hostname: 'acct123.r2.cloudflarestorage.com',
+            path: parsed.pathname,
+            headers: {
+                host: 'acct123.r2.cloudflarestorage.com',
+                'x-amz-content-sha256': 'UNSIGNED-PAYLOAD',
+            },
+            query: {
+                partNumber: '3',
+                uploadId: specialUploadId,
+            },
+        },
+        {
+            expiresIn: 1800,
+            signingDate: new Date(isoDate),
+            unsignableHeaders: new Set(['x-amz-content-sha256']),
+            unhoistableHeaders: new Set(['x-amz-content-sha256']),
+        }
+    );
+    assert.equal(parsed.searchParams.get('X-Amz-Signature'), signed.query!['X-Amz-Signature']);
+});

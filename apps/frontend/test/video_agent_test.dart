@@ -1915,6 +1915,184 @@ void main() {
       await tester.pumpAndSettle();
       expect(fakeApi.lastResumedProvider, VideoAgentProvider.opencode);
     });
+
+    testWidgets('Create2dVideoSheet uploads <= 280 MB clips directly without pre-compression and surfaces failure + Retry',
+        (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('trimqa_direct_35mb_');
+      try {
+        final normalClip = File('${tmp.path}/normal_35mb.mp4');
+        final raf = normalClip.openSync(mode: FileMode.write);
+        raf.truncateSync(35 * 1024 * 1024); // 35 MB (well below 280 MB compress threshold)
+        raf.closeSync();
+
+        bool compressCalled = false;
+        MediaEngineService.testCompressVideoOverride = ({
+          required String sourcePath,
+          required String destPath,
+          int maxBytes = 280 * 1024 * 1024,
+          int maxChunks = 3,
+          void Function(double progress)? onProgress,
+        }) async {
+          compressCalled = true;
+          return (paths: [sourcePath], compressed: false, chunked: false, totalBytes: 35 * 1024 * 1024);
+        };
+
+        final snap = VideoAgentAccountsSnapshot(
+          hasConnectedAgent: true,
+          defaultProvider: VideoAgentProvider.antigravity,
+          accounts: const [
+            VideoAgentAccount(
+              provider: VideoAgentProvider.antigravity,
+              connected: true,
+              status: 'CONNECTED',
+              isDefault: true,
+            ),
+          ],
+        );
+
+        int uploadAttempts = 0;
+        final failThenPassApi = _FailingOnceVideoAgentApi(() {
+          uploadAttempts++;
+          return uploadAttempts == 1;
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              videoAgentApiProvider.overrideWithValue(failThenPassApi),
+              videoAgentAccountsProvider.overrideWith((ref) async => snap),
+              videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
+              videoAgentStylesProvider.overrideWith((ref) async => const []),
+              videoRenderJobsProvider.overrideWith((ref) async => const []),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Create2dVideoSheet(
+                  snapshot: snap,
+                  projectId: 'p1',
+                  initialAttachmentPaths: [normalClip.path],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+
+        expect(compressCalled, isFalse);
+        expect(find.byKey(const Key('videoAgent.retryUploadBtn')), findsOneWidget);
+        expect(find.textContaining('Storage upload rejected'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('videoAgent.retryUploadBtn')));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+
+        expect(uploadAttempts, equals(2));
+        expect(find.byKey(const Key('videoAgent.retryUploadBtn')), findsNothing);
+      } finally {
+        MediaEngineService.testCompressVideoOverride = null;
+        tmp.deleteSync(recursive: true);
+      }
+    });
+
+    test('VideoAgentApi falls back to single-PUT presign when multipart chunk upload fails under 300 MB', () async {
+      final tmp = Directory.systemTemp.createTempSync('trimqa_mp_fallback_');
+      try {
+        final file = File('${tmp.path}/fallback_30mb.mp4');
+        const totalBytes = 30 * 1024 * 1024;
+        final raf = file.openSync(mode: FileMode.write);
+        raf.truncateSync(totalBytes);
+        raf.closeSync();
+
+        bool singlePutCalled = false;
+        bool aborted = false;
+        final kv = InMemoryKeyValueStore(const {
+          'auth.accessToken': 'tok_1',
+          'auth.refreshToken': 'ref_1',
+        });
+
+        final controlAdapter = _LambdaHttpAdapter((opts, _) async {
+          if (opts.path.endsWith('/uploads/multipart/start')) {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'success': true,
+                'key': 'video-agent-uploads/u1/mp2/fallback_30mb.mp4',
+                'uploadId': 'up_fail_1',
+                'partSizeBytes': 16 * 1024 * 1024,
+                'parts': [
+                  {'partNumber': 1, 'uploadUrl': 'https://r2.test/mp_part1'},
+                  {'partNumber': 2, 'uploadUrl': 'https://r2.test/mp_part2'},
+                ],
+                'asset': {
+                  'key': 'video-agent-uploads/u1/mp2/fallback_30mb.mp4',
+                  'url': 'https://cdn.test/mp_fallback.mp4',
+                  'category': 'video',
+                  'filename': 'fallback_30mb.mp4',
+                  'mimeType': 'video/mp4',
+                  'sizeBytes': totalBytes,
+                },
+              }),
+              201,
+              headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            );
+          }
+          if (opts.path.endsWith('/uploads/multipart/abort')) {
+            aborted = true;
+            return ResponseBody.fromString('{"success":true}', 200);
+          }
+          if (opts.path.endsWith('/uploads/presign')) {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'success': true,
+                'method': 'PUT',
+                'uploadUrl': 'https://r2.test/single_put_ok',
+                'asset': {
+                  'key': 'video-agent-uploads/u1/single/fallback_30mb.mp4',
+                  'url': 'https://cdn.test/single_put_ok.mp4',
+                  'category': 'video',
+                  'filename': 'fallback_30mb.mp4',
+                  'mimeType': 'video/mp4',
+                  'sizeBytes': totalBytes,
+                },
+              }),
+              201,
+              headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            );
+          }
+          return ResponseBody.fromString('{}', 200);
+        });
+
+        final directDio = Dio()..httpClientAdapter = _LambdaHttpAdapter((opts, _) async {
+          if (opts.path.contains('mp_part')) {
+            return ResponseBody.fromString(
+              '<Error><Code>SignatureDoesNotMatch</Code><Message>bad sig</Message></Error>',
+              403,
+            );
+          }
+          if (opts.path.contains('single_put_ok')) {
+            singlePutCalled = true;
+            return ResponseBody.fromString('', 200);
+          }
+          return ResponseBody.fromString('', 404);
+        });
+
+        final client = ApiClient(baseUrl: 'https://api.test', tokens: TokenStore(kv), adapter: controlAdapter);
+        final api = VideoAgentApi(client, directDio);
+        final asset = await api.uploadAttachment(
+          filePath: file.path,
+          filename: 'fallback_30mb.mp4',
+        );
+
+        expect(aborted, isTrue);
+        expect(singlePutCalled, isTrue);
+        expect(asset.key, 'video-agent-uploads/u1/single/fallback_30mb.mp4');
+      } finally {
+        tmp.deleteSync(recursive: true);
+      }
+    });
   });
 }
 
@@ -1932,6 +2110,29 @@ class _LambdaHttpAdapter implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {}
+}
+
+class _FailingOnceVideoAgentApi extends _CapturingVideoAgentApi {
+  _FailingOnceVideoAgentApi(this._shouldFail);
+  final bool Function() _shouldFail;
+
+  @override
+  Future<UploadedVideoAsset> uploadAttachment({
+    required String filePath,
+    List<int>? fileBytes,
+    required String filename,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    if (_shouldFail()) {
+      throw Exception('Storage upload rejected (403 SignatureDoesNotMatch)');
+    }
+    return super.uploadAttachment(
+      filePath: filePath,
+      fileBytes: fileBytes,
+      filename: filename,
+      onProgress: onProgress,
+    );
+  }
 }
 
 class _CapturingVideoAgentApi extends _FakeVideoAgentApi {

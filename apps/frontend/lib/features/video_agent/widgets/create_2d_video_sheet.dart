@@ -141,7 +141,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   static const _maxTotalAttachments = 24;
   static const _maxTotalBytes = 1024 * 1024 * 1024;
   static const _maxVideoBytes = 300 * 1024 * 1024;
-  static const _compressThresholdBytes = 20 * 1024 * 1024;
+  // Compress on-device before upload only when a single video approaches/exceeds the 300 MB upload
+  // limit (or a multi-clip batch > 600 MB); normal clips (<= 280 MB) upload directly 0% -> 100%.
+  static const _compressThresholdBytes = 280 * 1024 * 1024;
+  static const _batchCompressThresholdBytes = 600 * 1024 * 1024;
   static const _compressTargetBytes = 280 * 1024 * 1024;
   static const _maxImageBytes = 2 * 1024 * 1024;
   static const _maxAudioBytes = 10 * 1024 * 1024;
@@ -297,6 +300,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     int totalBytes = _pendingAttachments
         .where((a) => !a.cancelled)
         .fold<int>(0, (sum, a) => sum + a.sizeBytes);
+    final batchProjectedTotal = totalBytes + entries.fold<int>(0, (sum, e) => sum + e.sizeBytes);
     final canCompressOnDevice = MediaEngineService.testCompressVideoOverride != null || (!kIsWeb && Platform.isAndroid);
 
     for (final entry in entries) {
@@ -325,7 +329,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         totalCount++;
         totalBytes += entry.sizeBytes;
         final shouldCompress = entry.localPath != null &&
-            (entry.sizeBytes > _maxVideoBytes || (canCompressOnDevice && entry.sizeBytes > _compressThresholdBytes));
+            (entry.sizeBytes > _maxVideoBytes ||
+                (canCompressOnDevice &&
+                    (entry.sizeBytes > _compressThresholdBytes ||
+                        batchProjectedTotal > _batchCompressThresholdBytes)));
         if (shouldCompress) {
           _startCompressAndUploadVideo(
             api: api,
@@ -406,6 +413,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     late final _PendingAttachment item;
     final completer = Completer<UploadedVideoAsset>();
     final allAssetsCompleter = Completer<List<UploadedVideoAsset>>();
+    completer.future.ignore();
+    allAssetsCompleter.future.ignore();
     item = _PendingAttachment(
       id: '${DateTime.now().microsecondsSinceEpoch}_${_pendingAttachments.length}',
       category: 'video',
@@ -523,6 +532,38 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     }());
   }
 
+  void _retryAttachment(_PendingAttachment item) {
+    if (item.cancelled || item.isAutoChildSegment) return;
+    final api = ref.read(videoAgentApiProvider);
+    final shouldCompress = item.category == 'video' &&
+        item.localPath != null &&
+        item.sizeBytes > _compressThresholdBytes;
+    _refreshAttachmentsUi(() {
+      item.cancelled = true;
+      _pendingAttachments.remove(item);
+      _error = null;
+    });
+    if (shouldCompress) {
+      final vCount = _pendingAttachments.where((a) => !a.cancelled && a.category == 'video').length;
+      _startCompressAndUploadVideo(
+        api: api,
+        filename: item.filename,
+        sizeBytes: item.sizeBytes,
+        localPath: item.localPath!,
+        remainingVideoSlots: (_maxVideos - vCount).clamp(1, _maxVideos),
+      );
+    } else {
+      _startBackgroundUpload(
+        api: api,
+        category: item.category,
+        filename: item.filename,
+        sizeBytes: item.sizeBytes,
+        localPath: item.localPath,
+        bytes: item.bytes,
+      );
+    }
+  }
+
   _PendingAttachment _startBackgroundUpload({
     required VideoAgentApi api,
     required String category,
@@ -534,13 +575,16 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   }) {
     late final _PendingAttachment item;
     final completer = Completer<UploadedVideoAsset>();
+    final allFuture = completer.future.then((u) => [u]);
+    completer.future.ignore();
+    allFuture.ignore();
     item = _PendingAttachment(
       id: '${DateTime.now().microsecondsSinceEpoch}_${_pendingAttachments.length}',
       category: category,
       filename: filename,
       sizeBytes: sizeBytes,
       uploadFuture: completer.future,
-      uploadAllFuture: completer.future.then((u) => [u]),
+      uploadAllFuture: allFuture,
       localPath: localPath,
       bytes: bytes,
       isAutoChildSegment: isAutoChildSegment,
@@ -1196,6 +1240,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         textSecondary: textSecondary,
                         onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
                         onRemoveItem: _removeAttachment,
+                        onRetryItem: _retryAttachment,
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -1221,6 +1266,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         textSecondary: textSecondary,
                         onPickMedia: () => _pickAttachments(allowedExtensions: primaryExts),
                         onRemoveItem: _removeAttachment,
+                        onRetryItem: _retryAttachment,
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -1379,6 +1425,7 @@ class _MediaSectionBlock extends StatelessWidget {
     required this.textSecondary,
     required this.onPickMedia,
     required this.onRemoveItem,
+    required this.onRetryItem,
   });
 
   final Create2dInputMode inputMode;
@@ -1390,6 +1437,7 @@ class _MediaSectionBlock extends StatelessWidget {
   final Color textSecondary;
   final VoidCallback onPickMedia;
   final ValueChanged<_PendingAttachment> onRemoveItem;
+  final ValueChanged<_PendingAttachment> onRetryItem;
 
   @override
   Widget build(BuildContext context) {
@@ -1398,6 +1446,7 @@ class _MediaSectionBlock extends StatelessWidget {
       Create2dInputMode.voice => 'Voice & Media (${pendingAttachments.length})',
       Create2dInputMode.script => 'Media & Reference Files (${pendingAttachments.length})',
     };
+    final failedItem = pendingAttachments.where((a) => !a.cancelled && a.error != null).firstOrNull;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1435,10 +1484,39 @@ class _MediaSectionBlock extends StatelessWidget {
                 textPrimary: textPrimary,
                 textSecondary: textSecondary,
                 onRemove: () => onRemoveItem(item),
+                onRetry: () => onRetryItem(item),
               );
             },
           ),
         ),
+        if (failedItem != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(
+              children: [
+                Icon(Icons.error_outline_rounded, size: 14, color: AppTheme.error),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    failedItem.error!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.error, fontWeight: FontWeight.w500),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('videoAgent.retryUploadBtn'),
+                  onPressed: () => onRetryItem(failedItem),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    minimumSize: const Size(0, 28),
+                  ),
+                  child: const Text('Retry', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text(
@@ -2370,6 +2448,7 @@ class _AttachmentPreviewTile extends StatelessWidget {
     required this.textPrimary,
     required this.textSecondary,
     required this.onRemove,
+    this.onRetry,
   });
 
   final _PendingAttachment item;
@@ -2378,90 +2457,104 @@ class _AttachmentPreviewTile extends StatelessWidget {
   final Color textPrimary;
   final Color textSecondary;
   final VoidCallback onRemove;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final isWorking = item.uploaded == null && item.error == null;
-    final pct = item.optimizing
-        ? (item.optimizeProgress * 100).round().clamp(0, 100)
-        : (item.progress * 100).round().clamp(0, 100);
+    // Keep one monotonic percentage across optimize (0-45%) and upload (45-100%)
+    // so progress never jumps backwards from 100% to 45%.
+    final pct = (item.progress * 100).round().clamp(0, 100);
     final statusLabel = item.optimizing ? 'Opt $pct%' : '$pct%';
 
-    return Container(
-      width: 82,
-      height: 82,
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: item.error != null ? AppTheme.error : border,
+    return GestureDetector(
+      onTap: item.error != null ? onRetry : null,
+      child: Container(
+        width: 82,
+        height: 82,
+        decoration: BoxDecoration(
+          color: surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: item.error != null ? AppTheme.error : border,
+          ),
         ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _buildThumb(),
-            if (isWorking)
-              Container(
-                color: Colors.black.withValues(alpha: 0.62),
-                alignment: Alignment.center,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      statusLabel,
-                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
-                    ),
-                  ],
-                ),
-              ),
-            if (item.error != null)
-              Container(
-                color: AppTheme.error.withValues(alpha: 0.45),
-                alignment: Alignment.center,
-                child: const Icon(Icons.error_outline_rounded, color: Colors.white, size: 22),
-              ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-                color: Colors.black.withValues(alpha: 0.65),
-                child: Text(
-                  item.filename,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w500),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 4,
-              right: 4,
-              child: InkWell(
-                onTap: onRemove,
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    shape: BoxShape.circle,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(11),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildThumb(),
+              if (isWorking)
+                Container(
+                  color: Colors.black.withValues(alpha: 0.62),
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        statusLabel,
+                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
+                    ],
                   ),
-                  child: const Icon(Icons.close_rounded, color: Colors.white, size: 13),
+                ),
+              if (item.error != null)
+                Container(
+                  color: AppTheme.error.withValues(alpha: 0.55),
+                  alignment: Alignment.center,
+                  child: const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.refresh_rounded, color: Colors.white, size: 20),
+                      SizedBox(height: 2),
+                      Text(
+                        'Retry',
+                        style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                  color: Colors.black.withValues(alpha: 0.65),
+                  child: Text(
+                    item.filename,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w500),
+                  ),
                 ),
               ),
-            ),
-          ],
+              Positioned(
+                top: 4,
+                right: 4,
+                child: InkWell(
+                  onTap: onRemove,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.72),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.close_rounded, color: Colors.white, size: 13),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

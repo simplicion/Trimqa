@@ -160,6 +160,29 @@ class VideoAgentApi {
 
   static const int _multipartThresholdBytes = 20 * 1024 * 1024;
   static const int _defaultPartSizeBytes = 16 * 1024 * 1024;
+  static const int _directBackendUploadMaxBytes = 10 * 1024 * 1024;
+
+  static Exception _describeUploadFailure(Object error) {
+    if (error is DioException) {
+      final code = error.response?.statusCode;
+      final raw = error.response?.data?.toString() ?? '';
+      final xmlCode = RegExp(r'<Code>([^<]+)</Code>').firstMatch(raw)?.group(1);
+      final xmlMsg = RegExp(r'<Message>([^<]+)</Message>').firstMatch(raw)?.group(1);
+      if (xmlCode != null || xmlMsg != null) {
+        return Exception('Storage upload rejected (${code ?? 'HTTP'} $xmlCode): ${xmlMsg ?? ''}'.trim());
+      }
+      if (code != null) {
+        return Exception('Upload failed (HTTP $code). Please check connection and retry.');
+      }
+      if (error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.sendTimeout ||
+          error.type == DioExceptionType.receiveTimeout) {
+        return Exception('Upload timed out. Please check internet speed and retry.');
+      }
+      return Exception('Upload failed: ${error.message ?? 'Network error'}');
+    }
+    return error is Exception ? error : Exception(error.toString());
+  }
 
   Future<UploadedVideoAsset> uploadAttachment({
     required String filePath,
@@ -175,22 +198,30 @@ class VideoAgentApi {
       sizeBytes = await File(filePath).length();
     }
 
+    Object? multipartError;
+
     // 1) Resilient Chunked Multipart Upload directly to Cloudflare R2 (16 MB chunks, per-chunk retry)
     //    for files > 20 MB — avoids single-shot TCP drops and Cloudflare's 100 MB proxy cap.
     if (sizeBytes > _multipartThresholdBytes && !kIsWeb && filePath.isNotEmpty) {
-      final multipartAsset = await _tryUploadMultipartChunked(
-        filePath: filePath,
-        filename: filename,
-        mimeType: mimeStr,
-        sizeBytes: sizeBytes,
-        onProgress: onProgress,
-      );
-      if (multipartAsset != null) {
-        return multipartAsset;
+      try {
+        final multipartAsset = await _tryUploadMultipartChunked(
+          filePath: filePath,
+          filename: filename,
+          mimeType: mimeStr,
+          sizeBytes: sizeBytes,
+          onProgress: onProgress,
+        );
+        if (multipartAsset != null) {
+          return multipartAsset;
+        }
+      } catch (e) {
+        multipartError = e;
+        debugPrint('[VideoAgentApi] Multipart upload failed for $filename ($sizeBytes B), trying single-PUT presign: $e');
       }
     }
 
-    // 2) Direct-to-R2 Presigned Single PUT for medium/small files
+    // 2) Direct-to-R2 Presigned Single PUT for medium/small files or single-PUT fallback
+    Object? presignError;
     if (sizeBytes > 0) {
       try {
         final presign = await _client.post(
@@ -234,9 +265,16 @@ class VideoAgentApi {
           return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(rawAsset));
         }
       } catch (e) {
-        // Only fall back to backend multipart when file fits safely under Cloudflare's 95 MB proxy cap.
-        if (sizeBytes > 95 * 1024 * 1024) rethrow;
+        presignError = e;
+        // Larger files (> 10 MB) cannot reliably traverse reverse proxies/nginx caps; fail clearly.
+        if (sizeBytes > _directBackendUploadMaxBytes) {
+          throw _describeUploadFailure(multipartError ?? e);
+        }
       }
+    }
+
+    if (sizeBytes > _directBackendUploadMaxBytes && (multipartError != null || presignError != null)) {
+      throw _describeUploadFailure(multipartError ?? presignError!);
     }
 
     final json = await _client.upload(

@@ -117,10 +117,17 @@ export async function streamFileToR2(filePath: string, key: string, contentType:
     return getR2PublicUrl(normalized);
 }
 
+function awsUriEncode(value: string): string {
+    return encodeURIComponent(value).replace(
+        /[!'()*]/g,
+        (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+}
+
 function encodeS3UriPath(value: string): string {
     return value
         .split('/')
-        .map((seg) => encodeURIComponent(seg).replace(/[!*'()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
+        .map((seg) => awsUriEncode(seg))
         .join('/');
 }
 
@@ -159,10 +166,13 @@ function presignR2Request(params: {
         ['X-Amz-SignedHeaders', 'host'],
         ...(params.extraQuery || []),
     ];
-    queryPairs.sort((a, b) => a[0].localeCompare(b[0]));
-    const canonicalQuery = queryPairs
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .join('&');
+    // AWS SigV4 requires strict UTF-8 / code-point byte sorting AFTER RFC 3986 encoding
+    // (NOT String.localeCompare, which wrongly puts 'partNumber'/'uploadId' before 'X-Amz-*').
+    const encodedPairs: Array<[string, string]> = queryPairs.map(([k, v]) => [awsUriEncode(k), awsUriEncode(v)]);
+    encodedPairs.sort((a, b) =>
+        a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0
+    );
+    const canonicalQuery = encodedPairs.map(([k, v]) => `${k}=${v}`).join('&');
 
     const canonicalHeaders = `host:${host}\n`;
     const canonicalRequest = [
