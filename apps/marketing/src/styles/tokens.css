@@ -32,16 +32,6 @@
   --brand-tint: #eff6ff;
   --brand-glow: rgba(0, 102, 255, 0.08);
 
-  /* Phone Hardware Mockup Surface (Android App Preview Frame) */
-  --phone-chassis: linear-gradient(155deg, #27272a, #121214 45%, #18181b);
-  --phone-bg: #09090b;
-  --phone-surface: #121214;
-  --phone-elevated: #18181b;
-  --phone-border: #27272a;
-  --phone-ink: #fafafa;
-  --phone-ink-muted: #a1a1aa;
-  --phone-ink-dim: #71717a;
-
   /* Semantic Status */
   --status-success: #059669;
   --status-success-tint: rgba(16, 185, 129, 0.14);

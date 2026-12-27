@@ -1,6 +1,5 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import HeroShowcase from '../components/HeroShowcase.astro';
 import {
   BLOG_POSTS,
   CORE_VALUE_PILLARS,
@@ -22,7 +21,7 @@ import {
   <!-- Hero Section -->
   <section class="hero">
     <div class="hero__glow" aria-hidden="true"></div>
-    <div class="container hero__grid">
+    <div class="container hero__inner">
       <div class="hero__copy">
         <div class="hero__badges">
           <a
@@ -93,8 +92,6 @@ import {
           <li><span class="trust-dot" aria-hidden="true"></span><span>YouTube, IG, FB &amp; LinkedIn OAuth</span></li>
         </ul>
       </div>
-
-      <HeroShowcase />
     </div>
   </section>
 
