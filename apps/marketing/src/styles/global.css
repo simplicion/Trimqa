@@ -631,7 +631,8 @@ h4 {
 }
 
 .tinylaunch-badge-link,
-.smollaunch-badge-link {
+.smollaunch-badge-link,
+.ph-badge-link {
   display: inline-flex;
   align-items: center;
   height: 44px;
@@ -640,7 +641,8 @@ h4 {
 }
 
 .tinylaunch-badge-link:hover,
-.smollaunch-badge-link:hover {
+.smollaunch-badge-link:hover,
+.ph-badge-link:hover {
   transform: translateY(-1px);
   opacity: 0.94;
 }

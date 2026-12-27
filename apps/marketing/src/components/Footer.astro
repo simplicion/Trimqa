@@ -29,6 +29,7 @@ import { SITE } from '../data/site';
           <li><a href="/features">Features</a></li>
           <li><a href="/#pricing">Pricing (₹1,499/mo)</a></li>
           <li><a href={SITE.playStoreUrl} target="_blank" rel="noopener noreferrer">Android App Download</a></li>
+          <li><a href={SITE.productHuntUrl} target="_blank" rel="noopener noreferrer">Product Hunt Launch</a></li>
         </ul>
       </div>
 
@@ -61,8 +62,23 @@ import { SITE } from '../data/site';
     </div>
 
     <div class="footer-launch-bar" aria-label="Featured creator launch platforms">
-      <span class="footer-launch-bar__label">Launching &amp; Featured On</span>
+      <span class="footer-launch-bar__label">Launched &amp; Featured On</span>
       <div class="launch-badges">
+        <a
+          class="ph-badge-link"
+          href={SITE.productHuntEmbedUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Trimqa | AI Social Studio on Product Hunt"
+        >
+          <img
+            src={SITE.productHuntBadgeSrc}
+            alt="Trimqa | AI Social Studio - AI social media manager Create, edit, animate, and publish | Product Hunt"
+            width="204"
+            height="44"
+            loading="lazy"
+          />
+        </a>
         <a
           class="fazier-badge-link"
           href="https://fazier.com"
