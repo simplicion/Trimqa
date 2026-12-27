@@ -35,19 +35,6 @@ const navItems = [
     </nav>
 
     <div class="header-actions">
-      <button
-        id="theme-toggle"
-        class="icon-btn"
-        type="button"
-        aria-label="Toggle color theme"
-        title="Switch dark/light theme"
-      >
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" />
-        </svg>
-      </button>
-
       <a
         class="btn btn--primary btn--sm btn--header-cta"
         href={SITE.playStoreUrl}
@@ -91,26 +78,6 @@ const navItems = [
 
 <script is:inline>
   (() => {
-    const toggle = document.getElementById('theme-toggle');
-    if (toggle) {
-      toggle.addEventListener('click', () => {
-        const root = document.documentElement;
-        const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-        if (next === 'light') {
-          root.setAttribute('data-theme', 'light');
-        } else {
-          root.removeAttribute('data-theme');
-        }
-        const metaTheme = document.getElementById('theme-color-meta');
-        if (metaTheme) {
-          metaTheme.setAttribute('content', next === 'light' ? '#f8fafc' : '#09090b');
-        }
-        try {
-          localStorage.setItem('trimqa_theme', next);
-        } catch {}
-      });
-    }
-
     const menuBtn = document.getElementById('mobile-menu-toggle');
     const drawer = document.getElementById('mobile-drawer');
     if (menuBtn && drawer) {

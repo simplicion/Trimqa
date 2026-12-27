@@ -153,15 +153,15 @@ button {
 }
 
 .eyebrow--ph {
-  border-color: rgba(255, 120, 18, 0.38);
-  background: rgba(255, 120, 18, 0.12);
-  color: #ff8c38;
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: #c2410c;
   transition: border-color var(--dur-fast), background-color var(--dur-fast);
 }
 
 .eyebrow--ph:hover {
-  border-color: rgba(255, 120, 18, 0.65);
-  background: rgba(255, 120, 18, 0.18);
+  border-color: #fdba74;
+  background: #ffedd5;
 }
 
 h1,
@@ -689,7 +689,7 @@ h4 {
   border-radius: 32px;
   background: var(--phone-chassis);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 28px 60px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  box-shadow: 0 28px 54px -20px rgba(9, 9, 11, 0.28);
 }
 
 .phone-screen {

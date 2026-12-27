@@ -1,40 +1,38 @@
 /* ==========================================================================
-   Trimqa Design Tokens — Single Centralized Source of Truth
-   Synced with apps/frontend/lib/core/theme/app_theme.dart
-   Obsidian & Zinc Dark Default + Crisp Light Mode Toggle
+   Trimqa Design Tokens — White Theme (Single Centralized Source of Truth)
    ========================================================================== */
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  /* Surfaces (Dark Default matching Trimqa Android App) */
-  --bg-canvas: #09090b;
-  --bg-surface: #121214;
-  --bg-elevated: #18181b;
-  --bg-elevated-2: #222226;
-  --bg-glass: rgba(18, 18, 20, 0.78);
-  --bg-header: rgba(9, 9, 11, 0.86);
+  /* Surfaces (Pure White + Crisp Zinc Elevation) */
+  --bg-canvas: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f4f4f5;
+  --bg-elevated-2: #e4e4e7;
+  --bg-glass: rgba(255, 255, 255, 0.92);
+  --bg-header: rgba(255, 255, 255, 0.9);
 
   /* Borders */
-  --border-subtle: #1f1f23;
-  --border-default: #27272a;
-  --border-strong: #3f3f46;
+  --border-subtle: #e4e4e7;
+  --border-default: #d4d4d8;
+  --border-strong: #a1a1aa;
 
   /* Ink & Hierarchy */
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
   --text-muted: #71717a;
 
   /* Brand & Accents */
   --brand-primary: #0066ff;
-  --brand-primary-hover: #1d76ff;
-  --brand-accent: #3b82f6;
-  --brand-ribbon-orange: #ff7812;
+  --brand-primary-hover: #0052cc;
+  --brand-accent: #1d4ed8;
+  --brand-ribbon-orange: #c2410c;
   --brand-ribbon-violet: #6323fd;
-  --brand-tint: rgba(0, 102, 255, 0.14);
-  --brand-glow: rgba(0, 102, 255, 0.22);
+  --brand-tint: #eff6ff;
+  --brand-glow: rgba(0, 102, 255, 0.08);
 
-  /* Phone Showcase Dedicated Dark Surface (renders app preview accurately in both themes) */
+  /* Phone Hardware Mockup Surface (Android App Preview Frame) */
   --phone-chassis: linear-gradient(155deg, #27272a, #121214 45%, #18181b);
   --phone-bg: #09090b;
   --phone-surface: #121214;
@@ -45,11 +43,11 @@
   --phone-ink-dim: #71717a;
 
   /* Semantic Status */
-  --status-success: #10b981;
+  --status-success: #059669;
   --status-success-tint: rgba(16, 185, 129, 0.14);
-  --status-warning: #f59e0b;
+  --status-warning: #d97706;
   --status-warning-tint: rgba(245, 158, 11, 0.14);
-  --status-error: #ef4444;
+  --status-error: #dc2626;
 
   /* Typography */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -87,42 +85,11 @@
   --radius-lg: 16px;
   --radius-xl: 24px;
   --radius-pill: 9999px;
-  --shadow-card: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
-  --shadow-cta: 0 10px 26px -8px rgba(0, 102, 255, 0.55);
+  --shadow-card: 0 14px 36px -14px rgba(9, 9, 11, 0.1);
+  --shadow-cta: 0 10px 24px -8px rgba(0, 102, 255, 0.35);
 
   /* Transitions */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-fast: 160ms;
   --dur-med: 280ms;
-}
-
-:root[data-theme='light'] {
-  color-scheme: light;
-
-  --bg-canvas: #f8fafc;
-  --bg-surface: #ffffff;
-  --bg-elevated: #f4f4f5;
-  --bg-elevated-2: #e4e4e7;
-  --bg-glass: rgba(255, 255, 255, 0.88);
-  --bg-header: rgba(248, 250, 252, 0.9);
-
-  --border-subtle: #e4e4e7;
-  --border-default: #d4d4d8;
-  --border-strong: #a1a1aa;
-
-  --text-primary: #09090b;
-  --text-secondary: #52525b;
-  --text-muted: #71717a;
-
-  --brand-primary: #0066ff;
-  --brand-primary-hover: #0052cc;
-  --brand-accent: #1d4ed8;
-  --brand-tint: #eff6ff;
-  --brand-glow: rgba(0, 102, 255, 0.14);
-
-  --status-success-tint: rgba(16, 185, 129, 0.12);
-  --status-warning-tint: rgba(245, 158, 11, 0.12);
-
-  --shadow-card: 0 14px 36px -14px rgba(9, 9, 11, 0.1);
-  --shadow-cta: 0 10px 24px -8px rgba(0, 102, 255, 0.38);
 }

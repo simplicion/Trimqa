@@ -4,7 +4,7 @@
   "description": "Mobile AI 2D Motion Studio, Teleprompter Camera, Word-Level Captions, Content Calendar & Multi-Platform Publishing for Creators.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#09090b",
+  "background_color": "#ffffff",
   "theme_color": "#0066ff",
   "icons": [
     {

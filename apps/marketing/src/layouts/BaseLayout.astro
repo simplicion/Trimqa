@@ -35,13 +35,6 @@ const props = Astro.props;
           if (fonts.sheet) fonts.media = 'all';
           else fonts.addEventListener('load', () => { fonts.media = 'all'; }, { once: true });
         }
-        try {
-          if (localStorage.getItem('trimqa_theme') === 'light') {
-            document.documentElement.setAttribute('data-theme', 'light');
-            const m = document.getElementById('theme-color-meta');
-            if (m) m.setAttribute('content', '#f8fafc');
-          }
-        } catch {}
       })();
     </script>
   </head>
