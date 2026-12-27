@@ -59,9 +59,10 @@ void main() {
         },
       }, status: 201);
     await pumpApp(tester, b, location: '/engagement');
-    await tapVisible(tester, find.text('New Automation'));
+    await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
+    await tapVisible(tester, find.byKey(const Key('engagement.fab.commentFunnel')));
     await tester.enterText(find.widgetWithText(TextField, 'Automation Name *'), 'IG Reel DM Funnel');
-    await tester.enterText(find.widgetWithText(TextField, 'Trigger Keyword (Optional)'), 'GUIDE');
+    await tester.enterText(find.widgetWithText(TextField, 'Trigger Keywords *'), 'GUIDE');
     final saveBtn = find.text('Save Automation');
     await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -600));
     await tester.pumpAndSettle();
@@ -74,6 +75,7 @@ void main() {
     expect(sent['actionAutoLike'], isTrue);
     expect(sent['actionSendDm'], isTrue);
     expect(sent['actionEnableAiAgent'], isTrue);
+    expect(sent['actionAiPublicReply'], isFalse);
     expect(sent['triggerType'], 'comment_keyword');
   });
 

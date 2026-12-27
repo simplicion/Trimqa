@@ -5,18 +5,136 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/engagement_rule.dart';
+import '../../data/models/platform.dart';
 import '../../data/models/social_account.dart';
+
+/// Opens Step 1 (Platform / Channel selection if >1 account) -> Step 2 (Real Posts/Videos grid)
+/// and returns both the selected [SocialAccount] and [AccountMediaItem].
+Future<({SocialAccount account, AccountMediaItem media})?> pickExistingPostAcrossAccounts(
+  BuildContext context,
+  List<SocialAccount> accounts,
+) async {
+  final eligible = accounts
+      .where((a) =>
+          a.platform == SocialPlatform.instagram ||
+          a.platform == SocialPlatform.facebook ||
+          a.platform == SocialPlatform.youtube ||
+          a.platform == SocialPlatform.linkedin)
+      .toList();
+  if (eligible.isEmpty) {
+    showError(context, 'Connect an Instagram, Facebook, YouTube, or LinkedIn account first.');
+    return null;
+  }
+
+  SocialAccount? chosenAccount;
+  if (eligible.length == 1) {
+    chosenAccount = eligible.first;
+  } else {
+    chosenAccount = await showModalBottomSheet<SocialAccount>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+              Text('Choose Channel', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(
+                'Select which platform account’s videos or posts you want to pick from.',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              for (final acc in eligible) ...[
+                Material(
+                  color: AppTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => Navigator.of(ctx).pop(acc),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: Row(
+                        children: [
+                          PlatformBrandIcon(platform: acc.platform, size: 22),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  acc.platform.label,
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                ),
+                                Text(
+                                  '@${acc.username?.isNotEmpty == true ? acc.username! : acc.accountName}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  if (chosenAccount == null || !context.mounted) return null;
+  final picked = await showModalBottomSheet<AccountMediaItem>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    backgroundColor: AppTheme.surface,
+    builder: (_) => AccountMediaPickerSheet(account: chosenAccount!),
+  );
+  if (picked == null) return null;
+  return (account: chosenAccount, media: picked);
+}
 
 /// The picked existing post, shown in place of the post dropdown; ✕ goes back to "All videos & posts".
 class SelectedMediaCard extends StatelessWidget {
-  const SelectedMediaCard({super.key, required this.item, required this.onClear});
+  const SelectedMediaCard({super.key, required this.item, required this.onClear, this.platform});
   final AccountMediaItem item;
   final VoidCallback onClear;
+  final SocialPlatform? platform;
 
   @override
   Widget build(BuildContext context) {
+    final typeLabel = switch (item.mediaType) {
+      'REEL' => 'Existing Reel',
+      'VIDEO' => 'Existing Video',
+      _ => 'Existing Post',
+    };
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -29,8 +147,15 @@ class SelectedMediaCard extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(item.mediaType == 'REEL' ? 'Existing Reel' : 'Existing post',
-                style: TextStyle(fontSize: 11, color: AppTheme.accent, fontWeight: FontWeight.w600)),
+            Row(
+              children: [
+                if (platform != null) ...[
+                  PlatformBrandIcon(platform: platform!, size: 13),
+                  const SizedBox(width: 4),
+                ],
+                Text(typeLabel, style: TextStyle(fontSize: 11, color: AppTheme.accent, fontWeight: FontWeight.w600)),
+              ],
+            ),
             Text(_caption(item), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
           ]),
         ),

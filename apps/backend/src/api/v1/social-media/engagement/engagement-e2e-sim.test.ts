@@ -5,11 +5,13 @@ import express from 'express';
 import engagementRouter from './engagement.routes';
 import inboxRouter from '../inbox/social-inbox.routes';
 import {
+    AccountMediaService,
     EngagementDispatcher,
     EngagementMatcher,
     EngagementRateLimiter,
     MemoryLimiterStore,
     MetaEngagementPoller,
+    MetaWebhooksService,
     planEngagementActions,
     setEngagementLlmResolver,
     setPublishingDb,
@@ -386,5 +388,284 @@ function describeOrTest() {
         const log = db.socialInteractionLog.rows[db.socialInteractionLog.rows.length - 1];
         assert.equal(log.status, 'success');
         assert.equal(log.errorMessage ?? null, null);
+    });
+
+    test('actionAiPublicReply=false suppresses public replies while keeping DM delivery & AI follow-up enabled', async () => {
+        await db.socialAccount.create({
+            data: {
+                id: 'acc-dm-only',
+                userId: 'u-1',
+                platform: 'instagram',
+                platformAccountId: '1784000777',
+                accountName: 'Creator',
+                username: 'creator',
+                isActive: true,
+            },
+        });
+        await SocialTokenVault.saveTokens('acc-dm-only', 'u-1', { accessToken: 'IGAA_tok_dm_only' } as any);
+
+        const rule = {
+            id: 'r-no-pub',
+            userId: 'u-1',
+            socialAccountId: 'acc-dm-only',
+            name: 'DM Only Rule',
+            status: 'active',
+            triggerType: 'comment_keyword',
+            triggerKeywords: ['PROMPT'],
+            matchMode: 'contains',
+            actionAutoLike: false,
+            actionPublicReplies: [],
+            actionAiPublicReply: false,
+            actionSendDm: true,
+            actionDmTemplate: 'Here is your prompt: {deliverable_link}',
+            actionDmDeliverableUrl: 'https://trimqa.com/prompt',
+            actionEnableAiAgent: true,
+        };
+
+        const out = await EngagementDispatcher.executeEngagement(rule, {
+            userId: 'u-1',
+            socialAccountId: 'acc-dm-only',
+            platform: 'instagram',
+            eventType: 'comment',
+            commentId: 'c-dm-only-1',
+            mediaId: 'm-dm-only-1',
+            senderId: 'fan-dm-only',
+            senderHandle: 'fan_dm_only',
+            text: 'PROMPT',
+        });
+
+        assert.equal(out.publicReplySent, undefined);
+        assert.match(out.dmSent || '', /https:\/\/trimqa\.com\/prompt/);
+        assert.equal(calls.some((c) => c.url.includes('/replies')), false, 'No public comment reply call should be made');
+    });
+
+    test('Meta webhook postback (I Followed) + duplicate dm_inbound rule falls through to AI Inbox Auto-Reply', async () => {
+        await db.socialAccount.create({
+            data: {
+                id: 'acc-wh-full',
+                userId: 'u-1',
+                projectId: 'proj-1',
+                platform: 'instagram',
+                platformAccountId: '1784000888',
+                accountName: 'Trimqa Creator',
+                username: 'trimqa.creator',
+                isActive: true,
+                aiInboxMode: 'qualify',
+                metadata: { igMessagingId: '1784000888', loginMode: 'instagram_business' },
+            },
+        });
+        await SocialTokenVault.saveTokens('acc-wh-full', 'u-1', { accessToken: 'IGAA_wh_full_tok' } as any);
+
+        await db.socialEngagementRule.create({
+            data: {
+                id: 'r-follow-postback',
+                userId: 'u-1',
+                projectId: 'proj-1',
+                socialAccountId: null, // Universal rule!
+                name: 'Follow Gate Rule',
+                status: 'active',
+                triggerType: 'comment_keyword',
+                triggerKeywords: ['TOOL'],
+                matchMode: 'contains',
+                actionAutoLike: false,
+                actionPublicReplies: [],
+                actionAiPublicReply: false,
+                actionSendDm: true,
+                actionDmTemplate: 'Unlocked! {link}',
+                actionDmDeliverableUrl: 'https://trimqa.com/tool',
+                requireFollow: true,
+                actionDmAfterFollowTemplate: 'Thanks for following! Link: {link}',
+                actionEnableAiAgent: true,
+            },
+        });
+
+        // Catch-all DM rule also active on project
+        await db.socialEngagementRule.create({
+            data: {
+                id: 'r-dm-greeting',
+                userId: 'u-1',
+                projectId: 'proj-1',
+                socialAccountId: null,
+                name: 'First DM Greeting',
+                status: 'active',
+                triggerType: 'dm_inbound',
+                triggerKeywords: [],
+                matchMode: 'contains',
+                actionAutoLike: false,
+                actionPublicReplies: [],
+                actionAiPublicReply: false,
+                actionSendDm: true,
+                actionDmTemplate: 'Welcome {name}! Ask anything here.',
+                actionEnableAiAgent: true,
+            },
+        });
+
+        setEngagementLlmResolver(async () => ({
+            generate: async () =>
+                JSON.stringify({
+                    reply: 'Our plan is ₹1,499/mo with a 3-day free trial. Want me to send the setup guide?',
+                    qualification: { need: 'pricing info', budget: null, timeline: null, authority: null, fit: 'good', score: 55, stage: 'engaged', reason: 'asked price' },
+                }),
+        }));
+
+        // Step A: Fan is in pending_follow, taps "I've Followed" postback while is_user_follow_business=false -> reminder sent
+        await db.socialInteractionLog.create({
+            data: {
+                id: 'log-pf-1',
+                userId: 'u-1',
+                ruleId: 'r-follow-postback',
+                socialAccountId: 'acc-wh-full',
+                platform: 'instagram',
+                platformCommentId: 'c-pf-1',
+                platformMediaId: 'm-pf-1',
+                recipientId: 'fan-pb-1',
+                recipientHandle: 'fan_pb',
+                status: 'pending_follow',
+                followStatus: 'pending',
+            },
+        });
+
+        let followApiValue = false;
+        fetchMock.restore();
+        fetchMock = new FetchMock((c) => {
+            calls.push({ method: c.method, url: c.url, body: (() => { try { return JSON.parse(String(c.body || '')); } catch { return c.body; } })() });
+            if (c.url.includes('is_user_follow_business')) {
+                return json(200, { id: 'fan-pb-1', username: 'fan_pb', is_user_follow_business: followApiValue });
+            }
+            return json(200, { recipient_id: 'fan-pb-1', message_id: 'msg-ok' });
+        }).install();
+
+        await MetaWebhooksService.handleWebhookEvent({
+            object: 'instagram',
+            entry: [
+                {
+                    id: '1784000888',
+                    time: Math.floor(Date.now() / 1000),
+                    messaging: [
+                        {
+                            sender: { id: 'fan-pb-1' },
+                            recipient: { id: '1784000888' },
+                            timestamp: Date.now(),
+                            postback: { title: "I've Followed", payload: 'CONFIRM_FOLLOW' },
+                        },
+                    ],
+                },
+            ],
+        });
+        assert.ok(
+            calls.some((c) => c.method === 'POST' && JSON.stringify(c.body || '').includes('CONFIRM_FOLLOW')),
+            'Postback with is_user_follow_business=false should send interactive reminder card',
+        );
+
+        // Step B: Fan follows and taps postback again -> Reward DM delivered & pending_follow upgraded
+        followApiValue = true;
+        calls = [];
+        await MetaWebhooksService.handleWebhookEvent({
+            object: 'instagram',
+            entry: [
+                {
+                    id: '1784000888',
+                    time: Math.floor(Date.now() / 1000),
+                    messaging: [
+                        {
+                            sender: { id: 'fan-pb-1' },
+                            recipient: { id: '1784000888' },
+                            timestamp: Date.now() + 5000,
+                            postback: { title: "I've Followed", payload: 'CONFIRM_FOLLOW' },
+                        },
+                    ],
+                },
+            ],
+        });
+        const rewardCall = calls.find((c) => c.method === 'POST' && JSON.stringify(c.body || '').includes('trimqa.com/tool'));
+        assert.ok(rewardCall, 'Postback after follow should deliver reward DM');
+        const pfLog = await db.socialInteractionLog.findUnique({ where: { id: 'log-pf-1' } });
+        assert.equal(pfLog.status, 'success');
+        assert.equal(pfLog.followStatus, 'verified');
+
+        // Step C: New DM user triggers greeting rule once -> 2nd DM falls through duplicate_skipped to AI Inbox Auto-Reply
+        calls = [];
+        await MetaWebhooksService.handleWebhookEvent({
+            object: 'instagram',
+            entry: [
+                {
+                    id: '1784000888',
+                    time: Math.floor(Date.now() / 1000),
+                    messaging: [
+                        {
+                            sender: { id: 'fan-dm-chat' },
+                            recipient: { id: '1784000888' },
+                            timestamp: Date.now(),
+                            message: { mid: 'm-chat-1', text: 'Hey there!' },
+                        },
+                    ],
+                },
+            ],
+        });
+        assert.ok(
+            calls.some((c) => c.method === 'POST' && JSON.stringify(c.body || '').includes('Welcome')),
+            'First DM should trigger dm_inbound greeting rule',
+        );
+
+        calls = [];
+        await MetaWebhooksService.handleWebhookEvent({
+            object: 'instagram',
+            entry: [
+                {
+                    id: '1784000888',
+                    time: Math.floor(Date.now() / 1000),
+                    messaging: [
+                        {
+                            sender: { id: 'fan-dm-chat' },
+                            recipient: { id: '1784000888' },
+                            timestamp: Date.now() + 3000,
+                            message: { mid: 'm-chat-2', text: 'What is the monthly price?' },
+                        },
+                    ],
+                },
+            ],
+        });
+        assert.ok(
+            calls.some((c) => c.method === 'POST' && JSON.stringify(c.body || '').includes('1,499')),
+            'Second DM must fall through duplicate dm_inbound rule to AI Inbox Auto-Reply instead of dying silently',
+        );
+    });
+
+    test('AccountMediaService lists recent videos/posts for YouTube and LinkedIn in addition to IG/FB', async () => {
+        await db.socialAccount.create({
+            data: { id: 'acc-yt-media', userId: 'u-1', platform: 'youtube', platformAccountId: 'UC_test_1', accountName: 'YT Test', isActive: true },
+        });
+        await SocialTokenVault.saveTokens('acc-yt-media', 'u-1', { accessToken: 'yt_tok' } as any);
+
+        await db.socialAccount.create({
+            data: { id: 'acc-li-media', userId: 'u-1', platform: 'linkedin', platformAccountId: 'urn:li:organization:123', accountName: 'LI Test', isActive: true },
+        });
+        await SocialTokenVault.saveTokens('acc-li-media', 'u-1', { accessToken: 'li_tok' } as any);
+
+        fetchMock.restore();
+        fetchMock = new FetchMock((c) => {
+            if (c.url.includes('youtube/v3/channels')) return json(200, { items: [{ contentDetails: { relatedPlaylists: { uploads: 'UU_1' } } }] });
+            if (c.url.includes('youtube/v3/playlistItems')) {
+                return json(200, {
+                    items: [{ contentDetails: { videoId: 'vid_abc' }, snippet: { title: 'My AI Tutorial', publishedAt: '2026-12-27T10:00:00Z', thumbnails: { medium: { url: 'https://i.ytimg.com/vi/vid_abc/mqdefault.jpg' } } } }],
+                    nextPageToken: 'next_yt_2',
+                });
+            }
+            if (c.url.includes('youtube/v3/videos')) return json(200, { items: [{ id: 'vid_abc', statistics: { commentCount: '14' } }] });
+            if (c.url.includes('api.linkedin.com')) {
+                return json(200, { elements: [{ id: 'urn:li:share:999', commentary: 'Launching Trimqa v2', createdAt: 1735296000000 }] });
+            }
+            return json(200, {});
+        }).install();
+
+        const ytPage = await AccountMediaService.listRecentMedia('u-1', 'acc-yt-media');
+        assert.equal(ytPage.items.length, 1);
+        assert.equal(ytPage.items[0].id, 'vid_abc');
+        assert.equal(ytPage.items[0].commentsCount, 14);
+        assert.equal(ytPage.nextCursor, 'next_yt_2');
+
+        const liPage = await AccountMediaService.listRecentMedia('u-1', 'acc-li-media');
+        assert.equal(liPage.items.length, 1);
+        assert.equal(liPage.items[0].id, 'urn:li:share:999');
     });
 }

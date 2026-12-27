@@ -267,18 +267,28 @@ export class MetaWebhooksService {
             for (const account of accounts) {
                 const claim = (id: string) => EngagementRateLimiter.claim(`wh:${account.id}:${id}`, 24 * 3_600_000);
 
-                // 1. Messaging (Messenger / Instagram Direct)
+                // 1. Messaging (Messenger / Instagram Direct messages + interactive Postback button taps)
                 for (const m of Array.isArray(entry.messaging) ? entry.messaging : []) {
-                    if (!m?.message || m.message.is_echo) continue; // our own outbound message
-                    if (!m.message.text && !m.message.attachments) continue;
+                    if (m?.message?.is_echo) continue; // our own outbound message
+                    const isPostback = !m?.message && Boolean(m?.postback);
+                    if (!isPostback && (!m?.message || (!m.message.text && !m.message.attachments))) continue;
                     const senderId = String(m.sender?.id || '');
                     if (!senderId || senderId === platformAccountId) continue;
-                    const mid = m.message.mid ? String(m.message.mid) : undefined;
+                    const mid = m?.message?.mid
+                        ? String(m.message.mid)
+                        : (isPostback ? `pb_${senderId}_${m.timestamp || ''}_${m.postback?.payload || m.postback?.title || ''}` : undefined);
                     if (mid && !(await claim(mid))) {
                         duplicates++;
                         continue;
                     }
-                    const text = m.message.text || '[Media Attachment]';
+                    const rawPostbackText = m?.postback?.payload || m?.postback?.title || '';
+                    const quickReplyPayload = m?.message?.quick_reply?.payload || '';
+                    const text = isPostback
+                        ? String(rawPostbackText || m?.postback?.title || '[Button Tap]')
+                        : (m.message.text || '[Media Attachment]');
+                    const eventText = quickReplyPayload && String(quickReplyPayload).trim() === 'CONFIRM_FOLLOW'
+                        ? 'CONFIRM_FOLLOW'
+                        : text;
                     const ingest = await SocialInboxService.ingestMessage({
                         userId: account.userId,
                         projectId: account.projectId || undefined,
@@ -287,7 +297,7 @@ export class MetaWebhooksService {
                         platformThreadId: senderId,
                         participantName: `User ${senderId.slice(-4)}`,
                         participantHandle: senderId,
-                        messageContent: text,
+                        messageContent: m?.postback?.title ? String(m.postback.title) : text,
                         platformMessageId: mid,
                     }).catch((err: any) => {
                         console.error('[MetaWebhook] DM ingest failed:', err?.message);
@@ -308,7 +318,7 @@ export class MetaWebhooksService {
                         eventType: 'dm',
                         senderId,
                         senderHandle: senderId,
-                        text,
+                        text: eventText,
                         timestamp: toMs(m.timestamp) ?? toMs(entry.time),
                     };
                     // Check if sender has a pending follow-gate interaction awaiting follow verification
@@ -325,18 +335,48 @@ export class MetaWebhooksService {
                         }).catch(() => null)
                         : null;
 
-                    if (pendingFollowLog && pendingFollowLog.rule && pendingFollowLog.rule.status === 'active') {
-                        const resolved = await EngagementDispatcher.resolveFollowGate(pendingFollowLog, event, account).catch((err: any) => {
+                    const pendingRule = pendingFollowLog
+                        ? (pendingFollowLog.rule ||
+                            (pendingFollowLog.ruleId
+                                ? await db.socialEngagementRule
+                                      .findFirst({ where: { id: pendingFollowLog.ruleId, userId: account.userId } })
+                                      .catch(() => null)
+                                : null))
+                        : null;
+
+                    if (pendingFollowLog && pendingRule && pendingRule.status === 'active') {
+                        const resolved = await EngagementDispatcher.resolveFollowGate(
+                            { ...pendingFollowLog, rule: pendingRule },
+                            event,
+                            account,
+                        ).catch((err: any) => {
                             console.error('[MetaWebhook] resolveFollowGate failed:', err?.message);
                             return false;
                         });
                         if (resolved) continue;
                     }
 
-                    const rule = m.message.text ? await EngagementMatcher.findMatchingRule(event).catch(() => null) : null;
-                    if (rule) {
-                        await EngagementDispatcher.executeEngagement(rule, event).catch((err: any) => console.error('[MetaWebhook] DM rule failed:', err?.message));
-                    } else {
+                    // Skip postbacks that aren't resolving a follow gate unless matched by keyword
+                    const excludeRuleIds: string[] = [];
+                    let handledByRule = false;
+                    if (m?.message?.text || m?.postback?.payload) {
+                        while (true) {
+                            const rule = await EngagementMatcher.findMatchingRule(event, { excludeRuleIds }).catch(() => null);
+                            if (!rule) break;
+                            const outcome = await EngagementDispatcher.executeEngagement(rule, event).catch((err: any) => {
+                                console.error('[MetaWebhook] DM rule failed:', err?.message);
+                                return null;
+                            });
+                            if (outcome?.skippedReason === 'duplicate') {
+                                // Already-delivered dm_inbound rule never starves subsequent keyword rules or AI Inbox
+                                excludeRuleIds.push(rule.id);
+                                continue;
+                            }
+                            handledByRule = Boolean(outcome);
+                            break;
+                        }
+                    }
+                    if (!handledByRule) {
                         const conv = (ingest as any).conversation;
                         // The agent itself checks the thread switch and the account's AI inbox mode.
                         if (conv && !conv.isHumanTakeover) {

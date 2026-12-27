@@ -322,10 +322,13 @@ void main() {
     expect(find.text('Leads'), findsWidgets);
     expect(find.text('Network metrics'), findsNothing);
 
-    await tester.tap(find.text('New Automation'));
+    await tester.tap(find.byKey(const Key('engagement.fab.main')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('engagement.fab.commentFunnel')));
     await settle(tester);
     expect(find.text('QUICK TEMPLATES'), findsNothing);
     expect(find.text('Enable AI Multi-Turn Agent'), findsNothing);
+    expect(find.text('Universal (All)'), findsOneWidget);
     expect(find.text('Required Follow'), findsOneWidget);
   });
 }

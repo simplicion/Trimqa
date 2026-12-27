@@ -82,7 +82,14 @@ const DAY = 86_400_000;
  */
 export function planEngagementActions(
     platform: string,
-    rule: { actionAutoLike?: boolean; actionPublicReplies?: string[]; actionEnableAiAgent?: boolean; actionSendDm?: boolean; actionDmTemplate?: string },
+    rule: {
+        actionAutoLike?: boolean;
+        actionPublicReplies?: string[];
+        actionAiPublicReply?: boolean | null;
+        actionEnableAiAgent?: boolean;
+        actionSendDm?: boolean;
+        actionDmTemplate?: string;
+    },
     event: { eventType: string; commentId?: string },
     ctx: PlanContext,
 ): ActionPlanItem[] {
@@ -97,9 +104,13 @@ export function planEngagementActions(
     else if (!event.commentId) out.push({ action: 'like', run: false, skipReason: 'missing_comment_id' });
     else out.push({ action: 'like', run: true });
 
-    // public reply (either manual rotating templates OR AI contextual reply when actionEnableAiAgent is on)
+    // public reply (manual rotating templates, OR explicit AI reply; actionAiPublicReply=false suppresses surprise AI comments)
     const hasManualReplies = Array.isArray(rule.actionPublicReplies) && rule.actionPublicReplies.some((r) => typeof r === 'string' && r.trim().length > 0);
-    if (!hasManualReplies && !rule.actionEnableAiAgent) out.push({ action: 'reply', run: false, skipReason: 'not_configured_on_rule' });
+    const wantsAiReply =
+        rule.actionAiPublicReply !== undefined && rule.actionAiPublicReply !== null
+            ? Boolean(rule.actionAiPublicReply)
+            : Boolean(rule.actionEnableAiAgent);
+    if (!hasManualReplies && !wantsAiReply) out.push({ action: 'reply', run: false, skipReason: 'not_configured_on_rule' });
     else if (!isComment) out.push({ action: 'reply', run: false, skipReason: 'unsupported_on_platform', detail: 'public replies apply to comments' });
     else if (!caps.reply) out.push({ action: 'reply', run: false, skipReason: 'unsupported_on_platform', detail: caps.note });
     else if (!event.commentId) out.push({ action: 'reply', run: false, skipReason: 'missing_comment_id' });

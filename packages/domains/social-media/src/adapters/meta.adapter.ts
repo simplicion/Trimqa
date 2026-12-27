@@ -359,15 +359,70 @@ export class InstagramPublisher implements PlatformPublisher {
 
     /**
      * Sends a direct message to an Instagram user (within active 24-hr messaging window).
+     * Optionally attaches Messenger Generic Template cards with web_url + postback CTA buttons,
+     * falling back cleanly to quick replies and plain text if rejected by the account tier.
      */
     static async sendDirectMessage(
         pageOrAccountId: string,
         recipientId: string,
         messageText: string,
         token: string,
-        quickReplies?: Array<{ title: string; payload?: string }>
+        quickReplies?: Array<{ title: string; payload?: string }>,
+        buttons?: Array<{ title: string; url?: string; payload?: string }>,
     ): Promise<{ recipient_id: string; message_id: string }> {
         requireToken(token, "instagram");
+
+        if (buttons && buttons.length > 0) {
+            const validButtons = buttons
+                .filter((b) => b && b.title && (b.url || b.payload))
+                .slice(0, 3)
+                .map((b) =>
+                    b.url
+                        ? { type: 'web_url', url: b.url, title: b.title.slice(0, 20) }
+                        : { type: 'postback', title: b.title.slice(0, 20), payload: b.payload || 'CONFIRM_FOLLOW' }
+                );
+            if (validButtons.length > 0) {
+                const headline = messageText.split(/\r?\n/)[0]?.trim() || messageText;
+                const templatePayload = {
+                    attachment: {
+                        type: 'template',
+                        payload: {
+                            template_type: 'generic',
+                            elements: [
+                                {
+                                    title: headline.slice(0, 80),
+                                    subtitle: messageText.slice(0, 80),
+                                    buttons: validButtons,
+                                },
+                            ],
+                        },
+                    },
+                };
+                try {
+                    return await graphPost(
+                        'instagram',
+                        `${pageOrAccountId}/messages`,
+                        token,
+                        { recipient: { id: recipientId }, message: templatePayload },
+                        'Instagram direct message card'
+                    );
+                } catch {
+                    if (isInstagramUserToken(token) && pageOrAccountId !== 'me') {
+                        try {
+                            return await graphPost(
+                                'instagram',
+                                'me/messages',
+                                token,
+                                { recipient: { id: recipientId }, message: templatePayload },
+                                'Instagram direct message card'
+                            );
+                        } catch {}
+                    }
+                    // Fall through cleanly to text + quick_replies
+                }
+            }
+        }
+
         const messagePayload: any = { text: messageText };
         if (quickReplies && quickReplies.length > 0) {
             messagePayload.quick_replies = quickReplies.map(qr => ({

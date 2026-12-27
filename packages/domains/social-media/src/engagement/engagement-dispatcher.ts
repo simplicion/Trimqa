@@ -7,6 +7,7 @@ import { InboundEngagementEvent, EngagementExecutionResult } from './types';
 import { EngagementMatcher } from './engagement-matcher';
 import { VAULT_ACCOUNT_SELECT } from '../tenant-scope';
 import { generateWithTimeout, findForbiddenWords, loadBrandForReplies, requireEngagementLlm } from './engagement-ai';
+import { ProjectPausedBillingError, assertProjectActiveForBilling } from '../project-billing-entitlement';
 
 export class EngagementDispatcher {
     private static async loadPostContext(rule: any, event: InboundEngagementEvent): Promise<{ title: string; caption: string }> {
@@ -223,6 +224,20 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             return outcome;
         }
 
+        const effectiveProjectId = rule.projectId || account.projectId || event.projectId;
+        if (effectiveProjectId) {
+            try {
+                await assertProjectActiveForBilling(db, event.userId, effectiveProjectId);
+            } catch (billErr: any) {
+                if (billErr instanceof ProjectPausedBillingError || billErr?.code === 'PROJECT_PAUSED_BILLING') {
+                    outcome.skippedReason = 'project_paused_billing';
+                    outcome.error = billErr.message;
+                    return outcome;
+                }
+                throw billErr;
+            }
+        }
+
         // 2. One DM per user per post (per rule): DB history, then a claim so parallel deliveries cannot both pass.
         if (await EngagementMatcher.isDuplicate(event.userId, rule.id, event.senderId, dedupTarget)) {
             outcome.skippedReason = 'duplicate';
@@ -330,13 +345,17 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                     if (await run('like', () => likeComment(event.platform, account, event.commentId!, token))) outcome.commentLiked = true;
                 } else if (p.action === 'reply') {
                     const hasManualReply = Array.isArray(rule.actionPublicReplies) && rule.actionPublicReplies.some((r: any) => typeof r === 'string' && r.trim().length > 0);
+                    const wantsAiReply =
+                        rule.actionAiPublicReply !== undefined && rule.actionAiPublicReply !== null
+                            ? Boolean(rule.actionAiPublicReply)
+                            : Boolean(rule.actionEnableAiAgent);
                     const text = hasManualReply
                         ? this.pickRotatingPublicReply(rule.actionPublicReplies, event.senderHandle, {
                               event,
                               deliverableUrl: rule.actionDmDeliverableUrl,
                               platform: event.platform,
                           })
-                        : (await this.generateAiContextualMessage('public_reply', rule, event)) || '';
+                        : (wantsAiReply ? (await this.generateAiContextualMessage('public_reply', rule, event)) || '' : '');
                     if (!text) {
                         outcome.actions!.push({ action: 'reply', status: 'skipped', reason: 'no_ai_or_reply_template' });
                     } else if (await run('reply', () => replyToComment(event.platform, account, event.commentId!, text, token, event.mediaId))) {
@@ -372,9 +391,17 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                             const template = rule.actionDmBeforeFollowTemplate || defaultBefore;
                             const text = this.interpolateTemplate(template, event, undefined, account);
                             const quickReplies = [{ title: "I've Followed", payload: 'CONFIRM_FOLLOW' }];
+                            const creatorRaw = (account.username || account.accountName || '').replace(/^@/, '');
+                            const profileLink = event.platform === 'instagram' && creatorRaw
+                                ? `https://instagram.com/${creatorRaw}`
+                                : '';
+                            const buttons = [
+                                ...(profileLink ? [{ title: `Follow @${creatorRaw}`.slice(0, 20), url: profileLink }] : []),
+                                { title: "I've Followed", payload: 'CONFIRM_FOLLOW' },
+                            ];
                             const ok = await run('dm', () =>
                                 event.eventType === 'dm'
-                                    ? sendDirectMessage(event.platform, account, event.senderId, text, token, quickReplies)
+                                    ? sendDirectMessage(event.platform, account, event.senderId, text, token, quickReplies, buttons)
                                     : sendPrivateReply(event.platform, account, event.commentId!, event.senderId, text, token, quickReplies)
                             );
                             if (ok) {
@@ -497,9 +524,14 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
             return false;
         }
 
+        const creatorRaw = (account.username || account.accountName || '').replace(/^@/, '');
+        const profileLink = event.platform === 'instagram' && creatorRaw ? `https://instagram.com/${creatorRaw}` : '';
+
         let isFollowing = await checkUserFollows(account.platform, account, event.senderId, token);
         const textLower = (event.text || '').toLowerCase().trim();
-        const isConfirmationText = /^(done|followed|following|i followed|i'm following|confirm|yes|ok|👍|✅)/i.test(textLower) ||
+        const isConfirmationText =
+            textLower === 'confirm_follow' ||
+            /^(done|followed|following|i followed|i've followed|ive followed|i'm following|confirm|yes|ok|👍|✅)/i.test(textLower) ||
             textLower.includes('followed') ||
             textLower.includes('done');
 
@@ -511,8 +543,12 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                     : (await this.generateAiContextualMessage('dm', rule, event)) || '';
             if (!rewardText) return false;
 
+            const rewardUrl = typeof rule.actionDmDeliverableUrl === 'string' && rule.actionDmDeliverableUrl.startsWith('https://')
+                ? [{ title: 'Open Reward Link', url: rule.actionDmDeliverableUrl.trim() }]
+                : undefined;
+
             try {
-                await sendDirectMessage(account.platform, account, event.senderId, rewardText, token);
+                await sendDirectMessage(account.platform, account, event.senderId, rewardText, token, undefined, rewardUrl);
             } catch (err: any) {
                 console.warn(`[EngagementDispatcher] Failed delivering follow reward: ${err.message}`);
                 return false;
@@ -562,14 +598,22 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
 
             return true;
         } else {
-            // User explicitly not following yet
-            const creatorRaw = (account.username || account.accountName || '').replace(/^@/, '');
-            const profileLink = event.platform === 'instagram' ? `https://instagram.com/${creatorRaw}` : '';
-            const remindText = `Almost there! We noticed you have not followed @${creatorRaw} yet. Please tap here to follow: ${profileLink} and reply 'DONE' once followed to unlock your access.`;
+            // User explicitly not following yet — send clickable Follow URL + I've Followed postback card
+            const remindText = `Almost there! Follow @${creatorRaw || 'our page'} first, then tap "I've Followed" to unlock your link.${profileLink ? ` ${profileLink}` : ''}`;
+            const remindButtons = [
+                ...(profileLink ? [{ title: `Follow @${creatorRaw}`.slice(0, 20), url: profileLink }] : []),
+                { title: "I've Followed", payload: 'CONFIRM_FOLLOW' },
+            ];
             try {
-                await sendDirectMessage(account.platform, account, event.senderId, remindText, token, [
-                    { title: "I've Followed", payload: 'CONFIRM_FOLLOW' },
-                ]);
+                await sendDirectMessage(
+                    account.platform,
+                    account,
+                    event.senderId,
+                    remindText,
+                    token,
+                    [{ title: "I've Followed", payload: 'CONFIRM_FOLLOW' }],
+                    remindButtons,
+                );
             } catch {}
             return true;
         }

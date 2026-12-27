@@ -17,6 +17,7 @@ class EngagementRule {
     this.matchMode = 'contains',
     this.actionAutoLike = false,
     this.actionPublicReplies = const [],
+    this.actionAiPublicReply,
     this.actionSendDm = true,
     required this.actionDmTemplate,
     this.actionDmDeliverableUrl,
@@ -53,6 +54,7 @@ class EngagementRule {
   final String matchMode;
   final bool actionAutoLike;
   final List<String> actionPublicReplies;
+  final bool? actionAiPublicReply;
   final bool actionSendDm;
   final String actionDmTemplate;
   final String? actionDmDeliverableUrl;
@@ -94,6 +96,7 @@ class EngagementRule {
         matchMode: matchMode,
         actionAutoLike: actionAutoLike,
         actionPublicReplies: actionPublicReplies,
+        actionAiPublicReply: actionAiPublicReply,
         actionSendDm: actionSendDm,
         actionDmTemplate: actionDmTemplate,
         actionDmDeliverableUrl: actionDmDeliverableUrl,
@@ -130,6 +133,7 @@ class EngagementRule {
         matchMode: jStrOr(j['matchMode'], 'contains'),
         actionAutoLike: jBool(j['actionAutoLike']),
         actionPublicReplies: jStrList(j['actionPublicReplies']),
+        actionAiPublicReply: j['actionAiPublicReply'] is bool ? j['actionAiPublicReply'] as bool : null,
         actionSendDm: jBool(j['actionSendDm'], true),
         actionDmTemplate: jStrOr(j['actionDmTemplate'], ''),
         actionDmDeliverableUrl: jStr(j['actionDmDeliverableUrl']),
@@ -165,6 +169,7 @@ class EngagementRule {
         'matchMode': matchMode,
         'actionAutoLike': actionAutoLike,
         'actionPublicReplies': actionPublicReplies,
+        if (actionAiPublicReply != null) 'actionAiPublicReply': actionAiPublicReply,
         'actionSendDm': actionSendDm,
         'actionDmTemplate': actionDmTemplate,
         if (actionDmDeliverableUrl != null) 'actionDmDeliverableUrl': actionDmDeliverableUrl,

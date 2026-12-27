@@ -21,6 +21,7 @@ export interface CreateEngagementRuleDTO {
     matchMode?: EngagementMatchMode;
     actionAutoLike?: boolean;
     actionPublicReplies?: string[];
+    actionAiPublicReply?: boolean | null;
     actionSendDm?: boolean;
     actionDmTemplate: string;
     actionDmDeliverableUrl?: string;
@@ -64,7 +65,7 @@ export interface EngagementExecutionResult {
     beforeDmSent?: string;
     followStatus?: 'pending' | 'verified' | 'not_required';
     error?: string;
-    skippedReason?: 'duplicate' | 'inactive' | 'no_match' | 'rate_limited';
+    skippedReason?: 'duplicate' | 'inactive' | 'no_match' | 'rate_limited' | 'project_paused_billing';
     /** Per-action result: sent, skipped (capability / window, with reason) or failed (provider error). */
     actions?: Array<{ action: 'like' | 'reply' | 'dm'; status: 'sent' | 'skipped' | 'failed'; reason?: string }>;
     /** Set when rate limited: the event was stored and will be retried after this delay. */

@@ -75,6 +75,10 @@ model Project {
   deletedAt      DateTime?
   socialServices String[]  @default(["content_calendar", "publishing", "analytics"])
   socialSettings Json?     @default("{\"defaultTimezone\":\"UTC\",\"approvalRequired\":false,\"storageRetentionDays\":30}")
+  extraAccessExpiresAt DateTime?
+  billingSlotType      String    @default("base")
+  billingPausedAt      DateTime?
+  lastPaidSessionId    String?
 
   user                   User                    @relation("UserProjects", fields: [userId], references: [id], onDelete: Cascade)
   contentCalendars       ContentCalendar[]       @relation("ProjectContentCalendars")
@@ -91,6 +95,7 @@ model Project {
   @@index([userId])
   @@index([userId, id])
   @@index([userId, createdAt])
+  @@index([userId, deletedAt, createdAt])
 }
 
 model Milestone {
@@ -527,6 +532,7 @@ model SocialEngagementRule {
   // Actions
   actionAutoLike              Boolean  @default(true)
   actionPublicReplies         String[] @default([])
+  actionAiPublicReply         Boolean? // Explicit control: null = legacy fallback (uses actionEnableAiAgent), false = no AI public replies, true = AI contextual replies
   actionSendDm                Boolean  @default(true)
   actionDmTemplate            String   @db.Text
   actionDmDeliverableUrl      String?
@@ -1065,4 +1071,16 @@ model AuthOtpCode {
 
   @@index([email, purpose, createdAt])
   @@map("auth_otp_codes")
+}
+
+model TrialChannelClaim {
+  id                String   @id @default(uuid())
+  platform          String
+  platformAccountId String
+  firstUserId       String
+  claimedAt         DateTime @default(now())
+
+  @@unique([platform, platformAccountId])
+  @@index([firstUserId])
+  @@map("trial_channel_claims")
 }

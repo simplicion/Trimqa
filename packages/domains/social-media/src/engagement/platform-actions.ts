@@ -112,11 +112,12 @@ export async function sendDirectMessage(
     recipientId: string,
     text: string,
     token: string,
-    quickReplies?: Array<{ title: string; payload?: string }>
+    quickReplies?: Array<{ title: string; payload?: string }>,
+    buttons?: Array<{ title: string; url?: string; payload?: string }>
 ): Promise<void> {
     switch (canonicalEngagementPlatform(platform)) {
         case 'instagram':
-            await InstagramPublisher.sendDirectMessage(resolveInstagramMessagingTarget(account, token), recipientId, text, token, quickReplies);
+            await InstagramPublisher.sendDirectMessage(resolveInstagramMessagingTarget(account, token), recipientId, text, token, quickReplies, buttons);
             return;
         case 'facebook':
             // Never fall back to MESSAGE_TAG=HUMAN_AGENT for automated bot DMs (Meta Platform Policy).

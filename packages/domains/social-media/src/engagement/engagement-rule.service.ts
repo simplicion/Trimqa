@@ -25,6 +25,9 @@ function validateRuleShape(dto: Partial<CreateEngagementRuleDTO> & { status?: st
     if (dto.actionPublicReplies !== undefined && (!Array.isArray(dto.actionPublicReplies) || dto.actionPublicReplies.length > 20 || dto.actionPublicReplies.some((r) => typeof r !== 'string' || r.length > 1000))) {
         throw invalid('actionPublicReplies must be at most 20 strings of at most 1000 characters');
     }
+    if (dto.actionAiPublicReply !== undefined && dto.actionAiPublicReply !== null && typeof dto.actionAiPublicReply !== 'boolean') {
+        throw invalid('actionAiPublicReply must be a boolean or null');
+    }
     if (dto.actionDmTemplate !== undefined && String(dto.actionDmTemplate).length > 1000) throw invalid('actionDmTemplate is limited to 1000 characters');
     if (dto.actionDmBeforeFollowTemplate && String(dto.actionDmBeforeFollowTemplate).length > 1000) throw invalid('actionDmBeforeFollowTemplate is limited to 1000 characters');
     if (dto.actionDmAfterFollowTemplate && String(dto.actionDmAfterFollowTemplate).length > 1000) throw invalid('actionDmAfterFollowTemplate is limited to 1000 characters');
@@ -96,6 +99,7 @@ export class EngagementRuleService {
                 matchMode: dto.matchMode || 'contains',
                 actionAutoLike: dto.actionAutoLike ?? true,
                 actionPublicReplies: dto.actionPublicReplies || [],
+                actionAiPublicReply: dto.actionAiPublicReply !== undefined ? dto.actionAiPublicReply : null,
                 actionSendDm: dto.actionSendDm ?? true,
                 actionDmTemplate: (dto.actionDmTemplate ?? '').trim(),
                 actionDmDeliverableUrl: dto.actionDmDeliverableUrl ?? null,
@@ -248,6 +252,7 @@ export class EngagementRuleService {
                 ...(dto.matchMode ? { matchMode: dto.matchMode } : {}),
                 ...(dto.actionAutoLike !== undefined ? { actionAutoLike: dto.actionAutoLike } : {}),
                 ...(dto.actionPublicReplies !== undefined ? { actionPublicReplies: dto.actionPublicReplies } : {}),
+                ...(dto.actionAiPublicReply !== undefined ? { actionAiPublicReply: dto.actionAiPublicReply } : {}),
                 ...(dto.actionSendDm !== undefined ? { actionSendDm: dto.actionSendDm } : {}),
                 ...(dto.actionDmTemplate !== undefined ? { actionDmTemplate: String(dto.actionDmTemplate).trim() } : {}),
                 ...(dto.actionDmDeliverableUrl !== undefined ? { actionDmDeliverableUrl: dto.actionDmDeliverableUrl } : {}),

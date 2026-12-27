@@ -111,7 +111,7 @@ export class EngagementMatcher {
      */
     static async findMatchingRule(
         event: InboundEngagementEvent,
-        options?: { isSimulation?: boolean; projectId?: string },
+        options?: { isSimulation?: boolean; projectId?: string; excludeRuleIds?: string[] },
     ): Promise<any | null> {
         const db = getDb();
         const isSim = Boolean(options?.isSimulation);
@@ -166,7 +166,9 @@ export class EngagementMatcher {
         const specificity = (r: any) => (r.postId || r.platformMediaId ? 2 : 0) + (r.socialAccountId ? 1 : 0);
         const ordered = [...candidateRules].sort((a: any, b: any) => specificity(b) - specificity(a));
 
+        const excluded = new Set(options?.excludeRuleIds ?? []);
         for (const rule of ordered) {
+            if (excluded.has(rule.id)) continue;
             // In dry-run simulation without an explicit socialAccountId, match by platform when rule is bound to an account.
             if (isSim && !event.socialAccountId && event.platform && rule.socialAccount?.platform) {
                 if (String(rule.socialAccount.platform).toLowerCase() !== String(event.platform).toLowerCase()) {
