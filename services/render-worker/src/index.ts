@@ -21,7 +21,32 @@ const ORPHAN_ACTIVE_GRACE_MS = 90_000;
 const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
 
 let activeJobs = 0;
+const activeJobIds = new Set<string>();
 let shuttingDown = false;
+
+/** Safe update that silently returns { count: 0 } if the job/project was deleted mid-render (avoids P2025 crash). */
+async function safeUpdateJob(jobId: string, data: Record<string, any>): Promise<boolean> {
+    const res = await prisma.videoRenderJob.updateMany({ where: { id: jobId }, data });
+    return Number(res?.count || 0) > 0;
+}
+
+export function isContainerRunningForJob(
+    jobId: string,
+    runningDescriptors: Set<string>,
+    inFlightIds: Set<string> = new Set()
+): boolean {
+    if (inFlightIds.has(jobId)) return true;
+    const prefix10 = `trimqa-render-${jobId.slice(0, 10)}-`;
+    const exact12 = `trimqa-render-${jobId.slice(0, 12)}`;
+    const exactLabel = `job:${jobId}`;
+    if (runningDescriptors.has(exact12) || runningDescriptors.has(exactLabel)) {
+        return true;
+    }
+    for (const desc of runningDescriptors) {
+        if (desc.startsWith(prefix10)) return true;
+    }
+    return false;
+}
 let scheduleTickRef: (() => void) | null = null;
 let redisPubClient: Redis | null = null;
 
@@ -285,6 +310,7 @@ async function claimNextJob(): Promise<any | null> {
 
 async function processJob(job: any): Promise<void> {
     activeJobs++;
+    activeJobIds.add(String(job.id));
     const jobStartMs = Date.now();
     try {
         const account = await prisma.userVideoAgentAccount.findUnique({ where: { id: job.agentAccountId } });
@@ -310,13 +336,11 @@ async function processJob(job: any): Promise<void> {
                     where: { id: job.id },
                     select: { status: true },
                 });
-                return latest?.status === 'CANCELLED';
+                // Abort sandbox cleanly if job was cancelled OR deleted (e.g. project deleted mid-render)
+                return !latest || latest.status === 'CANCELLED';
             },
             onProgress: async (status, progressPercent, progressMessage) => {
-                await prisma.videoRenderJob.update({
-                    where: { id: job.id },
-                    data: { status, progressPercent, progressMessage },
-                });
+                await safeUpdateJob(job.id, { status, progressPercent, progressMessage });
             },
             onUpdatedCredentialBundle: async (encrypted, keyId) => {
                 await prisma.userVideoAgentAccount.update({
@@ -334,27 +358,28 @@ async function processJob(job: any): Promise<void> {
             instBeforeUpdate.transcriptText = out.transcriptText;
         }
 
-        await prisma.videoRenderJob.update({
-            where: { id: job.id },
-            data: {
-                status: 'COMPLETED',
-                progressPercent: 100,
-                progressMessage: 'Your 2D video is ready!',
-                errorCode: null,
-                errorMessage: null,
-                instructions: instBeforeUpdate,
-                outputVideoKey: out.outputVideoKey,
-                outputVideoUrl: out.outputVideoUrl,
-                outputThumbnailKey: out.outputThumbnailKey,
-                outputThumbnailUrl: out.outputThumbnailUrl,
-                sourceBundleKey: out.sourceBundleKey,
-                durationMs: out.durationMs,
-                computeDurationMs: Date.now() - jobStartMs,
-                fileSizeBytes: out.fileSizeBytes,
-                logsSnippet: out.logsSnippet,
-                completedAt: new Date(),
-            },
+        const updated = await safeUpdateJob(job.id, {
+            status: 'COMPLETED',
+            progressPercent: 100,
+            progressMessage: 'Your 2D video is ready!',
+            errorCode: null,
+            errorMessage: null,
+            instructions: instBeforeUpdate,
+            outputVideoKey: out.outputVideoKey,
+            outputVideoUrl: out.outputVideoUrl,
+            outputThumbnailKey: out.outputThumbnailKey,
+            outputThumbnailUrl: out.outputThumbnailUrl,
+            sourceBundleKey: out.sourceBundleKey,
+            durationMs: out.durationMs,
+            computeDurationMs: Date.now() - jobStartMs,
+            fileSizeBytes: out.fileSizeBytes,
+            logsSnippet: out.logsSnippet,
+            completedAt: new Date(),
         });
+        if (!updated) {
+            console.warn(`[render-worker] Job ${job.id} no longer exists in DB (skipped completion update).`);
+            return;
+        }
         await prisma.userVideoAgentAccount.update({
             where: { id: account.id },
             data: {
@@ -473,21 +498,21 @@ async function processJob(job: any): Promise<void> {
                 .catch(() => {});
         }
         console.error(`[render-worker] Job ${job.id} failed (${errorCode}):`, message);
-        await prisma.videoRenderJob.update({
-            where: { id: job.id },
-            data: {
-                status: 'FAILED',
-                errorCode,
-                errorMessage: userErrorMessage.slice(0, 1000),
-                progressMessage,
-                computeDurationMs,
-                logsSnippet,
-                ...(partialBundleKey ? { sourceBundleKey: partialBundleKey } : {}),
-                completedAt: new Date(),
-            },
+        const markedFailed = await safeUpdateJob(job.id, {
+            status: 'FAILED',
+            errorCode,
+            errorMessage: userErrorMessage.slice(0, 1000),
+            progressMessage,
+            computeDurationMs,
+            logsSnippet,
+            ...(partialBundleKey ? { sourceBundleKey: partialBundleKey } : {}),
+            completedAt: new Date(),
         });
-        await notifyBackend(job.id);
+        if (markedFailed) {
+            await notifyBackend(job.id);
+        }
     } finally {
+        activeJobIds.delete(String(job.id));
         activeJobs--;
         scheduleTickRef?.();
     }
@@ -496,11 +521,12 @@ async function processJob(job: any): Promise<void> {
 export async function recoverOrphanedJobsWithDeps(
     db: any,
     listRunningContainers: () => Promise<Set<string>>,
-    options: { graceMs?: number; now?: Date; onRecovered?: () => void } = {}
+    options: { graceMs?: number; now?: Date; inFlightIds?: Set<string>; onRecovered?: () => void } = {}
 ): Promise<number> {
     const now = options.now ?? new Date();
     const graceMs = options.graceMs ?? 0;
-    const runningNames = await listRunningContainers();
+    const inFlightIds = options.inFlightIds ?? new Set<string>();
+    const runningDescriptors = await listRunningContainers();
 
     const stuck = await db.videoRenderJob.findMany({
         where: {
@@ -510,8 +536,7 @@ export async function recoverOrphanedJobsWithDeps(
     });
     let recovered = 0;
     for (const j of stuck) {
-        const cname = `trimqa-render-${String(j.id).slice(0, 12)}`;
-        if (runningNames.has(cname)) continue;
+        if (isContainerRunningForJob(String(j.id), runningDescriptors, inFlightIds)) continue;
         if (graceMs > 0 && j.startedAt && now.getTime() - new Date(j.startedAt).getTime() < graceMs) {
             continue;
         }
@@ -536,20 +561,26 @@ export async function recoverOrphanedJobsWithDeps(
 
 async function listDockerContainerNames(): Promise<Set<string>> {
     return new Promise<Set<string>>((resolve) => {
-        execFile('docker', ['ps', '--format', '{{.Names}}'], { timeout: 5000 }, (err, stdout) => {
-            if (err) {
-                resolve(new Set());
-                return;
+        execFile(
+            'docker',
+            ['ps', '--format', '{{.Names}}\t{{.Label "trimqa.jobId"}}'],
+            { timeout: 5000 },
+            (err, stdout) => {
+                if (err) {
+                    resolve(new Set());
+                    return;
+                }
+                const descriptors = new Set<string>();
+                for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+                    const line = rawLine.trim();
+                    if (!line) continue;
+                    const [name, labelJobId] = line.split('\t');
+                    if (name && name.trim()) descriptors.add(name.trim());
+                    if (labelJobId && labelJobId.trim()) descriptors.add(`job:${labelJobId.trim()}`);
+                }
+                resolve(descriptors);
             }
-            resolve(
-                new Set(
-                    String(stdout || '')
-                        .split(/\r?\n/)
-                        .map((s) => s.trim())
-                        .filter(Boolean)
-                )
-            );
-        });
+        );
     });
 }
 
@@ -557,6 +588,7 @@ async function recoverOrphanedJobs(graceMs = 0): Promise<void> {
     try {
         await recoverOrphanedJobsWithDeps(prisma, listDockerContainerNames, {
             graceMs,
+            inFlightIds: graceMs > 0 ? activeJobIds : new Set<string>(),
             onRecovered: () => scheduleTickRef?.(),
         });
     } catch (err: any) {

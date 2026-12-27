@@ -770,6 +770,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '--rm',
             '--user', `${uid}:${gid}`,
             '--name', containerName,
+            '--label', `trimqa.jobId=${job.id}`,
             '--cpus', SANDBOX_CPUS,
             '--memory', SANDBOX_MEMORY,
             '--shm-size=1g',

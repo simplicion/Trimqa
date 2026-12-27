@@ -34,6 +34,41 @@ function writeProgress(percent, status, message) {
   }
 }
 
+function detectUsesVideoLayers(projectDir) {
+  const pubDir = path.join(projectDir, 'public');
+  try {
+    const stack = [pubDir];
+    while (stack.length > 0) {
+      const d = stack.pop();
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) stack.push(path.join(d, e.name));
+        else if (/\.(mp4|mov|webm|mkv)$/i.test(e.name)) return true;
+      }
+    }
+  } catch {
+    // Ignore missing public dir
+  }
+  const srcDir = path.join(projectDir, 'src');
+  try {
+    const videoRe = /<(?:OffthreadVideo|Video)\b|OffthreadVideo|Html5Video/;
+    const stack = [srcDir];
+    while (stack.length > 0) {
+      const d = stack.pop();
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.name === 'node_modules' || e.name === '.git') continue;
+        const full = path.join(d, e.name);
+        if (e.isDirectory()) stack.push(full);
+        else if (/\.(tsx?|jsx?)$/i.test(e.name)) {
+          try {
+            if (videoRe.test(fs.readFileSync(full, 'utf8'))) return true;
+          } catch {}
+        }
+      }
+    }
+  } catch {}
+  return false;
+}
+
 function detectUsesWebGL(srcDir) {
   const stack = [srcDir];
   const webglRe = /from\s+['"](?:three|@react-three\/|@remotion\/three)|createStudioStage|threeStage|THREE\.WebGLRenderer/;
@@ -83,56 +118,71 @@ async function main() {
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const uses3d = detectUsesWebGL(path.join(PROJECT_DIR, 'src'));
+  const usesVideo = detectUsesVideoLayers(PROJECT_DIR);
   const hasExplicitGl = extraFlags.some((f) => f.startsWith('--gl'));
   const hasExplicitConcurrency = extraFlags.some((f) => f.startsWith('--concurrency'));
+  const hasCacheSize = extraFlags.some((f) => f.startsWith('--offthreadvideo-cache-size-in-bytes'));
   const glFlag = uses3d ? 'swangle' : 'swiftshader';
-  const concurrencyFlag = uses3d ? '2' : '3';
+  // Inside 3.5 GB containers, concurrent Chromium tabs decoding 1080p MP4 layers easily trigger cgroup OOM ("Page crashed!").
+  // Default to concurrency=1 whenever video clips or WebGL are used, and concurrency=2 for pure 2D DOM scenes.
+  const initialConcurrency = (uses3d || usesVideo) ? 1 : 2;
 
   writeProgress(45, 'RENDERING', `Bundling ${uses3d ? '3D WebGL' : '2D motion'} video...`);
 
-  const remotionArgs = [
-    'remotion',
-    'render',
-    entry,
-    comp,
-    RAW_MP4,
-    '--codec=h264',
-    '--pixel-format=yuv420p',
-    ...(hasExplicitGl ? [] : [`--gl=${glFlag}`]),
-    ...(hasExplicitConcurrency ? [] : [`--concurrency=${concurrencyFlag}`]),
-    ...extraFlags,
-  ];
+  const runRemotionAttempt = async (concNum, cacheBytes) => {
+    const remotionArgs = [
+      'remotion',
+      'render',
+      entry,
+      comp,
+      RAW_MP4,
+      '--codec=h264',
+      '--pixel-format=yuv420p',
+      ...(hasExplicitGl ? [] : [`--gl=${glFlag}`]),
+      ...(hasExplicitConcurrency ? [] : [`--concurrency=${concNum}`]),
+      ...(hasCacheSize ? [] : [`--offthreadvideo-cache-size-in-bytes=${cacheBytes}`]),
+      ...extraFlags,
+    ];
 
-  let lastPct = 45;
-  let lastReportAt = 0;
-  const renderCode = await runCommand('npx', remotionArgs, PROJECT_DIR, (chunk) => {
-    process.stdout.write(chunk);
-    const now = Date.now();
-    const bundleMatch = chunk.match(/Bundling\s+(\d+)%/i);
-    if (bundleMatch) {
-      const bPct = Math.min(48, 45 + Math.round((Number(bundleMatch[1]) / 100) * 3));
-      if (bPct > lastPct || now - lastReportAt > 2500) {
-        lastPct = Math.max(lastPct, bPct);
-        lastReportAt = now;
-        writeProgress(lastPct, 'RENDERING', `Bundling composition (${bundleMatch[1]}%)...`);
-      }
-      return;
-    }
-    const frameMatch = chunk.match(/Rendered\s+(\d+)\s*(?:\/|of)\s*(\d+)/i);
-    if (frameMatch) {
-      const done = Number(frameMatch[1]);
-      const total = Number(frameMatch[2]);
-      if (total > 0 && done >= 0 && done <= total) {
-        const pct = Math.min(83, Math.max(49, 49 + Math.round((done / total) * 34)));
-        if (pct > lastPct || now - lastReportAt > 2500) {
-          lastPct = Math.max(lastPct, pct);
+    let lastPct = 45;
+    let lastReportAt = 0;
+    const code = await runCommand('npx', remotionArgs, PROJECT_DIR, (chunk) => {
+      process.stdout.write(chunk);
+      const now = Date.now();
+      const bundleMatch = chunk.match(/Bundling\s+(\d+)%/i);
+      if (bundleMatch) {
+        const bPct = Math.min(48, 45 + Math.round((Number(bundleMatch[1]) / 100) * 3));
+        if (bPct > lastPct || now - lastReportAt > 2500) {
+          lastPct = Math.max(lastPct, bPct);
           lastReportAt = now;
-          const ratio = Math.round((done / total) * 100);
-          writeProgress(lastPct, 'RENDERING', `Rendering video frames: ${done}/${total} (${ratio}%)`);
+          writeProgress(lastPct, 'RENDERING', `Bundling composition (${bundleMatch[1]}%)...`);
+        }
+        return;
+      }
+      const frameMatch = chunk.match(/Rendered\s+(\d+)\s*(?:\/|of)\s*(\d+)/i);
+      if (frameMatch) {
+        const done = Number(frameMatch[1]);
+        const total = Number(frameMatch[2]);
+        if (total > 0 && done >= 0 && done <= total) {
+          const pct = Math.min(83, Math.max(49, 49 + Math.round((done / total) * 34)));
+          if (pct > lastPct || now - lastReportAt > 2500) {
+            lastPct = Math.max(lastPct, pct);
+            lastReportAt = now;
+            const ratio = Math.round((done / total) * 100);
+            writeProgress(lastPct, 'RENDERING', `Rendering video frames: ${done}/${total} (${ratio}%)`);
+          }
         }
       }
-    }
-  });
+    });
+    return code;
+  };
+
+  let renderCode = await runRemotionAttempt(initialConcurrency, 536870912);
+  if ((renderCode !== 0 || !fs.existsSync(RAW_MP4)) && !hasExplicitConcurrency && initialConcurrency > 1) {
+    console.warn('[render-final] Render attempt failed; retrying safely with --concurrency=1 and compact cache...');
+    writeProgress(49, 'RENDERING', 'Retrying render in memory-safe mode...');
+    renderCode = await runRemotionAttempt(1, 268435456);
+  }
 
   if (renderCode !== 0 || !fs.existsSync(RAW_MP4)) {
     console.error(`[render-final] remotion render failed with exit code ${renderCode}`);

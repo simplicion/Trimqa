@@ -321,6 +321,28 @@ test('mid-render quota exhaustion auto-switches within SAME project preserving c
     assert.equal(woke, true);
     assert.equal(jobs.find((j) => j.id === 'job_stuck')?.status, 'FAILED');
     assert.equal(jobs.find((j) => j.id === 'job_fresh')?.status, 'PREPARING_SANDBOX');
+
+    // Regression: timestamped container names (trimqa-render-<10chars>-<ts>), Docker label (job:<id>),
+    // AND active in-flight IDs must NEVER be falsely marked WORKER_INTERRUPTED.
+    jobs.push({ id: '5b939d92-0992-45dd-a22e-347eca44de02', status: 'RENDERING', startedAt: now });
+    jobs.push({ id: 'cd250872-336a-443a-8804-65f8b2e60a71', status: 'PLANNING', startedAt: now });
+    jobs.push({ id: 'in_flight_only_job_1234', status: 'RENDERING', startedAt: now });
+    const activeSet = await recoverOrphanedJobsWithDeps(
+        db,
+        async () => new Set<string>([
+            'trimqa-render-5b939d92-0-my6djzv2',
+            'job:cd250872-336a-443a-8804-65f8b2e60a71',
+        ]),
+        {
+            graceMs: 90_000,
+            now: nowLate,
+            inFlightIds: new Set<string>(['in_flight_only_job_1234']),
+        }
+    );
+    assert.equal(activeSet, 0);
+    assert.equal(jobs.find((j) => j.id === '5b939d92-0992-45dd-a22e-347eca44de02')?.status, 'RENDERING');
+    assert.equal(jobs.find((j) => j.id === 'cd250872-336a-443a-8804-65f8b2e60a71')?.status, 'PLANNING');
+    assert.equal(jobs.find((j) => j.id === 'in_flight_only_job_1234')?.status, 'RENDERING');
 });
 
 test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 free mode needs no API key', async () => {
