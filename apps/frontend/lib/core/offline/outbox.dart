@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
@@ -160,6 +161,24 @@ class Outbox extends ChangeNotifier {
   SyncState state = SyncState.idle;
   DateTime? lastSyncedAt;
   Timer? _timer;
+  int _consecutiveUnreachable = 0;
+
+  static const _deviceChannel = MethodChannel('com.workspace180.socialmanager/device');
+
+  @visibleForTesting
+  static Future<bool?> Function()? platformNetworkConnectedOverride;
+
+  Future<bool?> isOsNetworkConnected() async {
+    final override = platformNetworkConnectedOverride;
+    if (override != null) return override();
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      final res = await _deviceChannel.invokeMethod<bool>('isNetworkConnected');
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
 
   static const maxBackoff = Duration(minutes: 10);
   static const maxAge = Duration(days: 7);
@@ -225,15 +244,46 @@ class Outbox extends ChangeNotifier {
 
   /// Called by the HTTP layer whenever a request did or did not reach the server.
   void reportReachable(bool reachable) {
-    if (reachable == online) return;
-    online = reachable;
-    if (!reachable) {
-      state = SyncState.offline;
-    } else if (state == SyncState.offline) {
-      state = SyncState.idle;
+    if (reachable) {
+      _consecutiveUnreachable = 0;
+      final changed = !online || state == SyncState.offline;
+      online = true;
+      if (state == SyncState.offline) state = SyncState.idle;
+      if (changed) notifyListeners();
+      unawaited(drain());
+      return;
     }
+
+    _consecutiveUnreachable += 1;
+    unawaited(_verifyBeforeMarkingOffline());
+  }
+
+  Future<void> _verifyBeforeMarkingOffline() async {
+    final osConnected = await isOsNetworkConnected();
+    // If OS Wi-Fi / Mobile Data is actually active and we only hit 1 transient failure
+    // (e.g. from background/screen-off socket interruption), keep UI online cleanly.
+    if (osConnected == true && _consecutiveUnreachable < 2) {
+      return;
+    }
+    if (!online && state == SyncState.offline) return;
+    online = false;
+    state = SyncState.offline;
     notifyListeners();
-    if (reachable) unawaited(drain());
+  }
+
+  /// Called immediately when the app returns to foreground (unlock / reopen).
+  /// Clears any stale offline banner on the spot when Android confirms internet is ON,
+  /// then drains pending items cleanly.
+  Future<void> onAppResumed() async {
+    _consecutiveUnreachable = 0;
+    final osConnected = await isOsNetworkConnected();
+    if (osConnected != false) {
+      final changed = !online || state == SyncState.offline;
+      online = true;
+      if (state == SyncState.offline) state = SyncState.idle;
+      if (changed) notifyListeners();
+    }
+    await drain();
   }
 
   /// Actively checks server reachability even when the outbox queue is empty,
@@ -245,6 +295,14 @@ class Outbox extends ChangeNotifier {
       await drain(force: true);
       return true;
     } catch (_) {
+      final osConnected = await isOsNetworkConnected();
+      if (osConnected == false) {
+        _consecutiveUnreachable = 2;
+        online = false;
+        state = SyncState.offline;
+        notifyListeners();
+        return false;
+      }
       reportReachable(false);
       return false;
     }

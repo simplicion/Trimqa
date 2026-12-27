@@ -129,10 +129,13 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      // Re-check subscription / kill-switch and flush queued offline writes.
+    final isForeground = state == AppLifecycleState.resumed;
+    ref.read(apiClientProvider).setAppForeground(isForeground);
+    if (isForeground) {
+      // Immediately clear stale offline banner if OS Wi-Fi/Cellular is active, refresh live state,
+      // and flush any pending writes seamlessly.
+      unawaited(ref.read(outboxProvider).onAppResumed());
       unawaited(ref.read(sessionProvider.notifier).refreshEntitlement());
-      unawaited(ref.read(outboxProvider).drain());
     }
   }
 

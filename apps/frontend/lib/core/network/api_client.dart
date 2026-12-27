@@ -56,6 +56,18 @@ class ApiClient {
   ApiErrorListener? onAccessLocked;
   ReachabilityListener? onReachability;
 
+  bool _isAppForeground = true;
+  DateTime _lastResumedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Updates app foreground/background state so requests aborted while the screen is
+  /// locked or during the brief radio-wake window after unlocking never trigger false offline mode.
+  void setAppForeground(bool foreground) {
+    _isAppForeground = foreground;
+    if (foreground) {
+      _lastResumedAt = DateTime.now();
+    }
+  }
+
   Future<_RefreshOutcome>? _refreshing;
 
   TokenStore get tokens => _tokens;
@@ -305,7 +317,10 @@ class ApiClient {
       onReachability?.call(true);
     } else if (err.type == DioExceptionType.connectionError ||
         err.type == DioExceptionType.connectionTimeout) {
-      onReachability?.call(false);
+      final withinWakeWindow = DateTime.now().difference(_lastResumedAt) < const Duration(seconds: 3);
+      if (_isAppForeground && !withinWakeWindow) {
+        onReachability?.call(false);
+      }
     }
 
     final opts = err.requestOptions;

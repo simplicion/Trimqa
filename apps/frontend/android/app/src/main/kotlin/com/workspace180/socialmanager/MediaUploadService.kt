@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import com.workspace180.social_studio_mobile.R
 import io.flutter.plugin.common.EventChannel
@@ -187,17 +188,45 @@ class MediaUploadService : Service() {
         }
     }
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         ensureChannels()
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Trimqa:MediaUploadWakeLock")?.apply {
+                setReferenceCounted(false)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         if (instance === this) instance = null
         super.onDestroy()
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(60 * 60 * 1000L) // Max 60 min safety cap per batch
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -213,6 +242,7 @@ class MediaUploadService : Service() {
             return START_NOT_STICKY
         }
 
+        acquireWakeLock()
         pool.execute {
             runUploadWorker(specJson)
         }
@@ -579,6 +609,7 @@ class MediaUploadService : Service() {
     }
 
     private fun stopForegroundAndSelf() {
+        releaseWakeLock()
         main.post {
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)

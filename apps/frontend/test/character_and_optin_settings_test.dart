@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dio/dio.dart';
 import 'package:social_studio_mobile/core/network/api_client.dart';
+import 'package:social_studio_mobile/core/offline/outbox.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
@@ -273,4 +275,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('skillsPicker.characterSelector')), findsNothing);
   });
+
+  test('ApiClient ignores background/wake socket aborts and Outbox.onAppResumed clears stale offline state', () async {
+    final reachabilityEvents = <bool>[];
+    final client = ApiClient(
+      baseUrl: 'https://api.test.local',
+      tokens: TokenStore(_MemKv()),
+      onReachability: reachabilityEvents.add,
+      adapter: _ConnErrorAdapter(),
+    );
+
+    // 1) Simulate app locked/backgrounded while an HTTP socket is aborted by Android
+    client.setAppForeground(false);
+    await expectLater(client.get('/api/v1/projects', auth: false), throwsException);
+    expect(reachabilityEvents.contains(false), isFalse);
+
+    // 2) Simulate app unlocked -> within 3-second radio wake window, transient connection error must NOT flash offline
+    client.setAppForeground(true);
+    await expectLater(client.get('/api/v1/projects', auth: false), throwsException);
+    expect(reachabilityEvents.contains(false), isFalse);
+
+    // 3) Outbox clears stale offline flag synchronously on resume when OS reports active network
+    Outbox.platformNetworkConnectedOverride = () async => true;
+    addTearDown(() => Outbox.platformNetworkConnectedOverride = null);
+    final outbox = Outbox(
+      api: client,
+      storage: MemoryOutboxStorage(),
+      currentUserId: () => 'u1',
+    );
+    outbox.online = false;
+    outbox.state = SyncState.offline;
+    await outbox.onAppResumed();
+    expect(outbox.online, isTrue);
+    expect(outbox.state, SyncState.idle);
+  });
+}
+
+class _ConnErrorAdapter implements HttpClientAdapter {
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    throw DioException.connectionError(
+      requestOptions: options,
+      reason: 'Software caused connection abort',
+    );
+  }
 }
