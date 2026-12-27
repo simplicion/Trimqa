@@ -13,63 +13,14 @@ import { SITE } from '../data/site';
         <p class="footer-blurb">
           Mobile AI 2D video studio, teleprompter camera, Whisper captions, and social publishing across 2 isolated creator projects.
         </p>
-        <div class="action-row">
-          <a
-            class="btn btn--secondary btn--sm"
-            href={SITE.playStoreUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Get Trimqa on Google Play
-          </a>
-        </div>
-        <div class="footer-badges">
-          <a
-            class="fazier-badge-link fazier-badge-link--footer"
-            href="https://fazier.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Launched on Fazier"
-          >
-            <img
-              src="https://fazier.com/api/v1/public/badges/launch_badges.svg?badge_type=launched&theme=light"
-              width="120"
-              height="51"
-              alt="Fazier badge"
-              loading="lazy"
-            />
-          </a>
-          <a
-            class="tinylaunch-badge-link tinylaunch-badge-link--footer"
-            href="https://tinylaunch.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Launching soon on TinyLaunch"
-          >
-            <img
-              src="https://tinylaunch.com/tinylaunch_badge_launching_soon.svg"
-              width="202"
-              height="61"
-              alt="TinyLaunch Badge"
-              loading="lazy"
-            />
-          </a>
-          <a
-            class="smollaunch-badge-link smollaunch-badge-link--footer"
-            href="https://smollaunch.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Trimqa — Featured on Smol Launch"
-          >
-            <img
-              src="https://smollaunch.com/badges/featured.svg"
-              alt="Trimqa — Featured on Smol Launch"
-              loading="lazy"
-              width="250"
-              height="60"
-            />
-          </a>
-        </div>
+        <a
+          class="btn btn--primary btn--sm"
+          href={SITE.playStoreUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Get Trimqa on Google Play
+        </a>
       </div>
 
       <div class="footer-col">
@@ -106,6 +57,57 @@ import { SITE } from '../data/site';
           <li><a href="/terms">Terms of Service</a></li>
           <li><a href="/sitemap-index.xml">Sitemap</a></li>
         </ul>
+      </div>
+    </div>
+
+    <div class="footer-launch-bar" aria-label="Featured creator launch platforms">
+      <span class="footer-launch-bar__label">Launching &amp; Featured On</span>
+      <div class="launch-badges">
+        <a
+          class="fazier-badge-link"
+          href="https://fazier.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Launched on Fazier"
+        >
+          <img
+            src="https://fazier.com/api/v1/public/badges/launch_badges.svg?badge_type=launched&theme=light"
+            width="103"
+            height="44"
+            alt="Fazier badge"
+            loading="lazy"
+          />
+        </a>
+        <a
+          class="tinylaunch-badge-link"
+          href="https://tinylaunch.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Launching soon on TinyLaunch"
+        >
+          <img
+            src="https://tinylaunch.com/tinylaunch_badge_launching_soon.svg"
+            width="145"
+            height="44"
+            alt="TinyLaunch Badge"
+            loading="lazy"
+          />
+        </a>
+        <a
+          class="smollaunch-badge-link"
+          href="https://smollaunch.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Trimqa — Featured on Smol Launch"
+        >
+          <img
+            src="https://smollaunch.com/badges/featured.svg"
+            alt="Trimqa — Featured on Smol Launch"
+            loading="lazy"
+            width="183"
+            height="44"
+          />
+        </a>
       </div>
     </div>
 
