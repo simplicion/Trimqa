@@ -2,6 +2,7 @@ import { prisma, requestContext } from '@workspace/db';
 import { BrandVoiceService } from './brand-voice.service';
 import { getDb } from './publishing/http';
 import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, requireUserId } from './tenant-scope';
+import { assertProjectActiveForBilling } from './project-billing-entitlement';
 
 export interface IngestMessageDTO {
     socialAccountId: string;
@@ -92,6 +93,16 @@ export class SocialInboxService {
      */
     static async sendMessage(conversationId: string, content: string, senderType: 'agent' | 'ai_bot' = 'agent', userIdArg?: string) {
         const userId = requireUserId(userIdArg || (requestContext.getStore()?.userId as string));
+        const db = getDb();
+        if (typeof db.socialConversation?.findFirst === 'function') {
+            const conv = await db.socialConversation.findFirst({
+                where: { id: conversationId, userId },
+                select: { id: true, projectId: true },
+            });
+            if (conv?.projectId) {
+                await assertProjectActiveForBilling(db, userId, conv.projectId);
+            }
+        }
         const { sendToConversation } = require('./engagement/conversation-sender');
         const r = await sendToConversation(userId, conversationId, content, senderType === 'ai_bot' ? 'ai_bot' : 'agent');
         if (r.status === 'rate_limited') {
@@ -761,40 +772,26 @@ async function dispatchSyncedInboundDm(params: {
     senderName: string;
     text: string;
 }): Promise<void> {
-    const db = getDb();
     const { EngagementDispatcher } = require('./engagement/engagement-dispatcher');
-    const { EngagementMatcher } = require('./engagement/engagement-matcher');
-    const { AiEngagementAgent } = require('./engagement/ai-engagement-agent');
     const { userId, account, conversation, senderId, senderHandle, senderName, text } = params;
-    const dmEvent = {
+    await EngagementDispatcher.dispatchInboundDmCascade({
         userId,
-        socialAccountId: account.id,
-        platform: account.platform,
-        eventType: 'dm' as const,
-        senderId,
-        senderHandle,
-        senderName,
-        text,
-        timestamp: Date.now(),
-    };
-
-    const pendingFollow = await db.socialInteractionLog.findFirst({
-        where: { userId, platform: account.platform, recipientId: senderId, status: 'pending_follow' },
-        orderBy: { createdAt: 'desc' },
+        account,
+        conversation,
+        event: {
+            userId,
+            projectId: account.projectId || undefined,
+            socialAccountId: account.id,
+            platform: account.platform,
+            eventType: 'dm' as const,
+            senderId,
+            senderHandle,
+            senderName,
+            text,
+            timestamp: Date.now(),
+        },
+        rawTextForAi: text,
+        allowRuleMatching: true,
     });
-    if (pendingFollow) {
-        const resolved = await EngagementDispatcher.resolveFollowGate(pendingFollow, dmEvent, account);
-        if (resolved) return;
-    }
-
-    const dmRule = await EngagementMatcher.findMatchingRule(dmEvent);
-    if (dmRule) {
-        await EngagementDispatcher.executeEngagement(dmRule, dmEvent);
-        return;
-    }
-
-    if (account.aiInboxMode && account.aiInboxMode !== 'off') {
-        await AiEngagementAgent.handleIncomingDm(conversation.id, text, userId);
-    }
 }
 

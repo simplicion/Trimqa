@@ -97,10 +97,11 @@ export class LinkedInCommentPoller {
                     targetAccounts.set(rule.socialAccount.id, rule.socialAccount);
                 }
             } else {
-                // Global rule: find all active LinkedIn accounts for this user
+                // Global rule: find active LinkedIn accounts for this user (scoped to project when set)
                 const liAccounts = await db.socialAccount.findMany({
                     where: {
                         userId: rule.userId,
+                        ...(rule.projectId ? { projectId: rule.projectId } : {}),
                         platform: 'linkedin',
                         isActive: true,
                         reauthRequired: false,
@@ -133,15 +134,21 @@ export class LinkedInCommentPoller {
                 }
 
                 // Collect target post URNs
-                // A) Posts specified in rules for this account
+                // A) Posts specified in rules for this account (strictly project-scoped)
                 const accountRules = activeRules.filter(
-                    (r: any) => r.userId === account.userId && (r.socialAccountId === null || r.socialAccountId === account.id)
+                    (r: any) =>
+                        r.userId === account.userId &&
+                        (!r.projectId || !account.projectId || r.projectId === account.projectId) &&
+                        (r.socialAccountId === null || r.socialAccountId === account.id)
                 );
 
                 const postUrnsToPoll = new Set<string>();
 
                 for (const rule of accountRules) {
-                    if (rule.postId) {
+                    if (rule.platformMediaId) {
+                        const urn = extractLinkedInUrn(rule.platformMediaId) || String(rule.platformMediaId);
+                        if (urn) postUrnsToPoll.add(urn);
+                    } else if (rule.postId) {
                         // Check if rule.postId is already a URN or linked post ID
                         const targetUrn = extractLinkedInUrn(rule.postId);
                         if (targetUrn) {
@@ -165,7 +172,7 @@ export class LinkedInCommentPoller {
                 }
 
                 // B) If any rule has postId == null (all posts), fetch recently published LinkedIn posts (last 14 days)
-                const hasGlobalPostRule = accountRules.some((r: any) => !r.postId);
+                const hasGlobalPostRule = accountRules.some((r: any) => !r.postId && !r.platformMediaId);
                 if (hasGlobalPostRule) {
                     const recentPublishedVariants = await db.socialPostVariant.findMany({
                         where: {
@@ -183,6 +190,13 @@ export class LinkedInCommentPoller {
 
                     for (const v of recentPublishedVariants) {
                         const urn = extractLinkedInUrn(v.externalId) || extractLinkedInUrn(v.externalUrl);
+                        if (urn) postUrnsToPoll.add(urn);
+                    }
+
+                    // Also discover recent native LinkedIn posts for universal rules on external posts
+                    const liveLiPosts = await LinkedInAdapter.fetchPosts(account.platformAccountId, token, 8).catch(() => []);
+                    for (const lp of liveLiPosts) {
+                        const urn = extractLinkedInUrn(lp?.id || lp?.urn);
                         if (urn) postUrnsToPoll.add(urn);
                     }
                 }
@@ -242,6 +256,7 @@ export class LinkedInCommentPoller {
                             // 5. Build inbound engagement event and evaluate against active rules
                             const event: InboundEngagementEvent = {
                                 userId: account.userId,
+                                projectId: account.projectId || undefined,
                                 socialAccountId: account.id,
                                 platform: 'linkedin',
                                 eventType: 'comment',

@@ -321,68 +321,17 @@ export class MetaWebhooksService {
                         text: eventText,
                         timestamp: toMs(m.timestamp) ?? toMs(entry.time),
                     };
-                    // Check if sender has a pending follow-gate interaction awaiting follow verification
-                    const pendingFollowLog = db.socialInteractionLog?.findFirst
-                        ? await db.socialInteractionLog.findFirst({
-                            where: {
-                                userId: account.userId,
-                                socialAccountId: account.id,
-                                recipientId: senderId,
-                                status: 'pending_follow',
-                            },
-                            include: { rule: true },
-                            orderBy: { createdAt: 'desc' },
-                        }).catch(() => null)
-                        : null;
-
-                    const pendingRule = pendingFollowLog
-                        ? (pendingFollowLog.rule ||
-                            (pendingFollowLog.ruleId
-                                ? await db.socialEngagementRule
-                                      .findFirst({ where: { id: pendingFollowLog.ruleId, userId: account.userId } })
-                                      .catch(() => null)
-                                : null))
-                        : null;
-
-                    if (pendingFollowLog && pendingRule && pendingRule.status === 'active') {
-                        const resolved = await EngagementDispatcher.resolveFollowGate(
-                            { ...pendingFollowLog, rule: pendingRule },
-                            event,
-                            account,
-                        ).catch((err: any) => {
-                            console.error('[MetaWebhook] resolveFollowGate failed:', err?.message);
-                            return false;
-                        });
-                        if (resolved) continue;
-                    }
-
-                    // Skip postbacks that aren't resolving a follow gate unless matched by keyword
-                    const excludeRuleIds: string[] = [];
-                    let handledByRule = false;
-                    if (m?.message?.text || m?.postback?.payload) {
-                        while (true) {
-                            const rule = await EngagementMatcher.findMatchingRule(event, { excludeRuleIds }).catch(() => null);
-                            if (!rule) break;
-                            const outcome = await EngagementDispatcher.executeEngagement(rule, event).catch((err: any) => {
-                                console.error('[MetaWebhook] DM rule failed:', err?.message);
-                                return null;
-                            });
-                            if (outcome?.skippedReason === 'duplicate') {
-                                // Already-delivered dm_inbound rule never starves subsequent keyword rules or AI Inbox
-                                excludeRuleIds.push(rule.id);
-                                continue;
-                            }
-                            handledByRule = Boolean(outcome);
-                            break;
-                        }
-                    }
-                    if (!handledByRule) {
-                        const conv = (ingest as any).conversation;
-                        // The agent itself checks the thread switch and the account's AI inbox mode.
-                        if (conv && !conv.isHumanTakeover) {
-                            const r = await AiEngagementAgent.handleIncomingDm(conv.id, text, account.userId).catch((err: any) => ({ error: err?.message } as any));
-                            if (r?.error) console.warn(`[MetaWebhook] AI agent did not reply (${r.errorCode || 'error'}): ${r.error}`);
-                        }
+                    const conv = (ingest as any).conversation;
+                    const res = await EngagementDispatcher.dispatchInboundDmCascade({
+                        userId: account.userId,
+                        account,
+                        conversation: conv,
+                        event,
+                        rawTextForAi: text,
+                        allowRuleMatching: Boolean(m?.message?.text || m?.postback?.payload),
+                    });
+                    if (res.stage === 'ai_inbox' && res.error) {
+                        console.warn(`[MetaWebhook] AI agent did not reply: ${res.error}`);
                     }
                 }
 

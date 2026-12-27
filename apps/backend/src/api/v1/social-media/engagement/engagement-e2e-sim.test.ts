@@ -668,4 +668,123 @@ function describeOrTest() {
         assert.equal(liPage.items.length, 1);
         assert.equal(liPage.items[0].id, 'urn:li:share:999');
     });
+
+    test('Universal rule stays strictly isolated by projectId & followReminderSent prevents reminder spam loops', async () => {
+        await db.socialAccount.create({
+            data: { id: 'acc-proj-a', userId: 'u-1', projectId: 'proj-A', platform: 'instagram', platformAccountId: 'ig_a', accountName: 'A', username: 'brand_a', isActive: true },
+        });
+        await db.socialAccount.create({
+            data: { id: 'acc-proj-b', userId: 'u-1', projectId: 'proj-B', platform: 'instagram', platformAccountId: 'ig_b', accountName: 'B', username: 'brand_b', isActive: true },
+        });
+        await SocialTokenVault.saveTokens('acc-proj-a', 'u-1', { accessToken: 'tok_a' } as any);
+        await SocialTokenVault.saveTokens('acc-proj-b', 'u-1', { accessToken: 'tok_b' } as any);
+
+        await db.socialEngagementRule.create({
+            data: {
+                id: 'r-univ-a',
+                userId: 'u-1',
+                projectId: 'proj-A',
+                socialAccountId: null, // Universal in Project A only!
+                name: 'Proj A Universal',
+                status: 'active',
+                triggerType: 'comment_keyword',
+                triggerKeywords: ['SECRET'],
+                matchMode: 'contains',
+                actionAutoLike: false,
+                actionPublicReplies: [],
+                actionAiPublicReply: false,
+                actionSendDm: true,
+                actionDmTemplate: 'A reward',
+                actionEnableAiAgent: false,
+            },
+        });
+
+        const matchOnB = await EngagementMatcher.findMatchingRule({
+            userId: 'u-1',
+            projectId: 'proj-B',
+            socialAccountId: 'acc-proj-b',
+            platform: 'instagram',
+            eventType: 'comment',
+            commentId: 'c-cross-1',
+            mediaId: 'm-cross-1',
+            senderId: 'fan-x',
+            senderHandle: 'fan_x',
+            text: 'SECRET',
+        });
+        assert.equal(matchOnB, null, 'Universal rule from Project A must never match Project B');
+
+        const matchOnA = await EngagementMatcher.findMatchingRule({
+            userId: 'u-1',
+            projectId: 'proj-A',
+            socialAccountId: 'acc-proj-a',
+            platform: 'instagram',
+            eventType: 'comment',
+            commentId: 'c-own-1',
+            mediaId: 'm-own-1',
+            senderId: 'fan-x',
+            senderHandle: 'fan_x',
+            text: 'SECRET',
+        });
+        assert.equal(matchOnA?.id, 'r-univ-a', 'Universal rule from Project A matches Project A');
+
+        // Anti-spam follow reminder guard: non-confirmation follow-up question after already reminded returns false cleanly
+        await db.socialEngagementRule.create({
+            data: {
+                id: 'r-fg-cap',
+                userId: 'u-1',
+                projectId: 'proj-A',
+                socialAccountId: 'acc-proj-a',
+                name: 'FG Cap',
+                status: 'active',
+                triggerType: 'comment_keyword',
+                triggerKeywords: ['PDF'],
+                actionSendDm: true,
+                actionDmTemplate: 'Here PDF',
+                requireFollow: true,
+            },
+        });
+        await db.socialInteractionLog.create({
+            data: {
+                id: 'log-cap-1',
+                userId: 'u-1',
+                ruleId: 'r-fg-cap',
+                socialAccountId: 'acc-proj-a',
+                platform: 'instagram',
+                recipientId: 'fan-cap',
+                recipientHandle: 'fan_cap',
+                status: 'pending_follow',
+                followStatus: 'pending',
+                payload: { followReminderSent: true },
+            },
+        });
+
+        fetchMock.restore();
+        fetchMock = new FetchMock((c) => {
+            calls.push({ method: c.method, url: c.url, body: c.body });
+            if (c.url.includes('is_user_follow_business')) {
+                return json(200, { id: 'fan-cap', is_user_follow_business: false });
+            }
+            return json(200, { recipient_id: 'fan-cap', message_id: 'm1' });
+        }).install();
+
+        const accA = await db.socialAccount.findUnique({ where: { id: 'acc-proj-a' } });
+        const pendingLog = await db.socialInteractionLog.findUnique({ where: { id: 'log-cap-1' } });
+        calls = [];
+        const skippedSecondReminder = await EngagementDispatcher.resolveFollowGate(
+            pendingLog,
+            {
+                userId: 'u-1',
+                projectId: 'proj-A',
+                socialAccountId: 'acc-proj-a',
+                platform: 'instagram',
+                eventType: 'dm',
+                senderId: 'fan-cap',
+                senderHandle: 'fan_cap',
+                text: 'Wait what time is the webinar?',
+            },
+            accA,
+        );
+        assert.equal(skippedSecondReminder, false, 'Repeated non-confirmation question should not re-spam follow reminder');
+        assert.equal(calls.some((c) => c.method === 'POST'), false);
+    });
 }

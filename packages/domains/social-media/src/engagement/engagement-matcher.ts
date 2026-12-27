@@ -118,6 +118,7 @@ export class EngagementMatcher {
         const eventType = event.eventType || 'comment';
         const expectedTriggerType: EngagementTriggerType = eventType === 'dm' ? 'dm_inbound' : 'comment_keyword';
 
+        const effectiveProjectId = options?.projectId ?? event.projectId;
         const where: any = {
             userId: event.userId,
             status: 'active',
@@ -131,6 +132,9 @@ export class EngagementMatcher {
         }
         if (!isSim) {
             where.AND = [
+                ...(effectiveProjectId
+                    ? [{ OR: [{ projectId: effectiveProjectId }, { projectId: null }] }]
+                    : []),
                 {
                     OR: [
                         { socialAccountId: null },
@@ -146,9 +150,14 @@ export class EngagementMatcher {
                     ],
                 },
             ];
-        } else if (event.socialAccountId) {
+        } else if (event.socialAccountId || effectiveProjectId) {
             where.AND = [
-                { OR: [{ socialAccountId: null }, { socialAccountId: event.socialAccountId }] },
+                ...(effectiveProjectId
+                    ? [{ OR: [{ projectId: effectiveProjectId }, { projectId: null }] }]
+                    : []),
+                ...(event.socialAccountId
+                    ? [{ OR: [{ socialAccountId: null }, { socialAccountId: event.socialAccountId }] }]
+                    : []),
             ];
         }
 
@@ -169,6 +178,11 @@ export class EngagementMatcher {
         const excluded = new Set(options?.excludeRuleIds ?? []);
         for (const rule of ordered) {
             if (excluded.has(rule.id)) continue;
+
+            // Strict project isolation: a rule scoped to Project A must never execute on Project B events.
+            if (effectiveProjectId && rule.projectId && rule.projectId !== effectiveProjectId) {
+                continue;
+            }
             // In dry-run simulation without an explicit socialAccountId, match by platform when rule is bound to an account.
             if (isSim && !event.socialAccountId && event.platform && rule.socialAccount?.platform) {
                 if (String(rule.socialAccount.platform).toLowerCase() !== String(event.platform).toLowerCase()) {

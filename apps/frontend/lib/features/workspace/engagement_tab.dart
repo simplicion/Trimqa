@@ -479,7 +479,9 @@ class _RuleCard extends ConsumerWidget {
 
   String _formatTriggerLabel() {
     if (rule.triggerType == 'comment_any') return 'Any Comment';
-    if (rule.triggerType == 'dm_inbound') return 'Inbound DM';
+    if (rule.triggerType == 'dm_inbound') {
+      return rule.triggerKeywords.isNotEmpty ? 'DM Keyword' : 'DM Greeting';
+    }
     return 'Keyword Match';
   }
 
@@ -590,7 +592,7 @@ class _RuleCard extends ConsumerWidget {
                   ),
                 ],
               ),
-              if (isSpecificPost || (rule.triggerType == 'comment_keyword' && rule.triggerKeywords.isNotEmpty)) ...[
+              if (isSpecificPost || rule.triggerKeywords.isNotEmpty) ...[
                 const SizedBox(height: 5),
                 Row(
                   children: [
@@ -623,9 +625,9 @@ class _RuleCard extends ConsumerWidget {
                           ),
                         ),
                       ),
-                    if (isSpecificPost && rule.triggerType == 'comment_keyword' && rule.triggerKeywords.isNotEmpty)
+                    if (isSpecificPost && rule.triggerKeywords.isNotEmpty)
                       Text(' · ', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-                    if (rule.triggerType == 'comment_keyword' && rule.triggerKeywords.isNotEmpty)
+                    if (rule.triggerKeywords.isNotEmpty)
                       Flexible(
                         child: Text(
                           rule.triggerKeywords.take(3).map((k) => '#$k').join(' '),

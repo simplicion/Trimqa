@@ -124,4 +124,33 @@ void main() {
     expect(sent['actionAiPublicReply'], isFalse);
     expect(sent['requireFollow'], isTrue);
   });
+
+  appTest('Engage rule cards display Universal (All Channels) & DM Keyword pills cleanly', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/engagement/rules', {
+        'success': true,
+        'rules': [
+          {
+            'id': 'r_dm_card',
+            'userId': 'u1',
+            'projectId': 'p1',
+            'socialAccountId': null,
+            'name': 'Pricing DM Keyword',
+            'status': 'active',
+            'triggerType': 'dm_inbound',
+            'triggerKeywords': ['PRICE', 'DEMO'],
+            'actionSendDm': true,
+            'actionDmTemplate': 'Plans start at ₹1499',
+            'totalDmsSent': 4,
+            'totalCommentReplies': 0,
+            'totalLiked': 0,
+          },
+        ],
+      });
+
+    await pumpApp(tester, b, location: '/projects/p1/engagement');
+    expect(find.text('Pricing DM Keyword'), findsOneWidget);
+    expect(find.text('Universal (All Channels) · DM Keyword'), findsOneWidget);
+    expect(find.text('#PRICE #DEMO'), findsOneWidget);
+  });
 }

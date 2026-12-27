@@ -598,7 +598,12 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
 
             return true;
         } else {
-            // User explicitly not following yet — send clickable Follow URL + I've Followed postback card
+            // Avoid spamming follow reminder on repeated unrelated questions unless user explicitly taps/types confirmation
+            const existingPayload = (pendingLog.payload && typeof pendingLog.payload === 'object') ? pendingLog.payload : {};
+            const alreadyReminded = Boolean((existingPayload as any).followReminderSent);
+            if (alreadyReminded && !isConfirmationText) {
+                return false;
+            }
             const remindText = `Almost there! Follow @${creatorRaw || 'our page'} first, then tap "I've Followed" to unlock your link.${profileLink ? ` ${profileLink}` : ''}`;
             const remindButtons = [
                 ...(profileLink ? [{ title: `Follow @${creatorRaw}`.slice(0, 20), url: profileLink }] : []),
@@ -614,9 +619,96 @@ ${link ? `DELIVERABLE LINK TO INCLUDE EXACTLY ONCE: ${link}\n` : ''}Rules: 1-3 s
                     [{ title: "I've Followed", payload: 'CONFIRM_FOLLOW' }],
                     remindButtons,
                 );
+                await db.socialInteractionLog
+                    .updateMany({
+                        where: { id: pendingLog.id },
+                        data: { payload: { ...existingPayload, followReminderSent: true } },
+                    })
+                    .catch(() => null);
             } catch {}
             return true;
         }
+    }
+
+    /**
+     * Unified inbound DM dispatch cascade shared by real-time webhooks and Inbox sync polling:
+     * 1) Active `pending_follow` verification/reminder
+     * 2) Matching `dm_inbound` rules (skipping `duplicate` ones so catch-all rules never starve follow-ups)
+     * 3) Conversational AI Inbox Auto-Reply (`AiEngagementAgent.handleIncomingDm`)
+     */
+    static async dispatchInboundDmCascade(params: {
+        userId: string;
+        account: any;
+        conversation: any;
+        event: InboundEngagementEvent;
+        rawTextForAi: string;
+        allowRuleMatching?: boolean;
+    }): Promise<{ stage: 'follow_gate' | 'rule' | 'ai_inbox' | 'ignored'; error?: string }> {
+        const db = getDb();
+        const { userId, account, conversation, event, rawTextForAi, allowRuleMatching = true } = params;
+
+        const pendingFollowLog = db.socialInteractionLog?.findFirst
+            ? await db.socialInteractionLog
+                  .findFirst({
+                      where: {
+                          userId,
+                          socialAccountId: account.id,
+                          recipientId: event.senderId,
+                          status: 'pending_follow',
+                      },
+                      include: { rule: true },
+                      orderBy: { createdAt: 'desc' },
+                  })
+                  .catch(() => null)
+            : null;
+
+        const pendingRule = pendingFollowLog
+            ? (pendingFollowLog.rule ||
+                  (pendingFollowLog.ruleId
+                      ? await db.socialEngagementRule
+                            .findFirst({ where: { id: pendingFollowLog.ruleId, userId } })
+                            .catch(() => null)
+                      : null))
+            : null;
+
+        if (pendingFollowLog && pendingRule && pendingRule.status === 'active') {
+            const resolved = await this.resolveFollowGate(
+                { ...pendingFollowLog, rule: pendingRule },
+                event,
+                account,
+            ).catch((err: any) => {
+                console.error('[EngagementDispatcher] resolveFollowGate failed:', err?.message);
+                return false;
+            });
+            if (resolved) return { stage: 'follow_gate' };
+        }
+
+        if (allowRuleMatching) {
+            const excludeRuleIds: string[] = [];
+            while (true) {
+                const rule = await EngagementMatcher.findMatchingRule(event, { excludeRuleIds }).catch(() => null);
+                if (!rule) break;
+                const outcome = await this.executeEngagement(rule, event).catch((err: any) => {
+                    console.error('[EngagementDispatcher] DM rule failed:', err?.message);
+                    return null;
+                });
+                if (outcome?.skippedReason === 'duplicate') {
+                    excludeRuleIds.push(rule.id);
+                    continue;
+                }
+                if (outcome) return { stage: 'rule' };
+                break;
+            }
+        }
+
+        if (conversation && !conversation.isHumanTakeover) {
+            const { AiEngagementAgent } = require('./ai-engagement-agent');
+            const r = await AiEngagementAgent.handleIncomingDm(conversation.id, rawTextForAi, userId).catch((err: any) => ({
+                error: err?.message,
+            }));
+            return { stage: 'ai_inbox', error: r?.error };
+        }
+        return { stage: 'ignored' };
     }
 
     static async retryDeferred(opts: { limit?: number } = {}): Promise<{ retried: number }> {

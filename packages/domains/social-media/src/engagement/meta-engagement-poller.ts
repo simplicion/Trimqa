@@ -71,6 +71,7 @@ export class MetaEngagementPoller {
                 const userAccounts = await db.socialAccount.findMany({
                     where: {
                         userId: rule.userId,
+                        ...(rule.projectId ? { projectId: rule.projectId } : {}),
                         platform: { in: ['instagram', 'facebook', 'youtube'] },
                         isActive: true,
                         reauthRequired: false,
@@ -103,7 +104,10 @@ export class MetaEngagementPoller {
 
             try {
                 const accountRules = activeRules.filter(
-                    (r: any) => r.userId === account.userId && (r.socialAccountId === null || r.socialAccountId === account.id),
+                    (r: any) =>
+                        r.userId === account.userId &&
+                        (!r.projectId || !account.projectId || r.projectId === account.projectId) &&
+                        (r.socialAccountId === null || r.socialAccountId === account.id),
                 );
                 const mediaIds = new Set<string>();
                 const ruleByMedia = new Map<string, string>(); // platformMediaId -> postId
@@ -160,6 +164,26 @@ export class MetaEngagementPoller {
                         for (const m of Array.isArray(listBody?.data) ? listBody.data : []) {
                             if (m?.id) mediaIds.add(String(m.id));
                         }
+                    } else if (platform === 'youtube') {
+                        const chRes = await providerFetch(
+                            'youtube',
+                            'https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true',
+                            { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 10_000 },
+                        );
+                        const chBody = await readBody(chRes);
+                        const uploadsId = chBody?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+                        if (uploadsId) {
+                            const plRes = await providerFetch(
+                                'youtube',
+                                `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(uploadsId)}&maxResults=8`,
+                                { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 10_000 },
+                            );
+                            const plBody = await readBody(plRes);
+                            for (const it of Array.isArray(plBody?.items) ? plBody.items : []) {
+                                const vid = it?.contentDetails?.videoId;
+                                if (vid) mediaIds.add(String(vid));
+                            }
+                        }
                     }
                 }
 
@@ -196,6 +220,7 @@ export class MetaEngagementPoller {
 
                         const event: InboundEngagementEvent = {
                             userId: account.userId,
+                            projectId: account.projectId || undefined,
                             socialAccountId: account.id,
                             platform: platform as any,
                             eventType: 'comment',
