@@ -19,7 +19,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
-import 'agent_connect_flow_sheet.dart';
+import 'cli_agents_sheet.dart';
 
 String jobResumeActionKey(String jobId) => 'video_job:resume:$jobId';
 String jobCancelActionKey(String jobId) => 'video_job:cancel:$jobId';
@@ -509,7 +509,7 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
         final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
         final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
-        VideoAgentProvider? linkedProvider;
+        bool openCliSheet = false;
         final chosen = await showModalBottomSheet<VideoAgentProvider?>(
           context: context,
           useRootNavigator: true,
@@ -588,39 +588,39 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
                     ),
                   ),
                 ],
-                const SizedBox(height: 8),
-                for (final prov in VideoAgentProvider.values) ...[
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        Navigator.of(ctx).pop(null);
-                        final linked = await AgentConnectFlowSheet.show(
-                          context,
-                          provider: prov,
-                          projectId: ref.read(activeVideoAgentProjectIdProvider),
-                        );
-                        if (linked == true) {
-                          linkedProvider = prov;
-                          ref.invalidate(videoAgentAccountsProvider);
-                        }
-                      },
-                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                      label: Text('Sign in new ${prov.displayName} ID & Continue'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: textPrimary,
-                        side: BorderSide(color: border),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('videoAgent.resumeChooseCliBtn'),
+                    onPressed: () {
+                      openCliSheet = true;
+                      Navigator.of(ctx).pop(null);
+                    },
+                    icon: const Icon(Icons.search_rounded, size: 18),
+                    label: const Text('Switch or Connect AI CLI Engine'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: textPrimary,
+                      side: BorderSide(color: border),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
                     ),
                   ),
-                  const SizedBox(height: 6),
-                ],
+                ),
               ],
             ),
           ),
         );
-        final picked = chosen ?? linkedProvider;
+        VideoAgentProvider? picked = chosen;
+        if (picked == null && openCliSheet && context.mounted) {
+          picked = await CliAgentsManagerSheet.showSelector(
+            context,
+            projectId: ref.read(activeVideoAgentProjectIdProvider),
+            selectedProvider: otherAvailable?.provider ?? activeAccount?.provider ?? job.provider,
+          );
+          if (picked != null) {
+            ref.invalidate(videoAgentAccountsProvider);
+          }
+        }
         if (picked == null) return null;
         targetProvider = picked;
       }

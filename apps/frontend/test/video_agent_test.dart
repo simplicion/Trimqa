@@ -1840,6 +1840,81 @@ void main() {
 
       expect(find.descendant(of: selectorFinder, matching: find.text('OpenCode')), findsOneWidget);
     });
+
+    testWidgets('Continue From Checkpoint uses existing searchable CliAgentsManagerSheet instead of 9 Sign in new buttons', (tester) async {
+      final futureReset = DateTime.now().add(const Duration(days: 2, hours: 23));
+      final fakeApi = _CapturingVideoAgentApi();
+      final snap = VideoAgentAccountsSnapshot(
+        accounts: [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            quotaExhausted: true,
+            quotaResetAt: futureReset,
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.devin,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: false,
+          ),
+          VideoAgentAccount(
+            provider: VideoAgentProvider.opencode,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: false,
+          ),
+        ],
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+      );
+      const pausedJob = VideoRenderJob(
+        id: 'job_paused_ckpt',
+        projectId: 'proj_1',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Paused render checkpoint test',
+        status: 'FAILED',
+        errorCode: 'AGENT_QUOTA_REACHED',
+        progressPercent: 48,
+        hasSourceBundle: true,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(fakeApi),
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            activeVideoAgentProjectIdProvider.overrideWithValue('proj_1'),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (ctx, ref, _) => ElevatedButton(
+                  onPressed: () => resumeOrSwitchAccountForJob(ctx, ref, pausedJob),
+                  child: const Text('Resume Trigger'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Resume Trigger'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Continue From Checkpoint'), findsOneWidget);
+      expect(find.textContaining('Sign in new'), findsNothing);
+      expect(find.byKey(const Key('videoAgent.resumeChooseCliBtn')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('videoAgent.resumeChooseCliBtn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cliAgents.searchInput')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('cliAgents.item.OPENCODE')));
+      await tester.pumpAndSettle();
+      expect(fakeApi.lastResumedProvider, VideoAgentProvider.opencode);
+    });
   });
 }
 
@@ -1861,6 +1936,7 @@ class _LambdaHttpAdapter implements HttpClientAdapter {
 
 class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
   Map<String, dynamic>? lastInstructions;
+  VideoAgentProvider? lastResumedProvider;
   final List<String> uploadedPaths = [];
 
   @override
@@ -1905,6 +1981,25 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
       prompt: prompt,
       status: 'QUEUED',
       progressPercent: 10,
+    );
+  }
+
+  @override
+  Future<VideoRenderJob> resumeJob({
+    required String jobId,
+    VideoAgentProvider? provider,
+    String? prompt,
+    String? projectId,
+  }) async {
+    lastResumedProvider = provider;
+    return VideoRenderJob(
+      id: jobId,
+      projectId: projectId,
+      provider: provider ?? VideoAgentProvider.opencode,
+      prompt: prompt ?? 'Paused render checkpoint test',
+      status: 'QUEUED',
+      progressPercent: 48,
+      hasSourceBundle: true,
     );
   }
 
