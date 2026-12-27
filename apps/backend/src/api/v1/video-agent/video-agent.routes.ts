@@ -56,6 +56,15 @@ import {
     updateCustomVideoSkill,
 } from './video-agent-skills.service';
 import {
+    listUserCharacters,
+    generateCharacterPreview,
+    createUserCharacter,
+    updateUserCharacter,
+    deleteUserCharacter,
+    resolveCharacterForJob,
+} from './video-agent-characters.service';
+import { curateMediaForRenderJob } from './video-agent-stock-curator';
+import {
     createUserEditingStyle,
     deleteUserEditingStyle,
     listUserEditingStyles,
@@ -730,7 +739,7 @@ router.post('/uploads', upload.single('file'), async (req: AuthenticatedRequest,
 router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds, styleId } = req.body || {};
+        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds, styleId, speakingCharacterId } = req.body || {};
 
         let editingStyle: Awaited<ReturnType<typeof resolveEditingStyleForJob>> | null = null;
         if (styleId) {
@@ -740,6 +749,40 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
                 projectId: projectId ? String(projectId) : undefined,
             });
         }
+
+        const rawIns = instructions && typeof instructions === 'object' ? (instructions as Record<string, any>) : {};
+        const effectiveInputMode = String(rawIns.inputMode || '').toLowerCase().trim() ||
+            (Array.isArray(sourceAssets) && sourceAssets.some((a: any) => String(a?.category || '').toLowerCase() === 'video')
+                ? 'video'
+                : 'script');
+
+        const requestedCharacterId =
+            effectiveInputMode !== 'video'
+                ? String(speakingCharacterId || rawIns.speakingCharacterId || '').trim()
+                : '';
+
+        const speakingCharacter = requestedCharacterId
+            ? await resolveCharacterForJob({
+                  userId,
+                  projectId: projectId ? String(projectId) : undefined,
+                  characterId: requestedCharacterId,
+              })
+            : null;
+
+        const useStockImages = rawIns.useStockImages === true;
+        const useBackgroundMusic = rawIns.useBackgroundMusic === true;
+        const useSoundEffects = rawIns.useSoundEffects === true;
+        const useVideoEffects = rawIns.useVideoEffects === true;
+
+        const curatedStockAssets = await curateMediaForRenderJob({
+            prompt: String(prompt || ''),
+            aspectRatio: typeof rawIns.aspectRatio === 'string' ? rawIns.aspectRatio : '9:16',
+            durationSec: Number(rawIns.durationSec || 60),
+            useStockImages,
+            useBackgroundMusic,
+            useSoundEffects,
+            useVideoEffects,
+        });
 
         const effectiveSkillIds =
             Array.isArray(skillIds) && skillIds.length > 0
@@ -751,11 +794,21 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             projectId: projectId ? String(projectId) : undefined,
             skillIds: effectiveSkillIds,
             prompt: String(prompt || ''),
-            stylePreset: typeof (instructions as any)?.style === 'string' ? String((instructions as any).style) : undefined,
-            enhanceMedia: (instructions as any)?.enhanceMedia !== false,
+            stylePreset: typeof rawIns.style === 'string' ? String(rawIns.style) : undefined,
+            enhanceMedia: rawIns.enhanceMedia !== false,
+            useStockImages,
+            useSoundEffects,
+            hasSpeakingCharacter: Boolean(speakingCharacter),
         });
         const mergedInstructions = {
-            ...(instructions && typeof instructions === 'object' ? instructions : {}),
+            ...rawIns,
+            inputMode: effectiveInputMode,
+            useStockImages,
+            useBackgroundMusic,
+            useSoundEffects,
+            useVideoEffects,
+            ...(speakingCharacter ? { speakingCharacterId: speakingCharacter.id, speakingCharacter } : {}),
+            ...(curatedStockAssets ? { curatedStockAssets } : {}),
             selectedSkills: resolvedSkills,
             ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
             ...(Array.isArray(sourceAssets) ? { sourceAssets } : {}),
@@ -944,6 +997,93 @@ router.post('/jobs/batch-delete', async (req: AuthenticatedRequest, res: Respons
         const target = req.body?.target === 'checkpoints' ? 'checkpoints' : 'history';
         const projectId = req.body?.projectId ? String(req.body.projectId) : undefined;
         const out = await batchDeleteUserRenderItems({ userId, jobIds, target, projectId });
+        return res.json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+// ─── Speaking Character Builder & Manager (project-isolated) ────────────────
+
+router.get('/characters', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const search = req.query.search ? String(req.query.search) : undefined;
+        const characters = await listUserCharacters({ userId, projectId, search });
+        return res.json({ success: true, characters });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/characters/preview', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const { projectId, descriptionPrompt, existingCharacterId } = req.body || {};
+        const preview = await generateCharacterPreview({
+            userId,
+            projectId: projectId ? String(projectId) : undefined,
+            descriptionPrompt: String(descriptionPrompt || ''),
+            existingCharacterId: existingCharacterId ? String(existingCharacterId) : undefined,
+        });
+        return res.json({ success: true, ...preview });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/characters', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const { projectId, name, descriptionPrompt, visualSpecJson, previewImageKey, previewImageUrl } = req.body || {};
+        const character = await createUserCharacter({
+            userId,
+            projectId: projectId ? String(projectId) : undefined,
+            name: String(name || ''),
+            descriptionPrompt: String(descriptionPrompt || ''),
+            visualSpecJson,
+            previewImageKey: previewImageKey ? String(previewImageKey) : null,
+            previewImageUrl: previewImageUrl ? String(previewImageUrl) : null,
+        });
+        return res.status(201).json({ success: true, character });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.patch('/characters/:id', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const { projectId, name, editPrompt, descriptionPrompt, visualSpecJson, previewImageKey, previewImageUrl } = req.body || {};
+        const character = await updateUserCharacter({
+            userId,
+            projectId: projectId ? String(projectId) : undefined,
+            characterId: String(req.params.id),
+            name: name !== undefined ? String(name) : undefined,
+            editPrompt: editPrompt !== undefined ? String(editPrompt) : undefined,
+            descriptionPrompt: descriptionPrompt !== undefined ? String(descriptionPrompt) : undefined,
+            visualSpecJson,
+            previewImageKey: previewImageKey !== undefined ? (previewImageKey ? String(previewImageKey) : null) : undefined,
+            previewImageUrl: previewImageUrl !== undefined ? (previewImageUrl ? String(previewImageUrl) : null) : undefined,
+        });
+        return res.json({ success: true, character });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.delete('/characters/:id', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const projectId = (req.query.projectId ?? req.body?.projectId)
+            ? String(req.query.projectId ?? req.body?.projectId)
+            : undefined;
+        const out = await deleteUserCharacter({
+            userId,
+            projectId,
+            characterId: String(req.params.id),
+        });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);

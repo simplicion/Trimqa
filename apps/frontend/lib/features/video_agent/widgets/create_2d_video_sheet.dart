@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,11 +11,15 @@ import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../../data/models/vault_item.dart';
+import '../../library/library_asset_picker_sheet.dart';
+import '../../library/vault_provider.dart';
 import '../../studio/video_thumbnails.dart';
 import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
+import 'character_studio_sheet.dart';
 import 'cli_agents_sheet.dart';
 import 'editing_style_sheet.dart';
 import 'skills_picker_sheet.dart';
@@ -109,6 +112,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   bool _enhanceMedia = true;
   bool _stabilizeVolume = true;
   String _upscaleQuality = 'hd_1080';
+  VideoAgentCharacter? _speakingCharacter;
+  bool _useStockImages = false;
+  bool _useBackgroundMusic = false;
+  bool _useSoundEffects = false;
+  bool _useVideoEffects = false;
   final _voiceStyleController = TextEditingController();
   Set<String> _selectedSkillIds = {
     'builtin:reel-caption-sync-engine',
@@ -241,6 +249,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       _error = null;
       final currentPrompt = _promptController.text.trim();
       if (mode == Create2dInputMode.video) {
+        _speakingCharacter = null;
         if (currentPrompt.isEmpty) {
           _promptController.text = kDefaultVideoEnhancePrompt;
         }
@@ -704,31 +713,147 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       return;
     }
 
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: exts,
+    // Open the centralized Library File Selector Bottom Sheet so users attach
+    // files stored/uploaded in their 2 GB Library without duplicate uploads.
+    final selected = await LibraryAssetPickerSheet.show(
+      context,
+      allowedTypes: {
+        VaultItemType.video,
+        VaultItemType.image,
+        VaultItemType.audio,
+        if (_inputMode == Create2dInputMode.script) VaultItemType.note,
+      },
+      multiSelect: true,
+      title: 'Select Media from Library',
     );
-    if (files.isEmpty) return;
+    if (!mounted || selected == null || selected.isEmpty) return;
 
+    await _attachLibraryItems(selected);
+  }
+
+  Future<void> _attachLibraryItems(List<VaultItem> items) async {
     final api = ref.read(videoAgentApiProvider);
-    try {
-      final entries = <({String filename, String ext, int sizeBytes, String? localPath, Uint8List? bytes})>[];
-      for (final f in files) {
-        final ext = (f.extension ?? f.name.split('.').last).toLowerCase();
-        final fileSize = await f.length() ?? 0;
-        final localPath = f.path;
-        final fileBytes = localPath == null ? await f.readAsBytes() : null;
-        entries.add((
-          filename: f.name,
-          ext: ext,
-          sizeBytes: fileSize,
-          localPath: localPath,
-          bytes: fileBytes,
-        ));
+    final localFallbackEntries = <({String filename, String ext, int sizeBytes, String? localPath, Uint8List? bytes})>[];
+
+    for (final it in items) {
+      if (it.type == VaultItemType.note) {
+        final noteText = (it.noteContent ?? '').trim();
+        if (noteText.isNotEmpty) {
+          final existing = _promptController.text.trim();
+          _promptController.text = existing.isEmpty ? noteText : '$existing\n\n$noteText';
+        }
+        continue;
       }
-      await _handleSelectedFiles(api: api, entries: entries);
-    } catch (e) {
-      _refreshAttachmentsUi(() => _error = errorText(e));
+
+      if (it.r2Key != null && it.r2Key!.isNotEmpty && it.r2Url != null && it.r2Url!.isNotEmpty) {
+        final category = switch (it.type) {
+          VaultItemType.video => 'video',
+          VaultItemType.audio => 'audio',
+          VaultItemType.image => 'image',
+          _ => 'video',
+        };
+        final ready = UploadedVideoAsset(
+          key: it.r2Key!,
+          url: it.r2Url!,
+          category: category,
+          filename: it.name,
+          mimeType: it.mimeType ?? (category == 'video' ? 'video/mp4' : category == 'audio' ? 'audio/mpeg' : 'image/jpeg'),
+          sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
+        );
+        final attachment = _PendingAttachment(
+          id: 'lib_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
+          category: category,
+          filename: it.name,
+          sizeBytes: ready.sizeBytes,
+          uploadFuture: Future.value(ready),
+          uploadAllFuture: Future.value([ready]),
+          localPath: it.localPath,
+        )
+          ..progress = 1.0
+          ..uploaded = ready
+          ..allUploaded = [ready];
+        _refreshAttachmentsUi(() {
+          _error = null;
+          _pendingAttachments.add(attachment);
+        });
+        continue;
+      }
+
+      // If this Library asset is actively uploading to R2 right now, await that existing
+      // upload future instead of starting a redundant duplicate upload.
+      final activeLibFuture = VaultItemsNotifier.activeUploadFor(it.id);
+      if (activeLibFuture != null) {
+        final category = switch (it.type) {
+          VaultItemType.video => 'video',
+          VaultItemType.audio => 'audio',
+          VaultItemType.image => 'image',
+          _ => 'video',
+        };
+        final completer = Completer<UploadedVideoAsset>();
+        final allFuture = completer.future.then((u) => [u]);
+        completer.future.ignore();
+        allFuture.ignore();
+        final attachment = _PendingAttachment(
+          id: 'lib_wait_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
+          category: category,
+          filename: it.name,
+          sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
+          uploadFuture: completer.future,
+          uploadAllFuture: allFuture,
+          localPath: it.localPath,
+        )..progress = 0.25;
+        _refreshAttachmentsUi(() {
+          _error = null;
+          _pendingAttachments.add(attachment);
+        });
+        unawaited(() async {
+          try {
+            final settled = await activeLibFuture;
+            final ready = UploadedVideoAsset(
+              key: settled.r2Key ?? '',
+              url: settled.r2Url ?? '',
+              category: category,
+              filename: settled.name,
+              mimeType: settled.mimeType ??
+                  (category == 'video'
+                      ? 'video/mp4'
+                      : category == 'audio'
+                          ? 'audio/mpeg'
+                          : 'image/jpeg'),
+              sizeBytes: settled.fileSizeBytes > 0 ? settled.fileSizeBytes : 1024,
+            );
+            attachment.progress = 1.0;
+            attachment.uploaded = ready;
+            attachment.allUploaded = [ready];
+            _emitAggregateUploadProgress();
+            if (!completer.isCompleted) completer.complete(ready);
+            _refreshAttachmentsUi();
+          } catch (e) {
+            attachment.error = errorText(e);
+            if (!completer.isCompleted) completer.completeError(e);
+            _refreshAttachmentsUi();
+          }
+        }());
+        continue;
+      }
+
+      if (it.localPath != null && it.localPath!.isNotEmpty) {
+        final f = File(it.localPath!);
+        if (await f.exists()) {
+          final ext = it.name.contains('.') ? it.name.split('.').last.toLowerCase() : 'mp4';
+          localFallbackEntries.add((
+            filename: it.name,
+            ext: ext,
+            sizeBytes: await f.length(),
+            localPath: it.localPath,
+            bytes: null,
+          ));
+        }
+      }
+    }
+
+    if (localFallbackEntries.isNotEmpty) {
+      await _handleSelectedFiles(api: api, entries: localFallbackEntries);
     }
   }
 
@@ -753,6 +878,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         enhanceMedia: _enhanceMedia,
         upscaleQuality: _upscaleQuality,
         stabilizeVolume: _stabilizeVolume,
+        speakingCharacter: _speakingCharacter,
+        useStockImages: _useStockImages,
+        useBackgroundMusic: _useBackgroundMusic,
+        useSoundEffects: _useSoundEffects,
+        useVideoEffects: _useVideoEffects,
         builtInStylePresets: _builtInStylePresets,
         onAspectRatioChanged: (v) => setState(() => _aspectRatio = v),
         onDurationChanged: (v) => setState(() => _durationSec = v),
@@ -778,6 +908,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         onEnhanceMediaChanged: (v) => setState(() => _enhanceMedia = v),
         onUpscaleQualityChanged: (v) => setState(() => _upscaleQuality = v),
         onStabilizeVolumeChanged: (v) => setState(() => _stabilizeVolume = v),
+        onSpeakingCharacterChanged: (c) => setState(() => _speakingCharacter = c),
+        onUseStockImagesChanged: (v) => setState(() => _useStockImages = v),
+        onUseBackgroundMusicChanged: (v) => setState(() => _useBackgroundMusic = v),
+        onUseSoundEffectsChanged: (v) => setState(() => _useSoundEffects = v),
+        onUseVideoEffectsChanged: (v) => setState(() => _useVideoEffects = v),
       ),
     );
   }
@@ -872,6 +1007,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         'enhanceBeauty': _enhanceMedia,
         'stabilizeVolume': _stabilizeVolume,
         'upscaleQuality': _upscaleQuality,
+        'useStockImages': _useStockImages,
+        'useBackgroundMusic': _useBackgroundMusic,
+        'useSoundEffects': _useSoundEffects,
+        'useVideoEffects': _useVideoEffects,
+        if (_inputMode != Create2dInputMode.video && _speakingCharacter != null)
+          'speakingCharacterId': _speakingCharacter!.id,
         if (_voiceMode == 'ai_voice' &&
             _voiceId.startsWith('gemini_') &&
             _voiceStyleController.text.trim().isNotEmpty)
@@ -1543,6 +1684,11 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
     required this.enhanceMedia,
     required this.upscaleQuality,
     required this.stabilizeVolume,
+    required this.speakingCharacter,
+    required this.useStockImages,
+    required this.useBackgroundMusic,
+    required this.useSoundEffects,
+    required this.useVideoEffects,
     required this.builtInStylePresets,
     required this.onAspectRatioChanged,
     required this.onDurationChanged,
@@ -1554,6 +1700,11 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
     required this.onEnhanceMediaChanged,
     required this.onUpscaleQualityChanged,
     required this.onStabilizeVolumeChanged,
+    required this.onSpeakingCharacterChanged,
+    required this.onUseStockImagesChanged,
+    required this.onUseBackgroundMusicChanged,
+    required this.onUseSoundEffectsChanged,
+    required this.onUseVideoEffectsChanged,
   });
 
   final Create2dInputMode inputMode;
@@ -1568,6 +1719,11 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
   final bool enhanceMedia;
   final String upscaleQuality;
   final bool stabilizeVolume;
+  final VideoAgentCharacter? speakingCharacter;
+  final bool useStockImages;
+  final bool useBackgroundMusic;
+  final bool useSoundEffects;
+  final bool useVideoEffects;
   final List<(String, String)> builtInStylePresets;
   final ValueChanged<String> onAspectRatioChanged;
   final ValueChanged<int?> onDurationChanged;
@@ -1579,6 +1735,11 @@ class _AdvancedVideoSettingsSheet extends ConsumerStatefulWidget {
   final ValueChanged<bool> onEnhanceMediaChanged;
   final ValueChanged<String> onUpscaleQualityChanged;
   final ValueChanged<bool> onStabilizeVolumeChanged;
+  final ValueChanged<VideoAgentCharacter?> onSpeakingCharacterChanged;
+  final ValueChanged<bool> onUseStockImagesChanged;
+  final ValueChanged<bool> onUseBackgroundMusicChanged;
+  final ValueChanged<bool> onUseSoundEffectsChanged;
+  final ValueChanged<bool> onUseVideoEffectsChanged;
 
   @override
   ConsumerState<_AdvancedVideoSettingsSheet> createState() => _AdvancedVideoSettingsSheetState();
@@ -1595,6 +1756,11 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
   late bool _enhanceMedia = widget.enhanceMedia;
   late String _upscaleQuality = widget.upscaleQuality;
   late bool _stabilizeVolume = widget.stabilizeVolume;
+  late VideoAgentCharacter? _speakingCharacter = widget.speakingCharacter;
+  late bool _useStockImages = widget.useStockImages;
+  late bool _useBackgroundMusic = widget.useBackgroundMusic;
+  late bool _useSoundEffects = widget.useSoundEffects;
+  late bool _useVideoEffects = widget.useVideoEffects;
 
   @override
   Widget build(BuildContext context) {
@@ -1805,6 +1971,12 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
                             final picked = await SkillsPickerSheet.show(
                               context,
                               initialSelectedIds: _selectedSkillIds,
+                              enableCharacterSelection: widget.inputMode != Create2dInputMode.video,
+                              selectedCharacter: _speakingCharacter,
+                              onCharacterChanged: (c) {
+                                if (mounted) setState(() => _speakingCharacter = c);
+                                widget.onSpeakingCharacterChanged(c);
+                              },
                             );
                             if (picked != null && mounted) {
                               setState(() => _selectedSkillIds = picked);
@@ -1827,6 +1999,85 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
                       ),
                     ],
                   ),
+                  if (widget.inputMode != Create2dInputMode.video) ...[
+                    const SizedBox(height: 10),
+                    InkWell(
+                      key: const Key('videoAgent.adv.speakingCharacter'),
+                      onTap: () async {
+                        final picked = await CharacterStudioSheet.show(
+                          context,
+                          selectedCharacterId: _speakingCharacter?.id,
+                          selectionEnabled: true,
+                        );
+                        if (picked != null && mounted) {
+                          setState(() => _speakingCharacter = picked);
+                          widget.onSpeakingCharacterChanged(picked);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: surface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: _speakingCharacter != null
+                                ? AppTheme.primary.withValues(alpha: 0.45)
+                                : border,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            if (_speakingCharacter != null)
+                              CharacterRigAvatar(
+                                visualSpec: _speakingCharacter!.visualSpecJson,
+                                previewImageUrl: _speakingCharacter!.previewImageUrl,
+                                size: 34,
+                                borderRadius: 8,
+                              )
+                            else
+                              Icon(Icons.face_retouching_natural_rounded, size: 20, color: AppTheme.primary),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _speakingCharacter != null
+                                        ? 'Speaking Character: ${_speakingCharacter!.name}'
+                                        : 'Speaking Character (Optional)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    _speakingCharacter != null
+                                        ? _speakingCharacter!.descriptionPrompt
+                                        : 'Create, edit or assign an animated presenter for Script/Voice',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: textSecondary, fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (_speakingCharacter != null)
+                              IconButton(
+                                tooltip: 'Clear Character',
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(Icons.close_rounded, size: 17, color: textSecondary),
+                                onPressed: () {
+                                  setState(() => _speakingCharacter = null);
+                                  widget.onSpeakingCharacterChanged(null);
+                                },
+                              )
+                            else
+                              Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.primary),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -2034,6 +2285,96 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<_AdvancedVideoSetti
                               },
                             ),
                           ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // Opt-in AI Media & Effects Checkboxes (all unchecked by default)
+                  Material(
+                    color: surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: border),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                          child: Text(
+                            'AI Stock Media & Effects (Optional)',
+                            style: TextStyle(
+                              color: textPrimary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        CheckboxListTile(
+                          key: const Key('videoAgent.adv.useStockImages'),
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          activeColor: AppTheme.primary,
+                          checkColor: Colors.white,
+                          value: _useStockImages,
+                          onChanged: (v) {
+                            final next = v == true;
+                            setState(() => _useStockImages = next);
+                            widget.onUseStockImagesChanged(next);
+                          },
+                          title: Text('Use open-source stock images', style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          subtitle: Text('AI searches Pexels & Pixabay photos only when scenes need them', style: TextStyle(color: textSecondary, fontSize: 11)),
+                        ),
+                        CheckboxListTile(
+                          key: const Key('videoAgent.adv.useBackgroundMusic'),
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          activeColor: AppTheme.primary,
+                          checkColor: Colors.white,
+                          value: _useBackgroundMusic,
+                          onChanged: (v) {
+                            final next = v == true;
+                            setState(() => _useBackgroundMusic = next);
+                            widget.onUseBackgroundMusicChanged(next);
+                          },
+                          title: Text('Use background music', style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          subtitle: Text('Ducked royalty-free music bed matched to video tone', style: TextStyle(color: textSecondary, fontSize: 11)),
+                        ),
+                        CheckboxListTile(
+                          key: const Key('videoAgent.adv.useSoundEffects'),
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          activeColor: AppTheme.primary,
+                          checkColor: Colors.white,
+                          value: _useSoundEffects,
+                          onChanged: (v) {
+                            final next = v == true;
+                            setState(() => _useSoundEffects = next);
+                            widget.onUseSoundEffectsChanged(next);
+                          },
+                          title: Text('Use sound effects', style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          subtitle: Text('Transition whooshes, clicks, pops & audio cues', style: TextStyle(color: textSecondary, fontSize: 11)),
+                        ),
+                        CheckboxListTile(
+                          key: const Key('videoAgent.adv.useVideoEffects'),
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          activeColor: AppTheme.primary,
+                          checkColor: Colors.white,
+                          value: _useVideoEffects,
+                          onChanged: (v) {
+                            final next = v == true;
+                            setState(() => _useVideoEffects = next);
+                            widget.onUseVideoEffectsChanged(next);
+                          },
+                          title: Text('Use video effects', style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          subtitle: Text('Dynamic camera punch-ins, stamps & motion overlays', style: TextStyle(color: textSecondary, fontSize: 11)),
                         ),
                       ],
                     ),

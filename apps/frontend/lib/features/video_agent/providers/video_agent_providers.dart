@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/providers.dart';
 import '../../../core/services/active_tasks_service.dart';
@@ -48,6 +50,11 @@ final videoAgentSkillsProvider = FutureProvider.autoDispose<VideoSkillsCatalog>(
 final videoAgentStylesProvider = FutureProvider.autoDispose<List<VideoAgentEditingStyle>>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
   return ref.read(videoAgentApiProvider).listStyles(projectId: projectId);
+});
+
+final videoAgentCharactersProvider = FutureProvider.autoDispose<List<VideoAgentCharacter>>((ref) async {
+  final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  return ref.read(videoAgentApiProvider).listCharacters(projectId: projectId);
 });
 
 final videoAgentCalendarAutomationsProvider =
@@ -137,11 +144,113 @@ final optimisticVideoJobsOverlayForProjectProvider = StateNotifierProvider.famil
     OptimisticOverlayNotifier<VideoRenderJob>,
     OptimisticOverlayState<VideoRenderJob>,
     String>(
-  (ref, projectKey) => OptimisticOverlayNotifier<VideoRenderJob>(
-    idOf: (j) => j.id,
-    shouldYieldToServer: shouldRenderJobYieldToServer,
-  ),
+  (ref, projectKey) {
+    final notifier = OptimisticOverlayNotifier<VideoRenderJob>(
+      idOf: (j) => j.id,
+      shouldYieldToServer: shouldRenderJobYieldToServer,
+    );
+    unawaited(_hydratePersistedOptimisticJobs(notifier, projectKey));
+    return notifier;
+  },
 );
+
+String _optJobsPrefsKey(String? projectId) => 'trimqa_opt_video_jobs_${projectId ?? ''}';
+
+Future<void> _hydratePersistedOptimisticJobs(
+  OptimisticOverlayNotifier<VideoRenderJob> notifier,
+  String projectKey,
+) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_optJobsPrefsKey(projectKey));
+    if (raw == null || raw.isEmpty) return;
+    final list = jsonDecode(raw);
+    if (list is! List) return;
+    final now = DateTime.now();
+    final surviving = <Map<String, dynamic>>[];
+    var modified = false;
+    for (final e in list) {
+      if (e is! Map) continue;
+      final entry = Map<String, dynamic>.from(e);
+      final job = VideoRenderJob.fromJson(entry);
+      // Expire stale orphaned optimistic entries older than 6 hours so cards don't haunt forever,
+      // while failing genuinely interrupted active uploads older than 20 minutes after cold restart.
+      final ageMins = job.queuedAt != null ? now.difference(job.queuedAt!).inMinutes : 0;
+      if (ageMins > 360) {
+        modified = true;
+        continue;
+      }
+      if (job.isActive && ageMins >= 20 && job.id.startsWith('opt_render_')) {
+        final failedRecover = job.copyWith(
+          status: 'FAILED',
+          errorMessage: 'Upload interrupted while app was closed. Retry from Studio.',
+          progressMessage: 'Upload interrupted',
+        );
+        notifier.applyUpsert(failedRecover);
+        surviving.add({...entry, 'status': 'FAILED', 'errorMessage': failedRecover.errorMessage});
+        modified = true;
+        continue;
+      }
+      notifier.applyUpsert(job);
+      surviving.add(entry);
+    }
+    if (modified) {
+      if (surviving.isEmpty) {
+        await prefs.remove(_optJobsPrefsKey(projectKey));
+      } else {
+        await prefs.setString(_optJobsPrefsKey(projectKey), jsonEncode(surviving));
+      }
+    }
+  } catch (_) {}
+}
+
+Future<void> _persistOptimisticJob(String? projectId, VideoRenderJob job) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _optJobsPrefsKey(projectId);
+    final raw = prefs.getString(key);
+    final existing = <Map<String, dynamic>>[];
+    if (raw != null && raw.isNotEmpty) {
+      final dec = jsonDecode(raw);
+      if (dec is List) {
+        for (final e in dec) {
+          if (e is Map && e['id'] != job.id) {
+            existing.add(Map<String, dynamic>.from(e));
+          }
+        }
+      }
+    }
+    existing.add({
+      'id': job.id,
+      'projectId': job.projectId,
+      'provider': job.provider.apiValue,
+      'prompt': job.prompt,
+      'status': job.status,
+      'progressPercent': job.progressPercent,
+      'progressMessage': job.progressMessage,
+      'errorMessage': job.errorMessage,
+      'queuedAt': job.queuedAt?.toIso8601String(),
+    });
+    await prefs.setString(key, jsonEncode(existing));
+  } catch (_) {}
+}
+
+Future<void> _removePersistedOptimisticJob(String? projectId, String tempId) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _optJobsPrefsKey(projectId);
+    final raw = prefs.getString(key);
+    if (raw == null || raw.isEmpty) return;
+    final dec = jsonDecode(raw);
+    if (dec is! List) return;
+    final next = dec.where((e) => e is Map && e['id'] != tempId).toList();
+    if (next.isEmpty) {
+      await prefs.remove(key);
+    } else {
+      await prefs.setString(key, jsonEncode(next));
+    }
+  } catch (_) {}
+}
 
 /// Default-keyed overlay provider scoped automatically to the active project.
 final optimisticVideoJobsOverlayProvider = optimisticVideoJobsOverlayForProjectProvider('');
@@ -333,9 +442,10 @@ final Set<String> _cancelledOptimisticSubmissions = <String>{};
 
 /// Marks an in-flight optimistic `opt_render_...` submission as cancelled so background
 /// upload completion never submits a duplicate `createJob` request to the server.
-void cancelOptimisticVideoSubmission(String tempId) {
+void cancelOptimisticVideoSubmission(String tempId, {String? projectId}) {
   if (tempId.isNotEmpty) {
     _cancelledOptimisticSubmissions.add(tempId);
+    unawaited(_removePersistedOptimisticJob(projectId, tempId));
   }
 }
 
@@ -375,6 +485,7 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
   );
 
   int tempEpoch = overlayNotifier.applyUpsert(initialJob);
+  unawaited(_persistOptimisticJob(projectId, initialJob));
   tasksNotifier.upsert(
     ActiveTaskItem(
       id: 'video:$tempId',
@@ -465,6 +576,7 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
       );
 
       overlayNotifier.rollback(tempId, tempEpoch);
+      unawaited(_removePersistedOptimisticJob(projectId, tempId));
       if (isOptimisticVideoSubmissionCancelled(tempId)) {
         tasksNotifier.dismiss('video:$tempId');
         return;
@@ -475,17 +587,18 @@ VideoRenderJob submit2dVideoOptimisticallyInBackground({
     } catch (e) {
       await sub?.cancel();
       if (isOptimisticVideoSubmissionCancelled(tempId)) {
+        unawaited(_removePersistedOptimisticJob(projectId, tempId));
         tasksNotifier.dismiss('video:$tempId');
         return;
       }
       final msg = errorText(e);
-      overlayNotifier.applyUpsert(
-        initialJob.copyWith(
-          status: 'FAILED',
-          errorMessage: msg,
-          progressMessage: 'Upload or creation failed',
-        ),
+      final failedPatch = initialJob.copyWith(
+        status: 'FAILED',
+        errorMessage: msg,
+        progressMessage: 'Upload or creation failed',
       );
+      overlayNotifier.applyUpsert(failedPatch);
+      unawaited(_persistOptimisticJob(projectId, failedPatch));
       tasksNotifier.fail('video:$tempId', msg);
     }
   }());

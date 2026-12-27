@@ -11,7 +11,9 @@ set -euo pipefail
 #   /workspace       = ephemeral per-job directory (wiped immediately after exit)
 #   /home/renderuser = decrypted per-user CLI credential home (ONLY for this userId)
 
-mkdir -p "${OUT_DIR:-/workspace/out}"
+mkdir -p "${OUT_DIR:-/workspace/out}" /tmp/remotion-webpack-cache /tmp/.cache
+export XDG_CACHE_HOME="/tmp/.cache"
+export npm_config_cache="/tmp/.npm"
 printf '{"percent":18,"status":"PLANNING","message":"Loading skills & analyzing workspace assets..."}\n' > "${OUT_DIR:-/workspace/out}/progress.json" || true
 # Seed starter Remotion + Three.js template if this is a fresh job (do not overwrite revision source)
 if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
@@ -20,6 +22,9 @@ elif [ -d /opt/template-remotion/src/lib ]; then
   mkdir -p /workspace/project/src/lib
   cp -f /opt/template-remotion/src/lib/threeStage.ts /workspace/project/src/lib/threeStage.ts
   cp -f /opt/template-remotion/src/lib/rapierRig.ts /workspace/project/src/lib/rapierRig.ts
+  if [ -f /opt/template-remotion/src/lib/SpeakingCharacter.tsx ]; then
+    cp -f /opt/template-remotion/src/lib/SpeakingCharacter.tsx /workspace/project/src/lib/SpeakingCharacter.tsx
+  fi
 fi
 # Always refresh remotion.config.ts from template so GL & Webpack cache optimizations apply even on resumed jobs
 if [ -f /opt/template-remotion/remotion.config.ts ]; then
@@ -98,7 +103,14 @@ Requirements:
    - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
 7. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
 8. Update `src/Composition.tsx` / `src/Root.tsx` (and copy any needed assets into `public/` so `staticFile()` works), run `npx tsc --noEmit`, inspect **at most 2–3 key stills** (e.g., hook + main hero frame via `npx remotion still` with `--log=error`), and then run **`/usr/local/bin/render-final src/index.ts Main`** synchronously in the foreground (do NOT spawn background render polling loops, do NOT call `npx remotion render` manually when `/usr/local/bin/render-final` already handles `--gl`, `+faststart`, final upscale/beauty polish, `thumb.jpg`, and `ffprobe` in one fast pass).
-9. Write a concise <= 25-line style summary to `/workspace/out/style_notes.md` and confirm `/workspace/out/final.mp4` and `/workspace/out/thumb.jpg` exist before finishing.
+9. SPEAKING CHARACTER, OPT-IN STOCK MEDIA, BGM, SFX & VIDEO EFFECTS (CRITICAL RESPECT RULES):
+   - **Speaking Character (`/workspace/character/CHARACTER.md`):** If `/workspace/character/CHARACTER.md` exists (only allowed in `script` or `voice` mode), present the video using `<SpeakingCharacter />` (`./lib/SpeakingCharacter`) synced to `captions.json` word intervals (e.g. split-screen top UI / bottom character card or clean picture-in-picture stage matching the saved character visual spec & portrait). Never invent a speaking character when `inputMode` is `video`.
+   - **Opt-In Media & Effects Flags (`instructions` in `/workspace/REQUEST.json`):**
+     - `useStockImages` (default `false`): If `true` AND `/workspace/assets/stock/STOCK_MANIFEST.json` contains curated images in `public/stock/`, use ONLY those images where scenes genuinely benefit (structured rounded UI/B-roll cards). If `false`, DO NOT pull external stock photos.
+     - `useBackgroundMusic` (default `false`): If `true` AND `/workspace/assets/stock/STOCK_MANIFEST.json` has `music`, mix the music track softly at `-22 LUFS` under voice/speech. If `false`, do NOT add unsolicited background music.
+     - `useSoundEffects` (default `false`): If `true`, layer SFX files from `STOCK_MANIFEST.json` (`sfx`) or `/usr/local/bin/sfx-synth` (`whoosh`, `click`, `chime`, `riser`, `boom`) on kinetic entrances and cuts. If `false`, keep SFX off.
+     - `useVideoEffects` (default `false`): If `true`, enrich motion transitions with punch-in camera zooms, cursor clicks, rotated rubber stamps, countdown rings, and accent micro-particles. If `false`, keep transitions clean and crisp.
+10. Write a concise <= 25-line style summary to `/workspace/out/style_notes.md` and confirm `/workspace/out/final.mp4` and `/workspace/out/thumb.jpg` exist before finishing.
 EOF
 
 AGENT_EXIT=0
@@ -209,6 +221,20 @@ tar -czf "${OUT_DIR:-/workspace/out}/source.tar.gz" \
 
 if [ "$AGENT_EXIT" -ne 0 ]; then
   exit "$AGENT_EXIT"
+fi
+
+# Wait if agent spawned render-final/remotion in background before exiting (e.g., due to CLI 120s tool timeout)
+wait_secs=0
+while [ ! -s "${OUT_DIR:-/workspace/out}/final.mp4" ] && [ "$wait_secs" -lt 600 ] && pgrep -f "render-final|remotion" >/dev/null 2>&1; do
+  sleep 3
+  wait_secs=$((wait_secs + 3))
+done
+
+# Deterministic host render fallback: if CLI built the Remotion project and exited cleanly before rendering final.mp4, run render-final directly
+if [ ! -s "${OUT_DIR:-/workspace/out}/final.mp4" ] && [ -f /workspace/project/src/index.ts ]; then
+  echo "[run-job] Agent exited cleanly before final.mp4 completed; executing /usr/local/bin/render-final fallback..."
+  cd /workspace/project
+  /usr/local/bin/render-final src/index.ts Main || true
 fi
 
 # Validate final MP4 exists and is non-empty

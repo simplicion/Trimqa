@@ -66,14 +66,15 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                     style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    context.push('/planner/new');
-                  },
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 16),
-                  label: const Text('New'),
-                ),
+                if (calendars.isEmpty)
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      context.push('/planner/new');
+                    },
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                    label: const Text('New'),
+                  ),
               ],
             ),
             const SizedBox(height: 10),
@@ -223,9 +224,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                           ),
                           const SizedBox(width: 8),
                           IconButton.filledTonal(
-                            key: const Key('calendar.createNewBtn'),
-                            tooltip: 'Create new calendar',
-                            onPressed: () => context.push('/planner/new'),
+                            key: const Key('calendar.extendBtn'),
+                            tooltip: 'Extend calendar',
+                            onPressed: () {
+                              final full = ref.read(calendarDetailProvider(selected.id)).valueOrNull ?? selected;
+                              context.push('/planner/new', extra: full);
+                            },
                             style: IconButton.styleFrom(
                               backgroundColor: AppTheme.surface,
                               shape: RoundedRectangleBorder(
@@ -233,7 +237,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                                 side: BorderSide(color: AppTheme.borderSubtle),
                               ),
                             ),
-                            icon: Icon(Icons.add_rounded, size: 21, color: AppTheme.primary),
+                            icon: Icon(Icons.fast_forward_rounded, size: 20, color: AppTheme.primary),
                           ),
                         ],
                       ),

@@ -16,6 +16,8 @@ import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
 import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
+import '../../data/models/vault_item.dart';
+import '../library/library_asset_picker_sheet.dart';
 import '../projects/project_provider.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/video_job_actions.dart';
@@ -475,6 +477,41 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                 style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
               ),
               const SizedBox(height: 16),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                tileColor: AppTheme.surface,
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppTheme.success.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(Icons.folder_copy_rounded, color: AppTheme.success),
+                ),
+                title: const Text('Select from Library', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                subtitle: const Text('Attach pre-optimized photos & videos from your 2 GB Library', style: TextStyle(fontSize: 12)),
+                trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  final selected = await LibraryAssetPickerSheet.show(
+                    context,
+                    allowedTypes: const {VaultItemType.image, VaultItemType.video},
+                    multiSelect: true,
+                    title: 'Select Post Media from Library',
+                  );
+                  if (!mounted || selected == null || selected.isEmpty) return;
+                  for (final it in selected) {
+                    if (!mounted) return;
+                    if (it.r2Url != null && it.r2Url!.isNotEmpty) {
+                      setState(() => _mediaUrls.add(it.r2Url!));
+                    } else if (it.localPath != null && it.localPath!.isNotEmpty) {
+                      await _uploadLocal(XFile(it.localPath!, name: it.name));
+                    }
+                  }
+                },
+              ),
+              const SizedBox(height: 8),
               ListTile(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 tileColor: AppTheme.surface,

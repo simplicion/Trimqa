@@ -36,6 +36,8 @@ function collectR2CandidatesFromUnknown(val: unknown, out: Set<string>): void {
             lower.includes('video-agent-uploads/') ||
             lower.includes('video-agent-outputs/') ||
             lower.includes('video-agent-styles/') ||
+            lower.includes('library-media/') ||
+            lower.includes('library-raw/') ||
             lower.includes('carousel-slides/') ||
             lower.includes('shared-content/') ||
             lower.includes('brand-logos/') ||
@@ -110,11 +112,13 @@ export async function destroyProjectCompletely(params: {
     const [
         jobs,
         styles,
+        characters,
         posts,
         calendars,
         sharedItems,
         brandProfile,
         accounts,
+        mediaAssets,
     ] = await Promise.all([
         db.videoRenderJob?.findMany?.({
             where: { projectId, userId },
@@ -132,6 +136,10 @@ export async function destroyProjectCompletely(params: {
         db.videoAgentStyle?.findMany?.({
             where: { projectId, userId },
             select: { id: true, referenceAssets: true },
+        }).catch(() => []) ?? [],
+        db.videoAgentCharacter?.findMany?.({
+            where: { projectId, userId },
+            select: { id: true, previewImageKey: true, previewImageUrl: true },
         }).catch(() => []) ?? [],
         db.socialPost?.findMany?.({
             where: { projectId, userId },
@@ -163,6 +171,10 @@ export async function destroyProjectCompletely(params: {
             where: { projectId, userId },
             select: { id: true, userId: true, platform: true },
         }).catch(() => []) ?? [],
+        db.studioMediaAsset?.findMany?.({
+            where: { projectId, userId },
+            select: { id: true, r2Key: true, rawR2Key: true, r2Url: true },
+        }).catch(() => []) ?? [],
     ]);
 
     for (const j of jobs) {
@@ -176,6 +188,10 @@ export async function destroyProjectCompletely(params: {
     }
     for (const st of styles) {
         collectR2CandidatesFromUnknown(st.referenceAssets, r2Targets);
+    }
+    for (const ch of characters) {
+        if (ch.previewImageKey) r2Targets.add(String(ch.previewImageKey));
+        collectR2CandidatesFromUnknown(ch.previewImageUrl, r2Targets);
     }
     for (const p of posts) {
         collectR2CandidatesFromUnknown(p.mediaUrls, r2Targets);
@@ -201,6 +217,11 @@ export async function destroyProjectCompletely(params: {
     if (brandProfile?.logoUrl) {
         collectR2CandidatesFromUnknown(brandProfile.logoUrl, r2Targets);
     }
+    for (const ma of mediaAssets) {
+        if (ma.r2Key) r2Targets.add(String(ma.r2Key));
+        if (ma.rawR2Key) r2Targets.add(String(ma.rawR2Key));
+        collectR2CandidatesFromUnknown(ma.r2Url, r2Targets);
+    }
 
     // 2. Revoke remote OAuth + local encrypted token vault credentials for every linked social account
     await Promise.allSettled(
@@ -225,6 +246,7 @@ export async function destroyProjectCompletely(params: {
     });
     const deletedRenderJobs = await safeDeleteMany(db.videoRenderJob, { projectId, userId });
     const deletedStyles = await safeDeleteMany(db.videoAgentStyle, { projectId, userId });
+    await safeDeleteMany(db.videoAgentCharacter, { projectId, userId });
     const deletedSkills = await safeDeleteMany(db.videoAgentSkill, { projectId, userId });
     const deletedAgentAccounts = await safeDeleteMany(db.userVideoAgentAccount, { projectId, userId });
 

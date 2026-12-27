@@ -518,3 +518,106 @@ test('budget: the estimate bounds what a 30-day run really calls, per agent; cos
     const off = estimateAutopilotBudget({ days: 7, platforms: ['instagram', 'x'] }, { rewritesEnabled: false, craftMaxFixCalls: 3 });
     assert.equal(off.agents.find((a) => a.agent === 'hook_lab')!.calls + off.agents.find((a) => a.agent === 'craft')!.calls, 0);
 });
+
+test('resilience regression (princegupta3641): week 4 hook_script invalid output auto-repairs and completes 30-day calendar', async () => {
+    const { db, tables } = fakeDb({
+        projects: [{ id: 'p1', userId: 'co-1', projectType: 'social_media', name: 'Person Branding' }],
+    });
+    const base = fakeLlm({ days: 30 });
+    let hookCalls = 0;
+    const flakyLlm: AutopilotLLM = {
+        provider: 'fake',
+        complete: async (req) => {
+            if (req.role === 'hook_script') {
+                hookCalls += 1;
+                // Simulate chunks 1-5 succeeding and week 4 chunk + its repair retries failing
+                if (hookCalls >= 6 && hookCalls <= 12) {
+                    return { text: 'not valid json for week 4', usage: { inputTokens: 100, outputTokens: 20 } };
+                }
+            }
+            return base.llm.complete(req);
+        },
+    };
+    const jobs: Promise<void>[] = [];
+    const service = new AutopilotCalendarService({
+        db,
+        createLLM: async () => flakyLlm,
+        loadBrand: async () => ({ profile: BRAND }),
+        search: null,
+        schedule: (job) => { jobs.push(job()); },
+        now: () => new Date('2026-12-27T12:00:00Z'),
+        log: () => {},
+    });
+    const { jobId, calendarId } = await start(service, { days: 30, startDate: '2026-12-28' });
+    await Promise.all(jobs);
+    const job = await service.getJob({ userId: 'co-1', projectId: 'p1', jobId });
+    assert.equal(job.status, 'completed');
+    assert.equal(job.totalPieces, 30);
+    assert.equal(tables.calendarContentPiece.filter((p) => p.calendarId === calendarId).length, 30);
+});
+
+test('1 calendar per project + extend strictly after last scheduled piece date', async () => {
+    const env = setup({ days: 7 });
+    // Trend Lab calendar must NEVER block the user's primary content calendar
+    env.tables.contentCalendar.push({
+        id: 'cal-trend',
+        userId: 'co-1',
+        projectId: 'p1',
+        name: 'Trend Lab',
+        status: 'active',
+        metadata: { kind: 'trend_lab' },
+    });
+
+    const { calendarId } = await start(env.service, { days: 7, startDate: '2026-10-01' });
+    await Promise.all(env.jobs);
+
+    // Creating a 2nd user calendar on the same project is rejected with 409 CALENDAR_ALREADY_EXISTS
+    await assert.rejects(
+        start(env.service, { days: 7, startDate: '2026-11-01' }),
+        (e: any) => e.code === 'CALENDAR_ALREADY_EXISTS' && e.statusCode === 409,
+    );
+
+    // Extending with overlapping date is rejected with 400 EXTEND_DATE_OVERLAP
+    await assert.rejects(
+        start(env.service, { days: 7, startDate: '2026-10-07', extendCalendarId: calendarId }),
+        (e: any) => e.code === 'EXTEND_DATE_OVERLAP' && e.statusCode === 400,
+    );
+
+    // Valid extension strictly after last date (2026-10-07 -> 2026-10-08) appends to the same calendar
+    const extRes = await start(env.service, { days: 7, startDate: '2026-10-08', extendCalendarId: calendarId });
+    assert.equal(extRes.calendarId, calendarId);
+    await Promise.all(env.jobs);
+
+    const cal = env.tables.contentCalendar.find((c) => c.id === calendarId);
+    assert.equal(cal.status, 'active');
+    assert.equal(cal.totalPieces, 14);
+    assert.equal(env.tables.calendarContentPiece.filter((p) => p.calendarId === calendarId).length, 14);
+});
+
+test('generates calendar cleanly even with 0 connected social accounts and no targetPlatforms on brand', async () => {
+    const { db } = fakeDb({
+        projects: [{ id: 'p_empty', userId: 'co-1', projectType: 'social_media', name: 'Zero Accounts Brand' }],
+    });
+    const base = fakeLlm({ days: 7 });
+    const jobs: Promise<void>[] = [];
+    const service = new AutopilotCalendarService({
+        db,
+        createLLM: async () => base.llm,
+        loadBrand: async () => ({
+            profile: { ...BRAND, targetPlatforms: [] },
+        }),
+        search: null,
+        schedule: (job) => { jobs.push(job()); },
+        now: () => new Date('2026-12-27T12:00:00Z'),
+        log: () => {},
+    });
+    const { jobId } = await service.start({
+        userId: 'co-1',
+        projectId: 'p_empty',
+        body: { days: 7, startDate: '2026-12-28' },
+    });
+    await Promise.all(jobs);
+    const job = await service.getJob({ userId: 'co-1', projectId: 'p_empty', jobId });
+    assert.equal(job.status, 'completed');
+    assert.equal(job.totalPieces, 7);
+});

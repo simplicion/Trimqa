@@ -172,6 +172,30 @@ export interface StartAutopilotBody {
     carouselSlideCount?: unknown;
     fallbackToBuiltin?: unknown;
     aiProvider?: unknown;
+    extendCalendarId?: unknown;
+}
+
+const TREND_LAB_CALENDAR_NAME = 'Trend Lab';
+const DEFAULT_PLANNING_PLATFORMS: AutopilotPlatform[] = ['instagram', 'youtube', 'facebook', 'linkedin'];
+
+function isUserContentCalendar(c: any): boolean {
+    if (!c) return false;
+    const meta = asObject(c.metadata);
+    if (meta.kind === 'trend_lab' || c.name === TREND_LAB_CALENDAR_NAME) return false;
+    return c.status !== 'failed';
+}
+
+function toUtcYmd(d: unknown): string | null {
+    if (!d) return null;
+    const dt = d instanceof Date ? d : new Date(String(d));
+    if (Number.isNaN(dt.getTime())) return null;
+    return dt.toISOString().slice(0, 10);
+}
+
+function addDaysYmd(ymd: string, delta: number): string {
+    const dt = new Date(`${ymd}T00:00:00Z`);
+    dt.setUTCDate(dt.getUTCDate() + delta);
+    return dt.toISOString().slice(0, 10);
 }
 
 export class AutopilotCalendarService {
@@ -225,17 +249,53 @@ export class AutopilotCalendarService {
         } else {
             const accounts = await db.socialAccount.findMany({ where: { userId, projectId, isActive: true } });
             platforms = normalizePlatforms([...(brand.profile?.targetPlatforms || []), ...accounts.map((a: any) => a.platform)]);
-            if (!platforms.length) throw new AutopilotError('INVALID_INPUT', 'No target platforms: pass platforms or set target platforms on the project');
+            // Users can plan calendars before connecting OAuth social accounts
+            if (!platforms.length) platforms = [...DEFAULT_PLANNING_PLATFORMS];
         }
 
         // One running autopilot per project; prevents double spend from double clicks.
-        const running = await db.contentCalendar.findMany({ where: { userId, projectId, status: 'processing' } });
+        const projectCalendars = await db.contentCalendar.findMany({ where: { userId, projectId } });
         const nowMs = this.deps.now().getTime();
-        const live = running.find((c: any) => {
+        const live = projectCalendars.find((c: any) => {
+            if (c.status !== 'processing') return false;
             const a = asObject(c.metadata).autopilot;
             return a && (a.status === 'queued' || a.status === 'running') && nowMs - Date.parse(a.heartbeatAt || a.startedAt || 0) < AUTOPILOT_STALE_MS;
         });
         if (live) throw new AutopilotError('CONFLICT', 'An autopilot calendar is already being generated for this project', { jobId: asObject(live.metadata).autopilotJobId, calendarId: live.id });
+
+        const extendCalendarId = typeof body.extendCalendarId === 'string' && body.extendCalendarId.trim() ? body.extendCalendarId.trim() : undefined;
+        let extendTarget: any = null;
+        if (extendCalendarId) {
+            extendTarget = await db.contentCalendar.findFirst({ where: { id: extendCalendarId, userId, projectId } });
+            if (!extendTarget) throw new AutopilotError('NOT_FOUND', 'Calendar to extend was not found in this project');
+            const pieces = typeof db.calendarContentPiece?.findMany === 'function'
+                ? await db.calendarContentPiece.findMany({ where: { calendarId: extendTarget.id, userId } })
+                : [];
+            let latestYmd = toUtcYmd(extendTarget.endDate);
+            for (const p of pieces) {
+                const pYmd = toUtcYmd(p.dateScheduled);
+                if (pYmd && (!latestYmd || pYmd > latestYmd)) latestYmd = pYmd;
+            }
+            if (latestYmd) {
+                const minExtendDate = addDaysYmd(latestYmd, 1);
+                if (startDate < minExtendDate) {
+                    throw new AutopilotError(
+                        'EXTEND_DATE_OVERLAP',
+                        `Extended dates must start on or after ${minExtendDate} (after the last scheduled content date).`,
+                        { minExtendDate },
+                    );
+                }
+            }
+        } else {
+            const existingUserCal = projectCalendars.find((c: any) => isUserContentCalendar(c));
+            if (existingUserCal) {
+                throw new AutopilotError(
+                    'CALENDAR_ALREADY_EXISTS',
+                    'Each project supports one content calendar. Extend the existing calendar or delete it before creating a new one.',
+                    { existingCalendarId: existingUserCal.id },
+                );
+            }
+        }
 
         const jobId = `apj_${randomUUID()}`;
         const nowIso = this.deps.now().toISOString();
@@ -262,34 +322,79 @@ export class AutopilotCalendarService {
         const request = {
             days, startDate, timezone, platforms, goals, createDrafts: body.createDrafts === true,
             name: campaignName, structureDirectives, referenceInspirations, contentMix, targetReelDurationSec, carouselSlideCount,
-        };
-        const metadata: Record<string, any> = {
-            projectId,
-            userId,
-            platforms,
-            timezone,
-            generator: 'autopilot',
-            autopilotJobId: jobId,
-            autopilot: { jobId, status: 'queued', stage: 'queued', progress: 0, request, startedAt: nowIso, heartbeatAt: nowIso, provider: llm.provider },
+            ...(extendCalendarId ? { extendCalendarId } : {}),
         };
         const endDate = new Date(Date.parse(`${startDate}T00:00:00Z`) + (days - 1) * 86_400_000);
-        const calendar = await db.contentCalendar.create({
-            data: {
-                userId,
-                projectId,
-                name: campaignName || `${project.name || 'Brand'} autopilot · ${days} days from ${startDate}`,
-                startDate: new Date(`${startDate}T00:00:00Z`),
-                endDate,
-                tone: brand.profile?.tone || '',
-                engagementGoal: goals.join('; ').slice(0, 500),
-                status: 'processing',
-                metadata,
-            },
-        });
 
-        this.deps.schedule(() => this.runJob({ userId, projectId, calendarId: calendar.id, metadata, llm, brand, project, request }));
-        this.deps.log('autopilot_queued', { userId, projectId, jobId, calendarId: calendar.id, days, platforms });
-        return { jobId, calendarId: calendar.id, status: 'queued' as const };
+        let calendarId: string;
+        let metadata: Record<string, any>;
+        let extendingFrom: {
+            prevStatus: string;
+            prevEndDate: unknown;
+            prevTotalPieces: number;
+            prevReelsCount: number;
+            prevCarouselsCount: number;
+            prevPostsCount: number;
+            newEndDate: Date;
+        } | undefined;
+
+        if (extendTarget) {
+            calendarId = extendTarget.id;
+            const prevMeta = asObject(extendTarget.metadata);
+            const prevEndMs = extendTarget.endDate ? new Date(extendTarget.endDate).getTime() : 0;
+            const newEndDate = new Date(Math.max(prevEndMs, endDate.getTime()));
+            extendingFrom = {
+                prevStatus: String(extendTarget.status || 'active'),
+                prevEndDate: extendTarget.endDate || null,
+                prevTotalPieces: Number(extendTarget.totalPieces || 0),
+                prevReelsCount: Number(extendTarget.reelsCount || 0),
+                prevCarouselsCount: Number(extendTarget.carouselsCount || 0),
+                prevPostsCount: Number(extendTarget.postsCount || 0),
+                newEndDate,
+            };
+            metadata = {
+                ...prevMeta,
+                projectId,
+                userId,
+                platforms,
+                timezone,
+                generator: 'autopilot',
+                autopilotJobId: jobId,
+                autopilot: { jobId, status: 'queued', stage: 'queued', progress: 0, request, startedAt: nowIso, heartbeatAt: nowIso, provider: llm.provider, isExtension: true },
+            };
+            await db.contentCalendar.updateMany({
+                where: { id: calendarId, userId },
+                data: { status: 'processing', metadata },
+            });
+        } else {
+            metadata = {
+                projectId,
+                userId,
+                platforms,
+                timezone,
+                generator: 'autopilot',
+                autopilotJobId: jobId,
+                autopilot: { jobId, status: 'queued', stage: 'queued', progress: 0, request, startedAt: nowIso, heartbeatAt: nowIso, provider: llm.provider },
+            };
+            const calendar = await db.contentCalendar.create({
+                data: {
+                    userId,
+                    projectId,
+                    name: campaignName || `${project.name || 'Brand'} autopilot · ${days} days from ${startDate}`,
+                    startDate: new Date(`${startDate}T00:00:00Z`),
+                    endDate,
+                    tone: brand.profile?.tone || '',
+                    engagementGoal: goals.join('; ').slice(0, 500),
+                    status: 'processing',
+                    metadata,
+                },
+            });
+            calendarId = calendar.id;
+        }
+
+        this.deps.schedule(() => this.runJob({ userId, projectId, calendarId, metadata, llm, brand, project, request, extendingFrom }));
+        this.deps.log('autopilot_queued', { userId, projectId, jobId, calendarId, days, platforms, extended: Boolean(extendTarget) });
+        return { jobId, calendarId, status: 'queued' as const };
     }
 
     /** Runs the pipeline and persists results. Never throws: failures land in the job status. */
@@ -297,6 +402,15 @@ export class AutopilotCalendarService {
         userId: string; projectId: string; calendarId: string; metadata: Record<string, any>;
         llm: AutopilotLLM; brand: { profile: any; promptContext?: string }; project: any;
         request: { days: number; startDate: string; timezone: string; platforms: AutopilotPlatform[]; goals: string[]; createDrafts: boolean; [key: string]: any };
+        extendingFrom?: {
+            prevStatus: string;
+            prevEndDate: unknown;
+            prevTotalPieces: number;
+            prevReelsCount: number;
+            prevCarouselsCount: number;
+            prevPostsCount: number;
+            newEndDate: Date;
+        };
     }): Promise<void> {
         const { db } = this.deps;
         const { userId, calendarId, metadata } = ctx;
@@ -385,12 +499,13 @@ export class AutopilotCalendarService {
             }
 
             const count = (f: string) => result.pieces.filter((p) => p.format === f).length;
+            const ext = ctx.extendingFrom;
             auto.status = 'completed';
             auto.stage = 'done';
             auto.progress = 100;
             auto.detail = undefined;
             auto.finishedAt = this.deps.now().toISOString();
-            auto.totalPieces = result.pieces.length;
+            auto.totalPieces = (ext?.prevTotalPieces ?? 0) + result.pieces.length;
             auto.needsReview = result.pieces.filter((p) => p.status === 'needs_review').length;
             auto.draftsCreated = draftsCreated;
             auto.strategy = result.strategy;
@@ -399,13 +514,14 @@ export class AutopilotCalendarService {
             auto.usage = { ...result.usage, cost: priceUsage(result.usage) };
             await persist({
                 status: 'active',
-                totalPieces: result.pieces.length,
-                reelsCount: count('reel'),
-                carouselsCount: count('carousel'),
-                postsCount: count('static') + count('text'),
+                ...(ext ? { endDate: ext.newEndDate } : {}),
+                totalPieces: (ext?.prevTotalPieces ?? 0) + result.pieces.length,
+                reelsCount: (ext?.prevReelsCount ?? 0) + count('reel'),
+                carouselsCount: (ext?.prevCarouselsCount ?? 0) + count('carousel'),
+                postsCount: (ext?.prevPostsCount ?? 0) + count('static') + count('text'),
                 contentPillars: result.strategy.pillars.map((p) => p.name),
             });
-            this.deps.log('autopilot_completed', { userId, calendarId, jobId: auto.jobId, pieces: result.pieces.length, usage: result.usage });
+            this.deps.log('autopilot_completed', { userId, calendarId, jobId: auto.jobId, pieces: result.pieces.length, usage: result.usage, extended: Boolean(ext) });
             events.emit('ToolCompleted', { tool: 'persist', final: true, pieces: result.pieces.length, draftsCreated });
             await events.flush();
         } catch (err: any) {
@@ -416,7 +532,7 @@ export class AutopilotCalendarService {
             this.deps.log('autopilot_failed', { userId, calendarId, jobId: auto.jobId, code, message: auto.error.message });
             events.emit('AgentFailed', { agent: 'autopilot', code, message: String(auto.error.message).slice(0, 300) });
             await events.flush();
-            try { await persist({ status: 'failed' }); } catch (e: any) { console.error('[autopilot] could not persist failure', e?.message); }
+            try { await persist({ status: ctx.extendingFrom ? (ctx.extendingFrom.prevStatus || 'active') : 'failed' }); } catch (e: any) { console.error('[autopilot] could not persist failure', e?.message); }
         }
     }
 
@@ -498,12 +614,13 @@ export class AutopilotCalendarService {
         let platforms: AutopilotPlatform[];
         if (Array.isArray(body.platforms)) {
             platforms = normalizePlatforms(body.platforms);
+            if (!platforms.length) throw new AutopilotError('INVALID_INPUT', 'No target platforms: pass platforms or set target platforms on the project');
         } else {
             const brand = await this.deps.loadBrand(projectId, userId);
             const accounts = await db.socialAccount.findMany({ where: { userId, projectId, isActive: true } });
             platforms = normalizePlatforms([...(brand.profile?.targetPlatforms || []), ...accounts.map((a: any) => a.platform)]);
+            if (!platforms.length) platforms = [...DEFAULT_PLANNING_PLATFORMS];
         }
-        if (!platforms.length) throw new AutopilotError('INVALID_INPUT', 'No target platforms: pass platforms or set target platforms on the project');
         let contentMix: ContentMixConfig | undefined;
         if (body.contentMix && typeof body.contentMix === 'object') {
             const parsed = ContentMixConfigSchema.safeParse(body.contentMix);

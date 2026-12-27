@@ -137,6 +137,30 @@ class ContentCalendar {
 
   String get displayName => brandName?.isNotEmpty == true ? brandName! : name;
 
+  /// Latest calendar date already occupied by content (`endDate` or any piece `dateScheduled`).
+  DateTime? get lastOccupiedDate {
+    DateTime? latest = endDate != null
+        ? DateTime(endDate!.year, endDate!.month, endDate!.day)
+        : null;
+    for (final p in pieces) {
+      final d = p.dateScheduled;
+      if (d == null) continue;
+      final norm = DateTime(d.year, d.month, d.day);
+      if (latest == null || norm.isAfter(latest)) latest = norm;
+    }
+    return latest;
+  }
+
+  /// First date allowed when extending this calendar (strictly the day after [lastOccupiedDate]).
+  DateTime get nextExtendStartDate {
+    final last = lastOccupiedDate;
+    if (last == null) {
+      final now = DateTime.now();
+      return DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+    }
+    return last.add(const Duration(days: 1));
+  }
+
   factory ContentCalendar.fromJson(Json j, {List<CalendarPiece> pieces = const []}) => ContentCalendar(
         id: jStr(j['id']) ?? jStrOr(j['_id'], ''),
         name: jStr(j['name']) ?? 'Content calendar',

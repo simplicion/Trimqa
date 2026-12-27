@@ -17,7 +17,9 @@ export type AutopilotErrorCode =
     | 'INVALID_INPUT'
     | 'NOT_FOUND'
     | 'JOB_STALLED'
-    | 'CONFLICT';
+    | 'CONFLICT'
+    | 'CALENDAR_ALREADY_EXISTS'
+    | 'EXTEND_DATE_OVERLAP';
 
 const STATUS: Record<AutopilotErrorCode, number> = {
     AI_NOT_CONFIGURED: 503,
@@ -27,6 +29,8 @@ const STATUS: Record<AutopilotErrorCode, number> = {
     NOT_FOUND: 404,
     JOB_STALLED: 500,
     CONFLICT: 409,
+    CALENDAR_ALREADY_EXISTS: 409,
+    EXTEND_DATE_OVERLAP: 400,
 };
 
 export class AutopilotError extends Error {

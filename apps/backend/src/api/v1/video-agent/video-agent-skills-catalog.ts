@@ -618,6 +618,67 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Ensure the first 5 seconds immediately validate the viewer expectation.',
         ].join('\n'),
     },
+
+    // ── VIRAL REFERENCE MOTION TEMPLATES ─────────────────────────────────────
+    {
+        slug: 'bento-ui-saas-explainer',
+        name: 'Bento UI & Mockup SaaS Explainer',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'Crisp white grid-paper bento cards, iPhone/browser mockups, live typing search, cursor clicks, notifications, rubber stamps & rising SVG charts.',
+        tags: ['bento', 'ui-mockup', 'saas', 'white-studio', 'charts', 'rubber-stamp', 'notifications'],
+        instructionsMd: [
+            '# Bento UI & Mockup SaaS Explainer',
+            '- Canvas: bright `#F8FAFC` / `#FFFFFF` with subtle SVG graph-paper grid, sharp `#0F172A` typography, one brand accent (`#2563EB` or `#EA580C`), and crisp `1px solid #E2E8F0` bento cards.',
+            '- Mockup Devices: pair floating rounded phone/browser frames with animated cursor arrow taps (`<svg>` pointer), live typing bars (`sharmahomes.in`), slide-down WhatsApp/iOS notification cards, and CRM status badges (`NEW`, `VISITED`, `SOLD ✔`).',
+            '- Data & Punctuation: animate rising SVG line/bar charts with spring overshoot, rotated rubber stamp seals (`PEHLE DIN SE`, `PENALTY`, `100% AUTOMATED`), and top/bottom pill-highlighted active word captions.',
+        ].join('\n'),
+    },
+    {
+        slug: 'split-screen-character-presenter',
+        name: 'Split-Screen UI + Talking Character',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'Top 58% animated workflow/screencast UI mockup + bottom 42% blinking & lip-synced 2D presenter character card.',
+        tags: ['split-screen', 'character', 'avatar', 'lip-sync', 'explainer', 'mascot'],
+        instructionsMd: [
+            '# Split-Screen UI + Talking Character Presenter',
+            '- Layout (9:16): allocate Top ~58% to clean interactive UI cards / step checklists / simulated connector flows, and Bottom ~40% to a rounded presenter stage housing `<SpeakingCharacter />` or character artwork.',
+            '- Character Acting: sync mouth open/closed phoneme shapes strictly to `captions.json` word intervals, add natural blinks every ~90 frames, idle head bob via `Math.sin(frame * 0.1)`, and star-eye/bounce reactions on hook beats.',
+            '- Only use speaking character presenters for `script` or `voice` mode (never obscure uploaded camera `video` clips).',
+        ].join('\n'),
+    },
+    {
+        slug: 'stock-broll-card-compositor',
+        name: 'Editorial Stock Photo & B-Roll Cards',
+        category: 'visuals_seo',
+        source: 'core_base',
+        isBase: false,
+        description: 'Embed curated Pexels/Pixabay photography inside structured rounded UI proof cards & dual-panel comparisons.',
+        tags: ['stock', 'pixabay', 'pexels', 'b-roll', 'cards', 'editorial'],
+        instructionsMd: [
+            '# Editorial Stock Photo & B-Roll Cards',
+            '- Inspect `/workspace/assets/stock/STOCK_MANIFEST.json` and `/workspace/assets/stock/images/`.',
+            '- NEVER dump full-screen raw stock slideships without design structure: frame selected stock images inside crisp rounded `20px` cards (`objectFit: "cover"`), tinted top label pills (`EMERGENCY`, `STEP 01`), or subtle Ken Burns `scale(1.0 -> 1.07)` motion.',
+            '- Only pull assets explicitly provided in `STOCK_MANIFEST.json`; include required attribution text unobtrusively when `creditRequired: true`.',
+        ].join('\n'),
+    },
+    {
+        slug: 'kinetic-carousel-reels',
+        name: 'Kinetic Carousel & Countdown Reels',
+        category: 'reel_engine',
+        source: 'core_base',
+        isBase: false,
+        description: 'Swipeable horizontal slide cards, 3-2-1 circular countdown rings, strike-through reframes & interactive Comment CTA boxes.',
+        tags: ['carousel', 'slides', 'countdown', 'swipe', 'cta', 'instagram', 'linkedin'],
+        instructionsMd: [
+            '# Kinetic Carousel & Countdown Reels',
+            '- Treat each key beat like a high-CTR carousel slide (`1080x1350` aesthetic ported cleanly onto `9:16` with bold Slide `01/05` pill headers).',
+            '- Use circular SVG countdown rings (`strokeDashoffset` interpolated 3→2→1), crisp strike-through red old-way vs emerald new-way reframes, and a realistic end-card Follow + Comment box typing CTA.',
+        ].join('\n'),
+    },
 ];
 
 const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object|jungle|cabin|desert|mad max|boulder|cliff|fractal tree|displacement|caustics|subsurface|fresnel|volumetric|ambient occlusion|n8ao|roughness map|normal map|planar reflection|flow map|r3f|react three fiber|drei|realistic world)\b/i;
@@ -740,6 +801,9 @@ export function resolveBuiltInSkillsForJob(params: {
     prompt?: string;
     stylePreset?: string;
     enhanceMedia?: boolean;
+    useStockImages?: boolean;
+    useSoundEffects?: boolean;
+    hasSpeakingCharacter?: boolean;
 }): { resolved: ResolvedSkillPayload[]; customIds: string[] } {
     const resolved: ResolvedSkillPayload[] = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase).map((s) => ({
         slug: s.slug,
@@ -774,8 +838,24 @@ export function resolveBuiltInSkillsForJob(params: {
     if (AUTO_LOTTIE_HINT_RE.test(promptText)) {
         ensureSkill('lottie-and-framer-motion');
     }
-    if (AUTO_AUDIO_HINT_RE.test(promptText) || AUTO_3D_HINT_RE.test(promptText)) {
+    if (AUTO_AUDIO_HINT_RE.test(promptText) || AUTO_3D_HINT_RE.test(promptText) || params.useSoundEffects === true) {
         ensureSkill('tonejs-and-procedural-sfx');
+        if (params.useSoundEffects === true) {
+            ensureSkill('sound-sfx-choreography');
+        }
+    }
+    if (params.useStockImages === true) {
+        ensureSkill('stock-broll-card-compositor');
+    }
+    if (params.hasSpeakingCharacter === true) {
+        ensureSkill('split-screen-character-presenter');
+        ensureSkill('character-rig-acting');
+    }
+    if (/\b(bento|saas|dashboard|app mockup|whatsapp|carousel|countdown|real estate|workflow diagram)\b/i.test(promptText)) {
+        ensureSkill('bento-ui-saas-explainer');
+    }
+    if (/\b(carousel|slide|swipe|5 steps|3 seconds)\b/i.test(promptText)) {
+        ensureSkill('kinetic-carousel-reels');
     }
     if (AUTO_MOVIEPY_HINT_RE.test(promptText)) {
         ensureSkill('moviepy-python-compositor');

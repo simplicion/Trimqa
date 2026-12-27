@@ -1,17 +1,24 @@
 /**
- * Studio library metadata sync. Folders and items (names, folders, calendar-piece links, take order, notes) live in
- * the database so they survive reinstalls and show on every device; the media files themselves never leave the
- * device that recorded them (`deviceId` + `localPath` say where the file is).
+ * Studio library cloud + metadata sync. Folders and items (names, folders, calendar-piece links, take order, notes,
+ * plus compressed Cloudflare R2 cloud media keys) live in Postgres with a strict 2 GB per-account cloud storage cap.
  *
- * Client-generated ids make every push an idempotent upsert. Ids that already belong to another company are refused,
- * never overwritten. Deletes are soft (`deletedAt`) so other devices learn about them on their next pull.
+ * Client-generated ids make every push an idempotent upsert. Ids that already belong to another account are refused,
+ * never overwritten. Soft deletes immediately reclaim R2 quota and return keys to purge from R2.
  */
 import { getDb } from './publishing/http';
 import { SocialDomainError, notFound, requireUserId } from './tenant-scope';
 
+export const LIBRARY_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB strict per-account quota
+export const MAX_SINGLE_LIBRARY_FILE_BYTES = 1024 * 1024 * 1024; // 1 GB max single upload
+
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ITEM_TYPES = ['video', 'image', 'audio', 'note', 'document', 'other'];
 const MAX_BATCH = 500;
+
+const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.3gp', '.avi']);
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.heic', '.heif']);
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus']);
+const DOC_EXTS = new Set(['.pdf', '.doc', '.docx', '.txt', '.md', '.csv', '.ppt', '.pptx', '.xls', '.xlsx', '.srt', '.vtt', '.json', '.zip']);
 
 const invalid = (m: string) => new SocialDomainError('VALIDATION_FAILED', 400, m);
 const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.slice(0, max) : null);
@@ -34,8 +41,40 @@ export interface LibrarySyncInput {
     deletedItemIds?: string[];
 }
 
+export interface LibraryStorageSummary {
+    quotaBytes: number;
+    usedBytes: number;
+    remainingBytes: number;
+    assetCount: number;
+}
+
 /** BigInt columns are returned as numbers (colour ARGB values and byte sizes fit in a double). */
-const plain = (row: any) => (row ? { ...row, ...(row.colorValue != null ? { colorValue: Number(row.colorValue) } : {}), ...(row.fileSizeBytes != null ? { fileSizeBytes: Number(row.fileSizeBytes) } : {}) } : row);
+const plain = (row: any) => (
+    row
+        ? {
+            ...row,
+            ...(row.colorValue != null ? { colorValue: Number(row.colorValue) } : {}),
+            ...(row.fileSizeBytes != null ? { fileSizeBytes: Number(row.fileSizeBytes) } : {}),
+            ...(row.rawSizeBytes != null ? { rawSizeBytes: Number(row.rawSizeBytes) } : {}),
+            ...(row.compressedSizeBytes != null ? { compressedSizeBytes: Number(row.compressedSizeBytes) } : {}),
+        }
+        : row
+);
+
+export function classifyLibraryFilename(filename: string): { type: 'video' | 'image' | 'audio' | 'document'; ext: string; safeFilename: string } {
+    const raw = String(filename || '').trim();
+    const dot = raw.lastIndexOf('.');
+    const ext = dot >= 0 ? raw.slice(dot).toLowerCase() : '';
+    if (!ext) throw invalid('Uploaded file must include a file extension.');
+    let type: 'video' | 'image' | 'audio' | 'document';
+    if (VIDEO_EXTS.has(ext)) type = 'video';
+    else if (IMAGE_EXTS.has(ext)) type = 'image';
+    else if (AUDIO_EXTS.has(ext)) type = 'audio';
+    else if (DOC_EXTS.has(ext)) type = 'document';
+    else throw invalid(`Unsupported library file extension "${ext}".`);
+    const safeFilename = raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `asset${ext}`;
+    return { type, ext, safeFilename };
+}
 
 export class StudioLibraryService {
     private static async requireProject(userId: string, projectId: string | null) {
@@ -45,6 +84,178 @@ export class StudioLibraryService {
         return p.id as string;
     }
 
+    static async getStorageUsage(userId: string): Promise<LibraryStorageSummary> {
+        requireUserId(userId);
+        const db = getDb() as any;
+        const rows: any[] = await db.studioMediaAsset.findMany({
+            where: { userId, deletedAt: null },
+            select: { fileSizeBytes: true, rawSizeBytes: true, compressionStatus: true, r2Key: true, rawR2Key: true },
+        });
+        let usedBytes = 0;
+        let assetCount = 0;
+        for (const r of rows) {
+            if (!r.r2Key && !r.rawR2Key) continue;
+            assetCount += 1;
+            const size = Number(r.fileSizeBytes || 0);
+            const rawSize = Number(r.rawSizeBytes || 0);
+            usedBytes += size > 0 ? size : rawSize;
+        }
+        return {
+            quotaBytes: LIBRARY_QUOTA_BYTES,
+            usedBytes,
+            remainingBytes: Math.max(0, LIBRARY_QUOTA_BYTES - usedBytes),
+            assetCount,
+        };
+    }
+
+    static async reserveCloudUpload(
+        userId: string,
+        input: {
+            assetId?: string;
+            projectId?: string | null;
+            folderId?: string | null;
+            name?: string;
+            filename: string;
+            mimeType?: string;
+            sizeBytes: number;
+            durationMs?: number;
+            deviceId?: string | null;
+        },
+    ) {
+        requireUserId(userId);
+        const projectId = await this.requireProject(userId, input.projectId ? String(input.projectId) : null);
+        const assetId = input.assetId ? id(input.assetId, 'assetId') : `lib_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const folderId = optId(input.folderId, 'folderId');
+        const { type, safeFilename } = classifyLibraryFilename(input.filename);
+        const sizeBytes = Number(input.sizeBytes || 0);
+        if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) throw invalid('File size must be greater than 0.');
+        if (sizeBytes > MAX_SINGLE_LIBRARY_FILE_BYTES) {
+            throw new SocialDomainError('FILE_TOO_LARGE', 413, 'Single file upload is limited to 1 GB.');
+        }
+
+        const db = getDb() as any;
+        const foreign = await db.studioMediaAsset.findFirst({ where: { id: assetId, NOT: { userId } }, select: { id: true } });
+        if (foreign) throw new SocialDomainError('ID_CONFLICT', 409, 'Asset id belongs to another account.');
+
+        const existingOwn = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
+        const existingCounted = existingOwn && !existingOwn.deletedAt && (existingOwn.r2Key || existingOwn.rawR2Key)
+            ? Number(existingOwn.fileSizeBytes || existingOwn.rawSizeBytes || 0)
+            : 0;
+        const usage = await this.getStorageUsage(userId);
+        const projectedUsed = Math.max(0, usage.usedBytes - existingCounted) + sizeBytes;
+        if (projectedUsed > LIBRARY_QUOTA_BYTES) {
+            throw new SocialDomainError(
+                'STORAGE_QUOTA_EXCEEDED',
+                413,
+                '2 GB Library storage limit reached. Delete some files from your Library to upload more.',
+            );
+        }
+
+        const rawR2Key = `library-raw/${userId}/${assetId}/${safeFilename}`;
+        const mimeType = str(input.mimeType, 120) ?? 'application/octet-stream';
+        const displayName = str(input.name, 200) ?? safeFilename;
+        const durationMs = int(input.durationMs, 0, 24 * 3600_000);
+        const deviceId = input.deviceId ? str(input.deviceId, 128) : null;
+
+        const data = {
+            projectId,
+            folderId,
+            name: displayName,
+            type,
+            durationMs,
+            fileSizeBytes: BigInt(Math.round(sizeBytes)),
+            rawSizeBytes: BigInt(Math.round(sizeBytes)),
+            compressedSizeBytes: BigInt(0),
+            mimeType,
+            rawR2Key,
+            r2Key: null as string | null,
+            r2Url: null as string | null,
+            compressionStatus: 'uploading',
+            compressionError: null as string | null,
+            ...(deviceId ? { deviceId } : {}),
+            deletedAt: null,
+        };
+
+        const row = existingOwn
+            ? await db.studioMediaAsset.update({ where: { id: assetId }, data })
+            : await db.studioMediaAsset.create({ data: { id: assetId, userId, ...data } });
+
+        return {
+            asset: plain(row),
+            rawR2Key,
+            safeFilename,
+            mimeType,
+            usage: {
+                quotaBytes: LIBRARY_QUOTA_BYTES,
+                usedBytes: projectedUsed,
+                remainingBytes: Math.max(0, LIBRARY_QUOTA_BYTES - projectedUsed),
+                assetCount: usage.assetCount + (existingOwn && !existingOwn.deletedAt ? 0 : 1),
+            },
+        };
+    }
+
+    static async markCloudUploadComplete(
+        userId: string,
+        input: { assetId: string; rawKey: string; publicUrl: string; sizeBytes?: number },
+    ) {
+        requireUserId(userId);
+        const assetId = id(input.assetId, 'assetId');
+        const db = getDb() as any;
+        const existing = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
+        if (!existing) throw notFound('Library asset');
+        const expectedPrefix = `library-raw/${userId}/${assetId}/`;
+        if (!String(input.rawKey || '').startsWith(expectedPrefix) || String(input.rawKey).includes('..')) {
+            throw new SocialDomainError('FORBIDDEN', 403, 'Invalid raw storage key.');
+        }
+
+        const size = int(input.sizeBytes ?? Number(existing.rawSizeBytes || existing.fileSizeBytes || 0));
+        // Tiny non-media text/doc assets (< 64 KB) don't benefit from worker re-encoding — mark ready right away
+        const skipCompress = existing.type === 'note' || (existing.type === 'document' && size < 65_536);
+
+        const row = await db.studioMediaAsset.update({
+            where: { id: assetId },
+            data: {
+                rawR2Key: input.rawKey,
+                r2Key: input.rawKey,
+                r2Url: input.publicUrl,
+                rawSizeBytes: BigInt(size),
+                fileSizeBytes: BigInt(size),
+                compressionStatus: skipCompress ? 'ready' : 'queued',
+                compressionError: null,
+                deletedAt: null,
+            },
+        });
+        return { asset: plain(row), usage: await this.getStorageUsage(userId) };
+    }
+
+    static async abortCloudUpload(userId: string, assetIdInput: string) {
+        requireUserId(userId);
+        const assetId = id(assetIdInput, 'assetId');
+        const db = getDb() as any;
+        const existing = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
+        if (!existing) return { usage: await this.getStorageUsage(userId), r2KeysToDelete: [] as string[] };
+        const keys = [existing.rawR2Key, existing.r2Key].filter((k): k is string => typeof k === 'string' && k.length > 0);
+        await db.studioMediaAsset.update({
+            where: { id: assetId },
+            data: { deletedAt: new Date(), rawR2Key: null, r2Key: null, r2Url: null, fileSizeBytes: BigInt(0), compressionStatus: 'failed' },
+        });
+        return { usage: await this.getStorageUsage(userId), r2KeysToDelete: Array.from(new Set(keys)) };
+    }
+
+    static async softDeleteAsset(userId: string, assetIdInput: string) {
+        requireUserId(userId);
+        const assetId = id(assetIdInput, 'assetId');
+        const db = getDb() as any;
+        const existing = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
+        if (!existing) throw notFound('Library asset');
+        const keys = [existing.rawR2Key, existing.r2Key].filter((k): k is string => typeof k === 'string' && k.length > 0);
+        await db.studioMediaAsset.update({
+            where: { id: assetId },
+            data: { deletedAt: new Date(), rawR2Key: null, r2Key: null, r2Url: null, fileSizeBytes: BigInt(0) },
+        });
+        return { deletedId: assetId, r2KeysToDelete: Array.from(new Set(keys)), usage: await this.getStorageUsage(userId) };
+    }
+
     static async pull(userId: string, opts: { projectId?: string | null; since?: string | null } = {}) {
         requireUserId(userId);
         const projectId = await this.requireProject(userId, opts.projectId ?? null);
@@ -52,11 +263,12 @@ export class StudioLibraryService {
         if (since && Number.isNaN(since.getTime())) throw invalid('since must be an ISO date');
         const where: any = { userId, ...(projectId ? { projectId } : {}), ...(since ? { updatedAt: { gt: since } } : {}) };
         const db = getDb() as any;
-        const [folders, items] = await Promise.all([
+        const [folders, items, usage] = await Promise.all([
             db.studioMediaFolder.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
             db.studioMediaAsset.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
+            this.getStorageUsage(userId),
         ]);
-        return { folders: folders.map(plain), items: items.map(plain), serverTime: new Date().toISOString() };
+        return { folders: folders.map(plain), items: items.map(plain), storage: usage, serverTime: new Date().toISOString() };
     }
 
     static async push(userId: string, input: LibrarySyncInput) {
@@ -110,13 +322,56 @@ export class StudioLibraryService {
             else await db.studioMediaFolder.create({ data: { ...f, userId, projectId } });
         }
         for (const i of itemRows) {
-            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, userId }, select: { id: true } });
-            const data = { ...i, ...(deviceId ? { deviceId } : {}), deletedAt: null };
+            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, userId }, select: { id: true, r2Key: true, r2Url: true, fileSizeBytes: true, compressionStatus: true } });
+            const hasCloudFile = Boolean(existing?.r2Key);
+            const data = {
+                ...i,
+                // Preserve server-tracked compressed byte size once cloud-backed
+                ...(hasCloudFile ? { fileSizeBytes: existing.fileSizeBytes } : {}),
+                ...(deviceId ? { deviceId } : {}),
+                deletedAt: null,
+            };
             if (existing) await db.studioMediaAsset.updateMany({ where: { id: i.id, userId }, data });
             else await db.studioMediaAsset.create({ data: { ...data, userId, projectId } });
         }
         if (delF.length) await db.studioMediaFolder.updateMany({ where: { id: { in: delF }, userId }, data: { deletedAt: now } });
-        if (delI.length) await db.studioMediaAsset.updateMany({ where: { id: { in: delI }, userId }, data: { deletedAt: now } });
-        return { folders: folderRows.length, items: itemRows.length, deleted: delF.length + delI.length };
+
+        const r2KeysToDelete: string[] = [];
+        const deletedAssetIds = new Set<string>(delI);
+        if (delF.length) {
+            const folderItems: any[] = await db.studioMediaAsset.findMany({
+                where: { userId, folderId: { in: delF }, deletedAt: null },
+                select: { id: true, r2Key: true, rawR2Key: true },
+            });
+            for (const row of folderItems) {
+                deletedAssetIds.add(row.id);
+                if (row.r2Key) r2KeysToDelete.push(row.r2Key);
+                if (row.rawR2Key) r2KeysToDelete.push(row.rawR2Key);
+            }
+        }
+        if (delI.length) {
+            const directItems: any[] = await db.studioMediaAsset.findMany({
+                where: { userId, id: { in: delI } },
+                select: { r2Key: true, rawR2Key: true },
+            });
+            for (const row of directItems) {
+                if (row.r2Key) r2KeysToDelete.push(row.r2Key);
+                if (row.rawR2Key) r2KeysToDelete.push(row.rawR2Key);
+            }
+        }
+        if (deletedAssetIds.size > 0) {
+            await db.studioMediaAsset.updateMany({
+                where: { id: { in: Array.from(deletedAssetIds) }, userId },
+                data: { deletedAt: now, r2Key: null, rawR2Key: null, r2Url: null, fileSizeBytes: BigInt(0) },
+            });
+        }
+
+        return {
+            folders: folderRows.length,
+            items: itemRows.length,
+            deleted: delF.length + deletedAssetIds.size,
+            r2KeysToDelete: Array.from(new Set(r2KeysToDelete)),
+            storage: await this.getStorageUsage(userId),
+        };
     }
 }

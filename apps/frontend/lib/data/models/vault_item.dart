@@ -107,6 +107,30 @@ class VaultFolder {
       );
 }
 
+class LibraryStorageUsage {
+  const LibraryStorageUsage({
+    this.quotaBytes = 2147483648,
+    this.usedBytes = 0,
+    this.remainingBytes = 2147483648,
+    this.assetCount = 0,
+  });
+
+  final int quotaBytes;
+  final int usedBytes;
+  final int remainingBytes;
+  final int assetCount;
+
+  double get usedFraction => quotaBytes > 0 ? (usedBytes / quotaBytes).clamp(0.0, 1.0) : 0.0;
+  bool get isFull => remainingBytes <= 0;
+
+  factory LibraryStorageUsage.fromJson(Json j) => LibraryStorageUsage(
+        quotaBytes: jInt(j['quotaBytes']) ?? 2147483648,
+        usedBytes: jInt(j['usedBytes']) ?? 0,
+        remainingBytes: jInt(j['remainingBytes']) ?? 2147483648,
+        assetCount: jInt(j['assetCount']) ?? 0,
+      );
+}
+
 class VaultItem {
   VaultItem({
     required this.id,
@@ -114,6 +138,11 @@ class VaultItem {
     required this.name,
     required this.type,
     this.localPath,
+    this.r2Key,
+    this.r2Url,
+    this.mimeType,
+    this.compressionStatus = 'none',
+    this.compressionError,
     this.fileSizeBytes = 0,
     this.durationMs = 0,
     this.noteContent,
@@ -131,6 +160,11 @@ class VaultItem {
   final String name;
   final VaultItemType type;
   final String? localPath;
+  final String? r2Key;
+  final String? r2Url;
+  final String? mimeType;
+  final String compressionStatus;
+  final String? compressionError;
   final int fileSizeBytes;
   final int durationMs;
   final String? noteContent;
@@ -142,6 +176,10 @@ class VaultItem {
   final int? takeIndex;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  bool get isUploading => compressionStatus == 'uploading';
+  bool get isCompressing => compressionStatus == 'queued' || compressionStatus == 'compressing';
+  bool get isCloudReady => r2Key != null && r2Key!.isNotEmpty && r2Url != null && r2Url!.isNotEmpty && !isUploading;
 
   String get formattedSize {
     if (fileSizeBytes <= 0) return '';
@@ -166,6 +204,11 @@ class VaultItem {
     String? name,
     VaultItemType? type,
     String? localPath,
+    String? r2Key,
+    String? r2Url,
+    String? mimeType,
+    String? compressionStatus,
+    String? compressionError,
     int? fileSizeBytes,
     int? durationMs,
     String? noteContent,
@@ -180,6 +223,11 @@ class VaultItem {
         name: name ?? this.name,
         type: type ?? this.type,
         localPath: localPath ?? this.localPath,
+        r2Key: r2Key ?? this.r2Key,
+        r2Url: r2Url ?? this.r2Url,
+        mimeType: mimeType ?? this.mimeType,
+        compressionStatus: compressionStatus ?? this.compressionStatus,
+        compressionError: compressionError ?? this.compressionError,
         fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
         durationMs: durationMs ?? this.durationMs,
         noteContent: noteContent ?? this.noteContent,
@@ -197,6 +245,11 @@ class VaultItem {
         'name': name,
         'type': type.name,
         'localPath': localPath,
+        'r2Key': r2Key,
+        'r2Url': r2Url,
+        'mimeType': mimeType,
+        'compressionStatus': compressionStatus,
+        'compressionError': compressionError,
         'fileSizeBytes': fileSizeBytes,
         'durationMs': durationMs,
         'noteContent': noteContent,
@@ -214,6 +267,11 @@ class VaultItem {
         name: jStrOr(j['name'], 'Untitled item'),
         type: VaultItemType.fromString(jStr(j['type'])),
         localPath: jStr(j['localPath']),
+        r2Key: jStr(j['r2Key']),
+        r2Url: jStr(j['r2Url']),
+        mimeType: jStr(j['mimeType']),
+        compressionStatus: jStr(j['compressionStatus']) ?? 'none',
+        compressionError: jStr(j['compressionError']),
         fileSizeBytes: jInt(j['fileSizeBytes']) ?? 0,
         durationMs: jInt(j['durationMs']) ?? 0,
         noteContent: jStr(j['noteContent']),

@@ -725,29 +725,40 @@ model StudioMediaFolder {
   @@index([userId, projectId])
 }
 
-/// Studio library item: clip/photo/note metadata, piece link and take order.
+/// Studio library item: clip/photo/audio/document/note metadata & R2 compressed cloud storage.
 model StudioMediaAsset {
-  id            String    @id
-  userId        String
-  projectId     String?
-  folderId      String?
-  pieceId       String?
-  name          String
-  type          String
-  durationMs    Int       @default(0)
-  fileSizeBytes BigInt    @default(0)
-  takeIndex     Int?
-  tags          String[]  @default([])
-  noteContent   String?   @db.Text
-  noteCategory  String?
-  deviceId      String?
-  localPath     String?   @db.Text
-  deletedAt     DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id                  String    @id
+  userId              String
+  projectId           String?
+  folderId            String?
+  pieceId             String?
+  name                String
+  type                String
+  durationMs          Int       @default(0)
+  fileSizeBytes       BigInt    @default(0)
+  rawSizeBytes        BigInt    @default(0)
+  compressedSizeBytes BigInt    @default(0)
+  takeIndex           Int?
+  tags                String[]  @default([])
+  noteContent         String?   @db.Text
+  noteCategory        String?
+  mimeType            String?
+  r2Key               String?   @db.Text
+  r2Url               String?   @db.Text
+  rawR2Key            String?   @db.Text
+  compressionStatus   String    @default("none")
+  compressionError    String?   @db.Text
+  checksumSha256      String?
+  deviceId            String?
+  localPath           String?   @db.Text
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   @@index([userId, projectId])
   @@index([userId, pieceId])
+  @@index([userId, deletedAt])
+  @@index([compressionStatus])
 }
 
 /// Trend Lab research report: one topic researched by the 4 research agents.
@@ -1014,6 +1025,23 @@ model VideoAgentStyle {
 
   @@index([userId, projectId])
   @@map("video_agent_styles")
+}
+
+/// Custom AI-created speaking characters scoped strictly per user + project.
+model VideoAgentCharacter {
+  id                String   @id @default(uuid())
+  userId            String
+  projectId         String   @default("")
+  name              String
+  descriptionPrompt String   @db.Text
+  visualSpecJson    Json     @default("{}")
+  previewImageKey   String?
+  previewImageUrl   String?  @db.Text
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId, projectId])
+  @@map("video_agent_characters")
 }
 
 /// Autonomous Content Calendar AI Auto Post schedule + decoupled production & publishing pipeline.

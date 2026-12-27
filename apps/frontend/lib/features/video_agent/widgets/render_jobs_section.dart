@@ -22,6 +22,7 @@ class RenderJobsSection extends ConsumerStatefulWidget {
 
 class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
   Timer? _pollTimer;
+  final Set<String> _dismissedFailedIds = <String>{};
 
   @override
   void dispose() {
@@ -52,9 +53,21 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
       if (mounted) _syncPolling(jobs);
     });
 
+    final now = DateTime.now();
     final activeJobs = jobs.where((j) => j.isActive).toList();
-    final recentCompleted = jobs.where((j) => j.isCompleted && j.outputVideoUrl != null).take(2).toList();
-    final visible = [...activeJobs, ...recentCompleted];
+    // Keep recent failed / quota-paused renders visible on Studio (up to 48h or until dismissed)
+    // so mid-render timeouts or quota drops never silently vanish from the screen.
+    final recentFailed = jobs
+        .where((j) {
+          if (!j.isFailed || _dismissedFailedIds.contains(j.id)) return false;
+          final refTime = j.completedAt ?? j.updatedAt ?? j.queuedAt;
+          if (refTime == null) return true;
+          return now.difference(refTime).inHours <= 48;
+        })
+        .take(3)
+        .toList();
+    final recentCompleted = jobs.where((j) => j.isCompleted && j.outputVideoUrl != null).take(5).toList();
+    final visible = [...activeJobs, ...recentFailed, ...recentCompleted];
     if (visible.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -66,7 +79,9 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
         Row(
           children: [
             Text(
-              activeJobs.isNotEmpty ? 'Rendering Now' : 'Ready AI Videos',
+              activeJobs.isNotEmpty
+                  ? 'Rendering Now'
+                  : (recentFailed.isNotEmpty && recentCompleted.isEmpty ? 'Needs Attention' : 'AI Videos'),
               style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
             ),
             const Spacer(),
@@ -87,6 +102,9 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
           RenderJobStatusCard(
             job: job,
             onCancel: job.isActive ? () => confirmAndCancelVideoJobOptimistically(context, ref, job) : null,
+            onDismiss: job.isFailed
+                ? () => setState(() => _dismissedFailedIds.add(job.id))
+                : null,
             onRevise: job.isCompleted
                 ? () => VideoRenderPlayerScreen.open(context, job)
                 : null,

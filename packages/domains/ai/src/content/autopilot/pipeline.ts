@@ -12,7 +12,7 @@ import { runJsonAgent } from './json-agent';
 import { runResearchAgent, WebSearchProvider, ResearchOutcome } from './research';
 import { enforceBrandRules, runCriticAgent } from './critic';
 import { PLATFORM_RULES } from './platform-rules';
-import { hookScriptProblems, normaliseCopy, normaliseHookScript, normaliseStrategy } from './normalizers';
+import { hookScriptProblems, normaliseCopy, normaliseHookScript, normaliseStrategy, synthesizeHookScriptSlot } from './normalizers';
 import { describePlan, planCadence, planMismatches } from './cadence';
 import { UNTRUSTED_DATA_POLICY, fenceUntrusted } from '@workspace/video-contracts';
 import { buildLanguageDirective, detectLanguageFromInstruction } from '../multilingual';
@@ -353,11 +353,7 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
         }
         const still = missingDays(value.slots);
         if (still.length) {
-            if (
-                requiredDays.length >= 14 &&
-                value.slots.length > 0 &&
-                still.length <= Math.floor(requiredDays.length * 0.4)
-            ) {
+            if (value.slots.length > 0) {
                 const backfilled = fillMissingStrategyDays(value, still, {
                     platforms,
                     plan,
@@ -482,7 +478,6 @@ const MOOD_GUIDE: Record<string, string> = {
 };
 
 async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput, strategy: Strategy, deps: PipelineDeps, meter: UsageMeter, instruction?: string): Promise<Map<string, HookScriptItem>> {
-    const bySlot = new Map(slots.map((s) => [s.slotId, s]));
     const resultMap = new Map<string, HookScriptItem>();
 
     // Chunk slots into mini-batches of at most 4 slots to prevent LLM token limits and JSON truncation
@@ -492,29 +487,29 @@ async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput
         chunks.push(slots.slice(i, i + CHUNK_SIZE));
     }
 
-    for (const chunk of chunks) {
-        const { value } = await runJsonAgent({
+    const callHookChunk = async (subChunk: WorkingSlot[]) =>
+        runJsonAgent({
             llm: deps.llm,
             role: instruction ? 'regenerate' : 'hook_script',
             meter,
             log: deps.log,
             tolerateCheckOnRepair: true,
-            maxTokens: Math.min(TOKEN_CAPS.hookMax, AGENT_TOKEN_CAPS.hookBase + chunk.length * TOKEN_CAPS.hookPerSlot),
+            maxTokens: Math.min(TOKEN_CAPS.hookMax, AGENT_TOKEN_CAPS.hookBase + subChunk.length * TOKEN_CAPS.hookPerSlot),
             schema: HookScriptBatchSchema,
             system: 'You are a short-form video scriptwriter and hook specialist. You write words people actually say on camera.',
             prompt: [
                 brandHeader(input.brand),
                 buildLanguageDirective(
                     (instruction ? detectLanguageFromInstruction(instruction) : null) ??
-                        input.brand.contentLanguages?.[chunk[0]?.format === 'reel' ? 'video' : chunk[0]?.format === 'carousel' ? 'carousel' : 'textPost'],
-                    chunk[0]?.format === 'reel' ? 'video' : chunk[0]?.format === 'carousel' ? 'carousel' : 'textPost',
+                        input.brand.contentLanguages?.[subChunk[0]?.format === 'reel' ? 'video' : subChunk[0]?.format === 'carousel' ? 'carousel' : 'textPost'],
+                    subChunk[0]?.format === 'reel' ? 'video' : subChunk[0]?.format === 'carousel' ? 'carousel' : 'textPost',
                 ),
                 '',
                 skillRegistry.buildSkillDirectives({
-                    format: chunk[0]?.format === 'carousel' ? 'carousel' : 'reel',
-                    platform: chunk[0]?.platforms?.[0],
+                    format: subChunk[0]?.format === 'carousel' ? 'carousel' : 'reel',
+                    platform: subChunk[0]?.platforms?.[0],
                     goal: input.goals.join(' '),
-                    mood: chunk[0]?.mood,
+                    mood: subChunk[0]?.mood,
                     maxSkills: 6,
                 }).promptBlock,
                 '',
@@ -531,15 +526,15 @@ async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput
                 '- format "reel": script {hook (same as spokenHook), body: beats, retentionLoop, cta, estimatedDurationSec} and shotNotes (3-8 camera/b-roll/edit notes). Target duration is slot.targetDurationSec (e.g. 60s -> ~135-165 words across 8-14 body beats; 30s -> ~65-80 words across 5-8 beats). Keep beats 6-10 words (never >11 words / 4s). Include concrete numbers/steps. retentionLoop must echo hook keyword. Use conversational human voice, contractions, zero AI buzzwords.',
                 '- format "carousel": carouselBrief {title, slides: 5-8 slides with role (one of "hook", "reveal", "value", "proof", "cta"), headline, body, visualIdea}.',
                 '- format "static" or "text": visualBrief (static: what the image shows; text: leave short).',
-                chunk.some((s) => s.mood) ? `- If a slot has a "mood", deliver it in that mood (${Object.entries(MOOD_GUIDE).map(([k, v]) => `${k}: ${v}`).join('; ')}).` : '',
+                subChunk.some((s) => s.mood) ? `- If a slot has a "mood", deliver it in that mood (${Object.entries(MOOD_GUIDE).map(([k, v]) => `${k}: ${v}`).join('; ')}).` : '',
                 instruction ? `\nEDITOR INSTRUCTION FOR THIS REWRITE: ${instruction}` : '',
                 '',
-                slotEvidenceBlock(chunk),
+                slotEvidenceBlock(subChunk),
                 exemplarBlock(input.winningExemplars),
-                (chunk.some((s) => s.trend) || input.winningExemplars?.length) ? UNTRUSTED_DATA_POLICY : '',
+                (subChunk.some((s) => s.trend) || input.winningExemplars?.length) ? UNTRUSTED_DATA_POLICY : '',
                 '',
                 'Slots:',
-                JSON.stringify(chunk.map((s) => ({
+                JSON.stringify(subChunk.map((s) => ({
                     mood: s.mood,
                     slotId: s.slotId,
                     day: s.day,
@@ -559,17 +554,80 @@ async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput
                 '',
                 'Return JSON only: {"items":[{"slotId":"","headline":"","hookType":"","psychologicalJob":"","designSystem":"","whatContentDelivers":"","visualDirection":"","spokenHook":"","onScreenHook":"","script":{},"shotNotes":[],"carouselBrief":{},"visualBrief":""}]} (omit keys that do not apply).',
             ].join('\n'),
-            normalize: (raw: any, opts?: { attempt: number }) => normaliseHookScript(raw, chunk, opts),
-            check: (batch) => hookScriptProblems(batch.items, chunk),
+            normalize: (raw: any, opts?: { attempt: number }) => normaliseHookScript(raw, subChunk, opts),
+            check: (batch) => hookScriptProblems(batch.items, subChunk),
         });
-        for (const item of value.items) {
-            resultMap.set(item.slotId, item);
+
+    let realSuccesses = 0;
+    const failedSlots: WorkingSlot[] = [];
+    let firstFatalErr: unknown = null;
+
+    for (const chunk of chunks) {
+        try {
+            const { value } = await callHookChunk(chunk);
+            for (const item of value.items) {
+                resultMap.set(item.slotId, item);
+                realSuccesses += 1;
+            }
+        } catch (err: any) {
+            if (!firstFatalErr) firstFatalErr = err;
+            // Provider outage/auth error should surface immediately; AI_INVALID_OUTPUT splits to 1-by-1 rescue
+            if (err?.code && err.code !== 'AI_INVALID_OUTPUT') throw err;
+            deps.log?.('hook_script_chunk_split_retry', { chunkSize: chunk.length, slotIds: chunk.map((s) => s.slotId), reason: String(err?.message || err).slice(0, 180) });
+            for (const single of chunk) {
+                if (chunk.length === 1) {
+                    failedSlots.push(single);
+                    continue;
+                }
+                try {
+                    const { value } = await callHookChunk([single]);
+                    for (const item of value.items) {
+                        resultMap.set(item.slotId, item);
+                        realSuccesses += 1;
+                    }
+                } catch (singleErr: any) {
+                    if (singleErr?.code && singleErr.code !== 'AI_INVALID_OUTPUT') throw singleErr;
+                    if (!firstFatalErr) firstFatalErr = singleErr;
+                    failedSlots.push(single);
+                }
+            }
         }
+    }
+
+    if (failedSlots.length > 0) {
+        if (realSuccesses === 0 && !instruction) {
+            // Total non-JSON failure across every chunk/slot still surfaces as AI_INVALID_OUTPUT
+            throw firstFatalErr ?? new AutopilotError('AI_INVALID_OUTPUT', 'The hook_script agent returned invalid output twice');
+        }
+        // Partial/late-week glitch (e.g. week 4/5): auto-repair missing slots deterministically so progress is preserved
+        for (const slot of failedSlots) {
+            const repaired = HookScriptBatchSchema.parse({ items: [synthesizeHookScriptSlot(slot)] }).items[0];
+            resultMap.set(slot.slotId, repaired);
+        }
+        deps.log?.('hook_script_partial_repair', { repairedCount: failedSlots.length, totalSlots: slots.length, slotIds: failedSlots.map((s) => s.slotId) });
     }
     return resultMap;
 }
 
 // ------------------------------------------------------------------ copy
+
+function buildFallbackCopyForPiece(piece: AutopilotPiece, input: AutopilotRunInput): PieceCopy {
+    const bodyText =
+        piece.script?.body?.slice(0, 2).map((b) => b.beat).join(' ') ||
+        piece.carouselBrief?.slides?.slice(0, 2).map((s) => s.headline).join(' — ') ||
+        piece.whatContentDelivers ||
+        piece.topic;
+    const rawCaption = `${piece.spokenHook}\n\n${bodyText}`.trim();
+    const hashtags = (input.brand.defaultHashtags || [])
+        .map((h) => (h.startsWith('#') ? h : `#${h}`))
+        .slice(0, 5);
+    return {
+        caption: rawCaption.slice(0, 500),
+        cta: piece.script?.cta || input.brand.standardCtas[0] || 'Save this post and share your thoughts.',
+        hashtags: hashtags.length ? hashtags : ['#creator', '#contentstrategy'],
+        postingTime: '18:30',
+    };
+}
 
 async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, deps: PipelineDeps, meter: UsageMeter, instruction?: string): Promise<void> {
     const CHUNK_SIZE = AGENT_TOKEN_CAPS.copyChunk;
@@ -578,10 +636,10 @@ async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, 
         chunks.push(pieces.slice(i, i + CHUNK_SIZE));
     }
 
-    for (const chunk of chunks) {
-        const chunkWant = new Map(chunk.map((p) => [p.slotId, p]));
-        const copies = chunk.reduce((n, p) => n + p.platforms.length, 0);
-        const { value } = await runJsonAgent({
+    const callCopyChunk = async (subChunk: AutopilotPiece[]) => {
+        const subWant = new Map(subChunk.map((p) => [p.slotId, p]));
+        const copies = subChunk.reduce((n, p) => n + p.platforms.length, 0);
+        return runJsonAgent({
             llm: deps.llm,
             role: instruction ? 'regenerate' : 'copy',
             meter,
@@ -611,7 +669,7 @@ async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, 
                 '',
                 'Pieces:',
                 // The caption must match what the video/carousel actually says (audit A6), so the writer sees the content too.
-                JSON.stringify(chunk.map((p) => ({
+                JSON.stringify(subChunk.map((p) => ({
                     slotId: p.slotId, platforms: p.platforms, format: p.format, headline: p.headline, hook: p.spokenHook, topic: p.topic, cta: p.script?.cta,
                     delivers: p.whatContentDelivers?.slice(0, 300),
                     contentSummary: (p.script?.body?.map((b) => b.beat).join(' / ') || p.carouselBrief?.slides?.map((s) => s.headline).join(' / ') || p.visualBrief || '').slice(0, 500),
@@ -621,30 +679,80 @@ async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, 
                 'Return JSON only: {"items":[{"slotId":"","copies":[{"platform":"instagram","caption":"","cta":"","hashtags":["#tag"],"postingTime":"18:30"}]}]}',
                 'Every piece needs one copy per listed platform.',
             ].filter((l) => l !== '').join('\n'),
-            normalize: (raw: any, opts?: { attempt: number }) => normaliseCopy(raw, chunk, opts),
+            normalize: (raw: any, opts?: { attempt: number }) => normaliseCopy(raw, subChunk, opts),
             check: (batch) => {
                 const problems: string[] = [];
                 const seen = new Set<string>();
                 for (const item of batch.items) {
-                    const p = chunkWant.get(item.slotId);
+                    const p = subWant.get(item.slotId);
                     if (!p) { problems.push(`unknown slotId ${item.slotId}`); continue; }
                     seen.add(item.slotId);
                     const got = new Set(item.copies.map((c) => c.platform));
                     for (const plat of p.platforms) if (!got.has(plat)) problems.push(`${item.slotId}: missing copy for ${plat}`);
                 }
-                for (const id of chunkWant.keys()) if (!seen.has(id)) problems.push(`missing slotId ${id}`);
+                for (const id of subWant.keys()) if (!seen.has(id)) problems.push(`missing slotId ${id}`);
                 return problems;
             },
         });
-        for (const item of value.items) {
-            const p = chunkWant.get(item.slotId);
-            if (!p) continue;
-            for (const c of item.copies) {
-                if (!p.platforms.includes(c.platform)) continue;
-                const copy: PieceCopy = { caption: c.caption, cta: c.cta, hashtags: c.hashtags, postingTime: c.postingTime };
-                p.captions[c.platform] = copy;
+    };
+
+    let realSuccesses = 0;
+    const failedPieces: AutopilotPiece[] = [];
+    let firstFatalErr: unknown = null;
+
+    for (const chunk of chunks) {
+        const chunkWant = new Map(chunk.map((p) => [p.slotId, p]));
+        try {
+            const { value } = await callCopyChunk(chunk);
+            for (const item of value.items) {
+                const p = chunkWant.get(item.slotId);
+                if (!p) continue;
+                for (const c of item.copies) {
+                    if (!p.platforms.includes(c.platform)) continue;
+                    const copy: PieceCopy = { caption: c.caption, cta: c.cta, hashtags: c.hashtags, postingTime: c.postingTime };
+                    p.captions[c.platform] = copy;
+                    realSuccesses += 1;
+                }
+            }
+        } catch (err: any) {
+            if (!firstFatalErr) firstFatalErr = err;
+            if (err?.code && err.code !== 'AI_INVALID_OUTPUT') throw err;
+            deps.log?.('copy_chunk_split_retry', { chunkSize: chunk.length, slotIds: chunk.map((p) => p.slotId), reason: String(err?.message || err).slice(0, 180) });
+            for (const single of chunk) {
+                if (chunk.length === 1) {
+                    failedPieces.push(single);
+                    continue;
+                }
+                try {
+                    const { value } = await callCopyChunk([single]);
+                    for (const item of value.items) {
+                        if (item.slotId !== single.slotId) continue;
+                        for (const c of item.copies) {
+                            if (!single.platforms.includes(c.platform)) continue;
+                            single.captions[c.platform] = { caption: c.caption, cta: c.cta, hashtags: c.hashtags, postingTime: c.postingTime };
+                            realSuccesses += 1;
+                        }
+                    }
+                } catch (singleErr: any) {
+                    if (singleErr?.code && singleErr.code !== 'AI_INVALID_OUTPUT') throw singleErr;
+                    if (!firstFatalErr) firstFatalErr = singleErr;
+                    failedPieces.push(single);
+                }
             }
         }
+    }
+
+    if (failedPieces.length > 0) {
+        if (realSuccesses === 0 && !instruction) {
+            throw firstFatalErr ?? new AutopilotError('AI_INVALID_OUTPUT', 'The copy agent returned invalid output twice');
+        }
+        for (const piece of failedPieces) {
+            const baseCopy = buildFallbackCopyForPiece(piece, input);
+            for (const plat of piece.platforms) {
+                if (!piece.captions[plat]) piece.captions[plat] = { ...baseCopy };
+            }
+        }
+        deps.log?.('copy_partial_repair', { repairedCount: failedPieces.length, totalPieces: pieces.length });
     }
 }
 

@@ -17,6 +17,55 @@ import {
 } from './adapters/extra-cli-adapters';
 import { downloadArtifactFromR2, uploadArtifactToR2 } from './r2-uploader';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
+import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
+
+let sharedWorkerPrisma: any = null;
+function getWorkerPrisma(): any {
+    if (!sharedWorkerPrisma) {
+        sharedWorkerPrisma = new PrismaClient();
+    }
+    return sharedWorkerPrisma;
+}
+
+function isUserOwnedMediaKey(key: string, userId: string): boolean {
+    if (!key || key.includes('..')) return false;
+    return (
+        key.startsWith(`video-agent-uploads/${userId}/`) ||
+        key.startsWith(`library-media/${userId}/`) ||
+        key.startsWith(`library-raw/${userId}/`)
+    );
+}
+
+/**
+ * Resolves `library-raw/{userId}/{assetId}/...` (or `library-media/...`) to the latest compressed
+ * `library-media/...` R2 key, waiting briefly if the Library compression worker is actively compressing it.
+ */
+export async function resolveLibraryKeyForRender(rawKey: string, userId: string): Promise<string> {
+    const match = rawKey.match(/^library-(?:raw|media)\/([^/]+)\/([^/]+)\//);
+    if (!match || match[1] !== userId) return rawKey;
+    const assetId = match[2];
+    const deadline = Date.now() + 90_000;
+    while (true) {
+        const asset = await getWorkerPrisma().studioMediaAsset
+            ?.findFirst?.({
+                where: { id: assetId, userId, deletedAt: null },
+                select: { r2Key: true, rawR2Key: true, compressionStatus: true },
+            })
+            .catch(() => null);
+        if (!asset) return rawKey;
+        if (asset.compressionStatus === 'ready' && asset.r2Key) {
+            return String(asset.r2Key);
+        }
+        const stillWorking =
+            asset.compressionStatus === 'uploading' ||
+            asset.compressionStatus === 'queued' ||
+            asset.compressionStatus === 'compressing';
+        if (!stillWorking || Date.now() >= deadline) {
+            return String(asset.r2Key || asset.rawR2Key || rawKey);
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+    }
+}
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '4';
@@ -456,7 +505,6 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                   sizeBytes?: number;
               }>)
             : [];
-        const expectedAssetPrefix = `video-agent-uploads/${job.userId}/`;
         const downloadedAssets: Array<{
             path: string;
             category: string;
@@ -466,14 +514,15 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }> = [];
         for (let idx = 0; idx < rawSourceAssets.length; idx++) {
             const asset = rawSourceAssets[idx];
-            const key = String(asset.key || '').trim();
-            if (!key.startsWith(expectedAssetPrefix) || key.includes('..')) {
+            const requestedKey = String(asset.key || '').trim();
+            if (!isUserOwnedMediaKey(requestedKey, input.job.userId)) {
                 throw new Error('ATTACHMENT_OWNERSHIP_MISMATCH: Refusing to download asset outside user workspace.');
             }
+            const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
             const safeName = String(asset.filename || `asset_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
             const localName = `${String(idx + 1).padStart(2, '0')}_${safeName}`;
             const destPath = path.join(assetsDir, localName);
-            await downloadArtifactFromR2(key, destPath);
+            await downloadArtifactFromR2(resolvedKey, destPath);
             downloadedAssets.push({
                 path: `/workspace/assets/${localName}`,
                 category: String(asset.category || 'unknown'),
@@ -515,14 +564,15 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             const refLines: string[] = [];
             for (let idx = 0; idx < rawRefs.length; idx++) {
                 const refAsset = rawRefs[idx];
-                const key = String(refAsset.key || '').trim();
-                if (!key.startsWith(expectedAssetPrefix) || key.includes('..')) {
-                    throw new Error('STYLE_REFERENCE_OWNERSHIP_MISMATCH: Refusing to download another user’s style reference.');
+                const requestedKey = String(refAsset.key || '').trim();
+                if (!isUserOwnedMediaKey(requestedKey, input.job.userId)) {
+                    throw new Error('STYLE_REFERENCE_OWNERSHIP_DENIED: Refusing to download another user’s style reference.');
                 }
+                const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
                 const safeName = String(refAsset.filename || `ref_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
                 const localName = `ref_${String(idx + 1).padStart(2, '0')}_${safeName}`;
                 const destPath = path.join(styleRefDir, localName);
-                await downloadArtifactFromR2(key, destPath);
+                await downloadArtifactFromR2(resolvedKey, destPath);
                 refLines.push(`- \`/workspace/style/references/${localName}\` (${String(refAsset.category || 'video')})`);
             }
 
@@ -553,6 +603,129 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             styleGuidePath = '/workspace/style/STYLE.md';
         }
 
+        // Materialize Speaking Character (when enabled in script/voice mode) & Opt-In Curated Stock Media
+        let characterGuidePath: string | null = null;
+        const speakingChar =
+            instructionsObj.inputMode !== 'video' &&
+            instructionsObj.speakingCharacter &&
+            typeof instructionsObj.speakingCharacter === 'object'
+                ? (instructionsObj.speakingCharacter as Record<string, unknown>)
+                : null;
+        if (speakingChar) {
+            const charDir = path.join(workspaceDir, 'character');
+            await fs.promises.mkdir(charDir, { recursive: true, mode: 0o700 });
+            const publicDir = path.join(projectDir, 'public');
+            await fs.promises.mkdir(publicDir, { recursive: true, mode: 0o700 });
+
+            let charPreviewRel: string | null = null;
+            const previewKey = typeof speakingChar.previewImageKey === 'string' ? speakingChar.previewImageKey.trim() : '';
+            if (previewKey && previewKey.startsWith(`video-agent-characters/${input.job.userId}/`)) {
+                const charPng = path.join(charDir, 'preview.png');
+                await downloadArtifactFromR2(previewKey, charPng).catch(() => {});
+                if (fs.existsSync(charPng)) {
+                    await fs.promises.copyFile(charPng, path.join(publicDir, 'character_preview.png')).catch(() => {});
+                    charPreviewRel = 'character_preview.png';
+                }
+            }
+            await fs.promises.writeFile(
+                path.join(charDir, 'character_spec.json'),
+                JSON.stringify(speakingChar.visualSpecJson || {}, null, 2),
+                'utf8'
+            );
+            const charMd = [
+                `# Speaking Character: ${String(speakingChar.name || 'Creator Host')}`,
+                `- Description: ${String(speakingChar.descriptionPrompt || '')}`,
+                `- Remotion Rig Component: import \`{ SpeakingCharacter }\` from \`./lib/SpeakingCharacter\``,
+                charPreviewRel ? `- Generated Portrait Preview: \`staticFile('${charPreviewRel}')\` (/workspace/character/preview.png)` : '',
+                `- Visual Spec JSON: \`/workspace/character/character_spec.json\``,
+                '- Behavior: Lip-sync mouth to `captions.json` word intervals, blink naturally, and present using split-screen or presenter stage.',
+            ]
+                .filter(Boolean)
+                .join('\n');
+            await fs.promises.writeFile(path.join(charDir, 'CHARACTER.md'), charMd + '\n', 'utf8');
+            characterGuidePath = '/workspace/character/CHARACTER.md';
+        }
+
+        let stockManifestPath: string | null = null;
+        const curatedStock =
+            instructionsObj.curatedStockAssets && typeof instructionsObj.curatedStockAssets === 'object'
+                ? (instructionsObj.curatedStockAssets as Record<string, any>)
+                : null;
+        if (curatedStock) {
+            const stockDir = path.join(assetsDir, 'stock');
+            const publicStockDir = path.join(projectDir, 'public', 'stock');
+            await fs.promises.mkdir(stockDir, { recursive: true, mode: 0o700 });
+            await fs.promises.mkdir(publicStockDir, { recursive: true, mode: 0o700 });
+
+            const downloadStockList = async (
+                items: Array<Record<string, any>>,
+                subdir: 'images' | 'music' | 'sfx',
+                defaultExt: string
+            ) => {
+                const subPath = path.join(stockDir, subdir);
+                const pubSubPath = path.join(publicStockDir, subdir);
+                await fs.promises.mkdir(subPath, { recursive: true, mode: 0o700 });
+                await fs.promises.mkdir(pubSubPath, { recursive: true, mode: 0o700 });
+                const out: Array<Record<string, unknown>> = [];
+                for (let i = 0; i < (Array.isArray(items) ? items.length : 0); i++) {
+                    const item = items[i];
+                    const url = typeof item?.url === 'string' ? item.url.trim() : '';
+                    if (!url.startsWith('https://')) continue;
+                    const extMatch = url.split('?')[0].match(/\.(jpg|jpeg|png|webp|mp3|wav|ogg|m4a)$/i);
+                    const ext = extMatch ? extMatch[0].toLowerCase() : defaultExt;
+                    const fileName = `${subdir}_${i + 1}${ext}`;
+                    const dest = path.join(subPath, fileName);
+                    const pubDest = path.join(pubSubPath, fileName);
+                    try {
+                        const r = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+                        if (!r.ok) continue;
+                        const buf = Buffer.from(await r.arrayBuffer());
+                        if (buf.length < 256) continue;
+                        await fs.promises.writeFile(dest, buf);
+                        await fs.promises.copyFile(dest, pubDest);
+                        out.push({
+                            ...item,
+                            localPath: `/workspace/assets/stock/${subdir}/${fileName}`,
+                            staticFilePath: `stock/${subdir}/${fileName}`,
+                        });
+                    } catch {
+                        // Skip single unreachable stock asset cleanly
+                    }
+                }
+                return out;
+            };
+
+            const [dlImages, dlMusic, dlSfx] = await Promise.all([
+                curatedStock.enabledChannels?.images
+                    ? downloadStockList(curatedStock.images || [], 'images', '.jpg')
+                    : Promise.resolve([]),
+                curatedStock.enabledChannels?.music
+                    ? downloadStockList(curatedStock.music || [], 'music', '.mp3')
+                    : Promise.resolve([]),
+                curatedStock.enabledChannels?.sfx
+                    ? downloadStockList(curatedStock.sfx || [], 'sfx', '.mp3')
+                    : Promise.resolve([]),
+            ]);
+
+            await fs.promises.writeFile(
+                path.join(stockDir, 'STOCK_MANIFEST.json'),
+                JSON.stringify(
+                    {
+                        enabledChannels: curatedStock.enabledChannels || {},
+                        aiDecisionSummary: curatedStock.aiDecisionSummary || '',
+                        images: dlImages,
+                        music: dlMusic,
+                        sfx: dlSfx,
+                        proceduralSfxPresets: curatedStock.proceduralSfxPresets || [],
+                    },
+                    null,
+                    2
+                ),
+                'utf8'
+            );
+            stockManifestPath = '/workspace/assets/stock/STOCK_MANIFEST.json';
+        }
+
         // Write job instructions
         const rawTargetDur = Number(instructionsObj.durationSec);
         const hasExplicitDuration =
@@ -574,6 +747,8 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     instructions: job.instructions || {},
                     sourceAssetUrls: job.sourceAssetUrls || [],
                     assetsManifest: downloadedAssets.length > 0 ? '/workspace/assets/MANIFEST.json' : null,
+                    characterGuide: characterGuidePath,
+                    stockManifest: stockManifestPath,
                     skillsIndex: '/workspace/skills/INDEX.md',
                     styleGuide: styleGuidePath,
                     isRevision: Boolean(job.parentJobId),
@@ -589,7 +764,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
 
         const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
         const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
-        const containerName = `trimqa-render-${job.id.slice(0, 12)}`;
+        const containerName = `trimqa-render-${job.id.slice(0, 10)}-${Date.now().toString(36)}`;
         const dockerArgs: string[] = [
             'run',
             '--rm',

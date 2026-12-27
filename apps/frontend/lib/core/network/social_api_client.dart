@@ -423,6 +423,7 @@ class SocialApi {
     int? carouselSlideCount,
     bool fallbackToBuiltin = false,
     String? aiProvider,
+    String? extendCalendarId,
   }) async {
     final d = startDate;
     final ymd = '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -439,6 +440,7 @@ class SocialApi {
       'carouselSlideCount': ?carouselSlideCount,
       if (fallbackToBuiltin) 'fallbackToBuiltin': true,
       'aiProvider': ?aiProvider,
+      if (extendCalendarId != null && extendCalendarId.trim().isNotEmpty) 'extendCalendarId': extendCalendarId.trim(),
     }), idempotencyKey: _uuid.v4());
     final jobId = jStr(r['jobId']);
     final calendarId = jStr(r['calendarId']);
@@ -858,18 +860,36 @@ class SocialApi {
     return jMap(r);
   }
 
-  // ── Studio library metadata (media stays on the device) ──
-  Future<({List<Json> folders, List<Json> items})> pullStudioLibrary({String? projectId, String? since}) async {
+  // ── Studio library cloud R2 + metadata ──
+  Future<({List<Json> folders, List<Json> items, Json? storage})> pullStudioLibrary({String? projectId, String? since}) async {
     final r = await _api.get(
       '$base/library/sync',
       query: {'projectId': ?projectId, 'since': ?since},
       timeout: const Duration(seconds: 5),
     );
-    return (folders: jList(r['folders'], (j) => j), items: jList(r['items'], (j) => j));
+    return (
+      folders: jList(r['folders'], (j) => j),
+      items: jList(r['items'], (j) => j),
+      storage: r['storage'] is Map ? jMap(r['storage']) : null,
+    );
   }
 
   /// Queued in the outbox when offline, like every other write.
   Future<MutationOutcome> pushStudioLibrary(Json body) => _mutate('PUT', '$base/library/sync', body: body, label: 'Sync library');
+
+  Future<Json> fetchLibraryStorage() => _api.get('$base/library/storage');
+
+  Future<Json> startLibraryMultipartUpload(Json body) =>
+      _api.post('$base/library/uploads/multipart/start', body: body);
+
+  Future<Json> completeLibraryMultipartUpload(Json body) =>
+      _api.post('$base/library/uploads/multipart/complete', body: body);
+
+  Future<void> abortLibraryMultipartUpload(Json body) =>
+      _api.post('$base/library/uploads/multipart/abort', body: body);
+
+  Future<Json> deleteLibraryCloudAsset(String assetId) =>
+      _api.delete('$base/library/assets/$assetId');
 
 
   // ── AI inbox per account ──

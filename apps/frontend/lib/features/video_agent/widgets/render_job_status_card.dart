@@ -15,6 +15,7 @@ class RenderJobStatusCard extends ConsumerWidget {
     required this.job,
     this.onRevise,
     this.onCancel,
+    this.onDismiss,
     this.onDeleteHistory,
     this.onDeleteCheckpoint,
   });
@@ -22,6 +23,7 @@ class RenderJobStatusCard extends ConsumerWidget {
   final VideoRenderJob job;
   final VoidCallback? onRevise;
   final VoidCallback? onCancel;
+  final VoidCallback? onDismiss;
   final VoidCallback? onDeleteHistory;
   final VoidCallback? onDeleteCheckpoint;
 
@@ -89,6 +91,14 @@ class RenderJobStatusCard extends ConsumerWidget {
                 job.provider.displayName,
                 style: TextStyle(color: textSecondary, fontSize: 11),
               ),
+              if (onDismiss != null && job.isFailed)
+                IconButton(
+                  tooltip: 'Dismiss',
+                  icon: Icon(Icons.close_rounded, size: 17, color: textSecondary),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed: onDismiss,
+                ),
               if (onDeleteCheckpoint != null || onDeleteHistory != null)
                 PopupMenuButton<String>(
                   icon: Icon(Icons.more_vert_rounded, size: 18, color: textSecondary),

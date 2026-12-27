@@ -1,0 +1,276 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/core/network/api_client.dart';
+import 'package:social_studio_mobile/core/storage/key_value_store.dart';
+import 'package:social_studio_mobile/core/storage/token_store.dart';
+import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
+import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
+import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
+
+class _MemKv implements KeyValueStore {
+  final Map<String, String> _m = {};
+  @override
+  Future<void> delete(String key) async => _m.remove(key);
+  @override
+  Future<String?> read(String key) async => _m[key];
+  @override
+  Future<void> write(String key, String value) async => _m[key] = value;
+  Future<void> deleteAll() async => _m.clear();
+}
+
+class _CapturingCharacterApi extends VideoAgentApi {
+  _CapturingCharacterApi()
+      : super(ApiClient(
+          baseUrl: 'https://api.test.local',
+          tokens: TokenStore(_MemKv()),
+        ));
+
+  Map<String, dynamic>? lastInstructions;
+  String? lastSpeakingCharacterId;
+
+  @override
+  Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search}) async => const [];
+
+  @override
+  Future<VideoSkillsCatalog> listSkills({String? projectId, String? search, String? category}) async =>
+      const VideoSkillsCatalog(
+        categories: [
+          VideoSkillCategory(id: '2d_animation', label: '2D Animation'),
+        ],
+        skills: [
+          VideoAgentSkill(
+            id: 'builtin:2d-animation',
+            slug: '2d-animation',
+            name: '2D Animation Master Workflow',
+            category: '2d_animation',
+            source: 'core_base',
+            isBase: false,
+            isCustom: false,
+            description: '2D motion graphics pipeline',
+            instructionsMd: '# 2D',
+            tags: ['2d'],
+          ),
+        ],
+      );
+
+  @override
+  Future<List<VideoAgentCharacter>> listCharacters({String? projectId, String? search}) async => const [
+        VideoAgentCharacter(
+          id: 'char_tech_anil',
+          projectId: 'proj_1',
+          name: 'Tech Creator',
+          descriptionPrompt: 'Chibi creator with black spiky hair, beard, hoodie and headphones',
+          visualSpecJson: {
+            'hairStyle': 'spiky',
+            'outfitColor': '#1E3A5F',
+            'headphones': true,
+            'beard': 'short_beard',
+          },
+        ),
+      ];
+
+  @override
+  Future<VideoRenderJob> createJob({
+    required String prompt,
+    VideoAgentProvider? provider,
+    Map<String, dynamic>? instructions,
+    String? projectId,
+    String? calendarPieceId,
+    List<String>? skillIds,
+    List<UploadedVideoAsset>? sourceAssets,
+    String? styleId,
+  }) async {
+    lastInstructions = instructions;
+    lastSpeakingCharacterId = instructions?['speakingCharacterId']?.toString();
+    return VideoRenderJob(
+      id: 'job_char_opt_1',
+      projectId: projectId,
+      provider: provider ?? VideoAgentProvider.antigravity,
+      prompt: prompt,
+      status: 'QUEUED',
+      progressPercent: 10,
+    );
+  }
+}
+
+void main() {
+  final snapshot = VideoAgentAccountsSnapshot(
+    hasConnectedAgent: true,
+    defaultProvider: VideoAgentProvider.antigravity,
+    accounts: const [
+      VideoAgentAccount(
+        provider: VideoAgentProvider.antigravity,
+        connected: true,
+        status: 'CONNECTED',
+        isDefault: true,
+      ),
+    ],
+  );
+
+  testWidgets('Advanced Settings checkboxes start UNCHECKED and Speaking Character hides in Video mode', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final fakeApi = _CapturingCharacterApi();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          videoAgentApiProvider.overrideWithValue(fakeApi),
+          activeVideoAgentProjectIdProvider.overrideWithValue('proj_1'),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  onPressed: () => Create2dVideoSheet.show(
+                    ctx,
+                    snapshot: snapshot,
+                    projectId: 'proj_1',
+                    initialInputMode: Create2dInputMode.script,
+                  ),
+                  child: const Text('Open 2D Studio'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open 2D Studio'));
+    await tester.pumpAndSettle();
+
+    Future<void> openAdvanced() async {
+      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
+      await tester.ensureVisible(advBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(advBtn);
+      await tester.pumpAndSettle();
+    }
+
+    // Open Advanced Settings
+    await openAdvanced();
+
+    // Speaking Character selector is visible in Script mode
+    expect(find.byKey(const Key('videoAgent.adv.speakingCharacter')), findsOneWidget);
+
+    // Scroll down to see the 4 opt-in AI Stock Media & Effects checkboxes
+    final stockImgFinder = find.byKey(const Key('videoAgent.adv.useStockImages'));
+    await tester.ensureVisible(stockImgFinder);
+    await tester.pumpAndSettle();
+
+    CheckboxListTile tileOf(String key) => tester.widget<CheckboxListTile>(find.byKey(Key(key)));
+
+    // All 4 MUST default to unchecked (false)
+    expect(tileOf('videoAgent.adv.useStockImages').value, isFalse);
+    expect(tileOf('videoAgent.adv.useBackgroundMusic').value, isFalse);
+    expect(tileOf('videoAgent.adv.useSoundEffects').value, isFalse);
+    expect(tileOf('videoAgent.adv.useVideoEffects').value, isFalse);
+
+    // Opt-in to stock images + SFX and close Advanced Settings
+    await tester.tap(find.byKey(const Key('videoAgent.adv.useStockImages')));
+    await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.useSoundEffects')));
+    await tester.tap(find.byKey(const Key('videoAgent.adv.useSoundEffects')));
+    await tester.pumpAndSettle();
+    expect(tileOf('videoAgent.adv.useStockImages').value, isTrue);
+    expect(tileOf('videoAgent.adv.useSoundEffects').value, isTrue);
+
+    await tester.ensureVisible(find.text('Done'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    // Now switch to Video mode -> Speaking Character must be hidden in Advanced Settings
+    await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.video')));
+    await tester.tap(find.byKey(const Key('videoAgent.mode.video')));
+    await tester.pumpAndSettle();
+    await openAdvanced();
+
+    expect(find.byKey(const Key('videoAgent.adv.speakingCharacter')), findsNothing);
+    await tester.ensureVisible(find.text('Done'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    // Switch back to Script mode, select a character in CharacterStudio, and submit
+    await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.script')));
+    await tester.tap(find.byKey(const Key('videoAgent.mode.script')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('videoAgent.promptField')),
+      'Explain 30+ AI social agents in split screen with animated presenter.',
+    );
+    await openAdvanced();
+    await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.speakingCharacter')));
+    await tester.tap(find.byKey(const Key('videoAgent.adv.speakingCharacter')));
+    await tester.pumpAndSettle();
+
+    // Pick saved character 'Tech Creator'
+    await tester.ensureVisible(find.text('Tech Creator'));
+    await tester.tap(find.text('Tech Creator'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Speaking Character: Tech Creator'), findsOneWidget);
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Create Video'));
+    await tester.tap(find.text('Create Video'));
+    await tester.pumpAndSettle();
+
+    expect(fakeApi.lastInstructions?['useStockImages'], isTrue);
+    expect(fakeApi.lastInstructions?['useBackgroundMusic'], isFalse);
+    expect(fakeApi.lastInstructions?['useSoundEffects'], isTrue);
+    expect(fakeApi.lastInstructions?['useVideoEffects'], isFalse);
+    expect(fakeApi.lastSpeakingCharacterId, 'char_tech_anil');
+  });
+
+  testWidgets('SkillsPickerSheet shows Speaking Character selector ONLY when enabled (Script/Voice) and hides it otherwise',
+      (tester) async {
+    final fakeApi = _CapturingCharacterApi();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          videoAgentApiProvider.overrideWithValue(fakeApi),
+          activeVideoAgentProjectIdProvider.overrideWithValue('proj_1'),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SkillsPickerSheet(
+              initialSelectedIds: {'builtin:2d-animation'},
+              enableCharacterSelection: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('skillsPicker.characterSelector')), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          videoAgentApiProvider.overrideWithValue(fakeApi),
+          activeVideoAgentProjectIdProvider.overrideWithValue('proj_1'),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SkillsPickerSheet(
+              initialSelectedIds: {'builtin:2d-animation'},
+              enableCharacterSelection: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('skillsPicker.characterSelector')), findsNothing);
+  });
+}

@@ -46,22 +46,37 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
   final _referenceInspirations = TextEditingController();
   final _goals = TextEditingController();
 
+  DateTime get _minSelectableDate {
+    if (widget.extendFrom != null) {
+      return widget.extendFrom!.nextExtendStartDate;
+    }
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1));
+  }
+
   int _days = 30;
-  late DateTime _start = widget.extendFrom?.endDate != null
-      ? widget.extendFrom!.endDate!.add(const Duration(days: 1))
+  late DateTime _start = widget.extendFrom != null
+      ? widget.extendFrom!.nextExtendStartDate
       : DateTime.now().add(const Duration(days: 1));
 
-  late final Set<String> _platforms = widget.extendFrom != null && widget.extendFrom!.platforms.isNotEmpty
-      ? {
-          for (final p in widget.extendFrom!.platforms)
-            for (final id in _platformIds.keys)
-              if (p.toLowerCase().startsWith(id.substring(0, 4))) id,
-        }
-      : {
-          for (final a in widget.project.socialAccounts)
-            for (final id in _platformIds.keys)
-              if (a.platform.id.toLowerCase().startsWith(id.substring(0, 4))) id,
-        };
+  late final Set<String> _platforms = () {
+    if (widget.extendFrom != null && widget.extendFrom!.platforms.isNotEmpty) {
+      return {
+        for (final p in widget.extendFrom!.platforms)
+          for (final id in _platformIds.keys)
+            if (p.toLowerCase().startsWith(id.substring(0, 4))) id,
+      };
+    }
+    final connected = {
+      for (final a in widget.project.socialAccounts)
+        if (a.isActive)
+          for (final id in _platformIds.keys)
+            if (a.platform.id.toLowerCase().startsWith(id.substring(0, 4))) id,
+    };
+    if (connected.isNotEmpty) return connected;
+    // Allow planning for default platforms even when no social accounts are connected yet
+    return Set<String>.from(_platformIds.keys);
+  }();
 
   int _customReels = 1;
   int _customCarousels = 1;
@@ -131,6 +146,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
             referenceInspirations: _referenceInspirations.text.trim().isNotEmpty ? _referenceInspirations.text.trim() : null,
             contentMix: mixPayload,
             fallbackToBuiltin: false,
+            extendCalendarId: widget.extendFrom?.id,
           );
       if (!mounted) return;
       _follow(r.jobId);
@@ -299,14 +315,17 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                     overflow: TextOverflow.ellipsis,
                   ),
                   onPressed: () async {
+                    final minStart = _minSelectableDate;
+                    final effectiveStart = _start.isBefore(minStart) ? minStart : _start;
                     final picked = await showDateRangePicker(
                       context: context,
                       initialDateRange: DateTimeRange(
-                        start: _start,
-                        end: _start.add(Duration(days: _days - 1)),
+                        start: effectiveStart,
+                        end: effectiveStart.add(Duration(days: _days - 1)),
                       ),
-                      firstDate: DateTime.now().subtract(const Duration(days: 1)),
-                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                      firstDate: minStart,
+                      lastDate: (effectiveStart.isAfter(DateTime.now()) ? effectiveStart : DateTime.now())
+                          .add(const Duration(days: 365)),
                       builder: (ctx, child) => Theme(
                         data: Theme.of(ctx).copyWith(
                           colorScheme: Theme.of(ctx).colorScheme.copyWith(
@@ -420,77 +439,75 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                       (a) => a.isActive && a.platform.id.toLowerCase().startsWith(entry.key.substring(0, 4)),
                     );
                   }).toList();
-                  if (connectedEntries.isEmpty) {
-                    return Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppTheme.surfaceElevated,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppTheme.border),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.hub_rounded, size: 18, color: AppTheme.primary),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'No social accounts connected on this project yet.',
-                              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => context.push('/projects/${widget.project.id}/accounts'),
-                            child: const Text('Connect'),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-                  return Row(
-                    key: const Key('planner.platformsRow'),
+                  final displayEntries = connectedEntries.isNotEmpty
+                      ? connectedEntries
+                      : _platformIds.entries.toList();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final entry in connectedEntries) ...[
-                        if (entry.key != connectedEntries.first.key) const SizedBox(width: 6),
-                        Expanded(
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () => setState(() => _platforms.contains(entry.key)
-                                ? _platforms.remove(entry.key)
-                                : _platforms.add(entry.key)),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-                              decoration: BoxDecoration(
-                                color: _platforms.contains(entry.key)
-                                    ? AppTheme.primary.withValues(alpha: 0.16)
-                                    : AppTheme.surfaceElevated,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: _platforms.contains(entry.key)
-                                      ? AppTheme.primary
-                                      : AppTheme.border,
-                                  width: _platforms.contains(entry.key) ? 1.5 : 1,
+                      if (connectedEntries.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              Icon(Icons.info_outline_rounded, size: 15, color: AppTheme.textSecondary),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'No social accounts connected yet — pick platforms to plan for (connect anytime to auto-publish).',
+                                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                                 ),
                               ),
-                              child: Text(
-                                entry.value,
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: _platforms.contains(entry.key)
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  color: _platforms.contains(entry.key)
-                                      ? AppTheme.primary
-                                      : AppTheme.textSecondary,
-                                ),
-                              ),
-                            ),
+                            ],
                           ),
                         ),
-                      ],
+                      Row(
+                        key: const Key('planner.platformsRow'),
+                        children: [
+                          for (final entry in displayEntries) ...[
+                            if (entry.key != displayEntries.first.key) const SizedBox(width: 6),
+                            Expanded(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => setState(() => _platforms.contains(entry.key)
+                                    ? _platforms.remove(entry.key)
+                                    : _platforms.add(entry.key)),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                                  decoration: BoxDecoration(
+                                    color: _platforms.contains(entry.key)
+                                        ? AppTheme.primary.withValues(alpha: 0.16)
+                                        : AppTheme.surfaceElevated,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: _platforms.contains(entry.key)
+                                          ? AppTheme.primary
+                                          : AppTheme.border,
+                                      width: _platforms.contains(entry.key) ? 1.5 : 1,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    entry.value,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: _platforms.contains(entry.key)
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: _platforms.contains(entry.key)
+                                          ? AppTheme.primary
+                                          : AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ],
                   );
                 }(),

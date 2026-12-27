@@ -218,10 +218,34 @@ export function validateJobInstructionsAndAssets(params: {
     }
     raw.upscaleQuality = rawUpscale;
 
-    const expectedPrefix = `video-agent-uploads/${params.userId}/`;
+    // Opt-in curated media & effects flags (strictly false / unchecked by default)
+    raw.useStockImages = raw.useStockImages === true;
+    raw.useBackgroundMusic = raw.useBackgroundMusic === true;
+    raw.useSoundEffects = raw.useSoundEffects === true;
+    raw.useVideoEffects = raw.useVideoEffects === true;
+
+    // Speaking Character is permitted ONLY for script & voice modes (never video mode)
+    if (raw.inputMode === 'video') {
+        delete raw.speakingCharacterId;
+        delete raw.speakingCharacter;
+    } else if (raw.speakingCharacterId !== undefined) {
+        const cleanCharId = String(raw.speakingCharacterId || '').trim();
+        if (cleanCharId) {
+            raw.speakingCharacterId = cleanCharId.slice(0, 80);
+        } else {
+            delete raw.speakingCharacterId;
+        }
+    }
+
+    const expectedPrefixes = [
+        `video-agent-uploads/${params.userId}/`,
+        `library-media/${params.userId}/`,
+        `library-raw/${params.userId}/`,
+    ];
     const validated = validateAttachmentList({
         rawAssets: params.sourceAssets,
-        expectedPrefix,
+        expectedPrefix: expectedPrefixes[0],
+        expectedPrefixes,
         maxCount: MAX_TOTAL_ATTACHMENTS,
         ownershipErrorCode: 'ATTACHMENT_OWNERSHIP_DENIED',
         ownershipErrorMessage: 'Attachment key does not belong to your private upload workspace.',
@@ -238,6 +262,7 @@ export function validateJobInstructionsAndAssets(params: {
 export function validateAttachmentList(params: {
     rawAssets?: unknown[];
     expectedPrefix: string;
+    expectedPrefixes?: string[];
     maxCount?: number;
     ownershipErrorCode?: string;
     ownershipErrorMessage?: string;
@@ -249,6 +274,7 @@ export function validateAttachmentList(params: {
         throw new VideoAgentGuardError(400, 'TOO_MANY_ATTACHMENTS', `Maximum ${maxCount} attachments allowed.`);
     }
 
+    const allowedPrefixes = params.expectedPrefixes?.length ? params.expectedPrefixes : [params.expectedPrefix];
     const counts: Record<AttachmentCategory, number> = { video: 0, image: 0, audio: 0 };
     let totalBytes = 0;
     const validated: ValidatedAttachment[] = [];
@@ -264,7 +290,7 @@ export function validateAttachmentList(params: {
         const mimeType = String(obj.mimeType || '').trim();
         const sizeBytes = Number(obj.sizeBytes || 0);
 
-        if (!key.startsWith(params.expectedPrefix) || key.includes('..')) {
+        if (!allowedPrefixes.some((p) => key.startsWith(p)) || key.includes('..')) {
             throw new VideoAgentGuardError(
                 403,
                 params.ownershipErrorCode || 'ATTACHMENT_OWNERSHIP_DENIED',
@@ -301,9 +327,15 @@ export function validateStyleReferenceAssets(params: {
     userId: string;
     rawAssets?: unknown[];
 }): ValidatedAttachment[] {
+    const allowed = [
+        `video-agent-uploads/${params.userId}/`,
+        `library-media/${params.userId}/`,
+        `library-raw/${params.userId}/`,
+    ];
     return validateAttachmentList({
         rawAssets: params.rawAssets,
-        expectedPrefix: `video-agent-uploads/${params.userId}/`,
+        expectedPrefix: allowed[0],
+        expectedPrefixes: allowed,
         maxCount: 6,
         ownershipErrorCode: 'STYLE_REFERENCE_OWNERSHIP_DENIED',
         ownershipErrorMessage: 'Style reference asset does not belong to your account.',

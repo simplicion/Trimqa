@@ -125,6 +125,16 @@ class MainActivity : FlutterActivity() {
                     VideoDownloadService.attachEventSink(null)
                 }
             })
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/media_uploads")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    MediaUploadService.attachEventSink(events)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    MediaUploadService.attachEventSink(null)
+                }
+            })
 
         // Stable install key for device-slot reuse after a reinstall. ANDROID_ID (API 26+) is scoped to this app's
         // signing key + user + device and survives uninstall/reinstall; the server stores it only hashed per user.
@@ -151,6 +161,26 @@ class MainActivity : FlutterActivity() {
                     "getDownloadStatus" -> {
                         val jobId = call.argument<String>("jobId").orEmpty()
                         result.success(VideoDownloadService.getSnapshot(jobId))
+                    }
+                    "startBackgroundMediaUpload" -> {
+                        val specJson = call.argument<String>("specJson").orEmpty()
+                        if (specJson.isBlank()) {
+                            result.error("INVALID_ARGS", "specJson is required", null)
+                            return@setMethodCallHandler
+                        }
+                        MediaUploadService.startUpload(applicationContext, specJson)
+                        result.success(true)
+                    }
+                    "cancelBackgroundMediaUpload" -> {
+                        val taskId = call.argument<String>("taskId").orEmpty()
+                        if (taskId.isNotBlank()) {
+                            MediaUploadService.cancelUpload(applicationContext, taskId)
+                        }
+                        result.success(true)
+                    }
+                    "getBackgroundMediaUploadStatus" -> {
+                        val taskId = call.argument<String>("taskId").orEmpty()
+                        result.success(MediaUploadService.getSnapshot(applicationContext, taskId))
                     }
                     "installKey" -> {
                         @SuppressLint("HardwareIds")

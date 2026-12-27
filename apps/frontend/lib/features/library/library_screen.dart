@@ -654,6 +654,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    const _LibraryStorageQuotaBar(),
                     const SizedBox(height: 10),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -1378,16 +1380,24 @@ class _FolderCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  _FolderTypeStat(icon: Icons.videocam_outlined, label: 'Videos', count: counts.videos),
-                  _FolderTypeStat(icon: Icons.description_outlined, label: 'Scripts', count: counts.scripts),
-                  _FolderTypeStat(icon: Icons.sticky_note_2_outlined, label: 'Notes', count: counts.notes),
-                  _FolderTypeStat(icon: Icons.audiotrack_outlined, label: 'Audios', count: counts.audios),
-                  _FolderTypeStat(icon: Icons.image_outlined, label: 'Images', count: counts.images),
-                ],
+              SingleChildScrollView(
+                key: const Key('library.folderTypeStatsRow'),
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _FolderTypeStat(icon: Icons.videocam_outlined, label: 'Videos', count: counts.videos),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.description_outlined, label: 'Scripts', count: counts.scripts),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.sticky_note_2_outlined, label: 'Notes', count: counts.notes),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.audiotrack_outlined, label: 'Audios', count: counts.audios),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.image_outlined, label: 'Images', count: counts.images),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.article_outlined, label: 'Documents', count: counts.documents),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1434,6 +1444,73 @@ class _FolderTypeStat extends StatelessWidget {
               fontSize: 11,
               fontWeight: active ? FontWeight.w600 : FontWeight.w500,
               color: active ? AppTheme.textPrimary : AppTheme.textMuted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryStorageQuotaBar extends ConsumerWidget {
+  const _LibraryStorageQuotaBar();
+
+  static String _fmtBytes(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final usage = ref.watch(libraryStorageUsageProvider);
+    final pct = (usage.usedFraction * 100).round().clamp(0, 100);
+    final color = usage.isFull
+        ? AppTheme.error
+        : pct >= 85
+            ? AppTheme.warning
+            : AppTheme.primary;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: usage.isFull ? AppTheme.error.withValues(alpha: 0.45) : AppTheme.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.cloud_done_outlined, size: 14, color: color),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  usage.isFull
+                      ? 'Cloud storage full (${_fmtBytes(usage.usedBytes)} / 2.00 GB) — delete files to add more'
+                      : 'Cloud Library · ${_fmtBytes(usage.usedBytes)} / 2.00 GB used',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: usage.isFull ? AppTheme.error : AppTheme.textSecondary),
+                ),
+              ),
+              Text(
+                '$pct%',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: usage.usedFraction,
+              minHeight: 4,
+              backgroundColor: AppTheme.borderSubtle,
+              color: color,
             ),
           ),
         ],
@@ -1523,7 +1600,7 @@ class _VaultItemTile extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '$sizeLabel · $dateLabel · $fileTypeLabel',
+                          '$sizeLabel · $dateLabel · $fileTypeLabel${item.isUploading ? " · Uploading…" : item.isCompressing ? " · Optimizing…" : item.isCloudReady ? " · Cloud" : ""}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),

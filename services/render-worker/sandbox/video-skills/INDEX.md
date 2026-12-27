@@ -43,3 +43,7 @@ Explore and `cat /opt/video-skills/<slug>.md` whenever the user prompt calls for
 | `ai-image-generation-systems` | `visuals_seo` | auto/opt | Consistent subject, composition, lighting, palette, texture, and negative rules. |
 | `ai-video-and-stock-pipeline` | `visuals_seo` | auto/opt | Combine 2D vector motion, stock visuals, and kinetic data cards into a cohesive shot sheet. |
 | `youtube-seo-discovery` | `visuals_seo` | auto/opt | Ensure thumbnail poster frame, headline, and first 10 seconds deliver the exact promised payoff. |
+| `bento-ui-saas-explainer` | `2d_animation` | auto/opt | Crisp white grid-paper bento cards, iPhone/browser mockups, live typing search, cursor clicks, notifications, rubber stamps & rising SVG charts. |
+| `split-screen-character-presenter` | `2d_animation` | auto/opt | Top 58% animated workflow/screencast UI mockup + bottom 42% blinking & lip-synced 2D presenter character card. |
+| `stock-broll-card-compositor` | `visuals_seo` | auto/opt | Embed curated Pexels/Pixabay photography inside structured rounded UI proof cards & dual-panel comparisons. |
+| `kinetic-carousel-reels` | `reel_engine` | auto/opt | Swipeable horizontal slide cards, 3-2-1 circular countdown rings, strike-through reframes & interactive Comment CTA boxes. |

@@ -1064,3 +1064,52 @@ class CalendarAutomationOverview {
     );
   }
 }
+
+class VideoAgentCharacter {
+  const VideoAgentCharacter({
+    required this.id,
+    this.projectId = '',
+    required this.name,
+    required this.descriptionPrompt,
+    this.visualSpecJson = const {},
+    this.previewImageKey,
+    this.previewImageUrl,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String projectId;
+  final String name;
+  final String descriptionPrompt;
+  final Map<String, dynamic> visualSpecJson;
+  final String? previewImageKey;
+  final String? previewImageUrl;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory VideoAgentCharacter.fromJson(Map<String, dynamic> json) {
+    final rawSpec = json['visualSpecJson'];
+    return VideoAgentCharacter(
+      id: json['id']?.toString() ?? '',
+      projectId: json['projectId']?.toString() ?? '',
+      name: json['name']?.toString() ?? 'Character',
+      descriptionPrompt: json['descriptionPrompt']?.toString() ?? '',
+      visualSpecJson: rawSpec is Map ? Map<String, dynamic>.from(rawSpec) : const {},
+      previewImageKey: json['previewImageKey']?.toString(),
+      previewImageUrl: json['previewImageUrl']?.toString(),
+      createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? ''),
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'projectId': projectId,
+        'name': name,
+        'descriptionPrompt': descriptionPrompt,
+        'visualSpecJson': visualSpecJson,
+        'previewImageKey': previewImageKey,
+        'previewImageUrl': previewImageUrl,
+      };
+}

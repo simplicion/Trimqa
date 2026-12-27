@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'character_studio_sheet.dart';
 
 /// Searchable bottom sheet for selecting built-in + private custom AI skills compatible with chosen content types.
 class SkillsPickerSheet extends ConsumerStatefulWidget {
@@ -13,15 +14,24 @@ class SkillsPickerSheet extends ConsumerStatefulWidget {
     super.key,
     required this.initialSelectedIds,
     this.compatibleContentTypes,
+    this.enableCharacterSelection = false,
+    this.selectedCharacter,
+    this.onCharacterChanged,
   });
 
   final Set<String> initialSelectedIds;
   final Set<String>? compatibleContentTypes;
+  final bool enableCharacterSelection;
+  final VideoAgentCharacter? selectedCharacter;
+  final ValueChanged<VideoAgentCharacter?>? onCharacterChanged;
 
   static Future<Set<String>?> show(
     BuildContext context, {
     required Set<String> initialSelectedIds,
     Set<String>? compatibleContentTypes,
+    bool enableCharacterSelection = false,
+    VideoAgentCharacter? selectedCharacter,
+    ValueChanged<VideoAgentCharacter?>? onCharacterChanged,
   }) {
     return showModalBottomSheet<Set<String>>(
       context: context,
@@ -33,6 +43,9 @@ class SkillsPickerSheet extends ConsumerStatefulWidget {
       builder: (_) => SkillsPickerSheet(
         initialSelectedIds: initialSelectedIds,
         compatibleContentTypes: compatibleContentTypes,
+        enableCharacterSelection: enableCharacterSelection,
+        selectedCharacter: selectedCharacter,
+        onCharacterChanged: onCharacterChanged,
       ),
     );
   }
@@ -44,6 +57,7 @@ class SkillsPickerSheet extends ConsumerStatefulWidget {
 class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
   final _searchCtrl = TextEditingController();
   late Set<String> _selectedIds;
+  late VideoAgentCharacter? _selectedCharacter = widget.selectedCharacter;
   String _selectedCategory = 'all';
   String _query = '';
 
@@ -230,6 +244,85 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
               ),
             ],
           ),
+          if (widget.enableCharacterSelection) ...[
+            const SizedBox(height: 8),
+            InkWell(
+              key: const Key('skillsPicker.characterSelector'),
+              onTap: () async {
+                final picked = await CharacterStudioSheet.show(
+                  context,
+                  selectedCharacterId: _selectedCharacter?.id,
+                  selectionEnabled: true,
+                );
+                if (picked != null && mounted) {
+                  setState(() => _selectedCharacter = picked);
+                  widget.onCharacterChanged?.call(picked);
+                }
+              },
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _selectedCharacter != null
+                        ? AppTheme.primary.withValues(alpha: 0.55)
+                        : border,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    if (_selectedCharacter != null)
+                      CharacterRigAvatar(
+                        visualSpec: _selectedCharacter!.visualSpecJson,
+                        previewImageUrl: _selectedCharacter!.previewImageUrl,
+                        size: 34,
+                        borderRadius: 9,
+                      )
+                    else
+                      Icon(Icons.face_retouching_natural_rounded, color: AppTheme.primary, size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _selectedCharacter != null
+                                ? 'Character: ${_selectedCharacter!.name}'
+                                : 'Speaking Character (Optional)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            _selectedCharacter != null
+                                ? 'Lip-synced presenter in this video'
+                                : 'Tap to pick, build, or edit a character presenter',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: textSecondary, fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_selectedCharacter != null)
+                      IconButton(
+                        tooltip: 'Clear Character',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(Icons.close_rounded, size: 18, color: textSecondary),
+                        onPressed: () {
+                          setState(() => _selectedCharacter = null);
+                          widget.onCharacterChanged?.call(null);
+                        },
+                      )
+                    else
+                      Icon(Icons.chevron_right_rounded, color: AppTheme.primary),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           TextField(
             controller: _searchCtrl,

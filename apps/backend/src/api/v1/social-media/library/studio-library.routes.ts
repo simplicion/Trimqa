@@ -2,19 +2,159 @@ import { Router, Request, Response } from 'express';
 import { StudioLibraryService, SocialDomainError } from '@workspace/social-media';
 import { requestContext } from '@workspace/db';
 import { sendRouteError } from '../route-errors';
+import {
+    abortR2MultipartUpload,
+    completeR2MultipartUpload,
+    createR2PresignedPartUrl,
+    createR2PresignedPutUrl,
+    deleteObjectFromR2,
+    getR2PublicUrl,
+    initR2MultipartUpload,
+    isR2Configured,
+} from '../../../../services/storage/r2-storage';
 
 /**
- * Studio library metadata (media stays on the device).
- *   GET /library/sync?projectId=&since=  → { folders, items, serverTime } (soft-deleted rows included)
- *   PUT /library/sync { projectId?, deviceId?, folders[], items[], deletedFolderIds[], deletedItemIds[] }
+ * Studio library metadata + R2 cloud storage (strict 2 GB quota per account).
  */
 const router = Router();
+const MULTIPART_CHUNK_BYTES = 8 * 1024 * 1024;
 
 function getUserId(req: Request): string {
     const id = requestContext.getStore()?.userId || (req as any).user?.id;
     if (!id) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
     return String(id);
 }
+
+async function purgeR2Keys(keys: string[]) {
+    if (!keys.length || !isR2Configured()) return;
+    await Promise.all(keys.map((k) => deleteObjectFromR2(k).catch(() => {})));
+}
+
+router.get('/storage', async (req: Request, res: Response) => {
+    try {
+        const usage = await StudioLibraryService.getStorageUsage(getUserId(req));
+        res.json({ success: true, ...usage });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library');
+    }
+});
+
+router.post('/uploads/multipart/start', async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        if (!isR2Configured()) {
+            throw new SocialDomainError('STORAGE_UNAVAILABLE', 503, 'Cloud library storage is temporarily unavailable.');
+        }
+        const b = req.body || {};
+        const sizeBytes = Number(b.sizeBytes || 0);
+        const requestedChunk = Number(b.partSizeBytes || MULTIPART_CHUNK_BYTES);
+        const partSizeBytes = Math.min(
+            64 * 1024 * 1024,
+            Math.max(5 * 1024 * 1024, Number.isFinite(requestedChunk) ? Math.round(requestedChunk) : MULTIPART_CHUNK_BYTES),
+        );
+
+        const reserved = await StudioLibraryService.reserveCloudUpload(userId, {
+            assetId: b.assetId ? String(b.assetId) : undefined,
+            projectId: b.projectId ? String(b.projectId) : null,
+            folderId: b.folderId ? String(b.folderId) : null,
+            name: b.name ? String(b.name) : undefined,
+            filename: String(b.filename || ''),
+            mimeType: b.mimeType ? String(b.mimeType) : undefined,
+            sizeBytes,
+            durationMs: b.durationMs != null ? Number(b.durationMs) : 0,
+            deviceId: b.deviceId ? String(b.deviceId) : null,
+        });
+
+        const partCount = Math.max(1, Math.ceil(sizeBytes / partSizeBytes));
+        const init = await initR2MultipartUpload(reserved.rawR2Key, reserved.mimeType);
+        const parts = Array.from({ length: partCount }, (_, idx) =>
+            createR2PresignedPartUrl(init.key, init.uploadId, idx + 1, 3600),
+        );
+        const putFallback = createR2PresignedPutUrl(init.key, 3600);
+
+        res.status(201).json({
+            success: true,
+            asset: reserved.asset,
+            key: init.key,
+            uploadId: init.uploadId,
+            partSizeBytes,
+            parts,
+            putUrl: putFallback.uploadUrl,
+            storage: reserved.usage,
+        });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library');
+    }
+});
+
+router.post('/uploads/multipart/complete', async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        if (!isR2Configured()) {
+            throw new SocialDomainError('STORAGE_UNAVAILABLE', 503, 'Cloud library storage is temporarily unavailable.');
+        }
+        const b = req.body || {};
+        const assetId = String(b.assetId || '').trim();
+        const key = String(b.key || '').trim();
+        const uploadId = String(b.uploadId || '').trim();
+        if (!key.startsWith(`library-raw/${userId}/`) || key.includes('..')) {
+            throw new SocialDomainError('FORBIDDEN', 403, 'Invalid library storage key.');
+        }
+        const rawParts = Array.isArray(b.parts) ? (b.parts as Array<{ partNumber?: unknown; etag?: unknown }>) : [];
+        const parts = rawParts
+            .map((p) => ({ partNumber: Number(p?.partNumber || 0), etag: String(p?.etag || '').trim() }))
+            .filter((p) => Number.isFinite(p.partNumber) && p.partNumber >= 1 && p.etag.length > 0);
+
+        let publicUrl = getR2PublicUrl(key);
+        if (uploadId && parts.length > 0) {
+            const out = await completeR2MultipartUpload(key, uploadId, parts);
+            publicUrl = out.publicUrl;
+        }
+        const done = await StudioLibraryService.markCloudUploadComplete(userId, {
+            assetId,
+            rawKey: key,
+            publicUrl,
+            sizeBytes: b.sizeBytes != null ? Number(b.sizeBytes) : undefined,
+        });
+        res.json({ success: true, asset: done.asset, storage: done.usage });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library');
+    }
+});
+
+router.post('/uploads/multipart/abort', async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        const b = req.body || {};
+        const assetId = String(b.assetId || '').trim();
+        const key = String(b.key || '').trim();
+        const uploadId = String(b.uploadId || '').trim();
+        if (key && (!key.startsWith(`library-raw/${userId}/`) || key.includes('..'))) {
+            throw new SocialDomainError('FORBIDDEN', 403, 'Invalid library storage key.');
+        }
+        if (isR2Configured() && key && uploadId) {
+            await abortR2MultipartUpload(key, uploadId).catch(() => {});
+        }
+        const aborted = assetId
+            ? await StudioLibraryService.abortCloudUpload(userId, assetId)
+            : { usage: await StudioLibraryService.getStorageUsage(userId), r2KeysToDelete: [] as string[] };
+        await purgeR2Keys(aborted.r2KeysToDelete);
+        res.json({ success: true, storage: aborted.usage });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library');
+    }
+});
+
+router.delete('/assets/:id', async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        const out = await StudioLibraryService.softDeleteAsset(userId, String(req.params.id));
+        await purgeR2Keys(out.r2KeysToDelete);
+        res.json({ success: true, deletedId: out.deletedId, storage: out.usage });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library');
+    }
+});
 
 router.get('/sync', async (req: Request, res: Response) => {
     try {
@@ -28,7 +168,15 @@ router.get('/sync', async (req: Request, res: Response) => {
 
 router.put('/sync', async (req: Request, res: Response) => {
     try {
-        res.json({ success: true, ...(await StudioLibraryService.push(getUserId(req), req.body || {})) });
+        const out = await StudioLibraryService.push(getUserId(req), req.body || {});
+        await purgeR2Keys(out.r2KeysToDelete || []);
+        res.json({
+            success: true,
+            folders: out.folders,
+            items: out.items,
+            deleted: out.deleted,
+            storage: out.storage,
+        });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
     }

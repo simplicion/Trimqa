@@ -161,6 +161,72 @@ function spokenSeconds(lines: (string | undefined)[]): number {
     return Math.min(180, Math.max(5, Math.round(words / 2.5)));
 }
 
+/**
+ * Deterministically synthesizes a schema-valid HookScriptItem from a Strategist slot when an LLM chunk fails/truncates.
+ */
+export function synthesizeHookScriptSlot(slot: HookSlotRef): any {
+    const spoken = text(slot.angle, 300) ?? text(slot.topic, 300) ?? 'Here is what you need to know today.';
+    const onScreen = text(slot.topic, 120) ?? 'Key Insight';
+    const synthItem: any = {
+        slotId: slot.slotId,
+        headline: text(slot.topic, 200) ?? 'Key Insight',
+        spokenHook: spoken,
+        onScreenHook: onScreen,
+        hookType: slot.hookType ?? 'curiosity_gap',
+        psychologicalJob: slot.psychologicalJob ?? 'curiosity',
+        designSystem: slot.designSystem ?? 'brand_iterative',
+        whatContentDelivers: slot.whatContentDelivers ?? slot.angle,
+        visualDirection: slot.visualDirection,
+    };
+    if (slot.format === 'reel') {
+        synthItem.script = {
+            hook: spoken,
+            body: (slot.targetDurationSec && slot.targetDurationSec >= 50)
+                ? [
+                    { beat: text(slot.angle, 500) ?? 'The initial hurdle and common misconception' },
+                    { beat: 'Why standard advice fails under real-world conditions' },
+                    { beat: text(slot.whatContentDelivers, 500) ?? text(slot.topic, 500) ?? 'The practical implementation step by step' },
+                    { beat: 'The exact framework and rule to follow first' },
+                    { beat: 'A concrete example of it working' },
+                    { beat: 'The most common mistake and how to avoid it' },
+                    { beat: 'How to apply it the first time' },
+                    { beat: 'The final outcome and key takeaway to apply today' },
+                ]
+                : [
+                    { beat: text(slot.angle, 500) ?? 'The initial hurdle and common misconception' },
+                    { beat: text(slot.whatContentDelivers, 500) ?? text(slot.topic, 500) ?? 'The practical implementation step by step' },
+                    { beat: 'The final outcome and key takeaway' },
+                ],
+            retentionLoop: 'Wait until you see how this changes everything in the final step.',
+            cta: 'Save this post and follow for more insights.',
+            estimatedDurationSec: slot.targetDurationSec ?? 45,
+            psychologicalJob: synthItem.psychologicalJob,
+            visualDirection: synthItem.visualDirection,
+            whatContentDelivers: synthItem.whatContentDelivers,
+        };
+        synthItem.shotNotes = [
+            'A-roll: Direct to camera, eye-level, high energy delivery',
+            'B-roll: Fast-paced cutaway or screen demo highlighting the concept',
+            'A-roll: Close punch-in for final takeaway and call to action',
+        ];
+    } else if (slot.format === 'carousel') {
+        synthItem.carouselBrief = {
+            title: synthItem.headline,
+            psychologicalJob: synthItem.psychologicalJob,
+            designSystem: synthItem.designSystem,
+            visualDirection: synthItem.visualDirection,
+            whatContentDelivers: synthItem.whatContentDelivers,
+            slides: [
+                { index: 1, role: 'hook', headline: onScreen, body: spoken, visualIdea: 'Bold typography' },
+                { index: 2, role: 'reveal', headline: 'The Hidden Problem', body: slot.angle || 'Insight', visualIdea: 'Contrast diagram' },
+                { index: 3, role: 'value', headline: 'Step-by-Step Blueprint', body: slot.whatContentDelivers || slot.topic || 'Strategy', visualIdea: 'Numbered steps' },
+                { index: 4, role: 'cta', headline: 'Take Action', body: 'Save this post and follow for more.', visualIdea: 'Save icon callout' },
+            ],
+        };
+    }
+    return synthItem;
+}
+
 export function normaliseHookScript(raw: any, chunk: HookSlotRef[], opts?: { attempt?: number }): any {
     if (!raw || typeof raw !== 'object') return raw;
     const isAttempt2 = opts?.attempt === 2;
@@ -330,14 +396,15 @@ export function normaliseHookScript(raw: any, chunk: HookSlotRef[], opts?: { att
 
                 if (isAttempt2) {
                     const minSlides = Math.min(4, slot?.slideCount ?? 4);
-                    if (Array.isArray(slides) && slides.length < minSlides) {
+                    const safeSlides = Array.isArray(slides) ? slides : [];
+                    if (safeSlides.length < minSlides) {
                         const defaultSlides = [
                             { index: 1, role: 'hook', headline: item.onScreenHook || 'Key Hook', body: item.spokenHook || 'Opening premise', visualIdea: 'Bold typography' },
                             { index: 2, role: 'reveal', headline: 'The Hidden Problem', body: slot?.angle || 'Insight', visualIdea: 'Contrast diagram' },
                             { index: 3, role: 'value', headline: 'Step-by-Step Blueprint', body: slot?.whatContentDelivers || slot?.topic || 'Strategy', visualIdea: 'Numbered steps' },
                             { index: 4, role: 'cta', headline: 'Take Action', body: 'Save this post and follow for more.', visualIdea: 'Save icon callout' },
                         ];
-                        slides = [...slides, ...defaultSlides.slice(slides.length)];
+                        slides = [...safeSlides, ...defaultSlides.slice(safeSlides.length)];
                         slides.forEach((s: any, i: number) => { s.index = i + 1; });
                     }
                 }
@@ -363,64 +430,7 @@ export function normaliseHookScript(raw: any, chunk: HookSlotRef[], opts?: { att
         const foundSlotIds = new Set(returnedItems.map((it: any) => it.slotId).filter(Boolean));
         for (const slot of chunk) {
             if (!foundSlotIds.has(slot.slotId)) {
-                const spoken = text(slot.angle, 300) ?? text(slot.topic, 300) ?? 'Here is what you need to know today.';
-                const onScreen = text(slot.topic, 120) ?? 'Key Insight';
-                const synthItem: any = {
-                    slotId: slot.slotId,
-                    headline: text(slot.topic, 200) ?? 'Key Insight',
-                    spokenHook: spoken,
-                    onScreenHook: onScreen,
-                    hookType: slot.hookType ?? 'curiosity_gap',
-                    psychologicalJob: slot.psychologicalJob ?? 'curiosity',
-                    designSystem: slot.designSystem ?? 'brand_iterative',
-                    whatContentDelivers: slot.whatContentDelivers ?? slot.angle,
-                    visualDirection: slot.visualDirection,
-                };
-                if (slot.format === 'reel') {
-                    synthItem.script = {
-                        hook: spoken,
-                        body: (slot.targetDurationSec && slot.targetDurationSec >= 50) ? [
-                        { beat: text(slot.angle, 500) ?? 'The initial hurdle and common misconception' },
-                        { beat: 'Why standard advice fails under real-world conditions' },
-                        { beat: text(slot.whatContentDelivers, 500) ?? text(slot.topic, 500) ?? 'The practical implementation step by step' },
-                        { beat: 'The exact framework and rule to follow first' },
-                        { beat: 'A concrete example of it working' },
-                        { beat: 'The most common mistake and how to avoid it' },
-                        { beat: 'How to apply it the first time' },
-                        { beat: 'The final outcome and key takeaway to apply today' },
-                    ] : [
-                            { beat: text(slot.angle, 500) ?? 'The initial hurdle and common misconception' },
-                            { beat: text(slot.whatContentDelivers, 500) ?? text(slot.topic, 500) ?? 'The practical implementation step by step' },
-                            { beat: 'The final outcome and key takeaway' },
-                        ],
-                        retentionLoop: 'Wait until you see how this changes everything in the final step.',
-                        cta: 'Save this post and follow for more insights.',
-                        estimatedDurationSec: slot.targetDurationSec ?? 45,
-                        psychologicalJob: synthItem.psychologicalJob,
-                        visualDirection: synthItem.visualDirection,
-                        whatContentDelivers: synthItem.whatContentDelivers,
-                    };
-                    synthItem.shotNotes = [
-                        'A-roll: Direct to camera, eye-level, high energy delivery',
-                        'B-roll: Fast-paced cutaway or screen demo highlighting the concept',
-                        'A-roll: Close punch-in for final takeaway and call to action',
-                    ];
-                } else if (slot.format === 'carousel') {
-                    synthItem.carouselBrief = {
-                        title: synthItem.headline,
-                        psychologicalJob: synthItem.psychologicalJob,
-                        designSystem: synthItem.designSystem,
-                        visualDirection: synthItem.visualDirection,
-                        whatContentDelivers: synthItem.whatContentDelivers,
-                        slides: [
-                            { index: 1, role: 'hook', headline: onScreen, body: spoken, visualIdea: 'Bold typography' },
-                            { index: 2, role: 'reveal', headline: 'The Hidden Problem', body: slot.angle || 'Insight', visualIdea: 'Contrast diagram' },
-                            { index: 3, role: 'value', headline: 'Step-by-Step Blueprint', body: slot.whatContentDelivers || slot.topic || 'Strategy', visualIdea: 'Numbered steps' },
-                            { index: 4, role: 'cta', headline: 'Take Action', body: 'Save this post and follow for more.', visualIdea: 'Save icon callout' },
-                        ],
-                    };
-                }
-                returnedItems.push(synthItem);
+                returnedItems.push(synthesizeHookScriptSlot(slot));
             }
         }
     }

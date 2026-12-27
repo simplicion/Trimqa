@@ -235,12 +235,18 @@ export async function resolveSkillsForJob(params: {
     prompt?: string;
     stylePreset?: string;
     enhanceMedia?: boolean;
+    useStockImages?: boolean;
+    useSoundEffects?: boolean;
+    hasSpeakingCharacter?: boolean;
 }): Promise<ResolvedSkillPayload[]> {
     const { resolved, customIds } = resolveBuiltInSkillsForJob({
         skillIds: params.skillIds,
         prompt: params.prompt,
         stylePreset: params.stylePreset,
         enhanceMedia: params.enhanceMedia,
+        useStockImages: params.useStockImages,
+        useSoundEffects: params.useSoundEffects,
+        hasSpeakingCharacter: params.hasSpeakingCharacter,
     });
     const seen = new Set(resolved.map((s) => s.slug));
 

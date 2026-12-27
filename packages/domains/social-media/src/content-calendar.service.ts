@@ -95,7 +95,23 @@ export class ContentCalendarService {
     static async createCalendar(body: any, user: any, explicitUserId?: string) {
         const userId = tenantOf(explicitUserId || user?.id);
 
-        if (body.projectId) await this.assertOwnedProject(String(body.projectId), userId);
+        if (body.projectId) {
+            await this.assertOwnedProject(String(body.projectId), userId);
+            const existingCals: any[] = await getDb().contentCalendar.findMany({
+                where: { userId, projectId: String(body.projectId) },
+            });
+            const conflict = existingCals.find((c: any) => {
+                let meta: any = c.metadata;
+                if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = {}; } }
+                return meta?.kind !== 'trend_lab' && c.name !== 'Trend Lab' && c.status !== 'failed';
+            });
+            if (conflict) {
+                const err: any = new Error('Each project supports one content calendar. Extend or delete the existing calendar instead.');
+                err.code = 'CALENDAR_ALREADY_EXISTS';
+                err.statusCode = 409;
+                throw err;
+            }
+        }
 
         let brandConsciousness = body.brandConsciousness;
         if (body.projectId && !brandConsciousness) {

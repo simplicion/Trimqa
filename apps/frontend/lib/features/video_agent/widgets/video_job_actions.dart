@@ -798,7 +798,7 @@ Future<void> cancelVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) asy
       final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
       final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
       if (job.id.startsWith('opt_render_')) {
-        cancelOptimisticVideoSubmission(job.id);
+        cancelOptimisticVideoSubmission(job.id, projectId: effectiveProjectId);
         overlay.markDeleted(job.id);
         ref.read(activeTasksProvider.notifier).dismiss('video:${job.id}');
         showGlobalSuccess('Upload & render cancelled');

@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 
 interface R2Config {
@@ -84,4 +84,17 @@ export async function downloadArtifactFromR2(key: string, destPath: string): Pro
     await new Promise<void>((resolve, reject) => {
         (res.Body as NodeJS.ReadableStream).pipe(writeStream).on('finish', resolve).on('error', reject);
     });
+}
+
+export async function deleteArtifactFromR2(key: string): Promise<void> {
+    const cfg = readR2Config();
+    const client = getClient(cfg);
+    const normalized = key.replace(/^\/+/, '');
+    if (!normalized) return;
+    await client.send(
+        new DeleteObjectCommand({
+            Bucket: cfg.bucket,
+            Key: normalized,
+        })
+    );
 }

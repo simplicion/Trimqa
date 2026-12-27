@@ -1,12 +1,16 @@
-import 'package:file_picker/file_picker.dart';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../../data/models/vault_item.dart';
+import '../../library/library_asset_picker_sheet.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'character_studio_sheet.dart';
 import 'skills_picker_sheet.dart';
 
 /// Unlimited personal Editing Styles manager & selector.
@@ -85,7 +89,20 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
             'Create unlimited custom styles with prompt guidelines & reference MP4 videos.',
             style: TextStyle(fontSize: 12, color: textSecondary),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const Key('editingStyle.openCharactersBtn'),
+            onPressed: () => CharacterStudioSheet.show(context, selectionEnabled: false),
+            icon: const Icon(Icons.face_retouching_natural_rounded, size: 17),
+            label: const Text('Build & Edit Speaking Characters'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.primary,
+              side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.45)),
+              minimumSize: const Size(double.infinity, 40),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -336,12 +353,6 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
   bool _saving = false;
   String? _error;
 
-  static const _allowedExts = [
-    'mp4', 'mov', 'webm', 'mkv', 'm4v',
-    'png', 'jpg', 'jpeg', 'webp',
-    'mp3', 'wav', 'm4a', 'aac',
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -365,24 +376,42 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
       setState(() => _error = 'Max 6 reference files per editing style.');
       return;
     }
-    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _allowedExts);
-    if (files.isEmpty) return;
+    final picked = await LibraryAssetPickerSheet.show(
+      context,
+      allowedTypes: const {VaultItemType.video, VaultItemType.image, VaultItemType.audio},
+      multiSelect: true,
+      title: 'Select Reference Assets',
+    );
+    if (!mounted || picked == null || picked.isEmpty) return;
 
     setState(() {
       _uploading = true;
       _error = null;
     });
     try {
-      for (final f in files) {
+      for (final item in picked) {
         if (_refs.length >= 6) break;
-        final path = f.path;
-        final bytes = path == null ? await f.readAsBytes() : null;
-        final uploaded = await ref.read(videoAgentApiProvider).uploadAttachment(
-              filePath: path ?? '',
-              fileBytes: bytes,
-              filename: f.name,
-            );
-        if (mounted) setState(() => _refs.add(uploaded));
+        if (item.r2Key != null && item.r2Key!.isNotEmpty && item.r2Url != null && item.r2Url!.isNotEmpty) {
+          if (mounted) {
+            setState(() => _refs.add(UploadedVideoAsset(
+                  key: item.r2Key!,
+                  url: item.r2Url!,
+                  category: item.type.name,
+                  filename: item.name,
+                  mimeType: item.mimeType ?? (item.type == VaultItemType.video ? 'video/mp4' : 'image/jpeg'),
+                  sizeBytes: item.fileSizeBytes > 0 ? item.fileSizeBytes : 1024,
+                )));
+          }
+          continue;
+        }
+        final path = item.localPath;
+        if (path != null && path.isNotEmpty && await File(path).exists()) {
+          final uploaded = await ref.read(videoAgentApiProvider).uploadAttachment(
+                filePath: path,
+                filename: item.name,
+              );
+          if (mounted) setState(() => _refs.add(uploaded));
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -639,6 +668,37 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                     ),
                     Text(
                       _skillIds.isEmpty ? 'Optional' : '${_skillIds.length} selected',
+                      style: TextStyle(color: textSecondary, fontSize: 12),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: textSecondary),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: () => CharacterStudioSheet.show(context, selectionEnabled: false),
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.face_retouching_natural_rounded, size: 18, color: AppTheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Speaking Characters',
+                        style: TextStyle(color: textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      'Create / Edit',
                       style: TextStyle(color: textSecondary, fontSize: 12),
                     ),
                     const SizedBox(width: 4),

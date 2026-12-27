@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/services/media_upload_service.dart';
 import '../models/video_agent_models.dart';
 
 class VideoAgentApi {
@@ -118,6 +119,7 @@ class VideoAgentApi {
     List<UploadedVideoAsset>? sourceAssets,
     String? styleId,
   }) async {
+    final charId = instructions?['speakingCharacterId']?.toString().trim();
     final json = await _client.post(
       '$_base/jobs',
       body: {
@@ -127,12 +129,114 @@ class VideoAgentApi {
         'projectId': ?projectId,
         'calendarPieceId': ?calendarPieceId,
         if (styleId != null && styleId.isNotEmpty) 'styleId': styleId,
+        if (charId != null && charId.isNotEmpty) 'speakingCharacterId': charId,
         if (skillIds != null && skillIds.isNotEmpty) 'skillIds': skillIds,
         if (sourceAssets != null && sourceAssets.isNotEmpty)
           'sourceAssets': sourceAssets.map((a) => a.toJson()).toList(),
       },
     );
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
+  }
+
+  // ── Speaking Characters (project-isolated) ────────────────────────────────
+
+  Future<List<VideoAgentCharacter>> listCharacters({String? projectId, String? search}) async {
+    final json = await _client.get(
+      '$_base/characters',
+      query: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      },
+    );
+    final raw = (json['characters'] as List?) ?? const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => VideoAgentCharacter.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  Future<({
+    String descriptionPrompt,
+    String suggestedName,
+    Map<String, dynamic> visualSpecJson,
+    String? previewImageKey,
+    String? previewImageUrl,
+  })> previewCharacter({
+    required String descriptionPrompt,
+    String? projectId,
+    String? existingCharacterId,
+  }) async {
+    final json = await _client.post(
+      '$_base/characters/preview',
+      body: {
+        'descriptionPrompt': descriptionPrompt.trim(),
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        if (existingCharacterId != null && existingCharacterId.isNotEmpty)
+          'existingCharacterId': existingCharacterId,
+      },
+    );
+    final rawSpec = json['visualSpecJson'];
+    return (
+      descriptionPrompt: json['descriptionPrompt']?.toString() ?? descriptionPrompt,
+      suggestedName: json['suggestedName']?.toString() ?? 'Studio Host',
+      visualSpecJson: rawSpec is Map ? Map<String, dynamic>.from(rawSpec) : <String, dynamic>{},
+      previewImageKey: json['previewImageKey']?.toString(),
+      previewImageUrl: json['previewImageUrl']?.toString(),
+    );
+  }
+
+  Future<VideoAgentCharacter> createCharacter({
+    required String name,
+    required String descriptionPrompt,
+    Map<String, dynamic>? visualSpecJson,
+    String? previewImageKey,
+    String? previewImageUrl,
+    String? projectId,
+  }) async {
+    final json = await _client.post(
+      '$_base/characters',
+      body: {
+        'name': name.trim(),
+        'descriptionPrompt': descriptionPrompt.trim(),
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        'visualSpecJson': ?visualSpecJson,
+        'previewImageKey': ?previewImageKey,
+        'previewImageUrl': ?previewImageUrl,
+      },
+    );
+    return VideoAgentCharacter.fromJson(Map<String, dynamic>.from(json['character'] as Map));
+  }
+
+  Future<VideoAgentCharacter> updateCharacter({
+    required String characterId,
+    String? name,
+    String? editPrompt,
+    String? descriptionPrompt,
+    Map<String, dynamic>? visualSpecJson,
+    String? previewImageKey,
+    String? previewImageUrl,
+    String? projectId,
+  }) async {
+    final json = await _client.patch(
+      '$_base/characters/$characterId',
+      body: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        if (name != null) 'name': name.trim(),
+        if (editPrompt != null) 'editPrompt': editPrompt.trim(),
+        if (descriptionPrompt != null) 'descriptionPrompt': descriptionPrompt.trim(),
+        'visualSpecJson': ?visualSpecJson,
+        'previewImageKey': ?previewImageKey,
+        'previewImageUrl': ?previewImageUrl,
+      },
+    );
+    return VideoAgentCharacter.fromJson(Map<String, dynamic>.from(json['character'] as Map));
+  }
+
+  Future<void> deleteCharacter(String characterId, {String? projectId}) async {
+    await _client.delete(
+      '$_base/characters/$characterId',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
   }
 
   static DioMediaType? _mediaTypeFor(String filename) {
@@ -320,6 +424,27 @@ class VideoAgentApi {
       return null;
     }
 
+    if (_directDioOverride == null && !kIsWeb && Platform.isAndroid) {
+      final token = await _client.tokens.accessToken;
+      final baseUrl = _client.dio.options.baseUrl.replaceAll(RegExp(r'/+$'), '');
+      final nativeDone = await MediaUploadBridge.tryUploadMultipartNatively(
+        taskId: 'studio_${uploadId}_${DateTime.now().millisecondsSinceEpoch}',
+        title: filename,
+        filePath: filePath,
+        sizeBytes: sizeBytes,
+        partSizeBytes: partSize,
+        parts: rawParts.map((p) => Map<String, dynamic>.from(p)).toList(),
+        completeApiUrl: '$baseUrl$_base/uploads/multipart/complete',
+        completeBody: {'key': key, 'uploadId': uploadId},
+        uploadedAssetMeta: Map<String, dynamic>.from(rawAsset),
+        authToken: token,
+        onProgress: onProgress,
+      );
+      if (nativeDone != null) {
+        return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(rawAsset));
+      }
+    }
+
     final chunkDio = _directDioOverride ??
         Dio(
           BaseOptions(
@@ -329,79 +454,27 @@ class VideoAgentApi {
           ),
         );
 
-    final raf = await File(filePath).open();
-    final completedParts = <Map<String, dynamic>>[];
-    int uploadedSoFar = 0;
-
-    try {
-      for (final p in rawParts) {
-        final partNumber = (p['partNumber'] as num).toInt();
-        final partUrl = p['uploadUrl']?.toString() ?? '';
-        if (partUrl.isEmpty) {
-          throw Exception('Missing uploadUrl for part $partNumber');
-        }
-        final offset = (partNumber - 1) * partSize;
-        final length = (offset + partSize <= sizeBytes) ? partSize : (sizeBytes - offset);
-        if (length <= 0) break;
-
-        await raf.setPosition(offset);
-        final chunkBytes = await raf.read(length);
-
-        String? etag;
-        Object? lastErr;
-        for (int attempt = 0; attempt < 3; attempt++) {
-          try {
-            final res = await chunkDio.put<void>(
-              partUrl,
-              data: chunkBytes,
-              options: Options(
-                headers: {
-                  'Content-Length': chunkBytes.length,
-                  'Content-Type': 'application/octet-stream',
-                },
-              ),
-              onSendProgress: (sent, _) {
-                if (onProgress != null) {
-                  onProgress((uploadedSoFar + sent).clamp(0, sizeBytes), sizeBytes);
-                }
-              },
-            );
-            etag = res.headers.value('etag') ?? res.headers.value('ETag');
-            if (etag != null && etag.trim().isNotEmpty) break;
-          } catch (e) {
-            lastErr = e;
-            await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
-          }
-        }
-        if (etag == null || etag.trim().isEmpty) {
-          throw lastErr ?? Exception('Chunk $partNumber upload did not return ETag.');
-        }
-
-        uploadedSoFar += chunkBytes.length;
-        onProgress?.call(uploadedSoFar.clamp(0, sizeBytes), sizeBytes);
-        completedParts.add({'partNumber': partNumber, 'etag': etag.trim()});
-      }
-
-      await _client.post(
+    await MediaUploadBridge.uploadPartsViaDio(
+      dio: chunkDio,
+      filePath: filePath,
+      sizeBytes: sizeBytes,
+      partSizeBytes: partSize,
+      parts: rawParts.map((p) => Map<String, dynamic>.from(p)).toList(),
+      onProgress: onProgress,
+      onComplete: (completedParts) => _client.post(
         '$_base/uploads/multipart/complete',
         body: {
           'key': key,
           'uploadId': uploadId,
           'parts': completedParts,
         },
-      );
-      return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(rawAsset));
-    } catch (_) {
-      try {
-        await _client.post(
-          '$_base/uploads/multipart/abort',
-          body: {'key': key, 'uploadId': uploadId},
-        );
-      } catch (_) {}
-      rethrow;
-    } finally {
-      await raf.close();
-    }
+      ),
+      onAbort: () => _client.post(
+        '$_base/uploads/multipart/abort',
+        body: {'key': key, 'uploadId': uploadId},
+      ),
+    );
+    return UploadedVideoAsset.fromJson(Map<String, dynamic>.from(rawAsset));
   }
 
   Future<VideoSkillsCatalog> listSkills({String? projectId, String? search, String? category}) async {

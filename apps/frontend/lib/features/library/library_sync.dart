@@ -56,7 +56,7 @@ class LibrarySync {
   }
 
   /// Server rows for this project, or null when offline / unreachable (local library stays active immediately).
-  Future<({List<Json> folders, List<Json> items})?> pull() async {
+  Future<({List<Json> folders, List<Json> items, Json? storage})?> pull() async {
     if (!_ref.read(outboxProvider).online) return null;
     try {
       return await _ref.read(socialApiProvider).pullStudioLibrary(projectId: _projectId);

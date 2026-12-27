@@ -177,5 +177,11 @@ export async function runJsonAgent<T>(call: JsonAgentCall<T>): Promise<JsonAgent
         return { value: v1.schemaPassedData, repaired: true };
     }
 
+    // Recovery path 3: Deterministic caller-supplied fallback (prevents multi-week calendar failures on localized LLM glitches)
+    if (call.fallback) {
+        call.log?.('agent_fallback_used', { role: call.role, errors: v2.errors });
+        return { value: call.fallback(v2.errors), repaired: true };
+    }
+
     throw new AutopilotError('AI_INVALID_OUTPUT', `The ${call.role} agent returned invalid output twice`, { errors: v2.errors });
 }

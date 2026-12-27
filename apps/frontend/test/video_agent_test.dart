@@ -802,7 +802,7 @@ void main() {
       expect(jobsAfter.any((j) => j.id == optJob.id), isFalse);
     });
 
-    testWidgets('RenderJobsSection shows active progress cards without engine strip cards and hides failed/cancelled cards',
+    testWidgets('RenderJobsSection keeps recent failed cards visible for action while hiding cancelled cards',
         (tester) async {
       final mockAccounts = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
@@ -867,7 +867,7 @@ void main() {
       expect(find.byKey(const Key('studio.providerStrip')), findsNothing);
       expect(find.text('64%'), findsOneWidget);
       expect(find.text('Active render job prompt'), findsOneWidget);
-      expect(find.text('Old failed render should stay hidden'), findsNothing);
+      expect(find.text('Old failed render should stay hidden'), findsOneWidget);
       expect(find.text('Old cancelled render should stay hidden'), findsNothing);
     });
 
