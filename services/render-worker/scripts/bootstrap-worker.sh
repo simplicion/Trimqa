@@ -44,17 +44,21 @@ pnpm db:generate
 
 echo "=== [4/5] Reclaiming Docker/APT space & building sandbox image (trimqa/render-sandbox:latest) ==="
 sudo apt-get clean || true
+sudo journalctl --vacuum-size=50M || true
 sudo rm -rf /var/lib/apt/lists/* /tmp/trimqa-render-* /tmp/trimqa-auth-* || true
 sudo docker container prune -f || true
 sudo docker image prune -af || true
 sudo docker builder prune -af || true
+sudo docker buildx prune -af || true
 df -h /
 
-sudo docker build -t trimqa/render-sandbox:latest \
+# Use classic builder (DOCKER_BUILDKIT=0) so ~12 GB BuildKit export/unpack double-buffering never exhausts 38 GB root disk.
+sudo env DOCKER_BUILDKIT=0 docker build -t trimqa/render-sandbox:latest \
   -f services/render-worker/sandbox/Dockerfile.sandbox \
   services/render-worker/sandbox
 
 sudo docker builder prune -af || true
+sudo docker image prune -f || true
 df -h /
 
 echo "=== [5/5] Starting render-worker via PM2 ==="
@@ -63,7 +67,7 @@ if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
   exit 0
 fi
 
-pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker || \
+pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --update-env || \
   pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker
 pm2 save
 
