@@ -1,0 +1,157 @@
+---
+import { SITE } from '../data/site';
+
+interface Props {
+  title: string;
+  description: string;
+  path?: string;
+  type?: 'website' | 'article';
+  publishedTime?: string;
+  modifiedTime?: string;
+  breadcrumbs?: Array<{ name: string; path: string }>;
+  markdownAltPath?: string;
+  noindex?: boolean;
+}
+
+const {
+  title,
+  description,
+  path = '/',
+  type = 'website',
+  publishedTime,
+  modifiedTime,
+  breadcrumbs = [],
+  markdownAltPath,
+  noindex = false,
+} = Astro.props;
+
+const base = (Astro.site?.toString() || 'https://trimqa.com').replace(/\/+$/, '');
+const cleanPath = path === '/' ? '/' : `/${path.replace(/^\/+|\/+$/g, '')}`;
+const canonicalUrl = `${base}${cleanPath}`;
+const ogImage = `${base}/og-image.png`;
+
+const graph: Array<Record<string, unknown>> = [
+  {
+    '@type': 'Organization',
+    '@id': `${base}/#organization`,
+    name: SITE.legalEntity,
+    alternateName: SITE.brand,
+    url: base,
+    logo: `${base}/favicon-512x512.png`,
+    email: SITE.email,
+    sameAs: [SITE.playStoreUrl, SITE.privacyReferenceUrl],
+    contactPoint: {
+      '@type': 'ContactPoint',
+      contactType: 'customer support',
+      email: SITE.email,
+      availableLanguage: ['English', 'Hindi'],
+    },
+  },
+  {
+    '@type': 'WebSite',
+    '@id': `${base}/#website`,
+    url: base,
+    name: `${SITE.brand} — AI Video Studio & Multi-Channel Creator App`,
+    publisher: { '@id': `${base}/#organization` },
+  },
+  {
+    '@type': 'MobileApplication',
+    '@id': `${base}/#app`,
+    name: SITE.brand,
+    operatingSystem: 'Android',
+    applicationCategory: 'MultimediaApplication',
+    downloadUrl: SITE.playStoreUrl,
+    installUrl: SITE.playStoreUrl,
+    publisher: { '@id': `${base}/#organization` },
+    description:
+      'Mobile AI 2D Motion Studio, Teleprompter Camera, Multi-Track Video Editor, Word-Level Captions, Content Calendar, and Multi-Platform Social Publishing for up to 2 isolated creator projects.',
+    offers: {
+      '@type': 'Offer',
+      price: String(SITE.pricing.inrMonthly),
+      priceCurrency: SITE.pricing.currency,
+      description: '3-day free trial for new accounts, then ₹1,499/month for up to 2 isolated projects.',
+    },
+  },
+];
+
+if (breadcrumbs.length > 0) {
+  graph.push({
+    '@type': 'BreadcrumbList',
+    itemListElement: breadcrumbs.map((crumb, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: crumb.name,
+      item: `${base}${crumb.path === '/' ? '/' : crumb.path}`,
+    })),
+  });
+}
+
+if (type === 'article') {
+  graph.push({
+    '@type': 'BlogPosting',
+    headline: title,
+    description,
+    url: canonicalUrl,
+    mainEntityOfPage: canonicalUrl,
+    image: ogImage,
+    datePublished: publishedTime || '2026-12-27',
+    dateModified: modifiedTime || publishedTime || '2026-12-27',
+    author: {
+      '@type': 'Organization',
+      name: SITE.legalEntity,
+      url: base,
+    },
+    publisher: { '@id': `${base}/#organization` },
+  });
+}
+
+const jsonLd = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@graph': graph,
+});
+---
+
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{title}</title>
+<meta name="description" content={description} />
+{noindex ? (
+  <meta name="robots" content="noindex, nofollow" />
+) : (
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+)}
+
+<link rel="canonical" href={canonicalUrl} />
+<link rel="manifest" href="/site.webmanifest" />
+<link rel="icon" href="/favicon.ico" sizes="any" />
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+{markdownAltPath && <link rel="alternate" type="text/markdown" href={markdownAltPath} />}
+<link rel="alternate" type="text/plain" title="LLM Context" href="/llms.txt" />
+
+<!-- Open Graph -->
+<meta property="og:type" content={type === 'article' ? 'article' : 'website'} />
+<meta property="og:site_name" content={SITE.brand} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta property="og:url" content={canonicalUrl} />
+<meta property="og:image" content={ogImage} />
+
+<!-- Twitter / X -->
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={ogImage} />
+<meta name="theme-color" content="#09090b" />
+
+<!-- Inter Typography with fast swap -->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+  rel="stylesheet"
+/>
+
+<script type="application/ld+json" set:html={jsonLd} />

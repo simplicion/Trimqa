@@ -1,0 +1,33 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { SITE } from '../data/site';
+---
+
+<BaseLayout
+  title="Page Not Found — Trimqa"
+  description="The page you requested could not be found on Trimqa."
+  path="/404"
+  noindex={true}
+>
+  <section class="section">
+    <div class="container container--narrow" style="text-align: center;">
+      <span class="eyebrow" style="margin-bottom: 1rem;">404 · Not Found</span>
+      <h1 class="h2-section" style="margin-bottom: 0.75rem;">This page moved or does not exist.</h1>
+      <p class="lead" style="margin-bottom: 1.5rem;">
+        Return to Trimqa Home, browse Features, or download the Android app directly.
+      </p>
+      <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3);">
+        <a class="btn btn--primary" href="/">Go to Home</a>
+        <a class="btn btn--secondary" href="/features">View Features</a>
+        <a
+          class="btn btn--secondary"
+          href={SITE.playStoreUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Google Play Store
+        </a>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

@@ -1,0 +1,52 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { SITE } from '../data/site';
+---
+
+<BaseLayout
+  title="Privacy Policy — Trimqa"
+  description="Trimqa Privacy Policy explaining account data, media uploads, YouTube & social OAuth API Limited Use compliance, AES-256-GCM encryption, and deletion rights."
+  path="/privacy"
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: 'Privacy Policy', path: '/privacy' },
+  ]}
+>
+  <section class="section">
+    <div class="container container--narrow">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <span>Privacy Policy</span>
+      </nav>
+
+      <h1 class="h2-section" style="margin-bottom: 0.5rem;">Trimqa Privacy Policy</h1>
+      <p class="muted" style="font-size: 0.85rem; margin-bottom: var(--space-8);">
+        Effective Date: December 26, 2026 · App: {SITE.brand} ({SITE.appId}) · Operated by {SITE.legalEntity}
+      </p>
+
+      <div class="prose">
+        <p>
+          This Privacy Policy governs the <strong>Trimqa</strong> Android application and cloud rendering infrastructure operated by <strong>{SITE.legalEntity}</strong>. Official legal reference copy is also published at <a href={SITE.privacyReferenceUrl}>{SITE.privacyReferenceUrl}</a>.
+        </p>
+
+        <h2>1. Data We Process</h2>
+        <ul>
+          <li><strong>Account Information:</strong> Name, email address, Google or email login metadata, and Google Play subscription/trial verification state.</li>
+          <li><strong>Creator Media &amp; Scripts:</strong> Video clips, audio tracks, voiceovers, teleprompter scripts, and rendered outputs uploaded into your workspace.</li>
+          <li><strong>Connected Social Channels:</strong> Official OAuth 2.0 tokens for YouTube, Instagram, Facebook Pages, and LinkedIn explicitly authorized by you inside each project.</li>
+        </ul>
+
+        <h2>2. Security &amp; Workspace Isolation</h2>
+        <p>
+          Connected OAuth and CLI tokens are encrypted at rest with AES-256-GCM and isolated strictly by user and project (up to 2 projects per account). Cloud 2D video renders execute inside ephemeral single-job containers without database or cross-user secret access.
+        </p>
+
+        <h2>3. Deletion &amp; Contact</h2>
+        <p>
+          You can disconnect any social platform or delete an entire project workspace (requiring password confirmation) directly inside Trimqa. For privacy requests, contact <a href={`mailto:${SITE.email}`}>{SITE.email}</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

@@ -1,0 +1,32 @@
+# Trimqa — Full Machine-Readable Context (`llms-full.txt`)
+
+**Product:** Trimqa (`com.workspace180.social_studio_mobile`)
+**Company:** Simplicion Private Limited
+**Support Email:** simplicion.com@gmail.com
+**Google Play Store:** https://play.google.com/store/apps/details?id=com.workspace180.social_studio_mobile
+**Website:** https://trimqa.com/
+
+---
+
+## What Problem Trimqa Solves
+Independent creators and founders usually bounce across six separate apps: scripts in notes, filming in a teleprompter app, cutting on a timeline editor, captioning in a subtitle app, cleaning voice audio manually, hiring or opening desktop tools for 2D motion graphics, and paying another scheduler for social channels. Trimqa brings filming, AI 2D motion creation, word-level captions, audio mastering, content planning, and cross-platform publishing together inside one mobile app.
+
+## Pricing & Plan Limits (Exact Facts)
+- **Trial:** Every new Trimqa account includes a **3-day free trial** with full workflow access.
+- **Monthly Subscription:** **₹1,499/month** (about ~₹50/day — less than the cost of 3 pizzas a month).
+- **Projects Included:** Up to **2 completely isolated Project workspaces** per account.
+- **Channels per Project:** Connect dedicated **YouTube, Instagram, Facebook Pages, and LinkedIn** accounts inside each project independently.
+- **Bring-Your-Own AI CLI Engines:** Connect supported CLI accounts per project (Google Antigravity, Claude Code, Devin, OpenAI Codex CLI, Kilo Code, GitHub Copilot, Gemini CLI, OpenCode, and Mistral Vibe) with automatic checkpointing & credit failover.
+
+## Core Capabilities
+1. **AI 2D Motion Studio:** Supports Video Mode (upload up to 12 clips, up to 1 GB total; oversized 4K files auto-compress on-device under 280 MB), Script Mode (Auto duration or flexible 15s–300s), and Voice Mode (MP3/WAV/M4A up to 10 MB). Includes 1080p/2K upscaling, DeepFilterNet3 background noise cleanup, and -14 LUFS loudness stabilization.
+2. **Teleprompter Shoot & Pro Video Editor:** Adjustable teleprompter camera plus multi-track trimming, overlays, and 52 Whisper-aligned flat caption templates.
+3. **Content Calendar & Auto-Post:** Server-side calendar synthesis for multi-week content runs with one-tap Teleprompter Shoot or AI 2D Studio creation per calendar item.
+4. **Engagement & Lead Capture:** Per-project inbox, keyword triggers, comment replies, and creator lead workflows across connected channels.
+5. **Security & Privacy:** OAuth 2.0 channel tokens encrypted with AES-256-GCM at rest, ephemeral per-render sandbox containers with zero credential leakage, strict per-project isolation, and full project deletion upon password confirmation.
+
+## Frequently Asked Questions
+- **Q: How many projects can I create?** Up to 2 isolated projects per account.
+- **Q: Can both projects connect separate social accounts?** Yes. Each project maintains its own separate YouTube, Instagram, Facebook, and LinkedIn connections.
+- **Q: What happens when credits run out on one AI engine?** If multiple CLI engines are connected inside that project, Trimqa checkpoints progress (`source.tar.gz`) and fails over cleanly to the next healthy engine.
+- **Q: How do I contact support?** Email `simplicion.com@gmail.com`.

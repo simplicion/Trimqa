@@ -1,0 +1,27 @@
+{
+  "name": "Trimqa",
+  "legalEntity": "Simplicion Private Limited",
+  "supportEmail": "simplicion.com@gmail.com",
+  "androidPackage": "com.workspace180.social_studio_mobile",
+  "playStoreUrl": "https://play.google.com/store/apps/details?id=com.workspace180.social_studio_mobile",
+  "pricing": {
+    "amount": 1499,
+    "currency": "INR",
+    "interval": "month",
+    "trialDays": 3,
+    "maxProjectsPerAccount": 2
+  },
+  "resources": [
+    { "path": "/", "type": "landing" },
+    { "path": "/features", "type": "features" },
+    { "path": "/blog", "type": "blog-index" },
+    { "path": "/about", "type": "about" },
+    { "path": "/contact", "type": "contact" },
+    { "path": "/privacy", "type": "legal" },
+    { "path": "/terms", "type": "legal" },
+    { "path": "/llms.txt", "type": "llm-index" },
+    { "path": "/llms-full.txt", "type": "llm-full" },
+    { "path": "/pricing.md", "type": "markdown-spec" },
+    { "path": "/features.md", "type": "markdown-spec" }
+  ]
+}

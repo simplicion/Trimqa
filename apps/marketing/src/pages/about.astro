@@ -1,0 +1,59 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { SITE } from '../data/site';
+---
+
+<BaseLayout
+  title="About Trimqa — Simplicion Private Limited"
+  description="Learn why Simplicion Private Limited built Trimqa: giving creators one mobile studio with strict 2-project isolation, ephemeral sandbox rendering, and encrypted OAuth connections."
+  path="/about"
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: 'About', path: '/about' },
+  ]}
+>
+  <section class="section">
+    <div class="container container--narrow">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <span>About</span>
+      </nav>
+
+      <div class="section-head">
+        <span class="eyebrow eyebrow--accent">Built by {SITE.legalEntity}</span>
+        <h1 class="h1-hero">Designed to simplify how solo creators publish.</h1>
+        <p class="lead">
+          Trimqa was created by {SITE.legalEntity} to remove the daily tool-switching between teleprompters, video editors, subtitle generators, cloud animators, and schedulers.
+        </p>
+      </div>
+
+      <div class="prose">
+        <h2>Why we focus on real creator constraints</h2>
+        <p>
+          Independent creators and startup founders shoot on their phones, edit between meetings, and manage at least two distinct identities—a personal channel and a product or brand channel. Most software stacks either force desktop exports or mix every account into one shared queue.
+        </p>
+
+        <h2>Security &amp; isolation architecture</h2>
+        <ul>
+          <li><strong>AES-256-GCM Encrypted Vault:</strong> Social OAuth tokens (YouTube, Instagram, Facebook, LinkedIn) and connected AI CLI credentials are encrypted at rest and never exposed across projects.</li>
+          <li><strong>Ephemeral Render Sandboxes:</strong> Each AI 2D render runs inside an isolated single-job container without database or cross-user access.</li>
+          <li><strong>Strict Per-Project Scoping:</strong> Up to 2 project workspaces per account remain isolated across uploads, calendars, engagement automation, and analytics.</li>
+          <li><strong>Password-Confirmed Deletion:</strong> Deleting a project requires password verification and clears associated server storage objects and channel links cleanly.</li>
+        </ul>
+      </div>
+
+      <div style="margin-top: var(--space-8); display: flex; flex-wrap: wrap; gap: var(--space-3);">
+        <a
+          class="btn btn--primary"
+          href={SITE.playStoreUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Download Trimqa on Google Play
+        </a>
+        <a class="btn btn--secondary" href="/contact">Contact Support</a>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

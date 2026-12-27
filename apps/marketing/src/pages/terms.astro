@@ -1,0 +1,50 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { SITE } from '../data/site';
+---
+
+<BaseLayout
+  title="Terms of Service — Trimqa"
+  description="Terms of Service for Trimqa by Simplicion Private Limited covering accounts, 3-day free trial, ₹1,499/month subscription, 2-project limits, and OAuth integrations."
+  path="/terms"
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: 'Terms of Service', path: '/terms' },
+  ]}
+>
+  <section class="section">
+    <div class="container container--narrow">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <span>Terms of Service</span>
+      </nav>
+
+      <h1 class="h2-section" style="margin-bottom: 0.5rem;">Trimqa Terms of Service</h1>
+      <p class="muted" style="font-size: 0.85rem; margin-bottom: var(--space-8);">
+        Effective Date: December 26, 2026 · App: {SITE.brand} ({SITE.appId}) · Operated by {SITE.legalEntity}
+      </p>
+
+      <div class="prose">
+        <p>
+          These Terms govern your access to <strong>Trimqa</strong>, operated by <strong>{SITE.legalEntity}</strong>. Official legal reference copy is also hosted at <a href={SITE.termsReferenceUrl}>{SITE.termsReferenceUrl}</a>.
+        </p>
+
+        <h2>1. Trial &amp; Subscription</h2>
+        <p>
+          New Trimqa accounts receive a 3-day free trial. Continued usage after the trial requires an active subscription ({SITE.pricing.displayPrice}/month), managed via Google Play / billing settings. Accounts support up to {SITE.pricing.maxProjects} isolated projects.
+        </p>
+
+        <h2>2. Connected Platforms &amp; User Content</h2>
+        <p>
+          You retain full ownership of videos, scripts, and media uploaded to Trimqa. Publishing via YouTube, Instagram, Facebook, or LinkedIn remains subject to each platform's respective terms of service and content policies.
+        </p>
+
+        <h2>3. Support</h2>
+        <p>
+          Questions regarding these Terms may be directed to <a href={`mailto:${SITE.email}`}>{SITE.email}</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

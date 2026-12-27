@@ -1,0 +1,278 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import HeroShowcase from '../components/HeroShowcase.astro';
+import {
+  BLOG_POSTS,
+  CORE_VALUE_PILLARS,
+  HOME_FAQS,
+  REPLACED_TOOLS,
+  SITE,
+} from '../data/site';
+---
+
+<BaseLayout
+  title="Trimqa — AI 2D Video Studio, Teleprompter & Social App for Creators"
+  description="Replace six fragmented creator tools with one Android studio. Shoot with a teleprompter, create 2D animated videos, sync word-level captions, and publish across 2 isolated projects for ₹1,499/month after a 3-day free trial."
+  path="/"
+  markdownAltPath="/llms.txt"
+>
+  <!-- Hero Section -->
+  <section class="hero">
+    <div class="hero__glow" aria-hidden="true"></div>
+    <div class="container hero__grid">
+      <div class="hero__copy">
+        <div class="hero__badges">
+          <a
+            class="eyebrow eyebrow--ph"
+            href={SITE.productHuntUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {SITE.productHuntBadge}
+          </a>
+          <span class="eyebrow eyebrow--accent">3-Day Free Trial · Android</span>
+        </div>
+
+        <h1 class="h1-hero">
+          One mobile studio instead of six creator apps.
+        </h1>
+
+        <p class="lead">
+          Creators lose hours bouncing scripts, footage, captions, voice cleanup, 2D animations, and scheduling across disconnected tools. Trimqa combines filming, AI 2D video creation, captions, and publishing across up to 2 isolated projects in one Android app.
+        </p>
+
+        <div class="hero__cta-row">
+          <a
+            class="btn btn--primary btn--lg"
+            href={SITE.playStoreUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Download App on Google Play
+          </a>
+          <a class="btn btn--secondary btn--lg" href="/features">
+            Explore Features
+          </a>
+        </div>
+
+        <p class="hero__meta-note">
+          Includes a 3-day free trial, then {SITE.pricing.displayPrice}/month ({SITE.pricing.pizzaAnalogy.toLowerCase()}).
+        </p>
+      </div>
+
+      <HeroShowcase />
+    </div>
+  </section>
+
+  <!-- Core Value Pillars -->
+  <section class="section section--tight">
+    <div class="container">
+      <div class="section-head">
+        <span class="eyebrow">What Trimqa Delivers</span>
+        <h2 class="h2-section">Built for creators who film, edit, and ship weekly.</h2>
+        <p class="lead">
+          Practical workflows engineered for Android creators and founders rather than bloated desktop timelines.
+        </p>
+      </div>
+
+      <div class="grid-3">
+        {CORE_VALUE_PILLARS.map((pillar) => (
+          <article class="card card--interactive">
+            <span class="eyebrow eyebrow--accent" style="margin-bottom: 1rem;">
+              {pillar.badge}
+            </span>
+            <h3 class="h3-card" style="margin-bottom: 0.6rem;">
+              {pillar.title}
+            </h3>
+            <p class="muted" style="font-size: 0.92rem; margin: 0;">
+              {pillar.description}
+            </p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- Problem We Solve Comparison -->
+  <section class="section section--tight">
+    <div class="container">
+      <div class="section-head">
+        <span class="eyebrow">Why One Studio Wins</span>
+        <h2 class="h2-section">Stop exporting 500 MB clips across separate subscriptions.</h2>
+      </div>
+
+      <div class="table-wrap">
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th>Creator Job</th>
+              <th>Fragmented Stack</th>
+              <th>Inside Trimqa</th>
+            </tr>
+          </thead>
+          <tbody>
+            {REPLACED_TOOLS.map((row) => (
+              <tr>
+                <td><strong>{row.job}</strong></td>
+                <td class="muted">{row.separateCost}</td>
+                <td style="color: var(--brand-accent); font-weight: 600;">{row.trimqa}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 Isolated Projects Highlight -->
+  <section class="section section--tight">
+    <div class="container">
+      <div class="glass-panel" style="padding: var(--space-8);">
+        <div class="grid-2" style="align-items: center;">
+          <div>
+            <span class="eyebrow eyebrow--accent" style="margin-bottom: 0.9rem;">
+              Strict Workspace Separation
+            </span>
+            <h2 class="h2-section" style="margin-bottom: 0.75rem;">
+              Run 2 completely isolated projects on one login.
+            </h2>
+            <p class="lead" style="margin-bottom: 1rem;">
+              Keep your personal creator brand and your startup or product channel cleanly separated inside one Trimqa account.
+            </p>
+            <ul class="checklist">
+              <li>
+                <span class="check-dot" aria-hidden="true">✓</span>
+                <span>Connect dedicated YouTube, Instagram, Facebook Pages, and LinkedIn accounts under each project independently.</span>
+              </li>
+              <li>
+                <span class="check-dot" aria-hidden="true">✓</span>
+                <span>Isolate AI CLI engines, custom editing styles, render queues, media libraries, and engagement feeds with zero cross-leakage.</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="grid-2" style="gap: var(--space-4);">
+            <div class="card" style="padding: var(--space-5);">
+              <div style="font-size: 0.75rem; font-weight: 700; color: var(--brand-accent); margin-bottom: 0.35rem;">
+                PROJECT 1
+              </div>
+              <h3 style="font-size: 1.05rem; margin-bottom: 0.5rem;">Personal Brand</h3>
+              <p class="muted" style="font-size: 0.84rem; margin: 0;">
+                Own YouTube &amp; Instagram OAuth, teleprompter scripts, personal editing style, and independent calendar.
+              </p>
+            </div>
+            <div class="card" style="padding: var(--space-5);">
+              <div style="font-size: 0.75rem; font-weight: 700; color: var(--status-success); margin-bottom: 0.35rem;">
+                PROJECT 2
+              </div>
+              <h3 style="font-size: 1.05rem; margin-bottom: 0.5rem;">Business / Startup</h3>
+              <p class="muted" style="font-size: 0.84rem; margin: 0;">
+                Separate LinkedIn, Facebook &amp; Shorts channels, dedicated 2D render queue, and clean engagement inbox.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pricing Section -->
+  <section id="pricing" class="section">
+    <div class="container">
+      <div class="glass-panel pricing-box">
+        <div>
+          <span class="eyebrow eyebrow--accent" style="margin-bottom: 0.9rem;">
+            Simple, Honest Pricing
+          </span>
+          <h2 class="h2-section" style="margin-bottom: 0.5rem;">
+            Costs less than 3 pizzas a month.
+          </h2>
+          <div class="price-figure tabular-nums">
+            <span class="price-amount">{SITE.pricing.displayPrice}</span>
+            <span class="muted">/ month · {SITE.pricing.dailyEquivalent}</span>
+          </div>
+          <p class="muted" style="margin: 0 0 1.4rem; font-size: 0.95rem;">
+            Start with a full {SITE.pricing.trialDays}-day free trial on every new account. Replace scattered editing, captioning, and scheduling tools without paying per channel.
+          </p>
+          <a
+            class="btn btn--primary btn--lg"
+            href={SITE.playStoreUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Start 3-Day Free Trial
+          </a>
+        </div>
+
+        <ul class="checklist" aria-label="Included in Trimqa plan">
+          <li>
+            <span class="check-dot" aria-hidden="true">✓</span>
+            <span><strong>Up to {SITE.pricing.maxProjects} isolated project workspaces</strong> per account</span>
+          </li>
+          <li>
+            <span class="check-dot" aria-hidden="true">✓</span>
+            <span><strong>Connect social media under each project</strong> (YouTube, Instagram, Facebook &amp; LinkedIn via official OAuth 2.0)</span>
+          </li>
+          <li>
+            <span class="check-dot" aria-hidden="true">✓</span>
+            <span><strong>AI 2D Motion Studio</strong> supporting 9 plug-and-play CLI engines with automatic credit failover</span>
+          </li>
+          <li>
+            <span class="check-dot" aria-hidden="true">✓</span>
+            <span><strong>Video, Script &amp; Voice modes</strong> (up to 1 GB clips, 1080p/2K upscaling &amp; neural voice cleanup)</span>
+          </li>
+          <li>
+            <span class="check-dot" aria-hidden="true">✓</span>
+            <span><strong>Teleprompter camera, 52 caption presets, content calendar &amp; auto-DM inbox</strong></span>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Recent Creator Guides (Blog Preview) -->
+  <section class="section section--tight">
+    <div class="container">
+      <div class="section-head" style="margin-bottom: var(--space-8);">
+        <span class="eyebrow">Creator Guides</span>
+        <h2 class="h2-section">Practical workflows from the Trimqa blog.</h2>
+      </div>
+
+      <div class="grid-3">
+        {BLOG_POSTS.slice(0, 3).map((post) => (
+          <a class="card card--interactive" href={`/blog/${post.slug}`} style="display: flex; flex-direction: column; gap: 0.65rem;">
+            <span style="font-size: 0.75rem; font-weight: 700; color: var(--brand-accent);">
+              {post.category} · {post.readTime}
+            </span>
+            <h3 style="font-size: 1.08rem; line-height: 1.3;">{post.title}</h3>
+            <p class="muted" style="font-size: 0.87rem; margin: 0;">
+              {post.description}
+            </p>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section section--tight">
+    <div class="container container--narrow">
+      <div class="section-head section-head--center">
+        <span class="eyebrow">Common Questions</span>
+        <h2 class="h2-section">Clear answers before you install.</h2>
+      </div>
+
+      <div class="faq-list">
+        {HOME_FAQS.map((item, idx) => (
+          <details class="faq-item" open={idx === 0}>
+            <summary>
+              <span>{item.q}</span>
+              <span class="faq-chevron" aria-hidden="true">+</span>
+            </summary>
+            <p>{item.a}</p>
+          </details>
+        ))}
+      </div>
+    </div>
+  </section>
+</BaseLayout>

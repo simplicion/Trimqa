@@ -6,7 +6,10 @@ on:
       - production
     paths-ignore:
       - 'apps/frontend/**'
+      - 'apps/marketing/**'
       - '.github/workflows/build-android.yml'
+      - '.github/workflows/deploy-marketing.yml'
+      - '.github/workflows/seo-daily-check.yml'
       - '.github/workflows/ci.yml'
       - '.github/workflows/director-eval.yml'
       - 'docs/**'

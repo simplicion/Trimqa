@@ -1,0 +1,92 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { SITE } from '../data/site';
+---
+
+<BaseLayout
+  title="Contact Us — Trimqa Support"
+  description="Contact Trimqa and Simplicion Private Limited at simplicion.com@gmail.com for product help, account billing, or API data inquiries, and download the Android app."
+  path="/contact"
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: 'Contact', path: '/contact' },
+  ]}
+>
+  <section class="section">
+    <div class="container container--narrow">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <span>Contact</span>
+      </nav>
+
+      <div class="section-head">
+        <span class="eyebrow eyebrow--accent">Direct Support</span>
+        <h1 class="h1-hero">Get in touch with the Trimqa team.</h1>
+        <p class="lead">
+          For support, subscription questions, data deletion requests, or partnership inquiries, email us directly.
+        </p>
+      </div>
+
+      <div class="glass-panel" style="padding: var(--space-8); display: flex; flex-direction: column; gap: var(--space-5);">
+        <div>
+          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 0.35rem;">
+            Support Email
+          </div>
+          <a
+            href={`mailto:${SITE.email}`}
+            style="font-size: clamp(1.2rem, 2.5vw, 1.65rem); font-weight: 800; color: var(--brand-accent); word-break: break-all;"
+          >
+            {SITE.email}
+          </a>
+        </div>
+
+        <div style="display: flex; flex-wrap: wrap; gap: var(--space-3);">
+          <a class="btn btn--primary" href={`mailto:${SITE.email}`}>
+            Email {SITE.email}
+          </a>
+          <button
+            id="copy-email-btn"
+            class="btn btn--secondary"
+            type="button"
+            data-email={SITE.email}
+          >
+            Copy Email Address
+          </button>
+          <a
+            class="btn btn--secondary"
+            href={SITE.playStoreUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Download on Google Play
+          </a>
+        </div>
+
+        <p class="muted" style="font-size: 0.86rem; margin: 0;">
+          Operated by {SITE.legalEntity} · Legal policies: <a href="/privacy" style="color: var(--text-primary); text-decoration: underline;">Privacy Policy</a> &amp; <a href="/terms" style="color: var(--text-primary); text-decoration: underline;">Terms of Service</a>.
+        </p>
+        <p id="copy-status" class="sr-only" aria-live="polite"></p>
+      </div>
+    </div>
+  </section>
+
+  <script is:inline>
+    (() => {
+      const btn = document.getElementById('copy-email-btn');
+      const status = document.getElementById('copy-status');
+      if (!btn) return;
+      btn.addEventListener('click', async () => {
+        const email = btn.getAttribute('data-email') || '';
+        try {
+          await navigator.clipboard.writeText(email);
+          btn.textContent = 'Copied';
+          if (status) status.textContent = `Copied ${email} to clipboard.`;
+          setTimeout(() => {
+            btn.textContent = 'Copy Email Address';
+          }, 2000);
+        } catch {}
+      });
+    })();
+  </script>
+</BaseLayout>

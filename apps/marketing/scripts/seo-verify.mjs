@@ -1,0 +1,143 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(__dirname, '../dist');
+
+const EXPECTED_HTML_PAGES = [
+  'index.html',
+  'features.html',
+  'blog.html',
+  'about.html',
+  'contact.html',
+  'privacy.html',
+  'terms.html',
+  '404.html',
+  'blog/how-to-create-2d-animated-reels-on-android.html',
+  'blog/creator-two-project-social-workspace-architecture.html',
+  'blog/all-in-one-mobile-video-workflow-vs-6-apps.html',
+  'blog/word-level-captions-audio-cleaning-workflow.html',
+  'blog/ai-content-calendar-for-solo-creators.html',
+];
+
+const EXPECTED_SITEMAP_URLS = [
+  'https://trimqa.com/',
+  'https://trimqa.com/features',
+  'https://trimqa.com/blog',
+  'https://trimqa.com/about',
+  'https://trimqa.com/contact',
+  'https://trimqa.com/privacy',
+  'https://trimqa.com/terms',
+  'https://trimqa.com/blog/how-to-create-2d-animated-reels-on-android',
+  'https://trimqa.com/blog/creator-two-project-social-workspace-architecture',
+  'https://trimqa.com/blog/all-in-one-mobile-video-workflow-vs-6-apps',
+  'https://trimqa.com/blog/word-level-captions-audio-cleaning-workflow',
+  'https://trimqa.com/blog/ai-content-calendar-for-solo-creators',
+];
+
+const EXPECTED_STATIC_ASSETS = [
+  '_headers',
+  'robots.txt',
+  'sitemap-index.xml',
+  'sitemap-0.xml',
+  'llms.txt',
+  'llms-full.txt',
+  'pricing.md',
+  'features.md',
+  '.well-known/ai-catalog.json',
+  'site.webmanifest',
+  'favicon.ico',
+  'favicon-16x16.png',
+  'favicon-32x32.png',
+  'favicon-48x48.png',
+  'favicon-192x192.png',
+  'favicon-512x512.png',
+  'apple-touch-icon.png',
+  'og-image.png',
+  'logo.svg',
+];
+
+let failures = 0;
+function check(cond, msg) {
+  if (!cond) {
+    failures++;
+    console.error('FAIL:', msg);
+  } else {
+    console.log('PASS:', msg);
+  }
+}
+
+for (const asset of EXPECTED_STATIC_ASSETS) {
+  const full = path.join(distDir, asset);
+  check(fs.existsSync(full) && fs.statSync(full).size > 0, `Static discovery/asset exists: ${asset}`);
+}
+
+const seenTitles = new Set();
+
+for (const rel of EXPECTED_HTML_PAGES) {
+  const direct = path.join(distDir, rel);
+  const alt = path.join(distDir, rel.replace(/\.html$/, '/index.html'));
+  const target = fs.existsSync(direct) ? direct : alt;
+  check(fs.existsSync(target), `HTML page generated: ${rel}`);
+  if (!fs.existsSync(target)) continue;
+
+  const html = fs.readFileSync(target, 'utf8');
+  const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].trim() : '';
+  check(title.length >= 10 && !seenTitles.has(title), `Unique <title> on ${rel}: "${title}"`);
+  seenTitles.add(title);
+
+  check(/<meta\s+name="description"\s+content="[^"]{30,}"/i.test(html), `Meta description present on ${rel}`);
+  check(/<link\s+rel="canonical"\s+href="https:\/\/trimqa\.com/i.test(html), `Canonical URL present on ${rel}`);
+
+  const h1Count = (html.match(/<h1[\s>]/gi) || []).length;
+  check(h1Count === 1, `Exactly 1 <h1> on ${rel} (found ${h1Count})`);
+
+  const imgTags = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+  for (const img of imgTags) {
+    check(/\balt="[^"]+"/i.test(img), `Image has alt text on ${rel}`);
+    check(/\bwidth="\d+"/i.test(img) && /\bheight="\d+"/i.test(img), `Image has width/height on ${rel}`);
+  }
+
+  const ldMatches = [...html.matchAll(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
+  check(ldMatches.length >= 1, `JSON-LD present on ${rel}`);
+  for (const m of ldMatches) {
+    try {
+      const parsed = JSON.parse(m[1]);
+      check(Boolean(parsed['@graph'] || parsed['@type']), `Valid JSON-LD @graph/@type on ${rel}`);
+    } catch (e) {
+      check(false, `JSON-LD parse failed on ${rel}: ${e.message}`);
+    }
+  }
+
+  if (rel !== '404.html') {
+    check(!html.includes('content="noindex'), `Indexable robots directive on ${rel}`);
+    check(html.includes('com.workspace180.social_studio_mobile'), `Play Store link present on ${rel}`);
+  } else {
+    check(html.includes('content="noindex, nofollow"'), `404 page marked noindex`);
+  }
+}
+
+const sitemapXml = fs.readFileSync(path.join(distDir, 'sitemap-0.xml'), 'utf8');
+for (const url of EXPECTED_SITEMAP_URLS) {
+  check(sitemapXml.includes(`<loc>${url}</loc>`), `Sitemap contains ${url}`);
+}
+check(!sitemapXml.includes('/404'), 'Sitemap excludes /404');
+
+const robots = fs.readFileSync(path.join(distDir, 'robots.txt'), 'utf8');
+for (const bot of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'GPTBot', 'ClaudeBot', 'PerplexityBot', 'Google-Extended']) {
+  check(robots.includes(bot), `robots.txt explicitly allows ${bot}`);
+}
+
+const aiCatalog = JSON.parse(fs.readFileSync(path.join(distDir, '.well-known/ai-catalog.json'), 'utf8'));
+check(aiCatalog.pricing?.amount === 1499 && aiCatalog.pricing?.maxProjectsPerAccount === 2, 'ai-catalog.json pricing & 2-project parity');
+
+const ogSize = fs.statSync(path.join(distDir, 'og-image.png')).size;
+check(ogSize > 10_000, `High-DPI og-image.png size valid (${ogSize} bytes)`);
+
+if (failures > 0) {
+  console.error(`\nSEO verification failed with ${failures} issue(s).`);
+  process.exit(1);
+}
+console.log(`\nALL SEO, AI-AGENT DISCOVERY, SITEMAP & HTML CHECKS PASSED (${EXPECTED_HTML_PAGES.length} pages, ${EXPECTED_STATIC_ASSETS.length} assets).`);

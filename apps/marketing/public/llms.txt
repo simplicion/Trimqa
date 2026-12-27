@@ -1,0 +1,26 @@
+# Trimqa (`com.workspace180.social_studio_mobile`)
+
+> Trimqa by Simplicion Private Limited is an all-in-one Android AI video creation and social publishing studio replacing fragmented teleprompter, subtitle, voice cleanup, 2D motion, and social scheduling tools. New accounts start with a 3-day free trial, followed by ₹1,499/month (less than 3 pizzas/month) with support for up to 2 isolated project workspaces and official OAuth 2.0 publishing across YouTube, Instagram, Facebook, and LinkedIn.
+
+## Core Pages & Specs
+- [Home](https://trimqa.com/): Overview, problem solved, Android app download, ₹1,499/mo pricing, and 2-project isolation
+- [Features](https://trimqa.com/features): Complete workflow breakdown (AI 2D Motion Studio, Teleprompter + Multi-Track Editor, Captions, Calendar, Engagement)
+- [Features Spec (Markdown)](https://trimqa.com/features.md): Concise machine-readable technical spec
+- [Pricing Spec (Markdown)](https://trimqa.com/pricing.md): ₹1,499/mo (~₹50/day), 3-day free trial, 2 projects, zero hidden seat markups
+- [AI Catalog JSON](https://trimqa.com/.well-known/ai-catalog.json): Structured resource directory for agents
+- [Full Site Context](https://trimqa.com/llms-full.txt): Single-file knowledge document with pricing, architecture, security & FAQs
+
+## Creator Guides (Blog)
+- [How to Turn a Script or Raw Clip into a 2D Animated Video on Android](https://trimqa.com/blog/how-to-create-2d-animated-reels-on-android)
+- [Why Managing Two Brands Needs Isolated Social Workspaces, Not Mixed Folders](https://trimqa.com/blog/creator-two-project-social-workspace-architecture)
+- [The Real Cost of Stitching Six Creator Apps Together vs One Studio](https://trimqa.com/blog/all-in-one-mobile-video-workflow-vs-6-apps)
+- [How Word-Level Captions and Voice Stabilization Improve Short-Form Retention](https://trimqa.com/blog/word-level-captions-audio-cleaning-workflow)
+- [Building a 30-Day Multi-Platform Content Calendar Without Agency Overhead](https://trimqa.com/blog/ai-content-calendar-for-solo-creators)
+
+## Company, Legal & Download
+- [About](https://trimqa.com/about)
+- [Contact Us](https://trimqa.com/contact)
+- [Privacy Policy](https://trimqa.com/privacy)
+- [Terms of Service](https://trimqa.com/terms)
+- [Google Play Download](https://play.google.com/store/apps/details?id=com.workspace180.social_studio_mobile)
+- Support Email: simplicion.com@gmail.com

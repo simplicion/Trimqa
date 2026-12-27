@@ -1,0 +1,106 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { SITE } from '../data/site';
+
+const FEATURE_GROUPS = [
+  {
+    tag: 'Creation Engine',
+    title: 'AI 2D Motion Studio',
+    points: [
+      'Three tailored creation modes: Video (up to 12 clips / 1 GB total), Script (Auto or flexible 15s–300s), and Voice (MP3/WAV/M4A up to 10 MB).',
+      'Optional toggleable 1080p/2K upscaling, DeepFilterNet3 background noise cleanup, and -14 LUFS loudness stabilization.',
+      'Connect up to 9 AI CLI providers per project (Antigravity, Claude Code, Devin, Codex CLI, Kilo Code, GitHub Copilot, Gemini CLI, OpenCode, Mistral Vibe) with automatic checkpoint failover.',
+    ],
+  },
+  {
+    tag: 'Filming & Editing',
+    title: 'Teleprompter Shoot & Multi-Track Editor',
+    points: [
+      'Adjustable mobile teleprompter camera so you record cleanly in one take without memorizing scripts.',
+      '52 flat, readable caption styles synchronized via Whisper word-level timing across 9:16, 16:9, and 1:1 formats.',
+      'Built-in audio mastering and direct export to your project library or connected social channels.',
+    ],
+  },
+  {
+    tag: 'Planning & Auto-Post',
+    title: 'Content Calendar & Channel Publishing',
+    points: [
+      'Server-side monthly calendar synthesis that continues reliably even if you close the app or lock your screen.',
+      'Open any calendar slot straight into Shoot with Teleprompter or Create with AI 2D Studio pre-filled with the piece script.',
+      'Official OAuth 2.0 integrations for YouTube, Instagram, Facebook Pages, and LinkedIn.',
+    ],
+  },
+  {
+    tag: 'Workspace Isolation',
+    title: '2 Isolated Projects & Engagement Workflows',
+    points: [
+      'Run up to 2 completely separated projects under one Trimqa account—ideal for founder + startup or personal + brand workflows.',
+      'Project-scoped comment automation, DM funnels, lead tracking, and analytics with zero cross-project leakage.',
+      'AES-256-GCM encryption for connected OAuth credentials and password-confirmed complete project deletion.',
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title="Features — Trimqa Mobile AI Video Studio & Multi-Channel App"
+  description="Detailed look inside Trimqa: AI 2D Motion Studio with 9 CLI engines, Teleprompter Camera, 52 Whisper caption presets, Content Calendar, and 2 isolated creator project workspaces."
+  path="/features"
+  markdownAltPath="/features.md"
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: 'Features', path: '/features' },
+  ]}
+>
+  <section class="section">
+    <div class="container">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <span>Features</span>
+      </nav>
+
+      <div class="section-head">
+        <span class="eyebrow eyebrow--accent">Complete Creator Workflow</span>
+        <h1 class="h1-hero">Every production step inside one Android app.</h1>
+        <p class="lead">
+          Trimqa replaces scattered script apps, teleprompters, subtitle generators, cloud render tools, and social schedulers for ₹1,499/month after a 3-day free trial.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        {FEATURE_GROUPS.map((group) => (
+          <article class="card">
+            <span class="eyebrow" style="margin-bottom: 0.9rem;">{group.tag}</span>
+            <h2 class="h3-card" style="margin-bottom: 0.85rem;">{group.title}</h2>
+            <ul class="checklist">
+              {group.points.map((pt) => (
+                <li>
+                  <span class="check-dot" aria-hidden="true">✓</span>
+                  <span>{pt}</span>
+                </li>
+              ))}
+            </ul>
+          </article>
+        ))}
+      </div>
+
+      <div class="glass-panel" style="margin-top: var(--space-10); padding: var(--space-8); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4);">
+        <div>
+          <h2 style="font-size: 1.35rem; margin-bottom: 0.3rem;">Try every feature free for 3 days.</h2>
+          <p class="muted" style="margin: 0; font-size: 0.92rem;">
+            Up to {SITE.pricing.maxProjects} isolated projects included · {SITE.pricing.displayPrice}/month after trial ({SITE.pricing.pizzaAnalogy.toLowerCase()}).
+          </p>
+        </div>
+        <a
+          class="btn btn--primary btn--lg"
+          href={SITE.playStoreUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Download on Google Play
+        </a>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

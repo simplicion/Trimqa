@@ -1,0 +1,118 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { BLOG_POSTS } from '../../data/site';
+
+const categories = ['All', ...Array.from(new Set(BLOG_POSTS.map((p) => p.category)))];
+---
+
+<BaseLayout
+  title="Creator Blog & Video Workflow Guides — Trimqa"
+  description="Practical guides on AI 2D animated videos on Android, teleprompter filming, word-level captions, isolated brand workspaces, and multi-channel social calendars."
+  path="/blog"
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: 'Blog', path: '/blog' },
+  ]}
+>
+  <section class="section">
+    <div class="container">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <span>Blog</span>
+      </nav>
+
+      <div class="section-head" style="margin-bottom: var(--space-6);">
+        <span class="eyebrow eyebrow--accent">Creator Playbooks</span>
+        <h1 class="h1-hero">Practical guides for solo creators and founders.</h1>
+        <p class="lead">
+          Actionable workflows for shooting, animating, captioning, and publishing consistently across YouTube, Instagram, Facebook, and LinkedIn.
+        </p>
+      </div>
+
+      <div class="filter-row" role="group" aria-label="Filter guides by topic">
+        {categories.map((cat) => (
+          <button
+            class="filter-pill"
+            type="button"
+            data-category={cat}
+            aria-pressed={cat === 'All' ? 'true' : 'false'}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      <p id="blog-filter-status" class="sr-only" aria-live="polite">
+        Showing {BLOG_POSTS.length} guides.
+      </p>
+
+      <div id="blog-posts-grid" class="grid-2">
+        {BLOG_POSTS.map((post) => (
+          <article
+            class="card card--interactive blog-card"
+            data-category={post.category}
+            style="display: flex; flex-direction: column; justify-content: space-between; gap: 1rem;"
+          >
+            <div>
+              <div style="font-size: 0.75rem; font-weight: 700; color: var(--brand-accent); margin-bottom: 0.5rem;">
+                {post.category} · {post.readTime} · Updated {post.updatedAt}
+              </div>
+              <h2 class="h3-card" style="margin-bottom: 0.6rem;">
+                <a href={`/blog/${post.slug}`}>{post.title}</a>
+              </h2>
+              <p class="muted" style="font-size: 0.92rem; margin: 0;">
+                {post.description}
+              </p>
+            </div>
+            <div>
+              <a class="btn btn--secondary btn--sm" href={`/blog/${post.slug}`}>
+                Read Guide
+              </a>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <script is:inline>
+    (() => {
+      const buttons = Array.from(document.querySelectorAll('.filter-pill'));
+      const cards = Array.from(document.querySelectorAll('.blog-card'));
+      const status = document.getElementById('blog-filter-status');
+      if (!buttons.length || !cards.length) return;
+
+      const applyCategory = (cat, syncUrl) => {
+        const chosen = buttons.some((b) => b.getAttribute('data-category') === cat) ? cat : 'All';
+        let visible = 0;
+        buttons.forEach((b) => {
+          b.setAttribute('aria-pressed', String(b.getAttribute('data-category') === chosen));
+        });
+        cards.forEach((c) => {
+          const match = chosen === 'All' || c.getAttribute('data-category') === chosen;
+          c.style.display = match ? 'flex' : 'none';
+          if (match) visible++;
+        });
+        if (status) {
+          status.textContent = `Showing ${visible} ${visible === 1 ? 'guide' : 'guides'}${chosen === 'All' ? '' : ` in ${chosen}`}.`;
+        }
+        if (syncUrl && window.history?.replaceState) {
+          const url = new URL(window.location.href);
+          if (chosen === 'All') url.searchParams.delete('category');
+          else url.searchParams.set('category', chosen);
+          window.history.replaceState({}, '', url);
+        }
+      };
+
+      const initial = new URLSearchParams(window.location.search).get('category') || 'All';
+      applyCategory(initial, false);
+
+      buttons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyCategory(btn.getAttribute('data-category') || 'All', true);
+        });
+      });
+    })();
+  </script>
+</BaseLayout>

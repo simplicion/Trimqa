@@ -1,0 +1,114 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { BLOG_POSTS, SITE, type BlogPostEntry } from '../../data/site';
+
+export function getStaticPaths() {
+  return BLOG_POSTS.map((post) => ({
+    params: { slug: post.slug },
+    props: { post },
+  }));
+}
+
+interface Props {
+  post: BlogPostEntry;
+}
+
+const { post } = Astro.props;
+const related = BLOG_POSTS.filter((p) => p.slug !== post.slug).slice(0, 2);
+---
+
+<BaseLayout
+  title={`${post.title} — Trimqa Blog`}
+  description={post.description}
+  path={`/blog/${post.slug}`}
+  type="article"
+  publishedTime={post.publishedAt}
+  modifiedTime={post.updatedAt}
+  breadcrumbs={[
+    { name: 'Home', path: '/' },
+    { name: 'Blog', path: '/blog' },
+    { name: post.title, path: `/blog/${post.slug}` },
+  ]}
+>
+  <article class="section">
+    <div class="container container--narrow">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <a href="/blog">Blog</a>
+        <span aria-hidden="true">/</span>
+        <span>{post.category}</span>
+      </nav>
+
+      <header style="margin-bottom: var(--space-8);">
+        <span class="eyebrow eyebrow--accent" style="margin-bottom: 0.9rem;">
+          {post.category} · {post.readTime}
+        </span>
+        <h1 class="h2-section" style="font-size: clamp(1.9rem, 3.6vw, 2.75rem); margin-bottom: 0.75rem;">
+          {post.title}
+        </h1>
+        <p class="muted" style="font-size: 0.875rem; margin: 0;">
+          By <strong>{post.author}</strong> ({post.authorRole}) · Published {post.publishedAt} · Updated {post.updatedAt}
+        </p>
+      </header>
+
+      <div class="quick-answer">
+        <div class="quick-answer__label">Quick Answer</div>
+        <p style="margin: 0; color: var(--text-primary); font-size: 0.95rem;">
+          {post.quickAnswer}
+        </p>
+      </div>
+
+      <div class="prose">
+        {post.sections.map((sec) => (
+          <section>
+            <h2>{sec.heading}</h2>
+            {sec.paragraphs.map((p) => (
+              <p>{p}</p>
+            ))}
+            {sec.bullets && (
+              <ul>
+                {sec.bullets.map((b) => (
+                  <li>{b}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
+      </div>
+
+      <div class="glass-panel" style="margin-top: var(--space-10); padding: var(--space-6); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4);">
+        <div>
+          <h3 style="font-size: 1.12rem; margin-bottom: 0.25rem;">Build this workflow on Android with Trimqa</h3>
+          <p class="muted" style="margin: 0; font-size: 0.875rem;">
+            {SITE.pricing.trialDays}-day free trial · Up to 2 isolated projects · {SITE.pricing.displayPrice}/month after trial.
+          </p>
+        </div>
+        <a
+          class="btn btn--primary"
+          href={SITE.playStoreUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Download on Google Play
+        </a>
+      </div>
+
+      {related.length > 0 && (
+        <section style="margin-top: var(--space-12);">
+          <h2 class="h3-card" style="margin-bottom: var(--space-4);">More Creator Guides</h2>
+          <div class="grid-2">
+            {related.map((item) => (
+              <a class="card card--interactive" href={`/blog/${item.slug}`}>
+                <div style="font-size: 0.72rem; font-weight: 700; color: var(--brand-accent); margin-bottom: 0.35rem;">
+                  {item.category}
+                </div>
+                <div style="font-weight: 700; font-size: 0.98rem;">{item.title}</div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  </article>
+</BaseLayout>
