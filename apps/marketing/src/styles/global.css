@@ -601,7 +601,27 @@ h4 {
 .hero__badges {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
+}
+
+.fazier-badge-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.65rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: #ffffff;
+  transition: border-color var(--dur-fast), transform var(--dur-fast) var(--ease-out);
+}
+
+.fazier-badge-link:hover {
+  border-color: var(--brand-accent);
+  transform: translateY(-1px);
+}
+
+.fazier-badge-link--footer {
+  margin-top: var(--space-3);
 }
 
 .hero__cta-row {

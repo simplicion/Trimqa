@@ -13,13 +13,30 @@ import { SITE } from '../data/site';
         <p class="footer-blurb">
           Mobile AI 2D video studio, teleprompter camera, Whisper captions, and social publishing across 2 isolated creator projects.
         </p>
+        <div class="action-row">
+          <a
+            class="btn btn--secondary btn--sm"
+            href={SITE.playStoreUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Get Trimqa on Google Play
+          </a>
+        </div>
         <a
-          class="btn btn--secondary btn--sm"
-          href={SITE.playStoreUrl}
+          class="fazier-badge-link fazier-badge-link--footer"
+          href="https://fazier.com"
           target="_blank"
           rel="noopener noreferrer"
+          aria-label="Launched on Fazier"
         >
-          Get Trimqa on Google Play
+          <img
+            src="https://fazier.com/api/v1/public/badges/launch_badges.svg?badge_type=launched&theme=light"
+            width="120"
+            height="51"
+            alt="Fazier badge"
+            loading="lazy"
+          />
         </a>
       </div>
 
