@@ -1373,35 +1373,9 @@ class _OverviewState extends ConsumerState<_Overview> {
         .where((e) => e.$1 == range)
         .map((e) => e.$2)
         .firstOrNull ?? 'This Month';
-    final connectedCount = project.socialAccounts
-        .where((a) => a.isActive && SocialPlatform.connectable.contains(a.platform))
-        .map((a) => a.platform)
-        .toSet()
-        .length;
-
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (connectedCount > 0 && connectedCount < SocialPlatform.connectable.length)
-          InkWell(
-            key: const Key('home.connectMorePlatforms'),
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => context.push('/projects/${project.id}/accounts'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.add_link_rounded, size: 14, color: AppTheme.primary),
-                  const SizedBox(width: 3),
-                  Text(
-                    'Connect',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary),
-                  ),
-                ],
-              ),
-            ),
-          ),
         PopupMenuButton<String>(
           key: const Key('home.analyticsRangeFilter'),
           tooltip: 'Filter performance timeframe',
@@ -1513,7 +1487,7 @@ class _OverviewState extends ConsumerState<_Overview> {
       if (isConn) connectedPlatforms.add(p);
     }
 
-    // New user / 0 connected platforms: show clean Connect launcher cards for Facebook, Instagram, LinkedIn, YouTube.
+    // New user / 0 connected platforms: show clean icon + Connect button tiles without truncated text labels.
     if (connectedPlatforms.isEmpty) {
       return Column(
         key: const Key('home.emptyConnectGrid'),
@@ -1528,27 +1502,19 @@ class _OverviewState extends ConsumerState<_Overview> {
                     child: () {
                       final plat = ordered[r * 2 + c];
                       return SectionCard(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         borderColor: AppTheme.borderSubtle,
                         child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            PlatformBrandIcon(platform: plat, size: 22),
+                            PlatformBrandIcon(platform: plat, size: 28),
                             const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                plat.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                              ),
-                            ),
-                            const SizedBox(width: 4),
                             FilledButton.tonal(
                               key: Key('home.connect.${plat.id}'),
                               style: FilledButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                minimumSize: const Size(0, 30),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                minimumSize: const Size(0, 32),
                               ),
                               onPressed: () => _connectPlatformFromHome(context, ref, project.id, plat),
                               child: const Text('Connect', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),

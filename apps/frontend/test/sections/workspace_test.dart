@@ -129,6 +129,8 @@ void main() {
     expect(find.byKey(const Key('home.connect.instagram')), findsOneWidget);
     expect(find.byKey(const Key('home.connect.linkedin')), findsOneWidget);
     expect(find.byKey(const Key('home.connect.youtube')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('home.emptyConnectGrid')), matching: find.text('Facebook')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('home.emptyConnectGrid')), matching: find.text('Instagram')), findsNothing);
 
     final bFull = seededBackend()
       ..json('GET', '$sm/projects', {
@@ -152,6 +154,7 @@ void main() {
         ],
       });
     await pumpApp(tester, bFull, location: '/home');
+    expect(find.byKey(const Key('home.connectMorePlatforms')), findsNothing);
     expect(find.text('Facebook'), findsOneWidget);
     expect(find.text('Instagram'), findsOneWidget);
     expect(find.text('LinkedIn'), findsOneWidget);

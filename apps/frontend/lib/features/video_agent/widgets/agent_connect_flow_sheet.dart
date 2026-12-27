@@ -40,7 +40,8 @@ class AgentConnectFlowSheet extends ConsumerStatefulWidget {
   ConsumerState<AgentConnectFlowSheet> createState() => _AgentConnectFlowSheetState();
 }
 
-class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
+class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
+    with WidgetsBindingObserver {
   final _codeController = TextEditingController();
   final _labelController = TextEditingController();
   final _apiKeyController = TextEditingController();
@@ -55,12 +56,21 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _useFreeInstant = widget.provider.supportsFreeInstant && !widget.provider.supportsOAuth;
     _useApiKey = !widget.provider.supportsOAuth && !_useFreeInstant;
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _session?.isDeviceCode == true) {
+      unawaited(_pollDeviceStatusOnce());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _devicePollTimer?.cancel();
     _codeController.dispose();
     _labelController.dispose();
@@ -71,27 +81,32 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
   String? get _effectiveProjectId =>
       widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
 
+  Future<void> _pollDeviceStatusOnce() async {
+    final session = _session;
+    if (!mounted || session == null) return;
+    try {
+      final status = await ref.read(videoAgentApiProvider).getAuthStatus(
+            widget.provider,
+            session.sessionId,
+            projectId: _effectiveProjectId,
+          );
+      if (!mounted) return;
+      if (status.completed) {
+        _devicePollTimer?.cancel();
+        Navigator.of(context).pop(true);
+        return;
+      }
+      if (status.status == 'failed' && status.error != null) {
+        _devicePollTimer?.cancel();
+        setState(() => _error = status.error);
+      }
+    } catch (_) {}
+  }
+
   void _startDevicePolling(VideoAgentAuthSession session) {
     _devicePollTimer?.cancel();
-    _devicePollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!mounted) return;
-      try {
-        final status = await ref.read(videoAgentApiProvider).getAuthStatus(
-              widget.provider,
-              session.sessionId,
-              projectId: _effectiveProjectId,
-            );
-        if (!mounted) return;
-        if (status.completed) {
-          _devicePollTimer?.cancel();
-          Navigator.of(context).pop(true);
-          return;
-        }
-        if (status.status == 'failed' && status.error != null) {
-          _devicePollTimer?.cancel();
-          setState(() => _error = status.error);
-        }
-      } catch (_) {}
+    _devicePollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_pollDeviceStatusOnce());
     });
   }
 
@@ -397,10 +412,46 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet> {
               Text(
                 _session?.instructions ??
                     (provider.supportsDeviceCode
-                        ? '1. Tap "Open Device Sign-In" to generate your one-time code.\n2. Approve in browser — Trimqa links automatically.'
+                        ? '1. Tap "Open Device Sign-In" to generate your one-time code.\n2. Approve in browser, then return to Trimqa — your account links automatically.'
                         : '1. Tap "Open Sign-In" to sign in securely.\n2. Copy the authorization code and paste it below.'),
                 style: TextStyle(fontSize: 13, color: textSecondary, height: 1.45),
               ),
+              if (provider == VideoAgentProvider.codexCli) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: surface,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ChatGPT asks you to enable Device Code Sign-In first inside ChatGPT -> Settings -> Security (otherwise Continue stays grey).',
+                        style: TextStyle(fontSize: 11.5, color: textSecondary, height: 1.35),
+                      ),
+                      const SizedBox(height: 6),
+                      InkWell(
+                        onTap: () => launchUrl(
+                          Uri.parse('https://chatgpt.com/#settings/Security'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        child: Text(
+                          'Open ChatGPT Security Settings ->',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,

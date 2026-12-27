@@ -20,7 +20,11 @@ import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '4';
-const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || '6g';
+const AUTO_SANDBOX_MEM =
+    os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000 && Number(process.env.MAX_CONCURRENT_RENDERS || 2) >= 2
+        ? '3500m'
+        : '6g';
+const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || AUTO_SANDBOX_MEM;
 const SANDBOX_PIDS_LIMIT = process.env.RENDER_SANDBOX_PIDS_LIMIT || '2048';
 const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 30 * 60 * 1000);
 const STALL_TIMEOUT_MS = Number(process.env.RENDER_STALL_TIMEOUT_MS || 10 * 60 * 1000);

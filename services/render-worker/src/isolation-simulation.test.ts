@@ -24,6 +24,7 @@ import {
     mistralVibeAdapter,
 } from './adapters/extra-cli-adapters';
 import { parseWorkerQuotaError } from './quota-parser';
+import { detectSavedDeviceCredential } from './auth-sessions';
 import { parseStageFromLogs, runIsolatedRenderJob } from './sandbox-runner';
 import {
     claimNextEligibleJob,
@@ -463,4 +464,23 @@ test('worker cascades priority failover across expanded CLI engines on quota exh
     });
     assert.equal(f2.switched, true);
     assert.equal(f2.nextProvider, 'OPENCODE');
+});
+
+test('detectSavedDeviceCredential immediately finalizes GitHub Copilot & Codex headless device flows', async () => {
+    const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'sim-device-cred-'));
+    try {
+        assert.equal(await detectSavedDeviceCredential('GITHUB_COPILOT', tmp, 'waiting...'), false);
+        await fs.promises.mkdir(path.join(tmp, '.copilot'), { recursive: true });
+        await fs.promises.writeFile(
+            path.join(tmp, '.copilot', 'config.json'),
+            JSON.stringify({ logged_in_users: [{ login: 'octocat', oauth_token: 'gho_test123' }] })
+        );
+        assert.equal(await detectSavedDeviceCredential('GITHUB_COPILOT', tmp, ''), true);
+        assert.equal(
+            await detectSavedDeviceCredential('GITHUB_COPILOT', tmp + '_empty', "Congratulations, you're all set!"),
+            true
+        );
+    } finally {
+        await fs.promises.rm(tmp, { recursive: true, force: true });
+    }
 });

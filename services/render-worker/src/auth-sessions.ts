@@ -41,6 +41,8 @@ interface LiveAuthHandle {
     completing: boolean;
     exitCode: number | null;
     logs: string;
+    lastAutoPromptAtMs: number;
+    fileWatchTimer?: NodeJS.Timeout;
 }
 
 const activeSessions = new Map<string, LiveAuthHandle>();
@@ -49,6 +51,10 @@ async function cleanupHandle(sessionId: string): Promise<void> {
     const h = activeSessions.get(sessionId);
     if (!h) return;
     activeSessions.delete(sessionId);
+    if (h.fileWatchTimer) {
+        clearInterval(h.fileWatchTimer);
+        h.fileWatchTimer = undefined;
+    }
     try {
         spawn('docker', ['kill', h.containerName], { stdio: 'ignore' });
     } catch {
@@ -185,6 +191,9 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
         '-e', 'HOME=/home/renderuser',
         '-e', 'XDG_DATA_HOME=/home/renderuser/.local/share',
         '-e', 'XDG_CONFIG_HOME=/home/renderuser/.config',
+        '-e', 'COPILOT_HOME=/home/renderuser/.copilot',
+        '-e', 'CODEX_HOME=/home/renderuser/.codex',
+        '-e', 'COPILOT_ALLOW_PLAINTEXT=1',
     ];
 
     const proc = spawnAuthContainerProcess(provider, dockerBaseArgs);
@@ -203,6 +212,7 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
         completing: false,
         exitCode: null,
         logs: '',
+        lastAutoPromptAtMs: 0,
     };
     activeSessions.set(session.id, handle);
 
@@ -210,6 +220,27 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
     let codePublished = false;
     const onChunk = async (chunk: Buffer) => {
         handle.logs += chunk.toString('utf8');
+        const cleanLogs = handle.logs.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+
+        // Headless Linux containers lack GNOME Keyring/libsecret, so CLIs like GitHub Copilot
+        // prompt for plaintext storage confirmation after browser approval. Auto-confirm cleanly.
+        if (
+            isDeviceCode &&
+            urlPublished &&
+            !handle.completing &&
+            Date.now() - handle.lastAutoPromptAtMs > 1800 &&
+            /(?:plaintext|config\.json|save\s+credentials|store\s+token|continue\?|press\s+enter|\(y\/n\)|\[y\/n\])/i.test(
+                cleanLogs.slice(-400)
+            )
+        ) {
+            handle.lastAutoPromptAtMs = Date.now();
+            try {
+                handle.proc.stdin.write('y\n');
+            } catch {
+                // ignore closed stdin
+            }
+        }
+
         const details = extractDeviceAuthDetails(provider, handle.logs);
         if (!details.url) return;
         const shouldUpdate = !urlPublished || (isDeviceCode && Boolean(details.code) && !codePublished);
@@ -229,11 +260,25 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
     };
     proc.stdout.on('data', (c) => void onChunk(c));
     proc.stderr.on('data', (c) => void onChunk(c));
+    if (isDeviceCode) {
+        handle.fileWatchTimer = setInterval(() => {
+            if (!urlPublished || handle.completing || handle.exited) return;
+            void detectSavedDeviceCredential(provider, homeDir, handle.logs).then((saved) => {
+                if (saved && !handle.completing) {
+                    setTimeout(() => {
+                        if (!handle.completing) {
+                            void finalizeDeviceCodeSession(prisma, handle, true);
+                        }
+                    }, 700);
+                }
+            });
+        }, 1500);
+    }
     proc.on('close', (code) => {
         handle.exited = true;
         handle.exitCode = code ?? 1;
         if (isDeviceCode && !handle.completing) {
-            void finalizeDeviceCodeSession(prisma, handle);
+            void finalizeDeviceCodeSession(prisma, handle, false);
         }
     });
 
@@ -353,12 +398,61 @@ async function persistInteractiveAccountCredentials(
     });
 }
 
-async function finalizeDeviceCodeSession(prisma: any, handle: LiveAuthHandle): Promise<void> {
+export async function detectSavedDeviceCredential(
+    provider: InteractiveProvider,
+    homeDir: string,
+    rawLogs = ''
+): Promise<boolean> {
+    const cleanLogs = rawLogs.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+    const candidatesByProvider: Partial<Record<InteractiveProvider, string[]>> = {
+        GITHUB_COPILOT: [
+            path.join(homeDir, '.copilot', 'config.json'),
+            path.join(homeDir, '.copilot', 'hosts.json'),
+            path.join(homeDir, '.config', 'gh', 'hosts.yml'),
+        ],
+        CODEX_CLI: [path.join(homeDir, '.codex', 'auth.json')],
+        KILO_CODE: [
+            path.join(homeDir, '.local', 'share', 'kilo', 'auth.json'),
+            path.join(homeDir, '.config', 'kilo', 'auth.json'),
+        ],
+    };
+
+    for (const file of candidatesByProvider[provider] || []) {
+        const raw = await fs.promises.readFile(file, 'utf8').catch(() => '');
+        if (!raw || raw.trim().length < 8) continue;
+        if (
+            /(?:oauth_token|access_token|refresh_token|logged_in_users|id_token|tokens|copilot_token|gho_|ghu_|api_key|apiKey)/i.test(
+                raw
+            )
+        ) {
+            return true;
+        }
+    }
+
+    if (
+        provider === 'GITHUB_COPILOT' &&
+        /(?:successfully authenticated|logged in as|you're all set)/i.test(cleanLogs)
+    ) {
+        return true;
+    }
+    return false;
+}
+
+async function finalizeDeviceCodeSession(
+    prisma: any,
+    handle: LiveAuthHandle,
+    forceSuccess = false
+): Promise<void> {
     if (handle.completing) return;
     handle.completing = true;
+    if (handle.fileWatchTimer) {
+        clearInterval(handle.fileWatchTimer);
+        handle.fileWatchTimer = undefined;
+    }
     try {
         const cleanLogs = handle.logs.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
-        if (handle.exitCode !== 0) {
+        const hasCred = forceSuccess || (await detectSavedDeviceCredential(handle.provider, handle.homeDir, cleanLogs));
+        if (!hasCred && handle.exitCode !== 0) {
             await prisma.userVideoAgentAuthSession.updateMany({
                 where: { id: handle.sessionId, status: { in: ['starting', 'awaiting_code', 'submitting_code', 'exchanging_code'] } },
                 data: {
@@ -523,7 +617,14 @@ async function extractIdentityFromHomeDir(homeDir: string, logs: string): Promis
                         }
                     }
                 }
-                for (const lbl of [obj?.oauthAccount?.displayName, obj?.oauthAccount?.organizationName, obj?.orgName, obj?.username]) {
+                for (const lbl of [
+                    obj?.oauthAccount?.displayName,
+                    obj?.oauthAccount?.organizationName,
+                    obj?.orgName,
+                    obj?.username,
+                    Array.isArray(obj?.logged_in_users) ? obj.logged_in_users[0]?.login : null,
+                    obj?.login,
+                ]) {
                     if (typeof lbl === 'string' && lbl.trim().length >= 2) return lbl.trim().slice(0, 80);
                 }
             } catch {

@@ -1,4 +1,5 @@
 import { execFile } from 'child_process';
+import os from 'os';
 import Redis from 'ioredis';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 import { SandboxRenderError, runIsolatedRenderJob } from './sandbox-runner';
@@ -9,7 +10,8 @@ import { getProviderDisplayName, providerPriorityRank } from './adapters/types';
 
 const prisma = new PrismaClient() as any;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
-const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || 1));
+const DEFAULT_CONCURRENCY = os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000 ? 2 : 1;
+const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || DEFAULT_CONCURRENCY));
 const MAX_ACTIVE_PER_USER = Math.max(1, Number(process.env.MAX_ACTIVE_RENDERS_PER_USER || 2));
 const MAX_ACTIVE_PER_PROJECT = 1;
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.RENDER_POLL_INTERVAL_MS || 3000));
@@ -590,7 +592,10 @@ async function main() {
     const tick = async () => {
         if (shuttingDown) return;
         while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
-            const job = await claimNextJob().catch(() => null);
+            const job = await claimNextJob().catch((err) => {
+                console.error('[render-worker] claimNextJob error:', err?.message || err);
+                return null;
+            });
             if (!job) break;
             void processJob(job);
         }
