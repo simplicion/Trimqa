@@ -20,6 +20,8 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
     const origJob = db.videoRenderJob;
     const origStyle = db.videoAgentStyle;
     const origSkill = db.videoAgentSkill;
+    const origUser = db.user;
+    const origProject = db.project;
 
     const accounts: any[] = [];
     const jobs: any[] = [];
@@ -107,6 +109,20 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
         },
     };
 
+    db.user = {
+        findUnique: async () => ({
+            id: 'user_multi_proj',
+            trialEndDate: new Date(Date.now() + 2 * 86400_000),
+            billingMetadata: {},
+        }),
+    };
+    db.project = {
+        findMany: async () => [
+            { id: 'proj_alpha', userId: 'user_multi_proj', projectType: 'social_media', deletedAt: null, createdAt: new Date(0) },
+            { id: 'proj_beta', userId: 'user_multi_proj', projectType: 'social_media', deletedAt: null, createdAt: new Date(1000) },
+        ],
+    };
+
     try {
         const userId = 'user_multi_proj';
         const projA = 'proj_alpha';
@@ -187,5 +203,7 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
         db.videoRenderJob = origJob;
         db.videoAgentStyle = origStyle;
         db.videoAgentSkill = origSkill;
+        db.user = origUser;
+        db.project = origProject;
     }
 });

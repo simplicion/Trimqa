@@ -105,13 +105,16 @@ test('a rule on an existing post fires only for comments under that post, and be
     assert.equal(await EngagementMatcher.findMatchingRule(comment({ mediaId: 'media-2', commentId: 'c-3' })), null);
 });
 
-test('account media: live Instagram listing, tenant-scoped, unsupported platforms say so', async () => {
+test('account media: live Instagram & LinkedIn listing, tenant-scoped, unsupported platforms say so', async () => {
     const page = await AccountMediaService.listRecentMedia('co-1', 'acc-ig');
     assert.equal(page.items[0].id, '1789');
     assert.equal(page.items[0].mediaType, 'REEL');
     assert.equal(page.nextCursor, 'CUR1');
+    const liPage = await AccountMediaService.listRecentMedia('co-1', 'acc-li');
+    assert.ok(Array.isArray(liPage.items));
+    await db.socialAccount.create({ data: { id: 'acc-tt-media', userId: 'co-1', platform: 'tiktok', platformAccountId: 'tt-m1', accountName: 'Acme TikTok', isActive: true } });
     await assert.rejects(AccountMediaService.listRecentMedia('co-1', 'acc-x'), (e: any) => e.statusCode === 404);
-    await assert.rejects(AccountMediaService.listRecentMedia('co-1', 'acc-li'), (e: any) => e.code === 'MEDIA_LISTING_UNSUPPORTED');
+    await assert.rejects(AccountMediaService.listRecentMedia('co-1', 'acc-tt-media'), (e: any) => e.code === 'MEDIA_LISTING_UNSUPPORTED');
     await assert.rejects(AccountMediaService.listRecentMedia('co-1', 'acc-ig', { cursor: 'x&access_token=steal' }), (e: any) => e.statusCode === 400);
 });
 
