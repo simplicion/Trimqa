@@ -1182,7 +1182,7 @@ class DayPieceCard extends StatelessWidget {
             piece.contentType.toLowerCase().contains('short'));
 
     return SectionCard(
-      padding: EdgeInsets.all(14),
+      padding: const EdgeInsets.all(11),
       onTap: () {
         Navigator.pop(context);
         showModalBottomSheet<void>(
@@ -1200,34 +1200,34 @@ class DayPieceCard extends StatelessWidget {
             color: isVideo ? AppTheme.accent : isCarousel ? AppTheme.success : AppTheme.accentBlue,
           ),
           if (piece.status != PieceStatus.unknown) ...[
-            SizedBox(width: 6),
+            const SizedBox(width: 5),
             StatusChip(label: piece.status.label, color: piece.status.color),
           ],
           if (!isCarousel && brief != null && brief.timedBeats.isNotEmpty) ...[
-            SizedBox(width: 6),
+            const SizedBox(width: 5),
             StatusChip(label: 'Script ${brief.spokenSeconds.toStringAsFixed(0)}s', color: AppTheme.accent),
           ],
           if (piece.psychologicalJob?.isNotEmpty == true || brief?.psychologicalJob?.isNotEmpty == true) ...[
-            SizedBox(width: 6),
+            const SizedBox(width: 5),
             Expanded(
               child: Text(
                 '${piece.psychologicalJob ?? brief?.psychologicalJob}',
                 overflow: TextOverflow.ellipsis,
                 maxLines: 1,
-                style: TextStyle(fontSize: 11, color: AppTheme.primary, fontWeight: FontWeight.w600),
+                style: TextStyle(fontSize: 10.5, color: AppTheme.primary, fontWeight: FontWeight.w600),
               ),
             ),
           ],
         ]),
-        SizedBox(height: 8),
+        const SizedBox(height: 6),
         Text(
           piece.headline.isEmpty ? '(No headline)' : piece.headline,
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
         AuditMicroLine(
-          padding: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.only(top: 3),
           fontSize: 10,
           text: buildAuditSummary(
             createdAt: piece.createdAt,
@@ -1237,9 +1237,9 @@ class DayPieceCard extends StatelessWidget {
           ),
         ),
         if (automation != null && automation!.enabled && automation!.status != 'DISABLED') ...[
-          SizedBox(height: 8),
+          const SizedBox(height: 6),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
             decoration: BoxDecoration(
               color: (automation!.isSkipped || automation!.status == 'FAILED'
                       ? AppTheme.error
@@ -1357,9 +1357,9 @@ class DayPieceCard extends StatelessWidget {
           ),
         ],
         if (hook?.isNotEmpty == true) ...[
-          SizedBox(height: 6),
+          const SizedBox(height: 5),
           Container(
-            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             decoration: BoxDecoration(
               color: AppTheme.surfaceElevated,
               borderRadius: BorderRadius.circular(6),
@@ -1367,27 +1367,27 @@ class DayPieceCard extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(Icons.format_quote_rounded, size: 14, color: AppTheme.accent),
-                SizedBox(width: 6),
+                Icon(Icons.format_quote_rounded, size: 13, color: AppTheme.accent),
+                const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     hook!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: AppTheme.textSecondary),
+                    style: TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: AppTheme.textSecondary),
                   ),
                 ),
               ],
             ),
           ),
         ],
-        SizedBox(height: 12),
+        const SizedBox(height: 8),
         Row(children: [
           Expanded(
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                minimumSize: const Size(0, 35),
               ),
               onPressed: () {
                 Navigator.pop(context);
@@ -1399,25 +1399,25 @@ class DayPieceCard extends StatelessWidget {
                   builder: (_) => PieceSheet(calendar: calendar, piece: piece),
                 );
               },
-              icon: const Icon(Icons.description_rounded, size: 15),
+              icon: const Icon(Icons.description_rounded, size: 14),
               label: const FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
                   'Brief',
                   maxLines: 1,
                   softWrap: false,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
             ),
           ),
           if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: 7),
             Expanded(
               child: FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  minimumSize: const Size(0, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  minimumSize: const Size(0, 35),
                   backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
                   foregroundColor: AppTheme.primary,
                 ),
@@ -1431,14 +1431,14 @@ class DayPieceCard extends StatelessWidget {
                     },
                   );
                 },
-                icon: const Icon(Icons.menu_book_rounded, size: 15),
+                icon: const Icon(Icons.menu_book_rounded, size: 14),
                 label: const FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
                     'Full script',
                     maxLines: 1,
                     softWrap: false,
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -1446,13 +1446,13 @@ class DayPieceCard extends StatelessWidget {
           ],
         ]),
         if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(children: [
             Expanded(
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  minimumSize: const Size(0, 36),
                   backgroundColor: AppTheme.accent,
                   foregroundColor: Colors.white,
                 ),
@@ -1465,24 +1465,24 @@ class DayPieceCard extends StatelessWidget {
                     'pieceId': piece.id,
                   });
                 },
-                icon: const Icon(Icons.videocam_rounded, size: 16),
+                icon: const Icon(Icons.videocam_rounded, size: 15),
                 label: const FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
                     'Shoot with Teleprompter',
                     maxLines: 1,
                     softWrap: false,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 7),
             Expanded(
               child: FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  minimumSize: const Size(0, 36),
                   backgroundColor: AppTheme.primary.withValues(alpha: 0.16),
                   foregroundColor: AppTheme.primary,
                 ),

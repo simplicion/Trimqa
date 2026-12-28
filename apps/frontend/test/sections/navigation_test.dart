@@ -202,11 +202,15 @@ void main() {
     expect(navBar.surfaceTintColor, Colors.transparent);
     expect(navBar.labelBehavior, NavigationDestinationLabelBehavior.alwaysHide);
 
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
+    expect(scaffold.extendBody, isTrue);
+
     final pillContainer = tester.widget<Container>(find.byKey(const Key('appShell.floatingNavBar')));
     expect(pillContainer.margin, const EdgeInsets.fromLTRB(20, 4, 20, 10));
     final deco = pillContainer.decoration as BoxDecoration;
     expect(deco.borderRadius, BorderRadius.circular(999));
     expect(deco.border, isNotNull);
     expect(deco.boxShadow, isNotEmpty);
+    expect(tester.getSize(find.byKey(const Key('appShell.floatingNavBar'))).width, lessThanOrEqualTo(280));
   });
 }

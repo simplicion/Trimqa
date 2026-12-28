@@ -8,6 +8,7 @@ import '../../features/auth/auth_provider.dart';
 import '../../features/planner/planner_providers.dart';
 import '../../features/projects/project_provider.dart';
 import '../../features/shared_content/carousel_jobs_provider.dart';
+import '../../features/shared_content/content_viewer_sheet.dart';
 import '../../features/video_agent/providers/video_agent_providers.dart';
 import '../providers.dart';
 import '../routing/app_navigation.dart';
@@ -1163,7 +1164,178 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
                 child: ListView(
                   shrinkWrap: true,
                   children: [
+                    if (tasks.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text('Live Tasks', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                      ),
+                    ],
+                    for (var i = 0; i < tasks.length; i++) ...[
+                      () {
+                    final t = tasks[i];
+                    final statusColor = switch (t.status) {
+                      ActiveTaskStatus.running => AppTheme.primary,
+                      ActiveTaskStatus.completed => AppTheme.success,
+                      ActiveTaskStatus.failed => AppTheme.error,
+                    };
+                    return Material(
+                      color: AppTheme.surfaceElevated,
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                          final pid = t.projectId ?? activeProjectId ?? '';
+                          if (t.kind == 'carousel_render' &&
+                              t.id.startsWith('carousel:') &&
+                              !t.title.startsWith('Custom')) {
+                            final sessionId = t.id.substring('carousel:'.length);
+                            Navigator.of(context).pop();
+                            if (hostCtx.mounted) {
+                              showContentViewerSheet(
+                                hostCtx,
+                                target: ContentViewerTarget.carouselSession(
+                                  projectId: pid,
+                                  sessionId: sessionId,
+                                  title: t.title,
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          if (t.kind == 'video_export' && t.id.startsWith('video:')) {
+                            final jobId = t.id.substring('video:'.length);
+                            Navigator.of(context).pop();
+                            if (hostCtx.mounted) {
+                              showContentViewerSheet(
+                                hostCtx,
+                                target: ContentViewerTarget.videoJob(
+                                  projectId: pid,
+                                  jobId: jobId,
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          if (t.route == null) return;
+                          final router = GoRouter.maybeOf(context);
+                          final carouselFolderId = t.kind == 'carousel_render' && t.id.startsWith('carousel:')
+                              ? ref.read(carouselJobsProvider)[t.id.substring('carousel:'.length)]?.session.libraryFolderId
+                              : null;
+                          Navigator.of(context).pop();
+                          if (t.route == '/library' && carouselFolderId != null) {
+                            navigateToLibraryFolder(context, ref, folderId: carouselFolderId, router: router);
+                          } else {
+                            navigateToAppRoute(context, t.route!, router: router);
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(t.icon, size: 18, color: statusColor),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      t.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                    ),
+                                  ),
+                                  Text(
+                                    t.status == ActiveTaskStatus.running
+                                        ? '${t.progress.clamp(0, 100)}%'
+                                        : t.status == ActiveTaskStatus.completed
+                                            ? 'Done'
+                                            : 'Failed',
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: statusColor),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                t.status == ActiveTaskStatus.failed && t.errorMessage?.isNotEmpty == true
+                                    ? errorText(t.errorMessage!)
+                                    : t.stage,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: t.status == ActiveTaskStatus.failed ? AppTheme.error : AppTheme.textSecondary,
+                                ),
+                              ),
+                              if (t.status == ActiveTaskStatus.running) ...[
+                                const SizedBox(height: 8),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(99),
+                                  child: LinearProgressIndicator(
+                                    value: t.progress > 0 ? t.progress / 100.0 : null,
+                                    minHeight: 4,
+                                    backgroundColor: statusColor.withValues(alpha: 0.16),
+                                    color: statusColor,
+                                  ),
+                                ),
+                              ],
+                              if (t.status == ActiveTaskStatus.failed) ...[
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    key: Key('tasks.retry.${t.id}'),
+                                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                                    onPressed: () async {
+                                      if (t.kind == 'shared_content' && t.id.startsWith('shared:')) {
+                                        final itemId = t.id.substring('shared:'.length);
+                                        try {
+                                          await ref.read(apiClientProvider).post(
+                                            '/api/v1/social-media/shared-content/$itemId/retry',
+                                            body: {
+                                              if ((t.projectId ?? activeProjectId) != null)
+                                                'projectId': t.projectId ?? activeProjectId,
+                                            },
+                                          );
+                                          ref.read(activeTasksProvider.notifier).upsert(
+                                                t.copyWith(
+                                                  stage: 'Queued for retry…',
+                                                  progress: 5,
+                                                  status: ActiveTaskStatus.running,
+                                                  errorMessage: '',
+                                                  updatedAt: DateTime.now(),
+                                                ),
+                                                notify: false,
+                                              );
+                                        } catch (e) {
+                                          if (context.mounted) showError(context, 'Could not retry: ${errorText(e)}');
+                                        }
+                                      } else {
+                                        final router = GoRouter.maybeOf(context);
+                                        Navigator.of(context).pop();
+                                        navigateToAppRoute(context, t.route ?? '/planner/new', router: router);
+                                      }
+                                    },
+                                    icon: const Icon(Icons.refresh_rounded, size: 15),
+                                    label: const Text('Retry', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                      }(),
+                      const SizedBox(height: 8),
+                    ],
                     if (notifications.isNotEmpty) ...[
+                      if (tasks.isNotEmpty) const SizedBox(height: 4),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Text('Notifications', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
@@ -1279,145 +1451,6 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
                             ),
                           ),
                         ),
-                      if (tasks.isNotEmpty) const SizedBox(height: 8),
-                    ],
-                    if (tasks.isNotEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text('Live Tasks', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
-                      ),
-                    ],
-                    for (var i = 0; i < tasks.length; i++) ...[
-                      () {
-                    final t = tasks[i];
-                    final statusColor = switch (t.status) {
-                      ActiveTaskStatus.running => AppTheme.primary,
-                      ActiveTaskStatus.completed => AppTheme.success,
-                      ActiveTaskStatus.failed => AppTheme.error,
-                    };
-                    return Material(
-                      color: AppTheme.surfaceElevated,
-                      borderRadius: BorderRadius.circular(14),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: t.route == null
-                            ? null
-                            : () {
-                                final router = GoRouter.maybeOf(context);
-                                final carouselFolderId = t.kind == 'carousel_render' && t.id.startsWith('carousel:')
-                                    ? ref.read(carouselJobsProvider)[t.id.substring('carousel:'.length)]?.session.libraryFolderId
-                                    : null;
-                                Navigator.of(context).pop();
-                                if (t.route == '/library' && carouselFolderId != null) {
-                                  navigateToLibraryFolder(context, ref, folderId: carouselFolderId, router: router);
-                                } else {
-                                  navigateToAppRoute(context, t.route!, router: router);
-                                }
-                              },
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: AppTheme.border),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(t.icon, size: 18, color: statusColor),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      t.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                                    ),
-                                  ),
-                                  Text(
-                                    t.status == ActiveTaskStatus.running
-                                        ? '${t.progress.clamp(0, 100)}%'
-                                        : t.status == ActiveTaskStatus.completed
-                                            ? 'Done'
-                                            : 'Failed',
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: statusColor),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                t.status == ActiveTaskStatus.failed && t.errorMessage?.isNotEmpty == true
-                                    ? errorText(t.errorMessage!)
-                                    : t.stage,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: t.status == ActiveTaskStatus.failed ? AppTheme.error : AppTheme.textSecondary,
-                                ),
-                              ),
-                              if (t.status == ActiveTaskStatus.running) ...[
-                                const SizedBox(height: 8),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(99),
-                                  child: LinearProgressIndicator(
-                                    value: t.progress > 0 ? t.progress / 100.0 : null,
-                                    minHeight: 4,
-                                    backgroundColor: statusColor.withValues(alpha: 0.16),
-                                    color: statusColor,
-                                  ),
-                                ),
-                              ],
-                              if (t.status == ActiveTaskStatus.failed) ...[
-                                const SizedBox(height: 6),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton.icon(
-                                    key: Key('tasks.retry.${t.id}'),
-                                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                                    onPressed: () async {
-                                      if (t.kind == 'shared_content' && t.id.startsWith('shared:')) {
-                                        final itemId = t.id.substring('shared:'.length);
-                                        try {
-                                          await ref.read(apiClientProvider).post(
-                                            '/api/v1/social-media/shared-content/$itemId/retry',
-                                            body: {
-                                              if ((t.projectId ?? activeProjectId) != null)
-                                                'projectId': t.projectId ?? activeProjectId,
-                                            },
-                                          );
-                                          ref.read(activeTasksProvider.notifier).upsert(
-                                                t.copyWith(
-                                                  stage: 'Queued for retry…',
-                                                  progress: 5,
-                                                  status: ActiveTaskStatus.running,
-                                                  errorMessage: '',
-                                                  updatedAt: DateTime.now(),
-                                                ),
-                                                notify: false,
-                                              );
-                                        } catch (e) {
-                                          if (context.mounted) showError(context, 'Could not retry: ${errorText(e)}');
-                                        }
-                                      } else {
-                                        final router = GoRouter.maybeOf(context);
-                                        Navigator.of(context).pop();
-                                        navigateToAppRoute(context, t.route ?? '/planner/new', router: router);
-                                      }
-                                    },
-                                    icon: const Icon(Icons.refresh_rounded, size: 15),
-                                    label: const Text('Retry', style: TextStyle(fontSize: 12)),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                      }(),
-                      const SizedBox(height: 8),
                     ],
                   ],
                 ),

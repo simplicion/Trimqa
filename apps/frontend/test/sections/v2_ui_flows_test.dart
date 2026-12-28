@@ -33,7 +33,7 @@ void main() {
     expect(find.text('Overview'), findsNothing);
     expect(find.text('In progress'), findsNothing);
     expect(find.textContaining('days left'), findsNothing);
-    expect(find.text('No posts queued yet'), findsOneWidget);
+    expect(find.text('No posts queued yet'), findsNothing);
   });
 
   appTest('CreateProjectScreen opens unified Style DNA creation flow without Personal vs Business gate', (tester) async {

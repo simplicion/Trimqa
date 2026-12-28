@@ -6,8 +6,8 @@ import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
-import 'editing_style_sheet.dart';
 import 'render_job_status_card.dart';
+import 'render_search_filter_bar.dart';
 import 'revise_video_sheet.dart';
 import 'video_job_actions.dart';
 
@@ -27,6 +27,15 @@ class VideoAgentSettingsScreen extends ConsumerStatefulWidget {
 class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScreen> {
   bool _selectionMode = false;
   final Set<String> _selectedJobIds = {};
+  final TextEditingController _searchCtl = TextEditingController();
+  String _searchQuery = '';
+  RenderDateFilter _dateFilter = const RenderDateFilter();
+
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
 
   String _formatSeconds(int sec) {
     if (sec <= 0) return '0s';
@@ -229,7 +238,6 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
     final isLight = AppTheme.isLightOf(context);
     final bg = isLight ? const Color(0xFFF8FAFC) : const Color(0xFF09090B);
     final surface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
-    final surfaceElevated = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
     final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
     final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
@@ -300,7 +308,10 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                   ? loggedInId
                   : (activeAcc.authMode == 'api_key' ? 'API Key' : 'Connected Account');
 
-          final selectableJobs = jobs.where((j) => !j.isActive).toList();
+          final filteredJobs = jobs
+              .where((j) => matchesRenderSearchAndDate(j, _searchQuery, _dateFilter))
+              .toList();
+          final selectableJobs = filteredJobs.where((j) => !j.isActive).toList();
 
           return RefreshIndicator(
             onRefresh: () async {
@@ -309,120 +320,99 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
             },
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               children: [
-                // Minimal Provider, Logged-in ID & AI Credits Card
+                // Unified Compact Provider + Usage Statistics Summary Card
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  key: const Key('videoAgentSettings.summaryCard'),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: surface,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: isExhausted ? AppTheme.warning.withValues(alpha: 0.6) : border),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _InfoLine(
-                        label: activeAcc.provider.displayName,
-                        value: activeAcc.connected ? 'Connected' : 'Disconnected',
-                        valueColor: activeAcc.connected ? AppTheme.success : textSecondary,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                      ),
-                      if (activeAcc.connected)
-                        _InfoLine(
-                          label: 'Logged in ID',
-                          value: loggedInDisplay,
-                          valueColor: textPrimary,
-                          textPrimary: textPrimary,
-                          textSecondary: textSecondary,
-                        ),
-                      _InfoLine(
-                        label: 'AI Credits',
-                        value: creditsValue,
-                        valueColor: !activeAcc.connected
-                            ? textSecondary
-                            : isExhausted
-                                ? AppTheme.warning
-                                : AppTheme.success,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                        isLast: true,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Usage Statistics Card (Exact database metrics)
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: surfaceElevated,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
                       Row(
                         children: [
-                          Icon(Icons.bar_chart_rounded, color: AppTheme.primary, size: 18),
-                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              activeAcc.provider.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: textPrimary, fontSize: 13.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: (activeAcc.connected ? AppTheme.success : textSecondary).withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              activeAcc.connected ? 'Connected' : 'Disconnected',
+                              style: TextStyle(
+                                color: activeAcc.connected ? AppTheme.success : textSecondary,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          if (activeAcc.connected) ...[
+                            Text(
+                              'Logged in ID',
+                              style: TextStyle(color: textSecondary, fontSize: 11.5),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                loggedInDisplay,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
                           Text(
-                            'Usage Statistics',
-                            style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5),
+                            'AI Credits: $creditsValue',
+                            style: TextStyle(
+                              color: !activeAcc.connected
+                                  ? textSecondary
+                                  : isExhausted
+                                      ? AppTheme.warning
+                                      : AppTheme.success,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
+                      Divider(height: 1, color: border),
+                      const SizedBox(height: 9),
                       Row(
                         children: [
-                          _UsageMetricTile(label: 'Videos Created', value: '$totalCreated', textPrimary: textPrimary, textSecondary: textSecondary),
-                          const SizedBox(width: 12),
-                          _UsageMetricTile(label: 'Total Runs', value: '$totalRuns', textPrimary: textPrimary, textSecondary: textSecondary),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          _UsageMetricTile(label: 'Output Duration', value: _formatSeconds(totalOutputSec), textPrimary: textPrimary, textSecondary: textSecondary),
-                          const SizedBox(width: 12),
-                          _UsageMetricTile(label: 'Processing Time', value: _formatSeconds(totalComputeSec), textPrimary: textPrimary, textSecondary: textSecondary),
+                          _UsageMetricTile(label: 'Videos', value: '$totalCreated', textPrimary: textPrimary, textSecondary: textSecondary),
+                          const SizedBox(width: 8),
+                          _UsageMetricTile(label: 'Runs', value: '$totalRuns', textPrimary: textPrimary, textSecondary: textSecondary),
+                          const SizedBox(width: 8),
+                          _UsageMetricTile(label: 'Duration', value: _formatSeconds(totalOutputSec), textPrimary: textPrimary, textSecondary: textSecondary),
+                          const SizedBox(width: 8),
+                          _UsageMetricTile(label: 'Process', value: _formatSeconds(totalComputeSec), textPrimary: textPrimary, textSecondary: textSecondary),
                         ],
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
-
-                // Direct Editing Style shortcut (opens management bottom sheet)
-                InkWell(
-                  onTap: () => EditingStylesManagerSheet.show(context),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    decoration: BoxDecoration(
-                      color: surface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: border),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.palette_rounded, color: AppTheme.primary, size: 20),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            'Editing Style',
-                            style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5),
-                          ),
-                        ),
-                        Icon(Icons.chevron_right_rounded, color: textSecondary, size: 20),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 14),
 
                 // Render History & Checkpoints with Safe Deletion & Multi-Select
                 Row(
@@ -430,11 +420,12 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                     Expanded(
                       child: Text(
                         'Render History & Checkpoints',
-                        style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 15),
+                        style: TextStyle(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5),
                       ),
                     ),
                     if (selectableJobs.isNotEmpty)
                       TextButton(
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                         onPressed: () => setState(() {
                           _selectionMode = !_selectionMode;
                           if (!_selectionMode) _selectedJobIds.clear();
@@ -442,6 +433,20 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                         child: Text(_selectionMode ? 'Cancel' : 'Select'),
                       ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                RenderSearchFilterBar(
+                  searchKey: const Key('videoAgentSettings.searchInput'),
+                  filterKey: const Key('videoAgentSettings.dateFilterBtn'),
+                  controller: _searchCtl,
+                  searchQuery: _searchQuery,
+                  dateFilter: _dateFilter,
+                  onSearchChanged: (v) => setState(() => _searchQuery = v),
+                  onClearSearch: () {
+                    _searchCtl.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                  onDateFilterChanged: (f) => setState(() => _dateFilter = f),
                 ),
                 if (_selectionMode && selectableJobs.isNotEmpty) ...[
                   const SizedBox(height: 6),
@@ -473,12 +478,12 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                       ),
                       if (_selectedJobIds.isNotEmpty) ...[
                         OutlinedButton.icon(
-                          onPressed: () => _batchDelete('checkpoints', jobs),
+                          onPressed: () => _batchDelete('checkpoints', filteredJobs),
                           icon: const Icon(Icons.layers_clear_rounded, size: 16),
                           label: Text('Delete Checkpoints (${_selectedJobIds.length})'),
                         ),
                         ElevatedButton.icon(
-                          onPressed: () => _batchDelete('history', jobs),
+                          onPressed: () => _batchDelete('history', filteredJobs),
                           icon: const Icon(Icons.delete_outline_rounded, size: 16),
                           label: Text('Delete Selected (${_selectedJobIds.length})'),
                           style: ElevatedButton.styleFrom(
@@ -491,7 +496,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                   ),
                 ],
                 const SizedBox(height: 10),
-                if (jobs.isEmpty)
+                if (filteredJobs.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
@@ -500,12 +505,12 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                       border: Border.all(color: border),
                     ),
                     child: Text(
-                      'No render history yet.',
+                      jobs.isEmpty ? 'No render history yet.' : 'No matching renders for the current filter.',
                       style: TextStyle(color: textSecondary, fontSize: 13),
                     ),
                   )
                 else
-                  for (final job in jobs) ...[
+                  for (final job in filteredJobs) ...[
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -544,51 +549,6 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _InfoLine extends StatelessWidget {
-  const _InfoLine({
-    required this.label,
-    required this.value,
-    required this.textPrimary,
-    required this.textSecondary,
-    this.valueColor,
-    this.isLast = false,
-  });
-
-  final String label;
-  final String value;
-  final Color textPrimary;
-  final Color textSecondary;
-  final Color? valueColor;
-  final bool isLast;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: isLast ? 0 : 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(label, style: TextStyle(color: textSecondary, fontSize: 12.5)),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                color: valueColor ?? textPrimary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

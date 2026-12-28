@@ -145,13 +145,27 @@ export class SocialPostService {
 
         const whereClause: any = { userId };
         if (filters?.projectId) whereClause.projectId = filters.projectId;
-        if (filters?.status) whereClause.status = filters.status;
+        if (filters?.status) {
+            if (filters.status === 'in_editing') {
+                whereClause.status = { in: ['in_editing', 'in_review', 'pending_review', 'publishing'] };
+            } else if (filters.status === 'failed') {
+                whereClause.status = { in: ['failed', 'partially_published'] };
+            } else if (filters.status === 'draft') {
+                whereClause.status = { in: ['draft', 'ready', 'approved'] };
+            } else {
+                whereClause.status = filters.status;
+            }
+        }
         if (filters?.calendarId) whereClause.calendarId = filters.calendarId;
         if (filters?.isEvergreen !== undefined) whereClause.isEvergreen = filters.isEvergreen;
 
+        const orderBy = filters?.status === 'scheduled'
+            ? [{ scheduledFor: 'asc' }, { updatedAt: 'desc' }]
+            : [{ updatedAt: 'desc' }, { createdAt: 'desc' }];
+
         const posts = await (prisma as any).socialPost.findMany({
             where: whereClause,
-            orderBy: { scheduledFor: 'asc' },
+            orderBy,
             take: filters?.limit || 50,
             skip: filters?.offset || 0,
             include: {

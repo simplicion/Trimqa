@@ -173,11 +173,14 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
     final accountById = {for (final a in accounts) a.id: a};
 
     return Scaffold(
-      floatingActionButton: _ExpandableEngageFab(
-        isOpen: _fabExpanded,
-        onToggle: () => setState(() => _fabExpanded = !_fabExpanded),
-        onExistingPost: () => _startExistingPostFlow(context),
-        onCommentFunnel: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.commentFunnel),
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: 72),
+        child: _ExpandableEngageFab(
+          isOpen: _fabExpanded,
+          onToggle: () => setState(() => _fabExpanded = !_fabExpanded),
+          onExistingPost: () => _startExistingPostFlow(context),
+          onCommentFunnel: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.commentFunnel),
+        ),
       ),
       body: Stack(
         children: [
@@ -1458,10 +1461,10 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
   }) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: AppTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.border),
       ),
       child: Column(
@@ -1469,33 +1472,33 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: AppTheme.primary),
-              const SizedBox(width: 8),
+              Icon(icon, size: 15, color: AppTheme.primary),
+              const SizedBox(width: 7),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       title,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (subtitle != null)
                       Text(
                         subtitle,
-                        style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                        style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
                       ),
                   ],
                 ),
               ),
               if (headerTrailing != null) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 headerTrailing,
               ],
               if (infoTopicId != null) AppInfoButton(topicId: infoTopicId),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           ...children,
         ],
       ),
@@ -1567,30 +1570,30 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
     final scopeDropdownValue = _isUniversal ? '__universal__' : (effectiveAccountId ?? '__universal__');
 
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Center(
             child: Container(
-              margin: const EdgeInsets.only(top: 10, bottom: 8),
-              width: 36,
+              margin: const EdgeInsets.only(top: 8, bottom: 6),
+              width: 34,
               height: 4,
               decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
+            padding: const EdgeInsets.fromLTRB(14, 2, 12, 6),
             child: Row(
               children: [
                 Expanded(
                   child: Text(
                     _headerTitle(),
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
                   ),
                 ),
               ],
@@ -1600,10 +1603,10 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
           Expanded(
             child: SingleChildScrollView(
               padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 16,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+                left: 14,
+                right: 14,
+                top: 10,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 16,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1678,36 +1681,37 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                         ),
                       ),
                       if (_mode == AutomationCreationMode.existingPost) ...[
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 10),
                         if (_selectedMedia != null) ...[
                           SelectedMediaCard(
                             item: _selectedMedia!,
                             platform: effectiveAccount?.platform,
                             onClear: () => _pickExistingPost(eligibleAccounts, null),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 4),
                           Align(
                             alignment: Alignment.centerRight,
                             child: TextButton.icon(
+                              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                               onPressed: () => _pickExistingPost(eligibleAccounts, effectiveAccount),
-                              icon: const Icon(Icons.swap_horiz_rounded, size: 16),
-                              label: const Text('Change Video / Post'),
+                              icon: const Icon(Icons.swap_horiz_rounded, size: 15),
+                              label: const Text('Change Video / Post', style: TextStyle(fontSize: 12)),
                             ),
                           ),
                         ] else
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
-                              minimumSize: const Size.fromHeight(46),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              minimumSize: const Size.fromHeight(40),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                             onPressed: () => _pickExistingPost(eligibleAccounts, effectiveAccount),
-                            icon: Icon(Icons.video_library_rounded, size: 18, color: AppTheme.primary),
-                            label: const Text('Pick Video or Post'),
+                            icon: Icon(Icons.video_library_rounded, size: 17, color: AppTheme.primary),
+                            label: const Text('Pick Video or Post', style: TextStyle(fontSize: 13)),
                           ),
                       ],
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
 
                   // 2. Trigger + Compressed Comment Actions (all inside "When Someone Comments")
                   _buildSectionCard(
@@ -1717,21 +1721,25 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                       SizedBox(
                         width: double.infinity,
                         child: SegmentedButton<bool>(
+                          style: SegmentedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                          ),
                           segments: _mode == AutomationCreationMode.dmKeyword
                               ? const [
-                                  ButtonSegment(value: false, label: Text('Specific Word(s)')),
-                                  ButtonSegment(value: true, label: Text('First-Time Greeting')),
+                                  ButtonSegment(value: false, label: Text('Specific Word(s)', style: TextStyle(fontSize: 12))),
+                                  ButtonSegment(value: true, label: Text('First-Time Greeting', style: TextStyle(fontSize: 12))),
                                 ]
                               : const [
-                                  ButtonSegment(value: false, label: Text('Specific Word(s)')),
-                                  ButtonSegment(value: true, label: Text('Every Comment')),
+                                  ButtonSegment(value: false, label: Text('Specific Word(s)', style: TextStyle(fontSize: 12))),
+                                  ButtonSegment(value: true, label: Text('Every Comment', style: TextStyle(fontSize: 12))),
                                 ],
                           selected: {_anyTrigger},
                           onSelectionChanged: (sel) => setState(() => _anyTrigger = sel.first),
                         ),
                       ),
                       if (!_anyTrigger) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 8),
                         TextField(
                           controller: _keywordsCtl,
                           decoration: fieldDecoration(
@@ -1739,29 +1747,32 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                             hint: _mode == AutomationCreationMode.dmKeyword
                                 ? 'e.g. PRICE, DEMO, BOOK'
                                 : 'e.g. APP LINK, GUIDE, PROMPT',
-                            prefix: Icon(Icons.tag_rounded, size: 18, color: AppTheme.textSecondary),
+                            prefix: Icon(Icons.tag_rounded, size: 17, color: AppTheme.textSecondary),
+                          ).copyWith(
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 3),
                         Text(
                           'Separate multiple words with commas.',
-                          style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                          style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
                         ),
                       ] else if (_mode == AutomationCreationMode.dmKeyword) ...[
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         Text(
                           'Sends once to welcome first-time senders; follow-up questions route to AI Inbox Reply.',
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                         ),
                       ] else ...[
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         Text(
                           'Triggers automatically on every new comment.',
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                         ),
                       ],
                       if (_mode != AutomationCreationMode.dmKeyword) ...[
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 10),
                         Row(
                           key: const Key('engagement.commentActionsRow'),
                           children: [
@@ -1771,7 +1782,15 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                 isExpanded: true,
                                 initialValue: _publicReplyMode,
                                 dropdownColor: AppTheme.surfaceElevated,
-                                decoration: fieldDecoration('Public Reply'),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary,
+                                ),
+                                decoration: fieldDecoration('Public Reply').copyWith(
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                ),
                                 items: const [
                                   DropdownMenuItem(
                                     value: _PublicReplyMode.off,
@@ -1792,12 +1811,12 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                               ),
                             ),
                             if (supportsLike) ...[
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 8),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                 decoration: BoxDecoration(
                                   color: AppTheme.surface,
-                                  borderRadius: BorderRadius.circular(12),
+                                  borderRadius: BorderRadius.circular(10),
                                   border: Border.all(color: AppTheme.border),
                                 ),
                                 child: Row(
@@ -1809,7 +1828,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                     ),
                                     const SizedBox(width: 6),
                                     SizedBox(
-                                      height: 28,
+                                      height: 26,
                                       child: FittedBox(
                                         fit: BoxFit.scaleDown,
                                         child: Switch.adaptive(
@@ -1828,7 +1847,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                           ],
                         ),
                         if (_publicReplyMode == _PublicReplyMode.templates) ...[
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 8),
                           for (int i = 0; i < _publicReplyCtls.length; i++) ...[
                             Row(
                               children: [
@@ -1840,13 +1859,17 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                       hint: i == 0
                                           ? 'Sent! Check your DM @{handle}'
                                           : 'Dropped it in your inbox!',
+                                    ).copyWith(
+                                      isDense: true,
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                     ),
                                   ),
                                 ),
                                 if (_publicReplyCtls.length > 1)
                                   IconButton(
+                                    visualDensity: VisualDensity.compact,
                                     tooltip: 'Remove variation',
-                                    icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
+                                    icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textMuted),
                                     onPressed: () {
                                       final removed = _publicReplyCtls.removeAt(i);
                                       removed.dispose();
@@ -1855,24 +1878,28 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                   ),
                               ],
                             ),
-                            if (i < _publicReplyCtls.length - 1) const SizedBox(height: 8),
+                            if (i < _publicReplyCtls.length - 1) const SizedBox(height: 6),
                           ],
                           if (_publicReplyCtls.length < 5) ...[
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 2),
                             Align(
                               alignment: Alignment.centerLeft,
                               child: TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                ),
                                 onPressed: () => setState(() => _publicReplyCtls.add(TextEditingController())),
-                                icon: const Icon(Icons.add_rounded, size: 16),
-                                label: const Text('Add Variation'),
+                                icon: const Icon(Icons.add_rounded, size: 15),
+                                label: const Text('Add Variation', style: TextStyle(fontSize: 12)),
                               ),
                             ),
                           ],
                         ] else if (_publicReplyMode == _PublicReplyMode.ai) ...[
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 5),
                           Text(
                             'AI replies publicly using your post caption and Brand Voice.',
-                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                           ),
                         ],
                       ],
@@ -1881,14 +1908,14 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
 
                   // 3. Private DM & Follow Gate Section (Only when DM supported; OFF by default)
                   if (supportsDm) ...[
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 10),
                     _buildSectionCard(
                       icon: Icons.send_rounded,
                       title: _mode == AutomationCreationMode.dmKeyword ? 'DM Reply & Link' : 'Private DM',
                       headerTrailing: _mode == AutomationCreationMode.dmKeyword
                           ? null
                           : SizedBox(
-                              height: 28,
+                              height: 26,
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Switch.adaptive(
@@ -1911,7 +1938,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                             Material(
                               color: AppTheme.surface,
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(10),
                                 side: BorderSide(
                                   color: _requireFollow
                                       ? AppTheme.primary.withValues(alpha: 0.45)
@@ -1922,12 +1949,14 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                               child: CheckboxListTile(
                                 key: const Key('engagement.requireFollowCheckbox'),
                                 dense: true,
+                                visualDensity: VisualDensity.compact,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                                 value: _requireFollow,
                                 activeColor: AppTheme.primary,
                                 controlAffinity: ListTileControlAffinity.leading,
                                 title: Text(
                                   'Required Follow',
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                                 ),
                                 onChanged: (v) => setState(() {
                                   _requireFollow = v ?? false;
@@ -1935,7 +1964,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                 }),
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 8),
                           ],
                           if (supportsFollowGate && _requireFollow) ...[
                             TextField(
@@ -1945,9 +1974,12 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                               decoration: fieldDecoration(
                                 'Ask to Follow Message',
                                 hint: 'Hey {name}! Follow {creator_handle} first to unlock your link.',
+                              ).copyWith(
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 8),
                             TextField(
                               key: const Key('engagement.dmMessageLinkField'),
                               controller: _dmTemplateCtl,
@@ -1955,10 +1987,13 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                               decoration: fieldDecoration(
                                 'Message & Link After Follow',
                                 hint: 'Thanks for following! Here is your link: https://...',
-                                prefix: Icon(Icons.mark_chat_unread_outlined, size: 18, color: AppTheme.textSecondary),
+                                prefix: Icon(Icons.mark_chat_unread_outlined, size: 17, color: AppTheme.textSecondary),
+                              ).copyWith(
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               ),
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 6),
                             _tokenChipsRow(_dmTemplateCtl),
                           ] else ...[
                             TextField(
@@ -1968,32 +2003,37 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                               decoration: fieldDecoration(
                                 'DM Message & Link',
                                 hint: 'Write your message & paste https://... link (or leave blank for AI DM)',
-                                prefix: Icon(Icons.mark_chat_unread_outlined, size: 18, color: AppTheme.textSecondary),
+                                prefix: Icon(Icons.mark_chat_unread_outlined, size: 17, color: AppTheme.textSecondary),
+                              ).copyWith(
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               ),
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 6),
                             _tokenChipsRow(_dmTemplateCtl),
                           ],
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 8),
                           Material(
                             color: AppTheme.surface,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(10),
                               side: BorderSide(color: AppTheme.border),
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: SwitchListTile.adaptive(
                               key: const Key('engagement.aiFollowUpSwitch'),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                              dense: true,
+                              visualDensity: VisualDensity.compact,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
                               value: _enableAiFollowUp,
                               activeTrackColor: AppTheme.primary,
                               title: Text(
                                 'AI Inbox Follow-Up',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                               ),
                               subtitle: Text(
                                 'AI answers follow-up DM questions after this DM',
-                                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                                style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
                               ),
                               onChanged: (v) => setState(() => _enableAiFollowUp = v),
                             ),
@@ -2001,17 +2041,17 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                         ] else ...[
                           Text(
                             'Turn on to send a private DM with your link when triggered.',
-                            style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                            style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
                           ),
                         ],
                       ],
                     ),
                   ],
 
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
-                    height: 50,
+                    height: 44,
                     child: FilledButton.icon(
                       onPressed: _saving
                           ? null
@@ -2024,22 +2064,22 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                               ),
                       icon: _saving
                           ? const SizedBox(
-                              width: 18,
-                              height: 18,
+                              width: 16,
+                              height: 16,
                               child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                             )
-                          : const Icon(Icons.check_rounded, size: 20),
+                          : const Icon(Icons.check_rounded, size: 18),
                       label: Text(
                         _saving
                             ? 'Saving Automation...'
                             : (_isEditing ? 'Update Automation' : 'Save Automation'),
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                       ),
                       style: FilledButton.styleFrom(
                         backgroundColor: AppTheme.primary,
                         foregroundColor: Colors.white,
                         elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                     ),
                   ),

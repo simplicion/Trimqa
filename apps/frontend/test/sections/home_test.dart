@@ -31,11 +31,9 @@ void main() {
     expect(find.text('Acme Launch'), findsOneWidget);
     expect(find.text('Posted this month'), findsNothing, reason: 'Redundant KPI box removed');
     expect(find.text('Scheduled & Runway'), findsNothing, reason: 'Redundant KPI box removed');
-    expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
+    expect(find.byKey(const Key('home.cadenceStrip')), findsNothing);
     expect(find.byKey(const Key('home.platformUsageSection')), findsNothing);
     expect(find.text('Platform Activity & Usage'), findsNothing);
-    expect(find.textContaining('This week: 2'), findsOneWidget);
-    expect(find.textContaining('AI engines'), findsOneWidget);
     expect(find.text('Overview'), findsNothing);
     expect(find.text('In progress'), findsNothing);
     expect(find.textContaining('days left'), findsNothing);
@@ -253,16 +251,12 @@ void main() {
     h.router.pop();
     await settle(tester);
 
-    // 2. Tap today's date -> Bottom Sheet shows Library item with exact folder -> tap opens that folder in Library
+    // 2. Tap today's date -> Bottom Sheet Upcoming tab does NOT leak unscheduled Library uploads
     await tapVisible(tester, find.byKey(Key('calendarDay.${now.day}')));
     await settle(tester);
-    expect(find.text('Clip Today.mp4'), findsOneWidget);
-    expect(find.textContaining('Library · Shoot Clips'), findsOneWidget);
-
-    await tester.tap(find.text('Clip Today.mp4'));
-    await settle(tester);
-    expect(find.text('Shoot Clips'), findsOneWidget);
-    expect(find.text('Clip Today.mp4'), findsOneWidget);
+    expect(find.byKey(const Key('daySheet.tab.upcoming')), findsOneWidget);
+    expect(find.text('Clip Today.mp4'), findsNothing);
+    expect(find.textContaining('Library · Shoot Clips'), findsNothing);
   });
 
   appTest('Home removes Recent activity inline; Profile sheet Recent Activity opens dedicated screen with search, filters & navigation', (
@@ -421,15 +415,9 @@ void main() {
     await pumpApp(tester, b, location: '/home');
     await settle(tester);
 
-    expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
+    expect(find.byKey(const Key('home.cadenceStrip')), findsNothing);
     expect(find.byKey(const Key('home.platformUsageSection')), findsNothing);
     expect(find.text('Platform Activity & Usage'), findsNothing);
-    expect(find.textContaining('4 delivered · 6 in queue'), findsOneWidget);
-    expect(find.textContaining('7 AI videos (1 rendering)'), findsOneWidget);
-    expect(find.textContaining('4 engage rules (19 DMs, 12 replies)'), findsOneWidget);
-    expect(find.textContaining('9 leads · 5 unread DMs'), findsOneWidget);
-    expect(find.textContaining('11 library files'), findsOneWidget);
-    expect(find.textContaining('3/9 AI engines'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('home.analyticsRangeFilter')));
     await settle(tester);
@@ -520,10 +508,8 @@ void main() {
     await settle(tester);
 
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
+    expect(find.byKey(const Key('home.cadenceStrip')), findsNothing);
     expect(find.byKey(const Key('home.platformUsageSection')), findsNothing);
-    expect(find.textContaining('12 AI videos'), findsOneWidget);
-    expect(find.textContaining('4/9 AI engines'), findsOneWidget);
   });
 
   appTest('Home renders 4 scrollable showcase platform cards with fl_chart, YouTube subscribers/videos terms, and tappable breakdown sheet', (
@@ -601,6 +587,9 @@ void main() {
     expect(find.byKey(const Key('home.connectedPlatformRow')), findsOneWidget);
     expect(find.byKey(const Key('home.platformCard.instagram')), findsOneWidget);
     expect(find.byKey(const Key('home.platformCard.youtube')), findsOneWidget);
+    // 2.2-card width: each card is under 50% of row width so card 3 hints visibly
+    final rowWidth = tester.getSize(find.byKey(const Key('home.connectedPlatformRow'))).width;
+    expect(tester.getSize(find.byKey(const Key('home.platformCard.instagram'))).width, lessThan(rowWidth * 0.47));
 
     // Authentic platform terminology & metrics
     expect(find.text('2 followers'), findsOneWidget);
@@ -620,22 +609,8 @@ void main() {
     expect(find.byKey(const Key('home.platformCard.linkedin')), findsOneWidget);
     expect(find.byKey(const Key('home.platformCard.facebook')), findsOneWidget);
 
-    // Tapping bottom cadence strip opens full breakdown bottom sheet without any close 'X' icon
-    await tester.tap(find.byKey(const Key('home.cadenceStrip')));
-    await settle(tester);
-    expect(find.byKey(const Key('home.platformBreakdownSheet')), findsOneWidget);
-    expect(find.text('Workspace Activity & Delivery'), findsOneWidget);
-    expect(find.text('Publishing & Queue'), findsOneWidget);
-    expect(find.text('AI Studio & Engines'), findsOneWidget);
-    final sheetScroll = find.descendant(
-      of: find.byKey(const Key('home.platformBreakdownSheet')),
-      matching: find.byType(Scrollable),
-    );
-    await tester.scrollUntilVisible(find.text('Engage Rules & Leads'), 200, scrollable: sheetScroll);
-    expect(find.text('Engage Rules & Leads'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Cloud Library & Intelligence'), 200, scrollable: sheetScroll);
-    expect(find.text('Cloud Library & Intelligence'), findsOneWidget);
-    expect(find.byIcon(Icons.close), findsNothing);
-    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    // Workspace Activity & Delivery strip & bottom sheet completely removed
+    expect(find.byKey(const Key('home.cadenceStrip')), findsNothing);
+    expect(find.byKey(const Key('home.platformBreakdownSheet')), findsNothing);
   });
 }

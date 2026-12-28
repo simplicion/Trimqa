@@ -681,9 +681,19 @@ final filteredVaultItemsProvider = Provider<List<VaultItem>>((ref) {
   final typeFilter = ref.watch(vaultTypeFilterProvider);
 
   return items.where((item) {
-    // If inside a folder and no search query active, restrict to this folder
+    // Type filter
+    if (typeFilter == 'folder') return false;
+    if (typeFilter != 'all') {
+      if (typeFilter == 'video' && item.type != VaultItemType.video) return false;
+      if (typeFilter == 'audio' && item.type != VaultItemType.audio) return false;
+      if (typeFilter == 'image' && item.type != VaultItemType.image) return false;
+      if (typeFilter == 'note' && item.type != VaultItemType.note) return false;
+      if (typeFilter == 'document' && item.type != VaultItemType.document) return false;
+    }
+
+    // Without an active search query, strictly scope to current folder OR unfiled root items (folderId == null).
     if (search.isEmpty) {
-      if (activeFolderId != null && item.folderId != activeFolderId) {
+      if ((item.folderId ?? '') != (activeFolderId ?? '')) {
         return false;
       }
     } else {
@@ -692,15 +702,6 @@ final filteredVaultItemsProvider = Provider<List<VaultItem>>((ref) {
           (item.noteContent?.toLowerCase().contains(search) ?? false) ||
           item.tags.any((t) => t.toLowerCase().contains(search));
       if (!matchesSearch) return false;
-    }
-
-    // Type filter
-    if (typeFilter != 'all') {
-      if (typeFilter == 'video' && item.type != VaultItemType.video) return false;
-      if (typeFilter == 'audio' && item.type != VaultItemType.audio) return false;
-      if (typeFilter == 'image' && item.type != VaultItemType.image) return false;
-      if (typeFilter == 'note' && item.type != VaultItemType.note) return false;
-      if (typeFilter == 'document' && item.type != VaultItemType.document) return false;
     }
 
     return true;

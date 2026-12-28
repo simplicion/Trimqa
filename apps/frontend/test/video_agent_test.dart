@@ -348,11 +348,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('AI 2D Studio'), findsOneWidget);
-      expect(find.text('AI Credits'), findsOneWidget);
-      expect(find.text('Usage Statistics'), findsOneWidget);
-      expect(find.text('Videos Created'), findsOneWidget);
+      expect(find.byKey(const Key('videoAgentSettings.summaryCard')), findsOneWidget);
+      expect(find.textContaining('AI Credits'), findsOneWidget);
+      expect(find.text('Videos'), findsOneWidget);
+      expect(find.text('Runs'), findsOneWidget);
       expect(find.text('4'), findsOneWidget);
-      expect(find.text('Editing Style'), findsOneWidget);
+      expect(find.text('Editing Style'), findsNothing);
+      expect(find.byKey(const Key('videoAgentSettings.searchInput')), findsOneWidget);
+      expect(find.byKey(const Key('videoAgentSettings.dateFilterBtn')), findsOneWidget);
       expect(find.textContaining('AES-256-GCM'), findsNothing);
       expect(find.textContaining('Current Provider'), findsNothing);
       expect(find.textContaining('Unavailable'), findsNothing);

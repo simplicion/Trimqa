@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:video_player/video_player.dart';
 
 import '../../core/native_engine/device_media_handoff_service.dart';
 import '../../core/providers.dart';
@@ -21,6 +20,7 @@ import '../studio/teleprompter_setup_sheet.dart';
 import '../studio/video_thumbnails.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
+import '../shared_content/content_viewer_sheet.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
 
@@ -180,8 +180,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           children: [
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            leading: const Icon(Icons.folder_off_rounded, color: Colors.white70),
-            title: const Text('No folder'),
+            leading: Icon(Icons.home_outlined, color: AppTheme.textPrimary),
+            title: const Text('Main Library (Root)'),
+            subtitle: const Text('Move out of folder onto main Library screen', style: TextStyle(fontSize: 11.5)),
             selected: item.folderId == null,
             selectedTileColor: AppTheme.primary.withValues(alpha: 0.15),
             onTap: () => Navigator.pop(ctx, ''),
@@ -633,11 +634,48 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     }
   }
 
+  bool _isCarouselFolder(VaultFolder folder, List<VaultItem> allItems) {
+    final isCar = folder.kind == 'carousel' || folder.name.startsWith('Carousel - ');
+    if (!isCar) return false;
+    return allItems.any((it) => it.folderId == folder.id && it.type == VaultItemType.image);
+  }
+
   void _showMediaPreviewModal(BuildContext context, VaultItem item) {
-    showDialog<void>(
-      context: context,
-      useRootNavigator: true,
-      builder: (_) => _LibraryMediaPreviewDialog(item: item),
+    final pid = ref.read(activeProjectIdProvider) ?? '';
+    final allFolders = ref.read(vaultFoldersProvider).valueOrNull ?? const <VaultFolder>[];
+    final allItems = ref.read(vaultItemsProvider).valueOrNull ?? const <VaultItem>[];
+    final folder = item.folderId == null
+        ? null
+        : allFolders.where((f) => f.id == item.folderId).firstOrNull;
+    if (folder != null && _isCarouselFolder(folder, allItems) && item.type == VaultItemType.image) {
+      final folderItems = allItems.where((it) => it.folderId == folder.id).toList();
+      final slides = folderItems.where((it) => it.type == VaultItemType.image).toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
+      final idx = slides.indexWhere((it) => it.id == item.id);
+      showContentViewerSheet(
+        context,
+        target: ContentViewerTarget.libraryCarouselFolder(
+          projectId: pid,
+          folder: folder,
+          items: folderItems,
+          initialIndex: idx < 0 ? 0 : idx,
+          onViewRawFiles: () => _openFolderFullScreen(context, ref, folder),
+        ),
+      );
+      return;
+    }
+
+    showContentViewerSheet(
+      context,
+      target: ContentViewerTarget.vaultItem(
+        projectId: pid,
+        item: item,
+        onEditInStudio: (item.type == VaultItemType.video || item.type == VaultItemType.audio) && item.isProcessedReady
+            ? () => _openItemInStudio(context, ref, item)
+            : null,
+        onShare: item.isProcessedReady ? () => _shareProcessedItem(context, item) : null,
+        onRename: () => _showRenameItemDialog(context, ref, item),
+      ),
     );
   }
 
@@ -779,21 +817,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     return Scaffold(
       appBar: workspaceAppBar(context, ref),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'library.vault.fab',
-        elevation: 0,
-        highlightElevation: 0,
-        focusElevation: 0,
-        hoverElevation: 0,
-        icon: const Icon(Icons.add_rounded, size: 20),
-        label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-        backgroundColor: AppTheme.primary,
-        foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: 72),
+        child: FloatingActionButton.extended(
+          heroTag: 'library.vault.fab',
+          elevation: 0,
+          highlightElevation: 0,
+          focusElevation: 0,
+          hoverElevation: 0,
+          icon: const Icon(Icons.add_rounded, size: 20),
+          label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+          backgroundColor: AppTheme.primary,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          onPressed: () => showVaultActionSheet(context, ref),
         ),
-        onPressed: () => showVaultActionSheet(context, ref),
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -977,6 +1018,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                   _selectedFolderIds.add(folder.id);
                                 }
                               });
+                            } else if (_isCarouselFolder(folder, allItems)) {
+                              final folderItems = allItems.where((it) => it.folderId == folder.id).toList();
+                              showContentViewerSheet(
+                                context,
+                                target: ContentViewerTarget.libraryCarouselFolder(
+                                  projectId: ref.read(activeProjectIdProvider) ?? '',
+                                  folder: folder,
+                                  items: folderItems,
+                                  onViewRawFiles: () => _openFolderFullScreen(context, ref, folder),
+                                ),
+                              );
                             } else {
                               _openFolderFullScreen(context, ref, folder);
                             }
@@ -991,8 +1043,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ],
 
-            // ── Loose Files Section ──
-            if (items.isNotEmpty || folders.isNotEmpty)
+            // ── Loose Root Files Section (strictly unfiled items; folder files stay inside folders) ──
+            if (items.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.md, AppSpacing.md, 4),
@@ -1723,184 +1775,86 @@ class _FolderCard extends StatelessWidget {
 
     return Material(
       color: selected ? AppTheme.primary.withValues(alpha: 0.08) : AppTheme.surface,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: selected ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.border,
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  if (selecting) ...[
-                    Icon(
-                      selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                      color: selected ? activeBlue : AppTheme.textMuted,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Container(
-                    width: 48,
-                    height: 48,
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
-                    ),
-                    child: (folder.coverImageUrl != null && folder.coverImageUrl!.isNotEmpty)
-                        ? Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Image.network(
-                                folder.coverImageUrl!,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Icon(
-                                  folder.isProtected ? Icons.lock_rounded : Icons.folder_rounded,
-                                  color: activeBlue,
-                                  size: 22,
-                                ),
-                              ),
-                              Positioned(
-                                right: 2,
-                                bottom: 2,
-                                child: Container(
-                                  padding: const EdgeInsets.all(2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.65),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: const Icon(Icons.folder_rounded, size: 11, color: Colors.white),
-                                ),
-                              ),
-                            ],
-                          )
-                        : Icon(
-                            folder.isProtected ? Icons.lock_rounded : Icons.folder_rounded,
-                            color: activeBlue,
-                            size: 22,
-                          ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                folder.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14,
-                                  color: AppTheme.textPrimary,
-                                ),
-                              ),
-                            ),
-                            if (folder.isProtected) ...[
-                              const SizedBox(width: 6),
-                              Icon(Icons.lock_outline_rounded, size: 13, color: AppTheme.textMuted),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          folder.isProtected
-                              ? 'Protected references used by templates & styles'
-                              : auditLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
-                        ),
-                      ],
+              if (selecting) ...[
+                Icon(
+                  selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                  color: selected ? activeBlue : AppTheme.textMuted,
+                  size: 19,
+                ),
+                const SizedBox(width: 9),
+              ],
+              if (folder.coverImageUrl != null && folder.coverImageUrl!.isNotEmpty)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 34,
+                    height: 34,
+                    child: Image.network(
+                      folder.coverImageUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Icon(
+                        Icons.folder_rounded,
+                        color: activeBlue,
+                        size: 26,
+                      ),
                     ),
                   ),
-                  _CountBadge(count: counts.total),
-                  const SizedBox(width: 6),
-                  Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
-                ],
-              ),
-              const SizedBox(height: 10),
-              SingleChildScrollView(
-                key: const Key('library.folderTypeStatsRow'),
-                scrollDirection: Axis.horizontal,
-                child: Row(
+                )
+              else
+                Icon(
+                  folder.isProtected ? Icons.folder_special_rounded : Icons.folder_rounded,
+                  color: activeBlue,
+                  size: 26,
+                ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _FolderTypeStat(icon: Icons.videocam_outlined, label: 'Videos', count: counts.videos),
-                    const SizedBox(width: 6),
-                    _FolderTypeStat(icon: Icons.description_outlined, label: 'Scripts', count: counts.scripts),
-                    const SizedBox(width: 6),
-                    _FolderTypeStat(icon: Icons.sticky_note_2_outlined, label: 'Notes', count: counts.notes),
-                    const SizedBox(width: 6),
-                    _FolderTypeStat(icon: Icons.audiotrack_outlined, label: 'Audios', count: counts.audios),
-                    const SizedBox(width: 6),
-                    _FolderTypeStat(icon: Icons.image_outlined, label: 'Images', count: counts.images),
-                    const SizedBox(width: 6),
-                    _FolderTypeStat(icon: Icons.article_outlined, label: 'Documents', count: counts.documents),
+                    Text(
+                      folder.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      folder.isProtected
+                          ? 'Protected references used by templates & styles'
+                          : auditLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                    ),
                   ],
                 ),
               ),
+              const SizedBox(width: 6),
+              _CountBadge(count: counts.total),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _FolderTypeStat extends StatelessWidget {
-  const _FolderTypeStat({
-    required this.icon,
-    required this.label,
-    required this.count,
-  });
-
-  final IconData icon;
-  final String label;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = count > 0;
-    final isLight = Theme.of(context).brightness == Brightness.light;
-    final activeBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: active ? AppTheme.surfaceElevated : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: active ? AppTheme.border : AppTheme.borderSubtle,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: active ? activeBlue : AppTheme.textMuted),
-          const SizedBox(width: 4),
-          Text(
-            '$count $label',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              color: active ? AppTheme.textPrimary : AppTheme.textMuted,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -2349,137 +2303,7 @@ class _LibraryProcessedSizeSummaryCard extends StatelessWidget {
   }
 }
 
-class _LibraryMediaPreviewDialog extends StatefulWidget {
-  const _LibraryMediaPreviewDialog({required this.item});
 
-  final VaultItem item;
-
-  @override
-  State<_LibraryMediaPreviewDialog> createState() => _LibraryMediaPreviewDialogState();
-}
-
-class _LibraryMediaPreviewDialogState extends State<_LibraryMediaPreviewDialog> {
-  VideoPlayerController? _controller;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _init();
-  }
-
-  Future<void> _init() async {
-    if (widget.item.type == VaultItemType.image) return;
-    try {
-      final url = widget.item.preferredPlaybackUrl ?? '';
-      final local = widget.item.localPath ?? '';
-      final VideoPlayerController ctl;
-      if (url.isNotEmpty) {
-        ctl = VideoPlayerController.networkUrl(Uri.parse(url));
-      } else if (!kIsWeb && local.isNotEmpty && File(local).existsSync()) {
-        ctl = VideoPlayerController.file(File(local));
-      } else {
-        setState(() => _error = 'Media stream URL not ready yet.');
-        return;
-      }
-      _controller = ctl;
-      await ctl.initialize();
-      await ctl.play();
-      if (mounted) setState(() {});
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Preview error: $e');
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final imgUrl = widget.item.thumbnailUrl ?? widget.item.r2Url;
-    return Dialog(
-      insetPadding: const EdgeInsets.all(16),
-      backgroundColor: AppTheme.surfaceElevated,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    widget.item.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppTheme.textPrimary),
-                  ),
-                ),
-                IconButton(
-                  icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (widget.item.type == VaultItemType.image)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 380),
-                  child: imgUrl != null && imgUrl.isNotEmpty
-                      ? Image.network(imgUrl, fit: BoxFit.contain)
-                      : const SizedBox(height: 160, child: Center(child: Icon(Icons.image_outlined, size: 42))),
-                ),
-              )
-            else if (_error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 28),
-                child: Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: AppTheme.error)),
-              )
-            else if (_controller == null || !_controller!.value.isInitialized)
-              const SizedBox(
-                height: 220,
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else ...[
-              AspectRatio(
-                aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: VideoPlayer(_controller!),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton.filledTonal(
-                    onPressed: () {
-                      setState(() {
-                        if (_controller!.value.isPlaying) {
-                          _controller!.pause();
-                        } else {
-                          _controller!.play();
-                        }
-                      });
-                    },
-                    icon: Icon(_controller!.value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 class _RenameFileDialog extends StatefulWidget {
   const _RenameFileDialog({required this.initialName});

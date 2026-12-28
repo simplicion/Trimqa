@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'render_job_status_card.dart';
+import 'render_search_filter_bar.dart';
 import 'revise_video_sheet.dart';
 import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
@@ -23,10 +24,14 @@ class RenderJobsSection extends ConsumerStatefulWidget {
 class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
   Timer? _pollTimer;
   final Set<String> _dismissedFailedIds = <String>{};
+  final TextEditingController _searchCtl = TextEditingController();
+  String _searchQuery = '';
+  RenderDateFilter _dateFilter = const RenderDateFilter();
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _searchCtl.dispose();
     super.dispose();
   }
 
@@ -54,21 +59,31 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
     });
 
     final now = DateTime.now();
-    final activeJobs = jobs.where((j) => j.isActive).toList();
+    final activeJobs = jobs
+        .where((j) => j.isActive && matchesRenderSearchAndDate(j, _searchQuery, _dateFilter))
+        .toList();
     // Keep recent failed / quota-paused renders visible on Studio (up to 48h or until dismissed)
     // so mid-render timeouts or quota drops never silently vanish from the screen.
     final recentFailed = jobs
         .where((j) {
           if (!j.isFailed || _dismissedFailedIds.contains(j.id)) return false;
+          if (!matchesRenderSearchAndDate(j, _searchQuery, _dateFilter)) return false;
           final refTime = j.completedAt ?? j.updatedAt ?? j.queuedAt;
           if (refTime == null) return true;
           return now.difference(refTime).inHours <= 48;
         })
         .take(3)
         .toList();
-    final recentCompleted = jobs.where((j) => j.isCompleted && j.outputVideoUrl != null).take(5).toList();
+    final recentCompleted = jobs
+        .where((j) =>
+            j.isCompleted &&
+            j.outputVideoUrl != null &&
+            matchesRenderSearchAndDate(j, _searchQuery, _dateFilter))
+        .take(5)
+        .toList();
     final visible = [...activeJobs, ...recentFailed, ...recentCompleted];
-    if (visible.isEmpty) {
+    final hasAnyJobs = jobs.any((j) => j.isActive || j.isFailed || (j.isCompleted && j.outputVideoUrl != null));
+    if (!hasAnyJobs) {
       return const SizedBox.shrink();
     }
 
@@ -97,8 +112,31 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
             ),
           ],
         ),
-        const SizedBox(height: 4),
-        for (final job in visible) ...[
+        const SizedBox(height: 6),
+        RenderSearchFilterBar(
+          searchKey: const Key('studio.rendersSearchInput'),
+          filterKey: const Key('studio.rendersDateFilterBtn'),
+          controller: _searchCtl,
+          searchQuery: _searchQuery,
+          dateFilter: _dateFilter,
+          onSearchChanged: (v) => setState(() => _searchQuery = v),
+          onClearSearch: () {
+            _searchCtl.clear();
+            setState(() => _searchQuery = '');
+          },
+          onDateFilterChanged: (f) => setState(() => _dateFilter = f),
+        ),
+        const SizedBox(height: 8),
+        if (visible.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Text(
+              'No renders match the current search or date filter.',
+              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+            ),
+          )
+        else
+          for (final job in visible) ...[
           RenderJobStatusCard(
             job: job,
             onCancel: job.isActive ? () => confirmAndCancelVideoJobOptimistically(context, ref, job) : null,

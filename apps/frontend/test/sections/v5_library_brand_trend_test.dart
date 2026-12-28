@@ -24,7 +24,9 @@ void main() {
           );
       await settle(tester);
 
-      // Long press the script and choose Shoot with Teleprompter
+      // Open the folder first (items in folders stay strictly inside folders) and long-press script
+      await tester.tap(find.text('Hook Ideas'));
+      await settle(tester);
       await tester.longPress(find.text('Original Hook'));
       await settle(tester);
       expect(find.text('Edit in Studio'), findsNothing); // script notes never show Edit in Studio

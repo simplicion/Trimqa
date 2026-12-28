@@ -505,7 +505,8 @@ void main() {
 
     expect(find.text('Required Assets'), findsOneWidget);
     expect(find.text('Carousel - 2026-12-28 21:00'), findsOneWidget);
-    expect(find.byIcon(Icons.lock_outline_rounded), findsAtLeastNWidgets(1));
+    expect(find.byIcon(Icons.folder_special_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
   });
 }
 

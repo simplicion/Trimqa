@@ -414,12 +414,23 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
         LinearProgressIndicator(value: val, minHeight: 6),
         const SizedBox(height: 12),
         Text(
-          'Runs on Trimqa cloud worker — your 2x PNG slides & LinkedIn vector PDF will save here even if you switch tabs.',
+          'Runs on Trimqa cloud worker — live progress appears in Content & Live Tasks, and final slides auto-save to Library.',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 16),
         FilledButton.tonalIcon(
+          key: const Key('carouselSheet.trackInContentBtn'),
+          onPressed: () {
+            final router = GoRouter.maybeOf(context);
+            Navigator.of(context).pop();
+            router?.push('/projects/${widget.projectId}/content');
+          },
+          icon: const Icon(Icons.article_rounded, size: 18),
+          label: const Text('Run in Background · Track in Content'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
           key: const Key('carouselSheet.trackInLibraryBtn'),
           onPressed: () {
             final router = GoRouter.maybeOf(context);
@@ -433,12 +444,12 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
             );
             messenger?.showSnackBar(
               const SnackBar(
-                content: Text('Designing carousel in background — slides will appear in Library.'),
+                content: Text('Designing carousel in background — slides will appear in Library & Content.'),
               ),
             );
           },
           icon: const Icon(Icons.folder_open_rounded, size: 18),
-          label: const Text('Continue in Background · Open Library'),
+          label: const Text('Open Library'),
         ),
       ]),
     );

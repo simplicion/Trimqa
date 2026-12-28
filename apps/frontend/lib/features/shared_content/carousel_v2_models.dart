@@ -252,11 +252,16 @@ class CarouselRenderSessionV2 {
     required this.provider,
     required this.format,
     required this.slideCount,
+    this.topicOrPrompt = '',
     this.templateId,
+    this.pieceId,
+    this.postId,
     this.slideUrls = const [],
     this.pdfUrl,
     this.libraryFolderId,
     this.errorMessage,
+    this.createdAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -267,17 +272,28 @@ class CarouselRenderSessionV2 {
   final String provider;
   final String format;
   final int slideCount;
+  final String topicOrPrompt;
   final String? templateId;
+  final String? pieceId;
+  final String? postId;
   final List<String> slideUrls;
   final String? pdfUrl;
   final String? libraryFolderId;
   final String? errorMessage;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   bool get isCompleted => status == 'completed';
   bool get isFailed => status == 'failed';
   bool get isFinished => isCompleted || isFailed;
+  bool get isActive => !isFinished;
 
   factory CarouselRenderSessionV2.fromJson(Map<String, dynamic> j) {
+    DateTime? parseDt(Object? raw) {
+      final s = raw?.toString();
+      return (s == null || s.isEmpty) ? null : DateTime.tryParse(s);
+    }
+
     return CarouselRenderSessionV2(
       id: (j['id'] ?? '').toString(),
       kind: (j['kind'] ?? 'render_carousel').toString(),
@@ -287,13 +303,18 @@ class CarouselRenderSessionV2 {
       provider: (j['provider'] ?? 'ANTIGRAVITY').toString(),
       format: (j['format'] ?? 'portrait').toString(),
       slideCount: (j['slideCount'] is num) ? (j['slideCount'] as num).toInt() : 6,
+      topicOrPrompt: (j['topicOrPrompt'] ?? '').toString(),
       templateId: j['templateId']?.toString(),
+      pieceId: j['pieceId']?.toString(),
+      postId: j['postId']?.toString(),
       slideUrls: j['slideUrlsJson'] is List
           ? (j['slideUrlsJson'] as List).map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
           : const [],
       pdfUrl: j['pdfUrl']?.toString(),
       libraryFolderId: j['libraryFolderId']?.toString(),
       errorMessage: j['errorMessage']?.toString(),
+      createdAt: parseDt(j['createdAt']),
+      updatedAt: parseDt(j['updatedAt']),
     );
   }
 }

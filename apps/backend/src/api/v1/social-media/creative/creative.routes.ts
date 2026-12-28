@@ -601,7 +601,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
         const sessions = await db.carouselRenderSession?.findMany?.({
             where: { userId: ctx.userId, projectId: ctx.projectId },
             orderBy: { createdAt: 'desc' },
-            take: 25,
+            take: 50,
         });
         res.json({ success: true, sessions: sessions || [] });
     }));

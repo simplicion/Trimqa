@@ -216,4 +216,49 @@ void main() {
     expect(find.text('Published live to Instagram, LinkedIn.'), findsOneWidget);
     expect(find.text('Mark read'), findsOneWidget);
   });
+
+  testWidgets('ActiveTasksSheet renders Live Tasks section strictly above Notifications', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeTasksProvider.overrideWith((ref) {
+            final notifier = ActiveTasksNotifier();
+            notifier.upsert(
+              ActiveTaskItem(
+                id: 'job_live_1',
+                kind: 'video_export',
+                title: 'Rendering Promo Reel',
+                stage: 'Encoding frames',
+                progress: 42,
+                status: ActiveTaskStatus.running,
+                updatedAt: DateTime(2026, 12, 23, 10),
+              ),
+            );
+            return notifier;
+          }),
+          serverNotificationsProvider.overrideWith((ref) => [
+                ServerNotificationItem(
+                  id: 'n_below',
+                  type: 'auto_post_published',
+                  title: 'Published Earlier Post',
+                  message: 'Done on Instagram.',
+                  isRead: false,
+                  createdAt: DateTime(2026, 12, 23, 10),
+                ),
+              ]),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(body: ActiveTasksSheet()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final liveHeader = find.text('Live Tasks');
+    final notifHeader = find.text('Notifications');
+    expect(liveHeader, findsOneWidget);
+    expect(notifHeader, findsOneWidget);
+    expect(tester.getTopLeft(liveHeader).dy, lessThan(tester.getTopLeft(notifHeader).dy));
+  });
 }

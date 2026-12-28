@@ -73,10 +73,11 @@ void main() {
     await pumpApp(tester, b, location: '/home', size: const Size(320, 640));
     await settle(tester);
     expect(find.byKey(const Key('calendarDay.15')), findsOneWidget);
-    await tapVisible(tester, find.byKey(const Key('homeCalendar.selectDatesBtn')));
+    await tester.ensureVisible(find.byKey(const Key('calendarDay.15')));
     await settle(tester);
-    await tapVisible(tester, find.byKey(const Key('calendarDay.15')));
+    await tester.longPress(find.byKey(const Key('calendarDay.15')));
     await settle(tester);
+    expect(find.byKey(const Key('homeCalendar.selectionBar')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

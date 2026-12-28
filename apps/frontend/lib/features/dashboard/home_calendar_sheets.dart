@@ -655,37 +655,37 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const AppSheetGrabHandle(),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
                       color: AppTheme.primary.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(9),
                       border: Border.all(color: AppTheme.primary.withValues(alpha: 0.28)),
                     ),
-                    child: Icon(Icons.event_note_rounded, color: AppTheme.accent, size: 19),
+                    child: Icon(Icons.event_note_rounded, color: AppTheme.accent, size: 17),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           DateFormat('EEE, d MMM yyyy').format(widget.day),
-                          style: AppTextStyles.sheetTitle(AppTheme.textPrimary).copyWith(fontSize: 16),
+                          style: AppTextStyles.sheetTitle(AppTheme.textPrimary).copyWith(fontSize: 15),
                         ),
                         Text(
                           '$upcomingCount upcoming · $plannedCount planned',
-                          style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
                         ),
                       ],
                     ),
@@ -748,13 +748,13 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
                     ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 9),
               // 2-Tab Toggle: Upcoming (default) | Content Calendar
               Container(
-                padding: const EdgeInsets.all(4),
+                padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   color: AppTheme.surfaceElevated,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: AppTheme.border),
                 ),
                 child: Row(
@@ -767,7 +767,7 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
                         onTap: () => setState(() => _selectedTab = 0),
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 3),
                     Expanded(
                       child: _SheetTabButton(
                         key: const Key('daySheet.tab.calendar'),
@@ -779,7 +779,7 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               if (_selectedTab == 0 && dayActive.any((a) => a.isFailed)) ...[
                 Material(
                   key: const Key('daySheet.failedBanner'),
@@ -1038,7 +1038,7 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
             autoOverview: autoOverview,
             onCreate2dForPiece: (p) => widget.onCreate2dForPiece(cal, p),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 7),
         ],
       ],
     );
@@ -1063,10 +1063,10 @@ class _SheetTabButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
         decoration: BoxDecoration(
           color: selected ? AppTheme.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: BorderRadius.circular(8),
         ),
         child: Center(
           child: Text(
@@ -1074,7 +1074,7 @@ class _SheetTabButton extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
               color: selected ? Colors.white : AppTheme.textSecondary,
             ),
@@ -1110,17 +1110,17 @@ class DayPostTile extends StatelessWidget {
     final formatColor = scheduledPostFormatColor(post);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 6),
       child: Material(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         child: InkWell(
           onTap: onOpenPost,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
           child: Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: AppTheme.border),
             ),
             child: Column(
@@ -1129,8 +1129,8 @@ class DayPostTile extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      width: 3.5,
-                      height: 32,
+                      width: 3,
+                      height: 28,
                       decoration: BoxDecoration(
                         color: formatColor,
                         borderRadius: BorderRadius.circular(2),
@@ -1139,7 +1139,7 @@ class DayPostTile extends StatelessWidget {
                             : null,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 9),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1148,22 +1148,22 @@ class DayPostTile extends StatelessWidget {
                             post.displayTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 2),
                           Row(
                             children: [
                               for (final p in post.platforms.take(3))
                                 Padding(
                                   padding: const EdgeInsets.only(right: 4),
-                                  child: Icon(p.icon, size: 13, color: p.color),
+                                  child: Icon(p.icon, size: 12, color: p.color),
                                 ),
                               Flexible(
                                 child: Text(
                                   '${post.status.label}${timeStr.isNotEmpty ? ' · $timeStr' : ''}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
                                 ),
                               ),
                             ],

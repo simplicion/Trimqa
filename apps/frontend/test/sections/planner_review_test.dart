@@ -57,7 +57,8 @@ void main() {
       expect(find.text('Upcoming & planned content'), findsOneWidget);
       expect(find.byKey(const Key('homeCalendar.menu')), findsOneWidget);
       expect(find.byTooltip('Add post / carousel / video'), findsNothing);
-      expect(find.byKey(const Key('homeCalendar.selectDatesBtn')), findsOneWidget);
+      expect(find.byKey(const Key('homeCalendar.selectDatesBtn')), findsNothing);
+      expect(find.byKey(const Key('homeCalendar.holdHintStrip')), findsOneWidget);
     });
 
     appTest('date tap opens 2-tab Bottom Sheet defaulting to Upcoming and toggling to Content Calendar', (tester) async {
@@ -120,7 +121,16 @@ void main() {
     });
 
     appTest('multi-date Select Dates -> Select All opens creative Bottom Sheet & supports bulk Delete', (tester) async {
+      final now = DateTime.now();
+      final scheduledIso =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-02';
       final b = seededBackend()
+        ..json('GET', '$sm/content-calendar/:id', {
+          'calendar': calendarJson(),
+          'pieces': [
+            {...pieceJson(), 'dateScheduled': scheduledIso},
+          ],
+        })
         ..json('POST', '$sm/content-calendar/cal1/pieces/bulk-delete', {
           'deletedCount': 1,
           'deletedIds': ['piece1'],
@@ -130,10 +140,14 @@ void main() {
       await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
       await settle(tester);
 
-      await tapVisible(tester, find.byKey(const Key('homeCalendar.selectDatesBtn')));
+      // Hold any date with content to enter selection mode & select it, then tap All -> creative Bottom Sheet
+      await tester.ensureVisible(find.byKey(const Key('calendarDay.2')));
+      await settle(tester);
+      await tester.longPress(find.byKey(const Key('calendarDay.2')));
       await settle(tester);
 
       expect(find.byKey(const Key('homeCalendar.selectionBar')), findsOneWidget);
+      expect(find.byKey(const Key('homeCalendar.manageSelectionBtn')), findsOneWidget);
       await tapVisible(tester, find.byKey(const Key('homeCalendar.selectAllBtn')));
       await settle(tester);
 

@@ -537,6 +537,18 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                         activeCalendar: activeCalendar,
                       );
                     },
+                    onLongPressDay: (date, dayPieces) {
+                      if (dayPieces.isEmpty) {
+                        showInfo(context, 'No planned calendar items on ${fmtDate(date)}');
+                        return;
+                      }
+                      setState(() {
+                        _selectDatesMode = true;
+                        for (final p in dayPieces) {
+                          if (p.id.isNotEmpty) _selectedPieceIds.add(p.id);
+                        }
+                      });
+                    },
                   );
                 },
               ),
@@ -677,30 +689,31 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
       final selectedCount = activeCalendar.pieces.where((p) => _selectedPieceIds.contains(p.id)).length;
       return Container(
         key: const Key('homeCalendar.selectionBar'),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: kCalendarAiBlue.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(11),
           border: Border.all(color: kCalendarAiBlue.withValues(alpha: 0.4)),
         ),
-        child: Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        child: Row(
           children: [
-            Text(
-              selectedCount == 0
-                  ? 'Tap dates on calendar'
-                  : '$selectedCount selected',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+            const Icon(Icons.auto_awesome_rounded, size: 15, color: kCalendarAiBlue),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                selectedCount == 0 ? 'Hold or tap dates' : '$selectedCount selected',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+              ),
             ),
             TextButton(
               key: const Key('homeCalendar.selectAllBtn'),
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
               ),
               onPressed: () {
                 setState(() {
@@ -710,30 +723,41 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                 });
                 _openSelectionManagerSheet(activeCalendar, autoOverview);
               },
-              child: const Text('Select All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+              child: const Text('All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
             ),
-            if (selectedCount > 0)
+            if (selectedCount > 0) ...[
+              const SizedBox(width: 3),
               FilledButton(
                 key: const Key('homeCalendar.manageSelectionBtn'),
                 style: FilledButton.styleFrom(
                   backgroundColor: kCalendarAiBlue,
                   foregroundColor: Colors.white,
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 ),
                 onPressed: () => _openSelectionManagerSheet(activeCalendar, autoOverview),
-                child: Text('Actions ($selectedCount)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                child: Text('Actions ($selectedCount)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
               ),
-            TextButton(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            ],
+            const SizedBox(width: 2),
+            IconButton(
+              key: const Key('homeCalendar.exitSelectionBtn'),
+              visualDensity: VisualDensity.compact,
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(26, 26),
+                padding: EdgeInsets.zero,
               ),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+              tooltip: 'Done selecting',
+              icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textSecondary),
               onPressed: () => setState(() {
                 _selectDatesMode = false;
                 _selectedPieceIds.clear();
               }),
-              child: const Text('Done', style: TextStyle(fontSize: 11.5)),
             ),
           ],
         ),
@@ -741,80 +765,39 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      key: const Key('homeCalendar.holdHintStrip'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: AppTheme.surfaceElevated,
         borderRadius: BorderRadius.circular(11),
         border: Border.all(color: AppTheme.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: kCalendarAiBlue.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(Icons.auto_awesome_rounded, color: kCalendarAiBlue, size: 15),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'AI Auto Post',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-                    ),
-                    Text(
-                      activeAutomationsCount == 0
-                          ? 'Pick dates to automate creation & publishing'
-                          : '$activeAutomationsCount automated · $postedAutoCount posted',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          const Icon(Icons.auto_awesome_rounded, color: kCalendarAiBlue, size: 15),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              activeAutomationsCount == 0
+                  ? 'AI Auto Post · Hold to select'
+                  : 'AI Auto Post · $activeAutomationsCount active · Hold to select',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: AppTheme.textPrimary),
+            ),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              if (activeAutomationsCount > 0 && autoOverview != null)
-                OutlinedButton.icon(
-                  key: const Key('homeCalendar.overviewBtn'),
-                  onPressed: () => showCalendarAutomationOverviewSheet(context, activeCalendar, autoOverview),
-                  icon: const Icon(Icons.insights_rounded, size: 14),
-                  label: const Text('Overview', style: TextStyle(fontSize: 11.5)),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  ),
-                ),
-              ElevatedButton.icon(
-                key: const Key('homeCalendar.selectDatesBtn'),
-                onPressed: () => setState(() => _selectDatesMode = true),
-                icon: const Icon(Icons.date_range_rounded, size: 14),
-                label: const Text('Select Dates', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  foregroundColor: Colors.white,
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                ),
+          if (activeAutomationsCount > 0 && autoOverview != null)
+            TextButton(
+              key: const Key('homeCalendar.overviewBtn'),
+              onPressed: () => showCalendarAutomationOverviewSheet(context, activeCalendar, autoOverview),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               ),
-            ],
-          ),
+              child: const Text('Overview', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+            ),
         ],
       ),
     );
@@ -899,14 +882,7 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     if (!outerContext.mounted) return;
     final folderNames = {for (final f in allFolders) f.id: f.name};
 
-    final pieceIdsOnDay = {
-      for (final p in dayPosts)
-        if (p.calendarPieceId != null && p.calendarPieceId!.isNotEmpty) p.calendarPieceId!,
-    };
-    final dayVaultItems = allVaultItems.where((it) {
-      if (it.pieceId != null && pieceIdsOnDay.contains(it.pieceId)) return true;
-      return DateUtils.isSameDay(it.updatedAt, day) || DateUtils.isSameDay(it.createdAt, day);
-    }).toList();
+    final dayVaultItems = const <VaultItem>[];
 
     final loadedCalendars = ref.read(calendarsProvider).valueOrNull ?? const <ContentCalendar>[];
     final seenPieceIds = <String>{};
@@ -1021,6 +997,7 @@ class _SplitHomeMonthGrid extends StatelessWidget {
     required this.selectDatesMode,
     required this.selectedPieceIds,
     required this.onTapDay,
+    this.onLongPressDay,
   });
 
   final DateTime month;
@@ -1031,6 +1008,7 @@ class _SplitHomeMonthGrid extends StatelessWidget {
   final bool selectDatesMode;
   final Set<String> selectedPieceIds;
   final void Function(DateTime date, List<CalendarPiece> dayPieces) onTapDay;
+  final void Function(DateTime date, List<CalendarPiece> dayPieces)? onLongPressDay;
 
   static const double _cellAspectRatio = 0.68;
   static const double _gridSpacing = 3;
@@ -1106,6 +1084,7 @@ class _SplitHomeMonthGrid extends StatelessWidget {
                 key: Key('calendarDay.$dayNum'),
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => onTapDay(date, dayPieces),
+                onLongPress: onLongPressDay == null ? null : () => onLongPressDay!(date, dayPieces),
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 3),
                   decoration: BoxDecoration(

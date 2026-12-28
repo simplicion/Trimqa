@@ -120,10 +120,10 @@ void main() {
     expect(find.byIcon(Icons.checklist_rounded), findsNothing);
     expect(find.byKey(const Key('content.searchInput')), findsOneWidget);
     expect(find.text('Publishing (0)'), findsNothing);
-    expect(find.text('All'), findsOneWidget);
-    expect(find.text('Published'), findsOneWidget);
+    expect(find.text('All (2)'), findsOneWidget);
+    expect(find.byKey(const Key('content.filter.draft')), findsOneWidget);
 
-    await tester.tap(find.text('All'));
+    await tester.tap(find.byKey(const Key('content.filter.all')));
     await settle(tester);
     expect(find.text('Launch teaser'), findsOneWidget);
     expect(find.text('Product reveal'), findsOneWidget);
