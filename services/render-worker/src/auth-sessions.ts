@@ -153,7 +153,7 @@ while True:
 const CLAUDE_PTY_BRIDGE_PY = buildPtyBridgePy(['claude', 'setup-token']);
 const DEVIN_PTY_BRIDGE_PY = buildPtyBridgePy(['devin', 'auth', 'login', '--force-manual-token-flow']);
 const CODEX_PTY_BRIDGE_PY = buildPtyBridgePy(['codex', 'login', '--device-auth']);
-const KILO_PTY_BRIDGE_PY = buildPtyBridgePy(['kilo', 'auth', 'login', '--device']);
+const KILO_PTY_BRIDGE_PY = buildPtyBridgePy(['kilo', 'account', 'login', '--device']);
 const COPILOT_PTY_BRIDGE_PY = buildPtyBridgePy(['copilot', 'login', '--device-code']);
 
 function spawnAuthContainerProcess(provider: InteractiveProvider, dockerBaseArgs: string[]): ChildProcessWithoutNullStreams {
@@ -193,7 +193,7 @@ function extractDeviceAuthDetails(provider: InteractiveProvider, rawLogs: string
                 : provider === 'GITHUB_COPILOT'
                   ? /https:\/\/github\.com\/login\/device[^\s\x07\x1b]*/
                   : provider === 'KILO_CODE'
-                    ? /https:\/\/[a-z0-9.-]*(?:kilo\.ai|kilocode\.ai|app\.kilo\.ai)[^\s\x07\x1b]+/
+                    ? /https:\/\/[a-z0-9.-]*(?:kilo\.ai|kilocode\.ai|app\.kilo\.ai|kiloapps\.io)[^\s\x07\x1b]+/
                     : /https:\/\/accounts\.google\.com\/[^\s]+/;
     const urlMatch = clean.match(urlPattern) || clean.match(/https:\/\/[^\s\x07\x1b]+/);
     if (!urlMatch) return { url: null, code: null };
@@ -234,6 +234,11 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
 
     const isDeviceCode = DEVICE_CODE_PROVIDERS.has(provider);
     const homeDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `trimqa-auth-${session.id.slice(0, 8)}-`));
+    await Promise.all(
+        ['.codex', '.copilot', '.claude', '.gemini', '.local/share/kilo', '.config/kilo'].map((sub) =>
+            fs.promises.mkdir(path.join(homeDir, sub), { recursive: true })
+        )
+    );
     const containerName = `trimqa-auth-${session.id.slice(0, 12)}`;
 
     const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
@@ -486,7 +491,10 @@ export async function detectSavedDeviceCredential(
         CODEX_CLI: [path.join(homeDir, '.codex', 'auth.json')],
         KILO_CODE: [
             path.join(homeDir, '.local', 'share', 'kilo', 'auth.json'),
+            path.join(homeDir, '.local', 'share', 'kilo', 'account.json'),
             path.join(homeDir, '.config', 'kilo', 'auth.json'),
+            path.join(homeDir, '.config', 'kilo', 'account.json'),
+            path.join(homeDir, '.config', 'kilo', 'kilo.json'),
         ],
     };
 

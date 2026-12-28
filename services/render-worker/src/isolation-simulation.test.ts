@@ -716,4 +716,12 @@ test('formatAuthStartFailureMessage masks raw docker pull/login errors cleanly',
     );
     assert.equal(msg.toLowerCase().includes('docker login'), false);
     assert.ok(msg.toLowerCase().includes('updating') || msg.toLowerCase().includes('try again'));
+
+    const authSrc = fs.readFileSync(
+        path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'auth-sessions.ts'),
+        'utf8'
+    );
+    assert.ok(authSrc.includes("'kilo', 'account', 'login', '--device'"));
+    assert.ok(authSrc.includes("'.codex'"));
+    assert.ok(authSrc.includes('kiloapps\\.io'));
 });
