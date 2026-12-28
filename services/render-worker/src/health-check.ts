@@ -18,6 +18,13 @@ export interface WorkerHealthSnapshot {
         claude: boolean;
         agy: boolean;
         devin: boolean;
+        cline: boolean;
+        goose: boolean;
+        kiro: boolean;
+        qwen: boolean;
+        aider: boolean;
+        acli: boolean;
+        runAgentCli: boolean;
         piperTts: boolean;
         remotionTemplate: boolean;
         whisper: boolean;
@@ -73,6 +80,13 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         claude: false,
         agy: false,
         devin: false,
+        cline: false,
+        goose: false,
+        kiro: false,
+        qwen: false,
+        aider: false,
+        acli: false,
+        runAgentCli: false,
         piperTts: false,
         remotionTemplate: false,
         whisper: false,
@@ -107,6 +121,13 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 'command -v claude >/dev/null && echo claude',
                 'command -v agy >/dev/null && echo agy',
                 'command -v devin >/dev/null && echo devin',
+                'command -v cline >/dev/null && echo cline',
+                'command -v goose >/dev/null && echo goose',
+                'command -v kiro-cli >/dev/null && echo kiro',
+                'command -v qwen >/dev/null && echo qwen',
+                'command -v aider >/dev/null && echo aider',
+                'command -v acli >/dev/null && echo acli',
+                'command -v run-agent-cli >/dev/null && echo runAgentCli',
                 'command -v tts-generate >/dev/null && echo piperTts',
                 'command -v whisper-transcribe >/dev/null && echo whisper',
                 'command -v manim >/dev/null && echo manim',
@@ -138,6 +159,13 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.claude = lines.has('claude');
             binaries.agy = lines.has('agy');
             binaries.devin = lines.has('devin');
+            binaries.cline = lines.has('cline');
+            binaries.goose = lines.has('goose');
+            binaries.kiro = lines.has('kiro');
+            binaries.qwen = lines.has('qwen');
+            binaries.aider = lines.has('aider');
+            binaries.acli = lines.has('acli');
+            binaries.runAgentCli = lines.has('runAgentCli');
             binaries.piperTts = lines.has('piperTts');
             binaries.whisper = lines.has('whisper');
             binaries.remotionTemplate = lines.has('remotion');

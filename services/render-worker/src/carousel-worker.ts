@@ -511,57 +511,12 @@ EOF
 
 AGENT_EXIT=0
 set +e
-export CI=true
-export NO_COLOR=1
-export TERM=dumb
-case "\${AGENT_PROVIDER:-}" in
-  CLAUDE_CODE)
-    claude --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")" </dev/null
-    AGENT_EXIT=$?
-    ;;
-  ANTIGRAVITY)
-    agy --no-server --dangerously-skip-permissions -p "$(cat "$PROMPT_FILE")" </dev/null
-    AGENT_EXIT=$?
-    ;;
-  DEVIN)
-    devin --permission-mode dangerous --respect-workspace-trust false -p "$(cat "$PROMPT_FILE")" </dev/null
-    AGENT_EXIT=$?
-    ;;
-  CODEX_CLI)
-    codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check "$(cat "$PROMPT_FILE")" </dev/null
-    AGENT_EXIT=$?
-    ;;
-  KILO_CODE)
-    kilo run --auto "$(cat "$PROMPT_FILE")" </dev/null
-    AGENT_EXIT=$?
-    ;;
-  GITHUB_COPILOT)
-    copilot -p "$(cat "$PROMPT_FILE")" --allow-all-tools </dev/null
-    AGENT_EXIT=$?
-    ;;
-  GEMINI_CLI)
-    mkdir -p "\${HOME:-/home/renderuser}/.gemini"
-    if [ ! -f "\${HOME:-/home/renderuser}/.gemini/trustedFolders.json" ]; then
-      printf '{"/workspace/carousel":"TRUST_FOLDER"}\\n' > "\${HOME:-/home/renderuser}/.gemini/trustedFolders.json"
-    fi
-    gemini -p "$(cat "$PROMPT_FILE")" --approval-mode=yolo </dev/null
-    AGENT_EXIT=$?
-    ;;
-  OPENCODE)
-    opencode run --auto "$(cat "$PROMPT_FILE")" </dev/null
-    AGENT_EXIT=$?
-    ;;
-  MISTRAL_VIBE)
-    vibe --prompt "$(cat "$PROMPT_FILE")" --yolo </dev/null
-    AGENT_EXIT=$?
-    ;;
-  FALLBACK_RENDER)
-    AGENT_EXIT=0
-    ;;
-  *)
-    AGENT_EXIT=2
-    ;;
-esac
+if [ "\${AGENT_PROVIDER:-}" = "FALLBACK_RENDER" ]; then
+  AGENT_EXIT=0
+else
+  /usr/local/bin/run-agent-cli --provider "\${AGENT_PROVIDER:-}" --prompt-file "$PROMPT_FILE" --trust-dir /workspace/carousel
+  AGENT_EXIT=$?
+fi
 set -e
 
 if [ "$AGENT_EXIT" -ne 0 ]; then

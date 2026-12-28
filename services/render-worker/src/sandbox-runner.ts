@@ -9,11 +9,17 @@ import { antigravityAdapter } from './adapters/antigravity';
 import { devinAdapter } from './adapters/devin';
 import {
     codexCliAdapter,
+    kiroCliAdapter,
+    clineCliAdapter,
+    gooseCliAdapter,
     kiloCodeAdapter,
     githubCopilotAdapter,
     geminiCliAdapter,
     opencodeAdapter,
+    qwenCodeAdapter,
+    aiderCliAdapter,
     mistralVibeAdapter,
+    rovoDevAdapter,
 } from './adapters/extra-cli-adapters';
 import { downloadArtifactFromR2, uploadArtifactToR2 } from './r2-uploader';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
@@ -83,11 +89,17 @@ const PROVIDER_ADAPTERS: Record<AgentProviderId, AgentProviderAdapter> = {
     ANTIGRAVITY: antigravityAdapter,
     DEVIN: devinAdapter,
     CODEX_CLI: codexCliAdapter,
+    KIRO_CLI: kiroCliAdapter,
+    CLINE_CLI: clineCliAdapter,
+    GOOSE_CLI: gooseCliAdapter,
     KILO_CODE: kiloCodeAdapter,
     GITHUB_COPILOT: githubCopilotAdapter,
     GEMINI_CLI: geminiCliAdapter,
     OPENCODE: opencodeAdapter,
+    QWEN_CODE: qwenCodeAdapter,
+    AIDER_CLI: aiderCliAdapter,
     MISTRAL_VIBE: mistralVibeAdapter,
+    ROVO_DEV: rovoDevAdapter,
 };
 
 export function getAdapter(provider: AgentProviderId): AgentProviderAdapter {

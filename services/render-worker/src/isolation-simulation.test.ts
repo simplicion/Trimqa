@@ -17,11 +17,17 @@ import { antigravityAdapter } from './adapters/antigravity';
 import { devinAdapter } from './adapters/devin';
 import {
     codexCliAdapter,
+    kiroCliAdapter,
+    clineCliAdapter,
+    gooseCliAdapter,
     kiloCodeAdapter,
     githubCopilotAdapter,
     geminiCliAdapter,
     opencodeAdapter,
+    qwenCodeAdapter,
+    aiderCliAdapter,
     mistralVibeAdapter,
+    rovoDevAdapter,
 } from './adapters/extra-cli-adapters';
 import { parseWorkerQuotaError } from './quota-parser';
 import { detectSavedDeviceCredential } from './auth-sessions';
@@ -408,6 +414,79 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
         assert.equal(vibeMat.env.AGENT_PROVIDER, 'MISTRAL_VIBE');
         assert.equal(vibeMat.env.HOME, '/home/renderuser');
         assert.equal(vibeMat.env.MISTRAL_API_KEY, 'mistral_key_test');
+
+        // Verify Kilo anonymous free sets kilo-auto/free default model cleanly
+        const kiloFree = await kiloCodeAdapter.prepareCredentials(tmpRoot, { mode: 'free_tier' }, 'free_tier');
+        assert.equal(kiloFree.env.TRIMQA_AGENT_MODEL, 'kilo-auto/free');
+
+        // Verify new BYOK CLI adapters & gateway presets inject isolated envs + seed configs cleanly
+        const clineHome = path.join(tmpRoot, 'cline_home');
+        const clineOr = await clineCliAdapter.prepareCredentials(
+            clineHome,
+            {
+                apiKey: 'sk-or-v1-test123456',
+                gatewayId: 'openrouter_free',
+                baseUrl: 'https://openrouter.ai/api/v1',
+                model: 'openrouter/free',
+            },
+            'api_key'
+        );
+        assert.equal(clineOr.env.OPENAI_BASE_URL, 'https://openrouter.ai/api/v1');
+        assert.equal(clineOr.env.OPENROUTER_API_KEY, 'sk-or-v1-test123456');
+        assert.equal(clineOr.env.TRIMQA_AGENT_MODEL, 'openrouter/free');
+        assert.ok(fs.existsSync(path.join(clineHome, '.cline', 'config.json')));
+
+        const gooseHome = path.join(tmpRoot, 'goose_home');
+        const gooseNim = await gooseCliAdapter.prepareCredentials(
+            gooseHome,
+            {
+                apiKey: 'nvapi-test123456789',
+                gatewayId: 'nvidia_nim',
+                baseUrl: 'https://integrate.api.nvidia.com/v1',
+                model: 'qwen/qwen3-coder-480b-a35b-instruct',
+            },
+            'api_key'
+        );
+        assert.equal(gooseNim.env.NVIDIA_API_KEY, 'nvapi-test123456789');
+        assert.ok(fs.existsSync(path.join(gooseHome, '.config', 'goose', 'config.yaml')));
+
+        const aiderGroq = await aiderCliAdapter.prepareCredentials(
+            tmpRoot,
+            {
+                apiKey: 'gsk_test123456789',
+                gatewayId: 'groq_cloud',
+                baseUrl: 'https://api.groq.com/openai/v1',
+                model: 'qwen/qwen3-32b',
+            },
+            'api_key'
+        );
+        assert.equal(aiderGroq.env.GROQ_API_KEY, 'gsk_test123456789');
+        assert.equal(aiderGroq.env.TRIMQA_AGENT_MODEL, 'groq/qwen/qwen3-32b');
+
+        const kiroMat = await kiroCliAdapter.prepareCredentials(tmpRoot, { apiKey: 'ksk_test_12345' }, 'api_key');
+        assert.equal(kiroMat.env.KIRO_API_KEY, 'ksk_test_12345');
+
+        const qwenCf = await qwenCodeAdapter.prepareCredentials(
+            tmpRoot,
+            {
+                apiKey: 'cf_token_123456789',
+                gatewayId: 'cloudflare_workers_ai',
+                baseUrl: 'https://api.cloudflare.com/client/v4/accounts/acct_99/ai/v1',
+                accountId: 'acct_99',
+                model: '@cf/qwen/qwen2.5-coder-32b-instruct',
+            },
+            'api_key'
+        );
+        assert.equal(qwenCf.env.CLOUDFLARE_API_KEY, 'cf_token_123456789');
+        assert.equal(qwenCf.env.CLOUDFLARE_ACCOUNT_ID, 'acct_99');
+
+        const rovoMat = await rovoDevAdapter.prepareCredentials(
+            tmpRoot,
+            { apiKey: 'ATATT3x_token_12345', email: 'dev@company.com' },
+            'api_key'
+        );
+        assert.equal(rovoMat.env.ATLASSIAN_API_TOKEN, 'ATATT3x_token_12345');
+        assert.equal(rovoMat.env.TRIMQA_ROVO_EMAIL, 'dev@company.com');
     } finally {
         await fs.promises.rm(tmpRoot, { recursive: true, force: true });
     }

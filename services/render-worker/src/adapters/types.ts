@@ -3,22 +3,34 @@ export type AgentProviderId =
     | 'ANTIGRAVITY'
     | 'DEVIN'
     | 'CODEX_CLI'
+    | 'KIRO_CLI'
+    | 'CLINE_CLI'
+    | 'GOOSE_CLI'
     | 'KILO_CODE'
     | 'GITHUB_COPILOT'
     | 'GEMINI_CLI'
     | 'OPENCODE'
-    | 'MISTRAL_VIBE';
+    | 'QWEN_CODE'
+    | 'AIDER_CLI'
+    | 'MISTRAL_VIBE'
+    | 'ROVO_DEV';
 
 export const PROVIDER_PRIORITY_ORDER: readonly AgentProviderId[] = [
     'ANTIGRAVITY',
     'CLAUDE_CODE',
     'DEVIN',
     'CODEX_CLI',
+    'KIRO_CLI',
+    'CLINE_CLI',
+    'GOOSE_CLI',
     'KILO_CODE',
     'GITHUB_COPILOT',
     'GEMINI_CLI',
     'OPENCODE',
+    'QWEN_CODE',
+    'AIDER_CLI',
     'MISTRAL_VIBE',
+    'ROVO_DEV',
 ];
 
 export const PROVIDER_DISPLAY_NAMES: Record<AgentProviderId, string> = {
@@ -26,32 +38,42 @@ export const PROVIDER_DISPLAY_NAMES: Record<AgentProviderId, string> = {
     CLAUDE_CODE: 'Claude Code',
     DEVIN: 'Devin',
     CODEX_CLI: 'OpenAI Codex CLI',
+    KIRO_CLI: 'AWS Kiro CLI',
+    CLINE_CLI: 'Cline CLI',
+    GOOSE_CLI: 'Goose CLI (Block)',
     KILO_CODE: 'Kilo Code',
     GITHUB_COPILOT: 'GitHub Copilot CLI',
     GEMINI_CLI: 'Gemini CLI',
     OPENCODE: 'OpenCode',
+    QWEN_CODE: 'Qwen Code (BYOK)',
+    AIDER_CLI: 'Aider CLI',
     MISTRAL_VIBE: 'Mistral Vibe',
+    ROVO_DEV: 'Atlassian Rovo Dev',
 };
+
+export function getProviderDisplayName(provider: AgentProviderId | string): string {
+    const upper = String(provider || '').toUpperCase() as AgentProviderId;
+    return PROVIDER_DISPLAY_NAMES[upper] || String(provider || '');
+}
 
 export function providerPriorityRank(provider: string): number {
     const idx = PROVIDER_PRIORITY_ORDER.indexOf(String(provider || '').toUpperCase() as AgentProviderId);
     return idx === -1 ? 999 : idx;
 }
 
-export function getProviderDisplayName(provider: string): string {
-    const key = String(provider || '').toUpperCase() as AgentProviderId;
-    return PROVIDER_DISPLAY_NAMES[key] || String(provider || 'AI Engine');
-}
-
 export interface SandboxCredentialMaterial {
-    /** Environment variables injected ONLY into the ephemeral sandbox container */
     env: Record<string, string>;
-    /** Cleanup/capture hook called after sandbox exit to persist refreshed tokens */
-    captureUpdatedBundle: (homeDir: string, previous: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+    captureUpdatedBundle: (
+        homeDir: string,
+        previousBundle: Record<string, unknown>
+    ) => Promise<Record<string, unknown> | null>;
 }
 
 export interface AgentProviderAdapter {
     readonly provider: AgentProviderId;
-    /** Materializes decrypted credentials strictly inside the job's isolated homeDir */
-    prepareCredentials(homeDir: string, bundle: Record<string, unknown>, authMode: string): Promise<SandboxCredentialMaterial>;
+    prepareCredentials(
+        homeDir: string,
+        bundle: Record<string, unknown>,
+        authMode: string
+    ): Promise<SandboxCredentialMaterial>;
 }

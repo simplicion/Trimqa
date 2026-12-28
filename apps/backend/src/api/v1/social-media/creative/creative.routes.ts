@@ -43,6 +43,7 @@ import {
     isR2Configured,
     uploadBufferToR2,
 } from '../../../../services/storage/r2-storage';
+import { providerPriorityRank } from '../../video-agent/video-agent.service';
 
 const creativeUploadsDir = path.resolve(process.cwd(), 'uploads');
 
@@ -100,18 +101,6 @@ async function requireOwnedProject(db: any, userId: string, projectId: string) {
     return p;
 }
 
-const PROVIDER_PRIORITY_ORDER = [
-    'ANTIGRAVITY',
-    'CLAUDE_CODE',
-    'DEVIN',
-    'CODEX_CLI',
-    'KILO_CODE',
-    'GITHUB_COPILOT',
-    'GEMINI_CLI',
-    'OPENCODE',
-    'MISTRAL_VIBE',
-];
-
 async function pickPreferredProjectCli(db: any, userId: string, projectId: string, requestedAccountId?: string, requestedProvider?: string) {
     const accounts: any[] =
         (await db.userVideoAgentAccount?.findMany?.({
@@ -131,9 +120,9 @@ async function pickPreferredProjectCli(db: any, userId: string, projectId: strin
     const pool = eligible.length > 0 ? eligible : accounts;
     pool.sort((a, b) => {
         if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
-        const ia = PROVIDER_PRIORITY_ORDER.indexOf(String(a.provider));
-        const ib = PROVIDER_PRIORITY_ORDER.indexOf(String(b.provider));
-        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+        const ia = providerPriorityRank(String(a.provider));
+        const ib = providerPriorityRank(String(b.provider));
+        return ia - ib;
     });
     return pool[0] || null;
 }

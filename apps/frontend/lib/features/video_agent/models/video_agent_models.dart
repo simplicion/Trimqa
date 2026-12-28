@@ -24,16 +24,133 @@ const kVideoAgentVoices = <VideoAgentVoiceOption>[
 
 final kAllowedVideoVoiceIds = {for (final v in kVideoAgentVoices) v.id};
 
+class VideoAgentGatewayPreset {
+  const VideoAgentGatewayPreset({
+    required this.id,
+    required this.name,
+    required this.shortName,
+    required this.baseUrl,
+    required this.defaultModel,
+    required this.keyHint,
+    required this.signupUrl,
+    required this.freeLimitsNote,
+    this.requiresAccountId = false,
+    this.isCustomUrl = false,
+  });
+
+  final String id;
+  final String name;
+  final String shortName;
+  final String baseUrl;
+  final String defaultModel;
+  final String keyHint;
+  final String signupUrl;
+  final String freeLimitsNote;
+  final bool requiresAccountId;
+  final bool isCustomUrl;
+}
+
+const kFreeByokGateways = <VideoAgentGatewayPreset>[
+  VideoAgentGatewayPreset(
+    id: 'google_ai_studio',
+    name: r'Google AI Studio ($0 Free)',
+    shortName: 'AI Studio',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    keyHint: 'AIza...',
+    signupUrl: 'https://aistudio.google.com/apikey',
+    freeLimitsNote: r'$0, no card · 1M+ token context · personal daily Gemini Flash quota',
+  ),
+  VideoAgentGatewayPreset(
+    id: 'openrouter_free',
+    name: 'OpenRouter (:free Gateway)',
+    shortName: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openrouter/free',
+    keyHint: 'sk-or-v1-...',
+    signupUrl: 'https://openrouter.ai/keys',
+    freeLimitsNote: r'$0, no card (20 RPM / 50 RPD; 1,000 RPD with $10 balance)',
+  ),
+  VideoAgentGatewayPreset(
+    id: 'nvidia_nim',
+    name: r'NVIDIA NIM ($0 Developer)',
+    shortName: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    defaultModel: 'qwen/qwen3-coder-480b-a35b-instruct',
+    keyHint: 'nvapi-...',
+    signupUrl: 'https://build.nvidia.com/',
+    freeLimitsNote: r'$0, no card · 40 RPM personal quota (Qwen / DeepSeek / Llama)',
+  ),
+  VideoAgentGatewayPreset(
+    id: 'groq_cloud',
+    name: r'GroqCloud ($0 Fast LPU)',
+    shortName: 'GroqCloud',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'qwen/qwen3-32b',
+    keyHint: 'gsk_...',
+    signupUrl: 'https://console.groq.com/keys',
+    freeLimitsNote: r'$0, no card · 10-30 RPM · ~200K TPD ultra-fast inference',
+  ),
+  VideoAgentGatewayPreset(
+    id: 'sambanova',
+    name: r'SambaNova Cloud ($0 Free)',
+    shortName: 'SambaNova',
+    baseUrl: 'https://api.sambanova.ai/v1',
+    defaultModel: 'Qwen3-32B',
+    keyHint: 'Paste SambaNova API key',
+    signupUrl: 'https://cloud.sambanova.ai/',
+    freeLimitsNote: r'$0 cardless · 20 RPM / 20 RPD (~200K TPD)',
+  ),
+  VideoAgentGatewayPreset(
+    id: 'cerebras',
+    name: 'Cerebras Inference (Free Trial)',
+    shortName: 'Cerebras',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    defaultModel: 'qwen-3-coder-480b',
+    keyHint: 'csk-...',
+    signupUrl: 'https://cloud.cerebras.ai/',
+    freeLimitsNote: 'Developer free trial credits · ultra-high throughput',
+  ),
+  VideoAgentGatewayPreset(
+    id: 'cloudflare_workers_ai',
+    name: r'Cloudflare Workers AI ($0)',
+    shortName: 'Cloudflare AI',
+    baseUrl: 'https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1',
+    defaultModel: '@cf/qwen/qwen2.5-coder-32b-instruct',
+    keyHint: 'Workers AI API token',
+    signupUrl: 'https://dash.cloudflare.com/',
+    freeLimitsNote: r'$0 Workers Free plan · 10,000 Neurons/day',
+    requiresAccountId: true,
+  ),
+  VideoAgentGatewayPreset(
+    id: 'custom_openai',
+    name: 'Custom URL / Azure / Local',
+    shortName: 'Custom URL',
+    baseUrl: '',
+    defaultModel: '',
+    keyHint: 'sk-... or Azure Foundry key',
+    signupUrl: '',
+    freeLimitsNote: 'Azure AI Foundry, vLLM, or any OpenAI-compatible HTTPS API',
+    isCustomUrl: true,
+  ),
+];
+
 enum VideoAgentProvider {
   antigravity('ANTIGRAVITY', 'Google Antigravity', 'Google OAuth & Gemini free tier'),
   claudeCode('CLAUDE_CODE', 'Claude Code', 'Anthropic Claude subscription or API key'),
   devin('DEVIN', 'Devin', 'Cognition Devin CLI (ACU trial & teams)'),
   codexCli('CODEX_CLI', 'OpenAI Codex CLI', 'ChatGPT OAuth device code or OpenAI key'),
-  kiloCode('KILO_CODE', 'Kilo Code', 'Free rotating gateway models & Kilo auth'),
+  kiroCli('KIRO_CLI', 'AWS Kiro CLI', '50 free credits/month perpetual + student tier'),
+  clineCli('CLINE_CLI', 'Cline CLI', r'Open-source autonomous CLI + $0 BYOK gateways'),
+  gooseCli('GOOSE_CLI', 'Goose CLI (Block)', r'Linux Foundation Rust CLI + $0 BYOK gateways'),
+  kiloCode('KILO_CODE', 'Kilo Code', 'Device OAuth or shared starter pool + BYOK'),
   githubCopilot('GITHUB_COPILOT', 'GitHub Copilot CLI', 'GitHub Copilot Free or Pro device sign-in'),
-  geminiCli('GEMINI_CLI', 'Gemini CLI', 'Google AI Studio free tier API key'),
-  opencode('OPENCODE', 'OpenCode', r'$0 built-in free coding models + BYOK'),
-  mistralVibe('MISTRAL_VIBE', 'Mistral Vibe', 'Mistral Devstral free developer tier');
+  geminiCli('GEMINI_CLI', 'Gemini CLI', r'Google AI Studio $0 API key (1M+ context)'),
+  opencode('OPENCODE', 'OpenCode', r'Shared starter pool ($0) + personal BYOK gateways'),
+  qwenCode('QWEN_CODE', 'Qwen Code (BYOK)', r'Qwen3-Coder via OpenRouter / NVIDIA NIM / Groq $0'),
+  aiderCli('AIDER_CLI', 'Aider CLI', r'Ultra-lean token edits for $0 rate-limited APIs'),
+  mistralVibe('MISTRAL_VIBE', 'Mistral Vibe', 'Mistral Devstral developer tier'),
+  rovoDev('ROVO_DEV', 'Atlassian Rovo Dev', '350 cr/mo (Requires paid Jira Standard/Premium+)');
 
   const VideoAgentProvider(this.apiValue, this.displayName, this.subtitle);
   final String apiValue;
@@ -45,11 +162,17 @@ enum VideoAgentProvider {
         VideoAgentProvider.claudeCode => 'Claude',
         VideoAgentProvider.devin => 'Devin',
         VideoAgentProvider.codexCli => 'Codex',
+        VideoAgentProvider.kiroCli => 'Kiro',
+        VideoAgentProvider.clineCli => 'Cline',
+        VideoAgentProvider.gooseCli => 'Goose',
         VideoAgentProvider.kiloCode => 'Kilo',
         VideoAgentProvider.githubCopilot => 'Copilot',
         VideoAgentProvider.geminiCli => 'Gemini CLI',
         VideoAgentProvider.opencode => 'OpenCode',
+        VideoAgentProvider.qwenCode => 'Qwen Code',
+        VideoAgentProvider.aiderCli => 'Aider',
         VideoAgentProvider.mistralVibe => 'Mistral Vibe',
+        VideoAgentProvider.rovoDev => 'Rovo Dev',
       };
 
   String get badgeLabel => switch (this) {
@@ -57,11 +180,17 @@ enum VideoAgentProvider {
         VideoAgentProvider.claudeCode => 'Subscription / Key',
         VideoAgentProvider.devin => 'Free Trial',
         VideoAgentProvider.codexCli => 'ChatGPT OAuth',
-        VideoAgentProvider.kiloCode => 'Free Credits',
+        VideoAgentProvider.kiroCli => 'Free · 50 cr/mo',
+        VideoAgentProvider.clineCli => r'$0 Free BYOK',
+        VideoAgentProvider.gooseCli => r'$0 Free BYOK',
+        VideoAgentProvider.kiloCode => 'Free Starter / OAuth',
         VideoAgentProvider.githubCopilot => 'Free Tier · GitHub',
-        VideoAgentProvider.geminiCli => 'Free Tier · AI Studio',
-        VideoAgentProvider.opencode => r'$0 Instant Free',
+        VideoAgentProvider.geminiCli => 'Free · AI Studio Key',
+        VideoAgentProvider.opencode => 'Free Starter + BYOK',
+        VideoAgentProvider.qwenCode => 'Free BYOK · Qwen',
+        VideoAgentProvider.aiderCli => 'Free BYOK · Lean',
         VideoAgentProvider.mistralVibe => 'Free Tier · Devstral',
+        VideoAgentProvider.rovoDev => 'Jira Plan · 350 cr',
       };
 
   bool get supportsOAuth => switch (this) {
@@ -72,10 +201,7 @@ enum VideoAgentProvider {
         VideoAgentProvider.kiloCode ||
         VideoAgentProvider.githubCopilot =>
           true,
-        VideoAgentProvider.geminiCli ||
-        VideoAgentProvider.opencode ||
-        VideoAgentProvider.mistralVibe =>
-          false,
+        _ => false,
       };
 
   bool get supportsDeviceCode => switch (this) {
@@ -91,16 +217,35 @@ enum VideoAgentProvider {
         _ => false,
       };
 
+  bool get supportsByokGateway => switch (this) {
+        VideoAgentProvider.clineCli ||
+        VideoAgentProvider.gooseCli ||
+        VideoAgentProvider.opencode ||
+        VideoAgentProvider.kiloCode ||
+        VideoAgentProvider.qwenCode ||
+        VideoAgentProvider.aiderCli ||
+        VideoAgentProvider.geminiCli ||
+        VideoAgentProvider.codexCli =>
+          true,
+        _ => false,
+      };
+
   Color get accentColor => switch (this) {
         VideoAgentProvider.antigravity => AppTheme.primary,
         VideoAgentProvider.claudeCode => const Color(0xFFD97757),
         VideoAgentProvider.devin => const Color(0xFF10B981),
         VideoAgentProvider.codexCli => const Color(0xFF0EA5E9),
+        VideoAgentProvider.kiroCli => const Color(0xFF6366F1),
+        VideoAgentProvider.clineCli => const Color(0xFF06B6D4),
+        VideoAgentProvider.gooseCli => const Color(0xFF84CC16),
         VideoAgentProvider.kiloCode => const Color(0xFFF59E0B),
         VideoAgentProvider.githubCopilot => const Color(0xFF8B5CF6),
         VideoAgentProvider.geminiCli => const Color(0xFF3B82F6),
         VideoAgentProvider.opencode => const Color(0xFF14B8A6),
+        VideoAgentProvider.qwenCode => const Color(0xFF7C3AED),
+        VideoAgentProvider.aiderCli => const Color(0xFF22C55E),
         VideoAgentProvider.mistralVibe => const Color(0xFFF97316),
+        VideoAgentProvider.rovoDev => const Color(0xFF2563EB),
       };
 
   IconData get icon => switch (this) {
@@ -108,11 +253,17 @@ enum VideoAgentProvider {
         VideoAgentProvider.claudeCode => Icons.terminal_rounded,
         VideoAgentProvider.devin => Icons.memory_rounded,
         VideoAgentProvider.codexCli => Icons.code_rounded,
+        VideoAgentProvider.kiroCli => Icons.auto_fix_high_rounded,
+        VideoAgentProvider.clineCli => Icons.smart_toy_rounded,
+        VideoAgentProvider.gooseCli => Icons.flutter_dash_rounded,
         VideoAgentProvider.kiloCode => Icons.bolt_rounded,
         VideoAgentProvider.githubCopilot => Icons.hub_rounded,
         VideoAgentProvider.geminiCli => Icons.auto_awesome_rounded,
         VideoAgentProvider.opencode => Icons.developer_board_rounded,
+        VideoAgentProvider.qwenCode => Icons.psychology_rounded,
+        VideoAgentProvider.aiderCli => Icons.speed_rounded,
         VideoAgentProvider.mistralVibe => Icons.air_rounded,
+        VideoAgentProvider.rovoDev => Icons.workspaces_rounded,
       };
 
   static VideoAgentProvider fromApi(String? raw) {
@@ -122,11 +273,17 @@ enum VideoAgentProvider {
       'CLAUDE_CODE' || 'CLAUDE' => VideoAgentProvider.claudeCode,
       'DEVIN' || 'COGNITION' || 'DEVIN_CLI' => VideoAgentProvider.devin,
       'CODEX_CLI' || 'CODEX' || 'OPENAI_CODEX' => VideoAgentProvider.codexCli,
+      'KIRO_CLI' || 'KIRO' || 'AWS_KIRO' => VideoAgentProvider.kiroCli,
+      'CLINE_CLI' || 'CLINE' => VideoAgentProvider.clineCli,
+      'GOOSE_CLI' || 'GOOSE' || 'BLOCK_GOOSE' => VideoAgentProvider.gooseCli,
       'KILO_CODE' || 'KILO' || 'KILOCODE' => VideoAgentProvider.kiloCode,
       'GITHUB_COPILOT' || 'COPILOT' || 'GH_COPILOT' => VideoAgentProvider.githubCopilot,
       'GEMINI_CLI' || 'GEMINI' => VideoAgentProvider.geminiCli,
       'OPENCODE' || 'OPEN_CODE' => VideoAgentProvider.opencode,
+      'QWEN_CODE' || 'QWEN' => VideoAgentProvider.qwenCode,
+      'AIDER_CLI' || 'AIDER' => VideoAgentProvider.aiderCli,
       'MISTRAL_VIBE' || 'VIBE' || 'MISTRAL' => VideoAgentProvider.mistralVibe,
+      'ROVO_DEV' || 'ROVODEV' || 'ACLI_ROVODEV' || 'ATLASSIAN_ROVO' => VideoAgentProvider.rovoDev,
       _ => VideoAgentProvider.claudeCode,
     };
   }

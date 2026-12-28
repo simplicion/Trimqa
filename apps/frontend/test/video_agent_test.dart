@@ -21,6 +21,7 @@ import 'package:social_studio_mobile/features/projects/project_provider.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
 import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/agent_connect_flow_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/agent_provider_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/calendar_ai_automation_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/cli_agents_sheet.dart';
@@ -2178,6 +2179,37 @@ void main() {
       } finally {
         tmp.deleteSync(recursive: true);
       }
+    });
+
+    testWidgets('Expanded 15 CLI providers and 8 Free BYOK Gateway Presets render cleanly in AgentConnectFlowSheet',
+        (tester) async {
+      expect(VideoAgentProvider.values.length, 15);
+      expect(kFreeByokGateways.length, 8);
+      expect(VideoAgentProvider.fromApi('kiro'), VideoAgentProvider.kiroCli);
+      expect(VideoAgentProvider.fromApi('cline'), VideoAgentProvider.clineCli);
+      expect(VideoAgentProvider.fromApi('goose'), VideoAgentProvider.gooseCli);
+      expect(VideoAgentProvider.fromApi('qwen'), VideoAgentProvider.qwenCode);
+      expect(VideoAgentProvider.fromApi('aider'), VideoAgentProvider.aiderCli);
+      expect(VideoAgentProvider.fromApi('rovodev'), VideoAgentProvider.rovoDev);
+
+      final fakeApi = _CapturingVideoAgentApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [videoAgentApiProvider.overrideWithValue(fakeApi)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: AgentConnectFlowSheet(provider: VideoAgentProvider.clineCli),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connect Cline CLI'), findsOneWidget);
+      expect(find.text('AI Studio'), findsOneWidget);
+      expect(find.text('OpenRouter'), findsOneWidget);
+      expect(find.text('NVIDIA NIM'), findsOneWidget);
+      expect(find.text('Cloudflare AI'), findsOneWidget);
     });
   });
 }

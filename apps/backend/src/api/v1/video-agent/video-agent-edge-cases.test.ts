@@ -5,9 +5,10 @@ import {
     producePendingCalendarItems,
     handleCalendarVideoOutcome,
 } from './video-agent-calendar.service';
-import { getAccountQuotaStatus } from './video-agent-quota';
+import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
 import {
     PROVIDER_PRIORITY_ORDER,
+    connectAgentApiKey,
     connectFreeTierAgent,
     createRenderJob,
     getAgentAuthSessionStatus,
@@ -406,24 +407,39 @@ test('createRenderJob queues 3rd+ render as Pending (QUEUED) instead of throwing
     }
 });
 
-test('expanded 9 CLI providers normalize aliases, prioritize Antigravity -> Claude -> Devin -> Codex -> Kilo -> Copilot -> Gemini -> OpenCode -> Vibe, and support free-tier + device status', async () => {
+test('expanded 15 CLI providers normalize aliases, prioritize fleet order, and support BYOK gateways + quota failover messages', async () => {
     assert.deepEqual(PROVIDER_PRIORITY_ORDER, [
         'ANTIGRAVITY',
         'CLAUDE_CODE',
         'DEVIN',
         'CODEX_CLI',
+        'KIRO_CLI',
+        'CLINE_CLI',
+        'GOOSE_CLI',
         'KILO_CODE',
         'GITHUB_COPILOT',
         'GEMINI_CLI',
         'OPENCODE',
+        'QWEN_CODE',
+        'AIDER_CLI',
         'MISTRAL_VIBE',
+        'ROVO_DEV',
     ]);
     assert.equal(normalizeProvider('codex'), 'CODEX_CLI');
+    assert.equal(normalizeProvider('kiro'), 'KIRO_CLI');
+    assert.equal(normalizeProvider('cline'), 'CLINE_CLI');
+    assert.equal(normalizeProvider('goose'), 'GOOSE_CLI');
     assert.equal(normalizeProvider('kilo'), 'KILO_CODE');
     assert.equal(normalizeProvider('copilot'), 'GITHUB_COPILOT');
     assert.equal(normalizeProvider('gemini'), 'GEMINI_CLI');
     assert.equal(normalizeProvider('opencode'), 'OPENCODE');
+    assert.equal(normalizeProvider('qwen'), 'QWEN_CODE');
+    assert.equal(normalizeProvider('aider'), 'AIDER_CLI');
     assert.equal(normalizeProvider('vibe'), 'MISTRAL_VIBE');
+    assert.equal(normalizeProvider('rovodev'), 'ROVO_DEV');
+
+    assert.equal(parseQuotaResetInfo('Error: Free usage limit reached for today').isQuotaError, true);
+    assert.equal(parseQuotaResetInfo('HTTP 429 Too Many Requests: per-IP rate limit').isQuotaError, true);
 
     const db = prisma as any;
     const origAcc = db.userVideoAgentAccount;
@@ -616,6 +632,38 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
                     prompt: 'Second attempt when whole project exhausted.',
                 }),
             (err: any) => err?.code === 'AGENT_QUOTA_REACHED' && err?.statusCode === 429
+        );
+
+        // BYOK gateway & Rovo email validation
+        await assert.rejects(
+            () =>
+                connectAgentApiKey({
+                    userId: 'u_failover',
+                    provider: 'CLINE_CLI',
+                    apiKey: 'cf_token_1234567890',
+                    gatewayId: 'cloudflare_workers_ai',
+                }),
+            (err: any) => err?.code === 'GATEWAY_ACCOUNT_ID_REQUIRED'
+        );
+        await assert.rejects(
+            () =>
+                connectAgentApiKey({
+                    userId: 'u_failover',
+                    provider: 'ROVO_DEV',
+                    apiKey: 'ATATT3x_1234567890',
+                }),
+            (err: any) => err?.code === 'ROVO_EMAIL_REQUIRED'
+        );
+        await assert.rejects(
+            () =>
+                connectAgentApiKey({
+                    userId: 'u_failover',
+                    provider: 'GOOSE_CLI',
+                    apiKey: 'sk-custom-1234567890',
+                    gatewayId: 'custom_openai',
+                    baseUrl: 'http://insecure.local/v1',
+                }),
+            (err: any) => err?.code === 'INVALID_GATEWAY_URL'
         );
     } finally {
         db.videoRenderJob = origJob;

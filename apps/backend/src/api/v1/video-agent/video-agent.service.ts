@@ -18,28 +18,41 @@ import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 import { assertProjectActiveForBilling, resolveProjectEntitlements } from '@workspace/social-media';
 import { decideToolsForVideoJob } from './video-agent-tool-decider';
 import { resolveSkillsForJob } from './video-agent-skills.service';
+import { FREE_BYOK_GATEWAY_PRESETS, resolveGatewayConfig } from './video-agent-gateways';
 
 export type VideoAgentProvider =
     | 'ANTIGRAVITY'
     | 'CLAUDE_CODE'
     | 'DEVIN'
     | 'CODEX_CLI'
+    | 'KIRO_CLI'
+    | 'CLINE_CLI'
+    | 'GOOSE_CLI'
     | 'KILO_CODE'
     | 'GITHUB_COPILOT'
     | 'GEMINI_CLI'
     | 'OPENCODE'
-    | 'MISTRAL_VIBE';
+    | 'QWEN_CODE'
+    | 'AIDER_CLI'
+    | 'MISTRAL_VIBE'
+    | 'ROVO_DEV';
 
 export const PROVIDER_PRIORITY_ORDER: VideoAgentProvider[] = [
     'ANTIGRAVITY',
     'CLAUDE_CODE',
     'DEVIN',
     'CODEX_CLI',
+    'KIRO_CLI',
+    'CLINE_CLI',
+    'GOOSE_CLI',
     'KILO_CODE',
     'GITHUB_COPILOT',
     'GEMINI_CLI',
     'OPENCODE',
+    'QWEN_CODE',
+    'AIDER_CLI',
     'MISTRAL_VIBE',
+    'ROVO_DEV',
 ];
 
 export const SUPPORTED_PROVIDERS: VideoAgentProvider[] = [...PROVIDER_PRIORITY_ORDER];
@@ -92,27 +105,69 @@ const PUBLIC_ACCOUNT_SELECT = {
     updatedAt: true,
 } as const;
 
+const PROVIDER_DISPLAY_NAMES: Record<VideoAgentProvider, string> = {
+    ANTIGRAVITY: 'Google Antigravity',
+    CLAUDE_CODE: 'Claude Code',
+    DEVIN: 'Devin',
+    CODEX_CLI: 'OpenAI Codex CLI',
+    KIRO_CLI: 'AWS Kiro CLI',
+    CLINE_CLI: 'Cline CLI',
+    GOOSE_CLI: 'Goose CLI (Block)',
+    KILO_CODE: 'Kilo Code',
+    GITHUB_COPILOT: 'GitHub Copilot CLI',
+    GEMINI_CLI: 'Gemini CLI',
+    OPENCODE: 'OpenCode',
+    QWEN_CODE: 'Qwen Code (BYOK)',
+    AIDER_CLI: 'Aider CLI',
+    MISTRAL_VIBE: 'Mistral Vibe',
+    ROVO_DEV: 'Atlassian Rovo Dev',
+};
+
+const PROVIDER_ALIASES: Record<string, VideoAgentProvider> = {
+    ANTIGRAVITY: 'ANTIGRAVITY',
+    AGY: 'ANTIGRAVITY',
+    GOOGLE_ANTIGRAVITY: 'ANTIGRAVITY',
+    CLAUDE_CODE: 'CLAUDE_CODE',
+    CLAUDE: 'CLAUDE_CODE',
+    DEVIN: 'DEVIN',
+    COGNITION: 'DEVIN',
+    DEVIN_CLI: 'DEVIN',
+    CODEX_CLI: 'CODEX_CLI',
+    CODEX: 'CODEX_CLI',
+    OPENAI_CODEX: 'CODEX_CLI',
+    KIRO_CLI: 'KIRO_CLI',
+    KIRO: 'KIRO_CLI',
+    AWS_KIRO: 'KIRO_CLI',
+    CLINE_CLI: 'CLINE_CLI',
+    CLINE: 'CLINE_CLI',
+    GOOSE_CLI: 'GOOSE_CLI',
+    GOOSE: 'GOOSE_CLI',
+    BLOCK_GOOSE: 'GOOSE_CLI',
+    KILO_CODE: 'KILO_CODE',
+    KILO: 'KILO_CODE',
+    KILOCODE: 'KILO_CODE',
+    GITHUB_COPILOT: 'GITHUB_COPILOT',
+    COPILOT: 'GITHUB_COPILOT',
+    GH_COPILOT: 'GITHUB_COPILOT',
+    GEMINI_CLI: 'GEMINI_CLI',
+    GEMINI: 'GEMINI_CLI',
+    OPENCODE: 'OPENCODE',
+    OPEN_CODE: 'OPENCODE',
+    QWEN_CODE: 'QWEN_CODE',
+    QWEN: 'QWEN_CODE',
+    AIDER_CLI: 'AIDER_CLI',
+    AIDER: 'AIDER_CLI',
+    MISTRAL_VIBE: 'MISTRAL_VIBE',
+    VIBE: 'MISTRAL_VIBE',
+    MISTRAL: 'MISTRAL_VIBE',
+    ROVO_DEV: 'ROVO_DEV',
+    ROVODEV: 'ROVO_DEV',
+    ACLI_ROVODEV: 'ROVO_DEV',
+    ATLASSIAN_ROVO: 'ROVO_DEV',
+};
+
 export function getProviderDisplayName(provider: VideoAgentProvider): string {
-    switch (provider) {
-        case 'ANTIGRAVITY':
-            return 'Google Antigravity';
-        case 'CLAUDE_CODE':
-            return 'Claude Code';
-        case 'DEVIN':
-            return 'Devin';
-        case 'CODEX_CLI':
-            return 'OpenAI Codex CLI';
-        case 'KILO_CODE':
-            return 'Kilo Code';
-        case 'GITHUB_COPILOT':
-            return 'GitHub Copilot CLI';
-        case 'GEMINI_CLI':
-            return 'Gemini CLI';
-        case 'OPENCODE':
-            return 'OpenCode';
-        case 'MISTRAL_VIBE':
-            return 'Mistral Vibe';
-    }
+    return PROVIDER_DISPLAY_NAMES[provider] || provider;
 }
 
 export class VideoAgentError extends Error {
@@ -132,15 +187,8 @@ export function normalizeProjectId(projectId?: string | null): string {
 
 export function normalizeProvider(input: string): VideoAgentProvider {
     const upper = String(input || '').trim().toUpperCase().replace(/-/g, '_');
-    if (upper === 'ANTIGRAVITY' || upper === 'AGY' || upper === 'GOOGLE_ANTIGRAVITY') return 'ANTIGRAVITY';
-    if (upper === 'CLAUDE_CODE' || upper === 'CLAUDE') return 'CLAUDE_CODE';
-    if (upper === 'DEVIN' || upper === 'COGNITION' || upper === 'DEVIN_CLI') return 'DEVIN';
-    if (upper === 'CODEX_CLI' || upper === 'CODEX' || upper === 'OPENAI_CODEX') return 'CODEX_CLI';
-    if (upper === 'KILO_CODE' || upper === 'KILO' || upper === 'KILOCODE') return 'KILO_CODE';
-    if (upper === 'GITHUB_COPILOT' || upper === 'COPILOT' || upper === 'GH_COPILOT') return 'GITHUB_COPILOT';
-    if (upper === 'GEMINI_CLI' || upper === 'GEMINI') return 'GEMINI_CLI';
-    if (upper === 'OPENCODE' || upper === 'OPEN_CODE') return 'OPENCODE';
-    if (upper === 'MISTRAL_VIBE' || upper === 'VIBE' || upper === 'MISTRAL') return 'MISTRAL_VIBE';
+    const resolved = PROVIDER_ALIASES[upper];
+    if (resolved) return resolved;
     throw new VideoAgentError(
         400,
         'INVALID_PROVIDER',
@@ -227,6 +275,7 @@ export function toPublicAccount(
 
 export async function listUserAgentAccounts(userId: string, projectId?: string | null): Promise<{
     accounts: PublicAgentAccount[];
+    gateways: typeof FREE_BYOK_GATEWAY_PRESETS;
     hasConnectedAgent: boolean;
     defaultProvider: VideoAgentProvider | null;
     vaultConfigured: boolean;
@@ -370,6 +419,7 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
     const defaultAcc = connected.find((a) => a.isDefault) || connected[0] || null;
     return {
         accounts,
+        gateways: FREE_BYOK_GATEWAY_PRESETS,
         hasConnectedAgent: connected.length > 0,
         defaultProvider: defaultAcc ? defaultAcc.provider : null,
         vaultConfigured: isVaultConfigured(),
@@ -575,7 +625,7 @@ export async function connectFreeTierAgent(params: {
     }
     const scopedProjectId = normalizeProjectId(params.projectId);
     const defaultFreeLabel =
-        params.provider === 'OPENCODE' ? 'OpenCode Free Models ($0)' : 'Kilo Free Tier ($0)';
+        params.provider === 'OPENCODE' ? 'OpenCode Shared Starter ($0)' : 'Kilo Shared Starter ($0)';
     const resolvedLabel = sanitizeAccountLabel(params.accountLabel) || defaultFreeLabel;
     const { encrypted, keyId } = encryptCredentialBundle(
         { mode: 'free_tier', linkedAt: new Date().toISOString() },
@@ -777,15 +827,61 @@ export async function connectAgentApiKey(params: {
     projectId?: string | null;
     apiKey: string;
     accountLabel?: string;
+    gatewayId?: string;
+    baseUrl?: string;
+    model?: string;
+    accountId?: string;
+    email?: string;
 }) {
     const trimmedKey = String(params.apiKey || '').trim();
     if (trimmedKey.length < 12) {
         throw new VideoAgentError(400, 'INVALID_API_KEY', 'Please enter a valid API key.');
     }
 
+    const gateway = resolveGatewayConfig({
+        gatewayId: params.gatewayId,
+        baseUrl: params.baseUrl,
+        model: params.model,
+        accountId: params.accountId,
+    });
+    if (gateway.gatewayId === 'cloudflare_workers_ai' && !gateway.accountId) {
+        throw new VideoAgentError(
+            400,
+            'GATEWAY_ACCOUNT_ID_REQUIRED',
+            'Cloudflare Workers AI requires your Cloudflare Account ID.'
+        );
+    }
+    if (gateway.baseUrl) {
+        let parsedUrl: URL;
+        try {
+            parsedUrl = new URL(gateway.baseUrl);
+        } catch {
+            throw new VideoAgentError(400, 'INVALID_GATEWAY_URL', 'Gateway Base URL must be a valid HTTPS URL.');
+        }
+        if (parsedUrl.protocol !== 'https:') {
+            throw new VideoAgentError(400, 'INVALID_GATEWAY_URL', 'Gateway Base URL must start with https://.');
+        }
+    }
+    const cleanEmail = String(params.email || '').trim();
+    if (params.provider === 'ROVO_DEV' && !cleanEmail.includes('@')) {
+        throw new VideoAgentError(
+            400,
+            'ROVO_EMAIL_REQUIRED',
+            'Atlassian Rovo Dev requires your Atlassian account email alongside the API token.'
+        );
+    }
+
     const scopedProjectId = normalizeProjectId(params.projectId);
     const { encrypted, keyId } = encryptCredentialBundle(
-        { apiKey: trimmedKey, linkedAt: new Date().toISOString() },
+        {
+            apiKey: trimmedKey,
+            ...(gateway.gatewayId ? { gatewayId: gateway.gatewayId } : {}),
+            ...(gateway.baseUrl ? { baseUrl: gateway.baseUrl } : {}),
+            ...(gateway.model ? { model: gateway.model } : {}),
+            ...(gateway.accountId ? { accountId: gateway.accountId } : {}),
+            ...(cleanEmail ? { email: cleanEmail } : {}),
+            linkedAt: new Date().toISOString(),
+        },
         { userId: params.userId, provider: params.provider }
     );
 
@@ -794,8 +890,13 @@ export async function connectAgentApiKey(params: {
         where: { userId: params.userId, projectId: scopedProjectId, status: 'CONNECTED' },
     });
 
+    const gatewayPresetName = gateway.gatewayId
+        ? FREE_BYOK_GATEWAY_PRESETS.find((g) => g.id === gateway.gatewayId)?.shortName
+        : null;
     const cleanKeyLabel =
-        sanitizeAccountLabel(params.accountLabel) || `API Key (${trimmedKey.slice(-4)})`;
+        sanitizeAccountLabel(params.accountLabel) ||
+        (cleanEmail ? cleanEmail : null) ||
+        (gatewayPresetName ? `${gatewayPresetName} (..${trimmedKey.slice(-4)})` : `API Key (..${trimmedKey.slice(-4)})`);
 
     const account = await db.userVideoAgentAccount.upsert({
         where: {

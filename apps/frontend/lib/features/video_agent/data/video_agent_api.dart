@@ -122,6 +122,11 @@ class VideoAgentApi {
     required String apiKey,
     String? accountLabel,
     String? projectId,
+    String? gatewayId,
+    String? baseUrl,
+    String? model,
+    String? accountId,
+    String? email,
   }) async {
     final json = await _client.post(
       '$_base/accounts/${provider.apiValue}/api-key',
@@ -129,6 +134,11 @@ class VideoAgentApi {
         'apiKey': apiKey.trim(),
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (accountLabel != null && accountLabel.trim().isNotEmpty) 'accountLabel': accountLabel.trim(),
+        if (gatewayId != null && gatewayId.isNotEmpty) 'gatewayId': gatewayId,
+        if (baseUrl != null && baseUrl.trim().isNotEmpty) 'baseUrl': baseUrl.trim(),
+        if (model != null && model.trim().isNotEmpty) 'model': model.trim(),
+        if (accountId != null && accountId.trim().isNotEmpty) 'accountId': accountId.trim(),
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
       },
     );
     return VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map));

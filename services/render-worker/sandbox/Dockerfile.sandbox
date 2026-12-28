@@ -14,8 +14,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tar \
     gzip \
     curl \
+    wget \
+    gnupg2 \
     python3 \
     python3-venv \
+    && (mkdir -p -m 755 /etc/apt/keyrings \
+        && wget -nv -O- https://acli.atlassian.com/gpg/public-key.asc | gpg --dearmor -o /etc/apt/keyrings/acli-archive-keyring.gpg \
+        && chmod go+r /etc/apt/keyrings/acli-archive-keyring.gpg \
+        && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/acli-archive-keyring.gpg] https://acli.atlassian.com/linux/deb stable main" > /etc/apt/sources.list.d/acli.list \
+        && apt-get update && apt-get install -y --no-install-recommends acli) || true \
     && rm -rf /var/lib/apt/lists/*
 
 ENV CHROME_PATH=/usr/bin/chromium
@@ -54,10 +61,16 @@ RUN npm install -g \
         @github/copilot \
         @google/gemini-cli \
         opencode-ai \
+        cline \
+        @qwen-code/qwen-code \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin \
     && chmod 755 /usr/local/bin/agy \
+    && (curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false GOOSE_BIN_DIR=/usr/local/bin bash || true) \
+    && (HOME=/root curl -fsSL https://cli.kiro.dev/install | bash || true) \
+    && ([ -x /root/.local/bin/kiro-cli ] && ln -sf /root/.local/bin/kiro-cli /usr/local/bin/kiro-cli || true) \
     && curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh \
     && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python uv tool install --python 3.12 mistral-vibe \
+    && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python uv tool install --python 3.12 aider-chat \
     && chmod -R a+rX /opt/uv-tools /opt/uv-python \
     && npm cache clean --force \
     && rm -rf /root/.npm /root/.cache /tmp/* \
@@ -69,6 +82,9 @@ RUN npm install -g \
     && copilot --version \
     && gemini --version \
     && opencode --version \
+    && cline --version || true \
+    && qwen --version || true \
+    && aider --version \
     && vibe --version
 
 # Install headless Motion Python stack (ManimCE + MoviePy v2 + NumPy/Pillow) & headless OpenGL/Cairo libs
@@ -133,6 +149,7 @@ COPY openverse-fetch.mjs /usr/local/bin/openverse-fetch
 COPY render-final.mjs /usr/local/bin/render-final
 COPY carousel-cutout.py /usr/local/bin/carousel-cutout
 COPY render-carousel-deck.mjs /usr/local/bin/render-carousel-deck
+COPY run-agent-cli.sh /usr/local/bin/run-agent-cli
 COPY run-job.sh /usr/local/bin/run-job.sh
 COPY video-skills /opt/video-skills
 COPY carousel-skills /opt/carousel-skills
@@ -158,11 +175,11 @@ RUN mkdir -p /opt/carousel-tools /opt/carousel-fonts /opt/carousel-u2net \
 
 RUN mkdir -p /opt/video-tools \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh \
+    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/auto-editor "$@"\n' > /usr/local/bin/auto-editor \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
     && chmod -R a+rX /opt/video-skills /opt/video-tools
 
 USER renderuser

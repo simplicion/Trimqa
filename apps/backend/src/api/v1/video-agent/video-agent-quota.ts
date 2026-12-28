@@ -40,8 +40,13 @@ export function parseQuotaResetInfo(rawMessage: string, now: Date = new Date()):
         lower.includes('out of acu') ||
         lower.includes('acu limit') ||
         lower.includes('rate limit') ||
+        lower.includes('per-ip rate limit') ||
+        lower.includes('too many requests') ||
+        lower.includes('http 429') ||
+        lower.includes('status 429') ||
         lower.includes('credit balance is too low') ||
         lower.includes('credits exhausted') ||
+        lower.includes('free usage limit reached') ||
         lower.includes('usage limit reached');
 
     if (!isQuotaError) {

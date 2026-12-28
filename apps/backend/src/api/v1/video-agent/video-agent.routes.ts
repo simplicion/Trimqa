@@ -19,6 +19,7 @@ import {
     streamFileToR2,
 } from '../../../services/storage/r2-storage';
 import { isVaultConfigured } from './video-agent-vault';
+import { FREE_BYOK_GATEWAY_PRESETS } from './video-agent-gateways';
 import {
     ATTACHMENT_LIMITS,
     ALLOWED_VOICE_IDS,
@@ -142,6 +143,10 @@ function handleError(res: Response, err: any) {
 
 // ─── Agent Accounts (Strictly scoped to req.user.id) ──────────────────────────
 
+router.get('/gateways', async (_req: AuthenticatedRequest, res: Response) => {
+    return res.json({ success: true, gateways: FREE_BYOK_GATEWAY_PRESETS });
+});
+
 router.get('/accounts', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
@@ -246,13 +251,18 @@ router.post('/accounts/:provider/api-key', async (req: AuthenticatedRequest, res
     try {
         const userId = requireUser(req);
         const provider = normalizeProvider(req.params.provider);
-        const { apiKey, accountLabel, projectId } = req.body || {};
+        const { apiKey, accountLabel, projectId, gatewayId, baseUrl, model, accountId, email } = req.body || {};
         const account = await connectAgentApiKey({
             userId,
             provider,
             projectId: projectId ? String(projectId) : undefined,
             apiKey: String(apiKey || ''),
             accountLabel: accountLabel ? String(accountLabel) : undefined,
+            gatewayId: gatewayId ? String(gatewayId) : undefined,
+            baseUrl: baseUrl ? String(baseUrl) : undefined,
+            model: model ? String(model) : undefined,
+            accountId: accountId ? String(accountId) : undefined,
+            email: email ? String(email) : undefined,
         });
         return res.json({ success: true, account });
     } catch (err) {
