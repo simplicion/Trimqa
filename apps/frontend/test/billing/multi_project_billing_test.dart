@@ -103,6 +103,13 @@ void main() {
     expect(find.byKey(const ValueKey('projects_billing_card')), findsNothing);
     expect(find.text('Projects & Extra Slots'), findsNothing);
     expect(find.textContaining('Monthly Plan'), findsWidgets);
+    // When paused extra projects exist, selective + bulk reactivation panel renders cleanly
+    expect(find.byKey(const Key('billing.pausedProjectsSection')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('billing.pausedProject.p3')));
+    await tester.tap(find.byKey(const Key('billing.pausedProject.p3')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('billing.paySelectedPausedBtn')), findsOneWidget);
+    expect(find.textContaining('Reactivate 1 Selected'), findsOneWidget);
   });
 
   testWidgets('Paused project banner renders Pay ₹650 action cleanly', (tester) async {

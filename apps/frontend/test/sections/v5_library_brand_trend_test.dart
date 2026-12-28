@@ -164,19 +164,30 @@ void main() {
       expect(find.textContaining('Tech & AI'), findsWidgets);
     });
 
-    appTest('Trend Lab hosts Generate from Brand Identity card and renders on-brand ideas', (tester) async {
+    appTest('Trend Lab hosts Generate from Identity card and opens guided generator', (tester) async {
       final b = seededBackend()
-        ..json('POST', '$sm/brand-voice/:projectId/ideas', {
+        ..json('POST', '$sm/brand-voice/:projectId/generate', {
           'success': true,
-          'ideas': [
-            {
+          'data': {
+            'outputType': 'short_video',
+            'platform': 'instagram',
+            'draft': {
+              'format': 'video',
               'title': 'Behind the brew bar',
-              'hook': 'Why cafes dial in grind size at 6 AM',
+              'hooks': [
+                {'hook': 'Why cafes dial in grind size at 6 AM', 'totalScore': 88},
+              ],
+              'script': {
+                'beats': [
+                  {'timecode': '0:00', 'spokenWords': 'Start with fresh beans.'},
+                ],
+                'teleprompterText': 'Start with fresh beans.',
+                'cta': 'Comment BREW',
+              },
               'caption': 'Walk viewers through morning espresso calibration step by step.',
-              'platform': 'instagram',
-              'pillar': 'Education',
+              'hashtags': ['#coffee'],
             },
-          ],
+          },
         });
 
       await pumpApp(tester, b, location: '/home');
@@ -186,16 +197,22 @@ void main() {
       await settle(tester);
 
       expect(find.byType(TrendLabSheet), findsOneWidget);
-      expect(find.text('Generate from Brand Identity'), findsOneWidget);
+      expect(find.text('Generate from Identity'), findsOneWidget);
 
-      await tester.tap(find.text('Generate from Brand Identity'));
+      await tester.tap(find.text('Generate from Identity'));
       await settle(tester);
 
-      expect(find.text('Ideas from Brand Identity'), findsOneWidget);
-      expect(find.text('Behind the brew bar'), findsOneWidget);
-      expect(find.text('Save to Folder'), findsOneWidget);
-      expect(find.text('Create Post'), findsOneWidget);
-      expect(b.last('POST', '$sm/brand-voice/p1/ideas'), isNotNull);
+      expect(find.text('Video Script (Short or Long)'), findsOneWidget);
+      expect(find.text('Carousel Slides'), findsOneWidget);
+      await tester.tap(find.text('Video Script (Short or Long)'));
+      await settle(tester);
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Generate from Identity'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Generate from Identity'));
+      await settle(tester);
+
+      expect(find.text('Why cafes dial in grind size at 6 AM'), findsOneWidget);
+      expect(find.text('Start with fresh beans.'), findsOneWidget);
+      expect(b.last('POST', '$sm/brand-voice/p1/generate'), isNotNull);
     });
 
     test('BrandVoice.copyWith(logoUrl: null) clears existing profile picture URL', () {

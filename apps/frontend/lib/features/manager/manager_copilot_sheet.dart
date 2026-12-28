@@ -460,11 +460,6 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
                           style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: cs.onSurface),
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'Close',
-                        icon: Icon(Icons.close_rounded, size: 20, color: cs.onSurfaceVariant),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
                     ],
                   ),
                 ),

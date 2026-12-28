@@ -224,10 +224,6 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
                   ],
                 ),
               ),
-              IconButton(
-                onPressed: () => Navigator.of(context).pop(session),
-                icon: const Icon(Icons.close_rounded),
-              ),
             ],
           ),
         ),

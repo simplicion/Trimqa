@@ -131,7 +131,7 @@ void main() {
       final b = seededBackend()..json('POST', '$sm/platform-team/:platform/check/reaction', _reaction());
       await pumpApp(tester, b, location: '/trend-lab/check/reaction?projectId=p1');
       await tester.enterText(find.byType(TextField).first, 'Creatine bloat is a week-one problem');
-      await tester.tap(find.text('Simulate reactions'));
+      await tester.tap(find.text('Simulate'));
       await settle(tester);
       final req = b.last('POST', '$sm/platform-team/instagram/check/reaction')!.json;
       expect(req['kind'], 'hook');
@@ -157,7 +157,7 @@ void main() {
           },
         });
       await pumpApp(tester, b, location: '/trend-lab/check/profile?projectId=p1');
-      await tester.tap(find.text('Use my connected account'));
+      await tester.tap(find.text('Load & audit connected account'));
       await settle(tester);
       expect(b.last('POST', '$sm/platform-team/instagram/profile/audit-connected')!.json['projectId'], 'p1');
       expect(find.text('@northwind · 1000 followers'), findsOneWidget);
@@ -170,7 +170,7 @@ void main() {
       await tester.tap(find.text('LinkedIn'));
       await settle(tester);
       expect(find.text('LinkedIn profile audit'), findsOneWidget);
-      expect(find.text('Use my connected account'), findsNothing);
+      expect(find.text('Load & audit connected account'), findsNothing);
     });
   });
 
@@ -188,7 +188,8 @@ void main() {
       expect(find.textContaining('Creatine bloat is a week-one problem'), findsOneWidget);
       await tester.scrollUntilVisible(find.textContaining('Not enough history yet'), 300, scrollable: list);
       await tester.scrollUntilVisible(find.text('instagram · skipped'), 300, scrollable: list);
-      expect(find.text('Create script from this'), findsOneWidget);
+      expect(find.text('Create from this trend'), findsOneWidget);
+      expect(find.text('Script'), findsOneWidget);
     });
 
     appTest('progress shows the research agents, then the finished report', (tester) async {
@@ -223,15 +224,15 @@ void main() {
         ..json('POST', '$sm/projects/p1/trend-lab/reports/r1/scripts', {'success': true, 'pieceId': 'pc1', 'calendarId': 'cal-tl', 'status': 'generating'}, status: 202)
         ..json('GET', '$sm/projects/p1/trend-lab/scripts/pc1', _script);
       await pumpApp(tester, b, location: '/trend-lab/reports/r1?projectId=p1');
-      await tester.tap(find.text('Create script from this'));
+      await tester.tap(find.text('Script'));
       await settle(tester);
-      expect(find.text('Create a script'), findsOneWidget);
+      expect(find.text('Create Video Script'), findsOneWidget);
 
       // Text posts are not possible on Instagram/YouTube: the sheet says which platforms are skipped.
-      await tester.tap(find.text('Text Post'));
+      await tester.tap(find.text('Text Post').last);
       await settle(tester);
       expect(find.textContaining('Skipped for this format'), findsOneWidget);
-      await tester.tap(find.text('Short Video'));
+      await tester.tap(find.text('Short Video').last);
       await settle(tester);
       final sheet = find.byType(Scrollable).last;
       await tester.scrollUntilVisible(find.text('60s'), 150, scrollable: sheet);
@@ -239,8 +240,8 @@ void main() {
       await tester.scrollUntilVisible(find.text('Storytelling'), 150, scrollable: sheet);
       await tester.tap(find.text('Storytelling'));
       await settle(tester);
-      await tester.scrollUntilVisible(find.text('Create script'), 200, scrollable: sheet);
-      await tester.tap(find.text('Create script'));
+      await tester.scrollUntilVisible(find.text('Generate script'), 200, scrollable: sheet);
+      await tester.tap(find.text('Generate script'));
       await settle(tester);
 
       final body = b.last('POST', '$sm/projects/p1/trend-lab/reports/r1/scripts')!.json;
@@ -252,10 +253,11 @@ void main() {
 
       expect(find.text('Your creatine bloat ends in week two'), findsOneWidget);
       expect(find.text('1. Water moves into muscle first'), findsOneWidget);
-      final list = find.byType(Scrollable).first;
+      final list = find.byType(Scrollable).last;
       await tester.scrollUntilVisible(find.text('WHY THIS IS TIMELY'), 300, scrollable: list);
       await tester.scrollUntilVisible(find.text('Save to Library'), 300, scrollable: list);
-      expect(find.text('Shoot with teleprompter'), findsOneWidget);
+      expect(find.text('Shoot'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Full script & shooting plan'), 300, scrollable: list);
       expect(find.text('Full script & shooting plan'), findsOneWidget);
     });
   });

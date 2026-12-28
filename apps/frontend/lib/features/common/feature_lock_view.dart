@@ -45,8 +45,10 @@ class FeatureLockView extends ConsumerStatefulWidget {
 class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsBindingObserver {
   int _selectedDays = 7;
   bool _isLoadingCheckout = false;
+  bool _isLoadingExtraCheckout = false;
   bool _isCancelling = false;
   String? _pendingCheckoutSessionId;
+  final Set<String> _selectedPausedProjectIds = {};
 
   @override
   void initState() {
@@ -321,6 +323,65 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     }
   }
 
+  Future<void> _handleExtraProjectsCheckout(List<String> projectIds) async {
+    if (_isLoadingExtraCheckout || projectIds.isEmpty) return;
+    setState(() => _isLoadingExtraCheckout = true);
+    try {
+      final api = ref.read(socialApiProvider);
+      final checkout = await api.createBillingCheckout(
+        checkoutKind: 'extra_projects',
+        projectIds: projectIds,
+        returnUrl: AppConfig.oauthRedirectUri,
+      );
+      _pendingCheckoutSessionId = checkout.sessionId;
+      if (!mounted) return;
+      final paid = await PayBottomSheet.show(
+        context,
+        checkoutUrl: Uri.parse(checkout.checkoutUrl),
+        returnUrl: AppConfig.oauthRedirectUri,
+      );
+      final sid = checkout.sessionId;
+      if (sid != null && sid.isNotEmpty) {
+        for (final delayMs in const [0, 1200, 2000, 3000]) {
+          if (delayMs > 0) await Future<void>.delayed(Duration(milliseconds: delayMs));
+          try {
+            final res = await api.verifyBillingSession(sid);
+            if (res['settled'] == true) {
+              _pendingCheckoutSessionId = null;
+              _selectedPausedProjectIds.clear();
+              await ref.read(sessionProvider.notifier).refreshEntitlement();
+              ref.invalidate(allProjectsProvider);
+              ref.invalidate(projectListProvider);
+              if (mounted) {
+                showSuccess(
+                  context,
+                  'Reactivated ${projectIds.length} project${projectIds.length == 1 ? '' : 's'} immediately!',
+                );
+              }
+              return;
+            }
+            final st = (res['status']?.toString() ?? '').toLowerCase();
+            if (st == 'failed' || st == 'expired' || st == 'cancelled' || st == 'canceled') {
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+      if (paid && mounted) {
+        _selectedPausedProjectIds.clear();
+        await ref.read(sessionProvider.notifier).refreshEntitlement();
+        ref.invalidate(allProjectsProvider);
+        ref.invalidate(projectListProvider);
+      }
+    } catch (e) {
+      if (mounted) {
+        showError(context, 'Could not start reactivation checkout: ${errorText(e)}');
+      }
+    } finally {
+      if (mounted) setState(() => _isLoadingExtraCheckout = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider).valueOrNull;
@@ -490,6 +551,12 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                   _buildActivePlanFullPage(billing)
                 else
                   _buildUnifiedPlanFullPage(rechargeCost),
+                if (billing != null &&
+                    billing.pausedExtraProjectsCount > 0 &&
+                    billing.projectsBilling.any((p) => p.isPaused && p.isExtra)) ...[
+                  const SizedBox(height: 22),
+                  _buildPausedProjectsReactivationSection(billing),
+                ],
                 const SizedBox(height: 24),
               ],
             ),
@@ -500,6 +567,153 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
   ),
 ),
 );
+  }
+
+  Widget _buildPausedProjectsReactivationSection(CreatorBillingStatus billing) {
+    final pausedExtra = billing.projectsBilling
+        .where((p) => p.isPaused && p.isExtra && p.canSelectForPayment)
+        .toList();
+    if (pausedExtra.isEmpty) return const SizedBox.shrink();
+
+    final pricePer = billing.extraProjectPriceInr;
+    final allIds = pausedExtra.map((p) => p.projectId).toList();
+    final validSelected = _selectedPausedProjectIds.where((id) => allIds.contains(id)).toList();
+    final selectedAmount = validSelected.length * pricePer;
+    final allAmount = pausedExtra.length * pricePer;
+
+    return Column(
+      key: const Key('billing.pausedProjectsSection'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(color: AppTheme.borderSubtle, height: 1),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Icon(Icons.pause_circle_filled_rounded, color: AppTheme.warning, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Paused Extra Projects (${pausedExtra.length})',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+              ),
+            ),
+            Text(
+              '₹$pricePer / mo each',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.warning),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Select any project(s) to reactivate now, or unlock all ${pausedExtra.length} paused projects at once. All calendars, posts & media are preserved.',
+          style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35),
+        ),
+        const SizedBox(height: 12),
+        for (final proj in pausedExtra)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: _isLoadingExtraCheckout
+                  ? null
+                  : () {
+                      setState(() {
+                        if (_selectedPausedProjectIds.contains(proj.projectId)) {
+                          _selectedPausedProjectIds.remove(proj.projectId);
+                        } else {
+                          _selectedPausedProjectIds.add(proj.projectId);
+                        }
+                      });
+                    },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _selectedPausedProjectIds.contains(proj.projectId)
+                        ? AppTheme.primary
+                        : AppTheme.warning.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      key: Key('billing.pausedProject.${proj.projectId}'),
+                      value: _selectedPausedProjectIds.contains(proj.projectId),
+                      onChanged: _isLoadingExtraCheckout
+                          ? null
+                          : (checked) {
+                              setState(() {
+                                if (checked == true) {
+                                  _selectedPausedProjectIds.add(proj.projectId);
+                                } else {
+                                  _selectedPausedProjectIds.remove(proj.projectId);
+                                }
+                              });
+                            },
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            proj.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: AppTheme.textPrimary),
+                          ),
+                          Text(
+                            'Paused — Pay ₹$pricePer/mo to reactivate',
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.warning),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 6),
+        if (validSelected.isNotEmpty)
+          FilledButton(
+            key: const Key('billing.paySelectedPausedBtn'),
+            onPressed: _isLoadingExtraCheckout ? null : () => _handleExtraProjectsCheckout(validSelected),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.primary,
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(48),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: Text(
+              _isLoadingExtraCheckout
+                  ? 'Opening Checkout...'
+                  : 'Reactivate ${validSelected.length} Selected — ₹$selectedAmount/mo',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        if (pausedExtra.length > 1 || validSelected.isEmpty) ...[
+          if (validSelected.isNotEmpty) const SizedBox(height: 8),
+          OutlinedButton(
+            key: const Key('billing.payAllPausedBtn'),
+            onPressed: _isLoadingExtraCheckout ? null : () => _handleExtraProjectsCheckout(allIds),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.warning,
+              side: BorderSide(color: AppTheme.warning.withValues(alpha: 0.65)),
+              minimumSize: const Size.fromHeight(46),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: Text(
+              _isLoadingExtraCheckout
+                  ? 'Opening Checkout...'
+                  : 'Pay All Paused (${pausedExtra.length}) — ₹$allAmount/mo',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _buildActivePlanFullPage(dynamic billing) {

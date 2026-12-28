@@ -433,6 +433,7 @@ Future<List<VaultItem>> importVideosToLibrary(
     final online = ref.read(outboxProvider).online;
     final added = <VaultItem>[];
 
+    final seenBatchKeys = <String>{};
     if (includeAudio && !imagesOnly) {
       final picked = await FilePicker.pickFiles(
         type: FileType.custom,
@@ -449,7 +450,19 @@ Future<List<VaultItem>> importVideosToLibrary(
                     ? VaultItemType.image
                     : VaultItemType.document;
         final length = await file.length() ?? 0;
+        final dedupKey = '${file.name}|$length|${file.path ?? ''}';
+        if (!seenBatchKeys.add(dedupKey)) continue;
         final path = file.path;
+        final check = await validateLibraryCandidateLimits(
+          name: file.name,
+          type: type,
+          sizeBytes: length,
+          localPath: path,
+        );
+        if (check.error != null) {
+          if (context.mounted) showError(context, check.error!);
+          continue;
+        }
         if (path != null && path.isNotEmpty && length > 0 && online) {
           try {
             final uploaded = await itemsNotifier.addAndUploadCloudFile(
@@ -458,6 +471,7 @@ Future<List<VaultItem>> importVideosToLibrary(
               type: type,
               localPath: path,
               sizeBytes: length,
+              durationMs: check.durationMs,
               mimeType: _mimeFromFilename(file.name, type),
               tags: [type.name, 'cloud-library'],
             );
@@ -476,6 +490,7 @@ Future<List<VaultItem>> importVideosToLibrary(
             type: type,
             localPath: path,
             fileSizeBytes: length,
+            durationMs: check.durationMs,
             tags: [type.name, 'offline-saved'],
           );
           added.add(item);
@@ -497,6 +512,18 @@ Future<List<VaultItem>> importVideosToLibrary(
             file.mimeType?.startsWith('video/') == true;
         final type = isVideo ? VaultItemType.video : VaultItemType.image;
         final length = await file.length();
+        final dedupKey = '${file.name}|$length|${file.path}';
+        if (!seenBatchKeys.add(dedupKey)) continue;
+        final check = await validateLibraryCandidateLimits(
+          name: file.name,
+          type: type,
+          sizeBytes: length,
+          localPath: file.path,
+        );
+        if (check.error != null) {
+          if (context.mounted) showError(context, check.error!);
+          continue;
+        }
 
         if (online) {
           try {
@@ -506,6 +533,7 @@ Future<List<VaultItem>> importVideosToLibrary(
               type: type,
               localPath: file.path,
               sizeBytes: length,
+              durationMs: check.durationMs,
               mimeType: file.mimeType ?? _mimeFromFilename(file.name, type),
               tags: [isVideo ? 'video' : 'photo', 'cloud-library'],
             );
@@ -524,6 +552,7 @@ Future<List<VaultItem>> importVideosToLibrary(
             type: type,
             localPath: file.path,
             fileSizeBytes: length,
+            durationMs: check.durationMs,
             tags: [isVideo ? 'video' : 'photo', 'offline-saved'],
           );
           added.add(item);

@@ -14,8 +14,10 @@ import '../support/app_harness.dart';
 import '../support/fixtures.dart';
 
 void main() {
-  test('Phase 4: VaultFoldersNotifier enforces max 15 characters for folder names', () {
-    expect(VaultFoldersNotifier.normalizeFolderName('VeryLongFolderName12345'), 'VeryLongFolderN');
+  test('Phase 4: VaultFoldersNotifier enforces max 64 characters for folder names', () {
+    final longName = 'V' * 70;
+    expect(VaultFoldersNotifier.normalizeFolderName(longName), 'V' * 64);
+    expect(VaultFoldersNotifier.normalizeFolderName('VeryLongFolderName12345'), 'VeryLongFolderName12345');
     expect(VaultFoldersNotifier.normalizeFolderName('  Short  '), 'Short');
     expect(VaultFoldersNotifier.normalizeFolderName('   '), 'Folder');
   });
@@ -161,7 +163,7 @@ void main() {
     expect(find.text('3 shortcuts cutting video edits in half'), findsOneWidget);
 
     // Scroll down inside the Hook Scorer sheet -> Centralized SaveToFolderSheet opens
-    await tester.drag(find.byType(ListView).last, const Offset(0, -400));
+    await tester.ensureVisible(find.text('Save'));
     await settle(tester);
     await tester.tap(find.text('Save'));
     await settle(tester);

@@ -167,16 +167,16 @@ abstract final class MoreInfoCatalog {
     MoreInfoTopic(
       id: 'teleprompter_workflow',
       category: 'Studio & Camera',
-      title: 'Teleprompter Camera & External Editing',
+      title: 'Teleprompter Camera & Studio Editing',
       summary:
-          'Shoot smooth scrolling script takes with screen wakelock enabled so your phone never sleeps mid-take, organize clips into folders, or open clips in Instagram Edits and other apps.',
+          'Shoot smooth scrolling script takes with screen wakelock enabled so your phone never sleeps mid-take, organize clips into folders, or open clips directly in Studio.',
       bullets: [
         'Screen stays awake automatically during Teleprompter Camera sessions.',
         'Tap Add Clip to Folder after any take to search and file clips into any Library folder.',
-        'Export from Studio or tap any video in Library -> Open in Instagram Edits or Share to edit externally.',
+        'Export from Studio or tap any processed video in Library -> Edit in Studio or Share externally.',
       ],
       icon: Icons.videocam_rounded,
-      tags: ['teleprompter', 'camera', 'wakelock', 'instagram edits', 'export'],
+      tags: ['teleprompter', 'camera', 'wakelock', 'studio', 'export'],
     ),
     MoreInfoTopic(
       id: 'library_workspace',

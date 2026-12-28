@@ -590,7 +590,7 @@ Future<void> showHomePlatformBreakdownSheet(
               actionLabel: 'Open Engage',
               onAction: () {
                 Navigator.of(sheetCtx).pop();
-                context.go('/engage');
+                context.go('/engagement');
               },
             ),
             const SizedBox(height: 10),

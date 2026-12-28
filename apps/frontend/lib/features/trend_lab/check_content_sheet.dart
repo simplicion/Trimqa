@@ -10,6 +10,7 @@ import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
 import '../command_center/check_tab.dart';
 import '../library/save_to_folder_sheet.dart';
+import '../planner/assign_to_calendar_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/advanced_video_settings_sheet.dart';
 import 'content_check_screens.dart';
@@ -414,6 +415,27 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const Key('hookSheet.addToCalendarBtn'),
+                      onPressed: () {
+                        final improved = jStrOr(after['hook'], '');
+                        final piece = buildCalendarAssignPiecePayload(
+                          title: improved,
+                          format: 'reel',
+                          platform: _platform,
+                          hook: improved,
+                          scriptText: improved,
+                        );
+                        AssignToCalendarSheet.showSingle(
+                          context,
+                          projectId: widget.projectId,
+                          piece: piece,
+                        );
+                      },
+                      icon: const Icon(Icons.calendar_month_rounded, size: 16),
+                      label: const Text('Add to Calendar'),
                     ),
                     const SizedBox(height: 8),
                     Wrap(
