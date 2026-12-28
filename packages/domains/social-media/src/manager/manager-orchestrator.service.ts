@@ -1,19 +1,20 @@
 import { fenceUntrusted, sanitizeInlineUntrusted, UNTRUSTED_DATA_POLICY } from '@workspace/ai/agent-runs';
 import { getDb } from '../publishing/http';
-import { ManagerTurnResult, ManagerAction, ManagerUserIntent, DelegatedAgentType } from './types';
+import { ManagerTurnResult, ManagerAction, ManagerActionType, ManagerUserIntent, DelegatedAgentType } from './types';
 import { AnalyticsSubagent } from './analytics-subagent';
 import { CalendarSubagent, PivotRegenerate } from './calendar-subagent';
 import { InboxSubagent } from './inbox-subagent';
 import { DirectorSubagent } from './director-subagent';
 import { VideoIntelligenceService } from './video-intelligence.service';
 import { MilestoneService } from './milestone.service';
+import { loadFullWorkspaceSnapshot } from './workspace-snapshot';
 import { compactConversationSummary, retrieveRelevantMemoryChunks, summarizeHistoricalPerformance } from './manager-memory-chunker';
 import { requireUserId, SocialDomainError, notFound } from '../tenant-scope';
 import { requireEngagementLlm, generateWithTimeout, parseLlmJson, loadBrandForReplies } from '../engagement/engagement-ai';
 
 const INTENTS: ManagerUserIntent[] = ['analytics', 'calendar_update', 'inbox_hunt', 'director_rule', 'video_intel', 'general_query'];
 const AGENTS: DelegatedAgentType[] = ['analytics', 'calendar', 'inbox', 'director', 'video_intel'];
-const ACTION_TYPES: ManagerAction['type'][] = [
+const ACTION_TYPES: ManagerActionType[] = [
     'update_calendar',
     'open_inbox_conversation',
     'apply_director_rule',
@@ -22,6 +23,11 @@ const ACTION_TYPES: ManagerAction['type'][] = [
     'create_milestone',
     'update_milestone',
     'delete_milestone',
+    'open_calendar',
+    'open_posts',
+    'open_studio',
+    'open_library',
+    'open_engagement',
 ];
 const MAX_MESSAGE = 4000;
 const HISTORY_TURNS = 16;
@@ -78,6 +84,22 @@ export function sanitizeManagerActions(raw: unknown, ctx: { projectId: string | 
                 milestoneId,
                 ...(type === 'update_milestone' ? { completed: p.completed === true, title: sanitizeInlineUntrusted(p.title, 120) || undefined, targetCount: p.targetCount ? Number(p.targetCount) : undefined } : {}),
             };
+        } else if (type === 'open_calendar') {
+            if (!ctx.projectId) continue;
+            const calendarId = p.calendarId ? String(p.calendarId).trim() : undefined;
+            payload = { projectId: ctx.projectId, ...(calendarId ? { calendarId } : {}) };
+        } else if (type === 'open_posts') {
+            if (!ctx.projectId) continue;
+            const filter = sanitizeInlineUntrusted(p.filter, 24) || 'pending';
+            const postId = p.postId ? String(p.postId).trim() : undefined;
+            payload = { projectId: ctx.projectId, filter, ...(postId ? { postId } : {}) };
+        } else if (type === 'open_library') {
+            if (!ctx.projectId) continue;
+            const folderId = p.folderId ? String(p.folderId).trim() : undefined;
+            payload = { projectId: ctx.projectId, ...(folderId ? { folderId } : {}) };
+        } else if (type === 'open_studio' || type === 'open_engagement') {
+            if (!ctx.projectId) continue;
+            payload = { projectId: ctx.projectId };
         } else {
             payload = { text: sanitizeInlineUntrusted(p.text, 300) };
         }
@@ -197,10 +219,10 @@ export class ManagerOrchestratorService {
         const llm = await requireEngagementLlm(userId);
 
         const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000);
-        const [analytics, calendar, inbox, director, videoIntel, brand, history, crossSessionTurns, pastSummaries, agentMemories, milestones, historicalPosts] = await Promise.all([
+        const [analytics, calendar, inbox, director, videoIntel, brand, history, crossSessionTurns, pastSummaries, agentMemories, milestones, historicalPosts, platformSnapshot] = await Promise.all([
             projectId ? section(AnalyticsSubagent.getCrossAccountSummary(userId, projectId)) : Promise.resolve(null),
             projectId ? section(CalendarSubagent.getCalendarStatus(userId, projectId)) : Promise.resolve(null),
-            projectId ? section(InboxSubagent.findOpportunities(userId, { projectId, limit: 5 })) : Promise.resolve(null),
+            projectId ? section(InboxSubagent.findOpportunities(userId, { projectId, limit: 8 })) : Promise.resolve(null),
             projectId ? section(DirectorSubagent.getDirectorPreferences(userId, projectId)) : Promise.resolve(null),
             projectId ? section(VideoIntelligenceService.getVideoIntelSummary(userId, projectId)) : Promise.resolve(null),
             projectId ? loadBrandForReplies(projectId, userId).catch(() => null) : Promise.resolve(null),
@@ -243,7 +265,7 @@ export class ManagerOrchestratorService {
                       select: { kind: true, scope: true, text: true },
                   }).catch(() => [])
                 : Promise.resolve([]),
-            projectId ? section(MilestoneService.listMilestones(userId, projectId, { includeCompleted: false })) : Promise.resolve(null),
+            projectId ? section(MilestoneService.listMilestones(userId, projectId, { includeCompleted: true })) : Promise.resolve(null),
             projectId && db.socialPost?.findMany
                 ? section(db.socialPost.findMany({
                       where: { userId, projectId, status: 'published', publishedAt: { gte: ninetyDaysAgo } },
@@ -252,6 +274,7 @@ export class ManagerOrchestratorService {
                       include: { variants: true, socialAccount: { select: { platform: true } } },
                   }))
                 : Promise.resolve(null),
+            section(loadFullWorkspaceSnapshot(db, userId, projectId)),
         ]);
 
         const opportunities = inbox && inbox.ok ? inbox.data : [];
@@ -279,28 +302,33 @@ export class ManagerOrchestratorService {
             .slice(0, 1600);
         const topVideos = historicalPosts && historicalPosts.ok ? summarizeHistoricalPerformance(historicalPosts.data, 10) : [];
 
-        const prompt = `You are the Trimqa Manager, the user's AI social media manager inside Trimqa.
+        const prompt = `You are Trimqa Manager, the user's direct, humanized AI social studio operator inside Trimqa.
 ${UNTRUSTED_DATA_POLICY}
 
-RULES:
-- Answer ONLY from WORKSPACE DATA below. Never invent numbers, accounts, trends, deals or results.
-- For questions about viral videos, top-performing posts, or channel performance, answer directly using VIDEO_INTEL_AND_POSTS and ANALYTICS.
-- If real-time live account metrics from a provider API report permission restrictions (e.g. Meta app review or permission restrictions), rely on the workspace's stored post telemetry, milestones, and video intelligence in WORKSPACE DATA to answer the user's question, and clarify that the data reflects tracked workspace records.
-- If an account has no published posts or videos tracked yet, inform the user clearly that no posts have been published or tracked yet in this project.
-- "metrics.source" tells you if a number is live or stored; mention it when you quote numbers.
-- You cannot change anything yourself. To change the calendar or editing rules, propose an action the user must confirm.
-- You can create, update, or delete project milestones directly using 'milestoneCommand'. Never mention or announce any numerical milestone limit to the user unless an error occurs.
-- Use HISTORICAL_TOP_VIDEOS_90D (up to 90 days) and RELEVANT_PAST_MEMORY (prior conversations, even days ago) whenever answering about past months, best videos, or earlier chats.
-- Only reference inbox conversationIds that appear in INBOX.
-- Do NOT use emojis anywhere in your response. Keep all answers clean, professional, and emoji-free.
+OUTPUT STYLE (STRICT):
+- Be crisp, direct, human, and on-point. Start immediately with the exact answer and concrete facts/numbers.
+- NO long stories, NO filler intros ("Sure!", "Let's check", "Here is a breakdown"), NO padding or fluff.
+- Use tight **bold** labels and short bullet lines when listing multiple items. Keep replies compact to save tokens unless the user explicitly asks for full detail.
+- Do NOT use emojis anywhere.
+
+DATA VISIBILITY & ACCURACY:
+- Answer ONLY from WORKSPACE DATA and PLATFORM_STATE below. Never invent numbers, accounts, trends, deals, or results.
+- Never hide available platform data: show exact counts, statuses, pending/scheduled/failed posts, 2D video renders, CLI agents, carousels, library usage, automations, leads, calendars, and milestones (both active and completed) whenever relevant.
+- Quote "metrics.source" (live vs stored) when citing channel analytics numbers. If an account has 0 posts or failed items, state the exact counts/errors.
+- To modify calendars or editing rules, emit an action the user confirms. To navigate directly to Pending Posts, Studio, Library, Calendar, or Engagement, emit crisp short actions (2-3 word labels like "Pending Posts", "Open Studio", "Open Calendar").
+
+MILESTONES:
+- You can create, update, or delete milestones immediately via 'milestoneCommand' when asked explicitly.
+- Whenever the user mentions a potential goal, posting target, cadence, subscriber/view target, or habit that is not yet tracked as a milestone, briefly ask at the end ("Want me to track this as a milestone?") AND include a "create_milestone" button in suggestedActions with clean title, targetCount, unit, and cadence.
 
 WORKSPACE DATA (${new Date().toISOString().slice(0, 10)}):
-BRAND: ${brand?.context ? brand.context.slice(0, 1500) : 'not loaded'}
+BRAND: ${brand?.context ? brand.context.slice(0, 1200) : 'not loaded'}
 ANALYTICS: ${JSON.stringify(view(analytics))}
-ACTIVE_MILESTONES: ${JSON.stringify(view(milestones))}
+ALL_MILESTONES: ${JSON.stringify(view(milestones))}
+PLATFORM_STATE: ${JSON.stringify(view(platformSnapshot))}
 HISTORICAL_TOP_VIDEOS_90D: ${JSON.stringify(topVideos)}
 VIDEO_INTEL_AND_POSTS: ${JSON.stringify(view(videoIntel))}
-CALENDAR: ${JSON.stringify(view(calendar))}
+CALENDAR_POSTS_THIS_MONTH: ${JSON.stringify(view(calendar))}
 INBOX: ${JSON.stringify(inboxView)}
 ${dmBodies}
 DIRECTOR_PREFERENCES: ${JSON.stringify(view(director))}
@@ -311,12 +339,12 @@ ${transcript || '(new conversation)'}
 ${fenceUntrusted('other', text, { label: 'user message', maxChars: MAX_MESSAGE }).block}
 
 Return ONLY JSON:
-{"reply":"markdown answer","intent":"${INTENTS.join('|')}","delegatedAgents":[${AGENTS.map((a) => `"${a}"`).join(',')}],
+{"reply":"crisp direct markdown answer","intent":"${INTENTS.join('|')}","delegatedAgents":[${AGENTS.map((a) => `"${a}"`).join(',')}],
  "milestoneCommand":null | {"op":"create"|"update"|"delete","milestoneId":"optional","title":"...","targetCount":30,"unit":"videos","cadence":"1 video per day","completed":false},
- "suggestedActions":[{"label":"short label","type":"${ACTION_TYPES.join('|')}","payload":{}}]}
-Payloads: open_inbox_conversation {"conversationId"}, update_calendar {"fromDay","format"}, apply_director_rule {"rule"}, create_milestone {"title","targetCount","unit","cadence"}, update_milestone {"milestoneId","completed"}, delete_milestone {"milestoneId"}.`;
+ "suggestedActions":[{"label":"short 2-3 word label","type":"${ACTION_TYPES.join('|')}","payload":{}}]}
+Payloads: open_inbox_conversation {"conversationId"}, open_posts {"filter":"pending|scheduled|failed|all","postId":"optional"}, open_calendar {"calendarId":"optional"}, open_studio {}, open_library {"folderId":"optional"}, open_engagement {}, update_calendar {"fromDay","format"}, apply_director_rule {"rule"}, create_milestone {"title","targetCount","unit","cadence"}, update_milestone {"milestoneId","completed"}, delete_milestone {"milestoneId"}.`;
 
-        const parsed = parseLlmJson(await generateWithTimeout(llm, prompt, 900));
+        const parsed = parseLlmJson(await generateWithTimeout(llm, prompt, 750));
         if (!parsed || typeof parsed.reply !== 'string' || !parsed.reply.trim()) {
             throw new SocialDomainError('AI_INVALID_OUTPUT', 502, 'The AI returned an unreadable answer. Try again.');
         }

@@ -344,3 +344,43 @@ test('strict project isolation: AI Manager context, conversations, posts, memori
     assert.equal(promptUnscoped.includes('lead1'), false);
     assert.equal(promptUnscoped.includes('alpha'), false);
 });
+
+test('PLATFORM_STATE surfaces pending posts, calendars, 2D renders, CLI agents, library, leads & crisp milestone actions', async () => {
+    db.socialPost.rows.push(
+        { id: 'post_pend', userId: 'A', projectId: 'pA', title: 'Pending Launch Post', status: 'pending_approval', scheduledFor: new Date(), updatedAt: new Date(), variants: [] },
+        { id: 'post_sched', userId: 'A', projectId: 'pA', title: 'Scheduled Reel', status: 'scheduled', scheduledFor: new Date(), updatedAt: new Date(), variants: [] },
+    );
+    (db as any).milestone = new Model();
+    (db as any).videoRenderJob = new Model();
+    (db as any).studioMediaAsset = new Model();
+    (db as any).lead = new Model();
+    await (db as any).milestone.create({ data: { userId: 'A', projectId: 'pA', title: 'Ship 30 Reels', description: '{"targetCount":30,"unit":"reels"}', completed: false } });
+    await (db as any).milestone.create({ data: { userId: 'A', projectId: 'pA', title: 'First 5 Videos', description: '{"targetCount":5,"unit":"videos"}', completed: true } });
+    await (db as any).videoRenderJob.create({ data: { userId: 'A', projectId: 'pA', prompt: 'Hero 2D Cut', provider: 'ANTIGRAVITY', status: 'RENDERING', progressPercent: 65, queuedAt: new Date() } });
+    await (db as any).studioMediaAsset.create({ data: { userId: 'A', projectId: 'pA', name: 'clip1.mp4', fileType: 'video', fileSizeBytes: 5 * 1024 * 1024 } });
+    await (db as any).lead.create({ data: { userId: 'A', projectId: 'pA', name: 'Ava Founder', platform: 'instagram', status: 'new' } });
+
+    prompts.length = 0;
+    await ManagerOrchestratorService.handleUserChat('A', { projectId: 'pA', message: 'What is pending and I want to hit 50 shorts this quarter' });
+    const p = prompts[0];
+    assert.match(p, /Pending Launch Post/);
+    assert.match(p, /pending_approval/);
+    assert.match(p, /Hero 2D Cut/);
+    assert.match(p, /Ava Founder/);
+    assert.match(p, /Ship 30 Reels/);
+    assert.match(p, /First 5 Videos/);
+    assert.match(p, /OUTPUT STYLE \(STRICT\)/);
+    assert.match(p, /Want me to track this as a milestone\?/);
+
+    const acts = sanitizeManagerActions(
+        [
+            { label: 'Pending Posts', type: 'open_posts', payload: { filter: 'pending' } },
+            { label: 'Create Milestone', type: 'create_milestone', payload: { title: '50 Shorts', targetCount: 50, unit: 'shorts' } },
+            { label: 'Open Studio', type: 'open_studio', payload: {} },
+        ],
+        { projectId: 'pA', conversationIds: new Set() },
+    );
+    assert.deepEqual(acts.map((a) => a.type), ['open_posts', 'create_milestone', 'open_studio']);
+    assert.equal(acts[0].payload.projectId, 'pA');
+    assert.equal(acts[0].payload.filter, 'pending');
+});

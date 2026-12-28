@@ -4,13 +4,14 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/providers.dart';
+import '../../core/routing/app_navigation.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/manager_chat.dart';
 import '../projects/project_provider.dart';
 
-const kManagerGreeting = 'Hello, I am Trimqa Manager. I manage and answer everything for you.';
+const kManagerGreeting = 'Trimqa Manager ready. Ask anything about posts, calendars, renders, library, or growth targets.';
 
 /// Helper to show the 180 Manager AI Copilot from any screen.
 void show180ManagerCopilot(BuildContext context, {String? projectId}) {
@@ -36,6 +37,10 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
   final _scrollCtl = ScrollController();
   final List<ManagerChatMessage> _messages = [];
   bool _thinking = false;
+  bool _drawerOpen = false;
+  bool _loadingConvs = false;
+  Object? _convsError;
+  List<Map<String, dynamic>> _convs = const [];
   /// Assigned by the server on the first reply; null starts a new conversation (cross-chat context stays intact!).
   String? _conversationId;
 
@@ -124,39 +129,78 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
   void _startNewChat() {
     setState(() {
       _conversationId = null;
+      _drawerOpen = false;
       _resetToGreeting();
     });
-    showInfo(context, 'New chat started — previous context stays remembered');
+    showInfo(context, 'New chat started — workspace memory stays intact');
   }
 
-  Future<void> _openHistorySheet() async {
-    final pId = _effectiveProjectId;
-    await showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => _ManagerHistorySheet(
-        projectId: pId,
-        activeConversationId: _conversationId,
-        onPick: (id) {
-          Navigator.of(sheetCtx).pop();
-          _loadConversation(id);
-        },
-        onNewChat: () {
-          Navigator.of(sheetCtx).pop();
-          _startNewChat();
-        },
-        onDeleted: (deletedId) {
-          if (_conversationId == deletedId && mounted) {
-            setState(() {
-              _conversationId = null;
-              _resetToGreeting();
-            });
-          }
-        },
-      ),
+  Future<void> _loadConversationsList() async {
+    if (!mounted) return;
+    setState(() {
+      _loadingConvs = true;
+      _convsError = null;
+    });
+    try {
+      final rows = await ref.read(socialApiProvider).listManagerConversations(projectId: _effectiveProjectId);
+      if (!mounted) return;
+      setState(() {
+        _convs = rows;
+        _loadingConvs = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _convsError = e;
+        _loadingConvs = false;
+      });
+    }
+  }
+
+  void _toggleDrawer() {
+    final next = !_drawerOpen;
+    setState(() => _drawerOpen = next);
+    if (next) {
+      _loadConversationsList();
+    }
+  }
+
+  Future<void> _renameConv(Map<String, dynamic> conv) async {
+    final id = '${conv['id'] ?? ''}';
+    final current = '${conv['title'] ?? ''}';
+    final next = await promptText(context, title: 'Rename chat', label: 'Title', initial: current, action: 'Save');
+    if (next == null || next.trim().isEmpty || !mounted) return;
+    try {
+      await ref.read(socialApiProvider).renameManagerConversation(id, next.trim(), projectId: _effectiveProjectId);
+      await _loadConversationsList();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _deleteConv(Map<String, dynamic> conv) async {
+    final id = '${conv['id'] ?? ''}';
+    final ok = await confirm(
+      context,
+      title: 'Delete chat?',
+      message: 'This chat history will be deleted permanently.',
+      action: 'Delete',
+      destructive: true,
     );
+    if (!ok || !mounted) return;
+    try {
+      await ref.read(socialApiProvider).deleteManagerConversation(id, projectId: _effectiveProjectId);
+      if (!mounted) return;
+      if (_conversationId == id) {
+        setState(() {
+          _conversationId = null;
+          _resetToGreeting();
+        });
+      }
+      await _loadConversationsList();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
   }
 
   @override
@@ -252,13 +296,49 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     }
 
     if (act.type == 'open_calendar') {
+      final router = GoRouter.maybeOf(context);
       Navigator.of(context).pop();
       final calId = act.payload['calendarId'] as String?;
       if (calId != null && calId.isNotEmpty) {
-        context.push('/planner/$calId');
+        navigateToAppRoute(context, '/planner/$calId', router: router);
       } else {
-        context.push('/planner');
+        navigateToAppRoute(context, '/planner', router: router);
       }
+      return;
+    }
+
+    if (act.type == 'open_posts') {
+      final router = GoRouter.maybeOf(context);
+      final postId = act.payload['postId'] as String?;
+      final pId = (act.payload['projectId'] as String?) ?? _effectiveProjectId;
+      Navigator.of(context).pop();
+      if (postId != null && postId.isNotEmpty) {
+        navigateToAppRoute(context, '/posts/$postId', router: router);
+      } else if (pId != null && pId.isNotEmpty) {
+        navigateToAppRoute(context, '/projects/$pId/publishing', router: router);
+      }
+      return;
+    }
+
+    if (act.type == 'open_studio') {
+      final router = GoRouter.maybeOf(context);
+      Navigator.of(context).pop();
+      navigateToAppRoute(context, '/studio', router: router);
+      return;
+    }
+
+    if (act.type == 'open_library') {
+      final router = GoRouter.maybeOf(context);
+      final folderId = act.payload['folderId'] as String?;
+      Navigator.of(context).pop();
+      navigateToLibraryFolder(context, ref, folderId: folderId, router: router);
+      return;
+    }
+
+    if (act.type == 'open_engagement') {
+      final router = GoRouter.maybeOf(context);
+      Navigator.of(context).pop();
+      navigateToAppRoute(context, '/engagement', router: router);
       return;
     }
 
@@ -326,12 +406,13 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
       cursor = m.end;
     }
     if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor)));
-    return RichText(text: TextSpan(style: base, children: spans));
+    return Text.rich(TextSpan(style: base, children: spans));
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final sheetHeight = MediaQuery.of(context).size.height * 0.90;
     return Material(
       color: cs.surface,
       shape: RoundedRectangleBorder(
@@ -339,131 +420,285 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
         side: BorderSide(color: cs.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Container(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
-        child: Column(
+      child: SizedBox(
+        height: sheetHeight,
+        child: Stack(
           children: [
-            Center(
-              child: Container(
-                margin: const EdgeInsets.only(top: 10, bottom: 6),
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(color: cs.outline, borderRadius: BorderRadius.circular(2)),
-              ),
-            ),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: Row(
-                children: [
-                  const AiBrandIcon(size: 32, borderRadius: 9),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Trimqa Manager',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: cs.onSurface),
-                    ),
+            Column(
+              children: [
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 10, bottom: 6),
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(color: cs.outline, borderRadius: BorderRadius.circular(2)),
                   ),
-                  IconButton(
-                    key: const Key('manager.newChat'),
-                    tooltip: 'New chat',
-                    icon: Icon(Icons.add_comment_outlined, size: 20, color: cs.onSurfaceVariant),
-                    onPressed: _startNewChat,
-                  ),
-                  IconButton(
-                    key: const Key('manager.history'),
-                    tooltip: 'Previous chats',
-                    icon: Icon(Icons.history_rounded, size: 21, color: cs.onSurfaceVariant),
-                    onPressed: _openHistorySheet,
-                  ),
-                ],
-              ),
-            ),
-            Divider(height: 1, color: cs.outline),
-
-            Expanded(
-              child: ListView.builder(
-                controller: _scrollCtl,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                itemCount: _messages.length,
-                itemBuilder: (context, index) => _buildMessageBubble(_messages[index], cs),
-              ),
-            ),
-
-            if (_thinking)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Thinking…',
-                      style: TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: cs.onSurfaceVariant),
-                    ),
-                  ],
                 ),
-              ),
-
-            SafeArea(
-              top: false,
-              child: Container(
-                padding: EdgeInsets.only(
-                  left: 16,
-                  right: 16,
-                  top: 8,
-                  bottom: MediaQuery.of(context).viewInsets.bottom + 12,
-                ),
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainer,
-                  border: Border(top: BorderSide(color: cs.outline)),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _inputCtl,
-                        onSubmitted: _sendMessage,
-                        textInputAction: TextInputAction.send,
-                        style: TextStyle(fontSize: 13.5, color: cs.onSurface),
-                        decoration: InputDecoration(
-                          hintText: 'Ask Trimqa Manager…',
-                          hintStyle: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
-                          filled: true,
-                          fillColor: cs.surface,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: cs.outline),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: cs.outline),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: AppTheme.primary),
-                          ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const Key('manager.menu'),
+                        tooltip: 'Chats menu',
+                        icon: Icon(
+                          _drawerOpen ? Icons.menu_open_rounded : Icons.menu_rounded,
+                          size: 22,
+                          color: cs.onSurfaceVariant,
+                        ),
+                        onPressed: _toggleDrawer,
+                      ),
+                      const AiBrandIcon(size: 30, borderRadius: 9),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          'Trimqa Manager',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: cs.onSurface),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      icon: const Icon(Icons.send_rounded, size: 18),
-                      style: IconButton.styleFrom(
-                        backgroundColor: AppTheme.primary,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      IconButton(
+                        tooltip: 'Close',
+                        icon: Icon(Icons.close_rounded, size: 20, color: cs.onSurfaceVariant),
+                        onPressed: () => Navigator.of(context).pop(),
                       ),
-                      onPressed: () => _sendMessage(_inputCtl.text),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: cs.outline),
+
+                Expanded(
+                  child: ListView.builder(
+                    controller: _scrollCtl,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    itemCount: _messages.length,
+                    itemBuilder: (context, index) => _buildMessageBubble(_messages[index], cs),
+                  ),
+                ),
+
+                if (_thinking)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Checking workspace…',
+                          style: TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: cs.onSurfaceVariant),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
+
+                SafeArea(
+                  top: false,
+                  child: Container(
+                    padding: EdgeInsets.only(
+                      left: 16,
+                      right: 16,
+                      top: 8,
+                      bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainer,
+                      border: Border(top: BorderSide(color: cs.outline)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _inputCtl,
+                            onSubmitted: _sendMessage,
+                            textInputAction: TextInputAction.send,
+                            style: TextStyle(fontSize: 13.5, color: cs.onSurface),
+                            decoration: InputDecoration(
+                              hintText: 'Ask Trimqa Manager…',
+                              hintStyle: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                              filled: true,
+                              fillColor: cs.surface,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: cs.outline),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: cs.outline),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: AppTheme.primary),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filled(
+                          icon: const Icon(Icons.send_rounded, size: 18),
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppTheme.primary,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: () => _sendMessage(_inputCtl.text),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            // In-sheet Side Menu Backdrop + Sliding Drawer
+            if (_drawerOpen)
+              Positioned.fill(
+                child: GestureDetector(
+                  key: const Key('manager.drawerBackdrop'),
+                  onTap: () => setState(() => _drawerOpen = false),
+                  child: Container(color: Colors.black.withValues(alpha: 0.45)),
+                ),
+              ),
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              top: 0,
+              bottom: 0,
+              left: _drawerOpen ? 0 : -320,
+              width: (MediaQuery.of(context).size.width * 0.78).clamp(240.0, 310.0),
+              child: Material(
+                key: const Key('manager.sideMenu'),
+                color: cs.surfaceContainerHigh,
+                elevation: 8,
+                shape: Border(right: BorderSide(color: cs.outlineVariant)),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 16),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Manager Chats',
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: cs.onSurface),
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(Icons.close_rounded, size: 19, color: cs.onSurfaceVariant),
+                              onPressed: () => setState(() => _drawerOpen = false),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                        child: FilledButton.icon(
+                          key: const Key('manager.sideMenu.newChat'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(40),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: _startNewChat,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('New Chat', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      Divider(height: 1, color: cs.outline),
+                      Expanded(
+                        child: _loadingConvs
+                            ? const Center(child: CircularProgressIndicator())
+                            : _convsError != null
+                                ? ErrorView(error: _convsError!, compact: true, onRetry: _loadConversationsList)
+                                : _convs.isEmpty
+                                    ? Padding(
+                                        padding: const EdgeInsets.all(20),
+                                        child: Text(
+                                          'No previous chats yet.',
+                                          style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                                        ),
+                                      )
+                                    : ListView.separated(
+                                        padding: const EdgeInsets.all(10),
+                                        itemCount: _convs.length,
+                                        separatorBuilder: (_, _) => const SizedBox(height: 4),
+                                        itemBuilder: (_, i) {
+                                          final conv = _convs[i];
+                                          final id = '${conv['id'] ?? ''}';
+                                          final title = '${conv['title'] ?? 'Trimqa Manager Chat'}';
+                                          final active = id == _conversationId;
+                                          final updatedAt = DateTime.tryParse('${conv['updatedAt'] ?? ''}');
+                                          final count = (conv['_count'] is Map) ? (conv['_count']['messages'] as num?)?.toInt() : null;
+                                          return Material(
+                                            color: active ? AppTheme.primary.withValues(alpha: 0.14) : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(10),
+                                            child: InkWell(
+                                              borderRadius: BorderRadius.circular(10),
+                                              onTap: () {
+                                                setState(() => _drawerOpen = false);
+                                                _loadConversation(id);
+                                              },
+                                              child: Padding(
+                                                padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Column(
+                                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                                        children: [
+                                                          Text(
+                                                            title,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: TextStyle(
+                                                              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                                              fontSize: 13,
+                                                              color: active ? AppTheme.primary : cs.onSurface,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(height: 2),
+                                                          Text(
+                                                            [
+                                                              if (updatedAt != null) DateFormat.MMMd().format(updatedAt.toLocal()),
+                                                              if (count != null) '$count msgs',
+                                                            ].join(' · '),
+                                                            style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    PopupMenuButton<String>(
+                                                      padding: EdgeInsets.zero,
+                                                      iconSize: 17,
+                                                      onSelected: (v) => v == 'rename' ? _renameConv(conv) : _deleteConv(conv),
+                                                      itemBuilder: (_) => [
+                                                        const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                                                        PopupMenuItem(
+                                                          value: 'delete',
+                                                          child: Text('Delete', style: TextStyle(color: AppTheme.error)),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -530,28 +765,13 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
             Padding(
               padding: const EdgeInsets.only(left: 34, top: 8),
               child: Wrap(
-                spacing: 8,
+                spacing: 6,
                 runSpacing: 6,
                 children: [
                   for (final act in msg.suggestedActions)
-                    ActionChip(
-                      avatar: Icon(
-                        act.type == 'open_inbox_conversation'
-                            ? Icons.open_in_new_rounded
-                            : act.type == 'update_calendar'
-                                ? Icons.edit_calendar_rounded
-                                : Icons.bolt_rounded,
-                        size: 14,
-                        color: AppTheme.primary,
-                      ),
-                      label: Text(
-                        act.label,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.primary),
-                      ),
-                      backgroundColor: AppTheme.primary.withValues(alpha: 0.1),
-                      side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.3)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      onPressed: () => _handleAction(act),
+                    _CompactManagerActionButton(
+                      action: act,
+                      onTap: () => _handleAction(act),
                     ),
                 ],
               ),
@@ -562,185 +782,52 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
   }
 }
 
-class _ManagerHistorySheet extends ConsumerStatefulWidget {
-  const _ManagerHistorySheet({
-    required this.projectId,
-    required this.activeConversationId,
-    required this.onPick,
-    required this.onNewChat,
-    required this.onDeleted,
-  });
-
-  final String? projectId;
-  final String? activeConversationId;
-  final ValueChanged<String> onPick;
-  final VoidCallback onNewChat;
-  final ValueChanged<String> onDeleted;
-
-  @override
-  ConsumerState<_ManagerHistorySheet> createState() => _ManagerHistorySheetState();
-}
-
-class _ManagerHistorySheetState extends ConsumerState<_ManagerHistorySheet> {
-  bool _loading = true;
-  Object? _error;
-  List<Map<String, dynamic>> _convs = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final rows = await ref.read(socialApiProvider).listManagerConversations(projectId: widget.projectId);
-      if (!mounted) return;
-      setState(() {
-        _convs = rows;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _rename(Map<String, dynamic> conv) async {
-    final id = '${conv['id'] ?? ''}';
-    final current = '${conv['title'] ?? ''}';
-    final next = await promptText(context, title: 'Rename chat', label: 'Title', initial: current, action: 'Save');
-    if (next == null || next.trim().isEmpty || !mounted) return;
-    try {
-      await ref.read(socialApiProvider).renameManagerConversation(id, next.trim(), projectId: widget.projectId);
-      await _load();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
-  }
-
-  Future<void> _delete(Map<String, dynamic> conv) async {
-    final id = '${conv['id'] ?? ''}';
-    final ok = await confirm(
-      context,
-      title: 'Delete chat?',
-      message: 'This chat history will be deleted permanently.',
-      action: 'Delete',
-      destructive: true,
-    );
-    if (!ok || !mounted) return;
-    try {
-      await ref.read(socialApiProvider).deleteManagerConversation(id, projectId: widget.projectId);
-      widget.onDeleted(id);
-      await _load();
-    } catch (e) {
-      if (mounted) showError(context, e);
-    }
-  }
+class _CompactManagerActionButton extends StatelessWidget {
+  const _CompactManagerActionButton({required this.action, required this.onTap});
+  final ManagerActionModel action;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.62,
-      minChildSize: 0.4,
-      maxChildSize: 0.9,
-      builder: (_, scroll) => Material(
-        color: cs.surfaceContainerHigh,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(color: cs.outline, borderRadius: BorderRadius.circular(2)),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('Previous chats', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: cs.onSurface)),
-                  ),
-                  TextButton.icon(
-                    onPressed: widget.onNewChat,
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('New chat'),
-                  ),
-                ],
+    final (Color tint, IconData icon) = switch (action.type) {
+      'create_milestone' || 'update_milestone' => (AppTheme.success, Icons.flag_rounded),
+      'open_posts' => (AppTheme.warning, Icons.schedule_send_rounded),
+      'open_calendar' || 'update_calendar' => (AppTheme.primary, Icons.calendar_month_rounded),
+      'open_studio' || 'analyze_video' => (AppTheme.accentBlue, Icons.auto_awesome_motion_rounded),
+      'open_library' => (AppTheme.primary, Icons.folder_open_rounded),
+      'open_engagement' || 'open_inbox_conversation' => (AppTheme.accent, Icons.bolt_rounded),
+      'apply_director_rule' => (AppTheme.primary, Icons.tune_rounded),
+      _ => (AppTheme.primary, Icons.arrow_forward_rounded),
+    };
+
+    return Material(
+      color: tint.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(7),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: tint.withValues(alpha: 0.34)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 12.5, color: tint),
+              const SizedBox(width: 5),
+              Text(
+                action.label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: tint,
+                  height: 1.15,
+                ),
               ),
-            ),
-            Divider(height: 1, color: cs.outline),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _error != null
-                      ? ErrorView(error: _error!, compact: true, onRetry: _load)
-                      : _convs.isEmpty
-                          ? const EmptyView(
-                              icon: Icons.chat_bubble_outline_rounded,
-                              title: 'No saved chats yet',
-                            )
-                          : ListView.separated(
-                              controller: scroll,
-                              padding: const EdgeInsets.all(12),
-                              itemCount: _convs.length,
-                              separatorBuilder: (_, _) => const SizedBox(height: 6),
-                              itemBuilder: (_, i) {
-                                final conv = _convs[i];
-                                final id = '${conv['id'] ?? ''}';
-                                final title = '${conv['title'] ?? 'Trimqa Manager Chat'}';
-                                final active = id == widget.activeConversationId;
-                                final updatedAt = DateTime.tryParse('${conv['updatedAt'] ?? ''}');
-                                final count = (conv['_count'] is Map) ? (conv['_count']['messages'] as num?)?.toInt() : null;
-                                return Material(
-                                  color: active ? AppTheme.primary.withValues(alpha: 0.12) : cs.surface,
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: ListTile(
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                      side: BorderSide(color: active ? AppTheme.primary : cs.outlineVariant),
-                                    ),
-                                    title: Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontWeight: active ? FontWeight.w700 : FontWeight.w600, fontSize: 13.5, color: cs.onSurface),
-                                    ),
-                                    subtitle: Text(
-                                      [
-                                        if (updatedAt != null) DateFormat.MMMd().add_jm().format(updatedAt.toLocal()),
-                                        if (count != null) '$count msgs',
-                                      ].join(' · '),
-                                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                                    ),
-                                    onTap: () => widget.onPick(id),
-                                    trailing: PopupMenuButton<String>(
-                                      onSelected: (v) => v == 'rename' ? _rename(conv) : _delete(conv),
-                                      itemBuilder: (_) => [
-                                        const PopupMenuItem(value: 'rename', child: Text('Rename')),
-                                        PopupMenuItem(
-                                          value: 'delete',
-                                          child: Text('Delete', style: TextStyle(color: AppTheme.error)),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -17,10 +17,25 @@ export type DelegatedAgentType =
     | 'director'
     | 'video_intel';
 
+export type ManagerActionType =
+    | 'update_calendar'
+    | 'open_inbox_conversation'
+    | 'apply_director_rule'
+    | 'analyze_video'
+    | 'quick_reply'
+    | 'create_milestone'
+    | 'update_milestone'
+    | 'delete_milestone'
+    | 'open_calendar'
+    | 'open_posts'
+    | 'open_studio'
+    | 'open_library'
+    | 'open_engagement';
+
 export interface ManagerAction {
     id: string;
     label: string;
-    type: 'update_calendar' | 'open_inbox_conversation' | 'apply_director_rule' | 'analyze_video' | 'quick_reply' | 'create_milestone' | 'update_milestone' | 'delete_milestone';
+    type: ManagerActionType;
     payload: Record<string, any>;
     icon?: string;
 }

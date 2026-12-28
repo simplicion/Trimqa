@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:social_studio_mobile/core/network/social_api_client.dart';
 import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/core/routing/app_navigation.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
+import 'package:social_studio_mobile/data/models/manager_chat.dart';
 import 'package:social_studio_mobile/data/models/trend_report.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
+import 'package:social_studio_mobile/features/manager/manager_copilot_sheet.dart';
 import 'package:social_studio_mobile/features/planner/carousel_sheet.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_jobs_provider.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_v2_models.dart';
@@ -37,6 +40,65 @@ class _NavFakeVideoAgentApi implements VideoAgentApi {
       status: 'QUEUED',
       progressPercent: 10,
       progressMessage: 'Queued on server',
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeManagerSocialApi implements SocialApi {
+  @override
+  Future<List<Map<String, dynamic>>> listManagerConversations({String? projectId}) async => [
+        {
+          'id': 'conv_old_1',
+          'title': 'Weekly Pending Review',
+          'updatedAt': '2026-12-28T10:00:00.000Z',
+          '_count': {'messages': 4},
+        },
+      ];
+
+  @override
+  Future<List<Map<String, dynamic>>> getManagerMessages(String conversationId, {String? projectId}) async {
+    if (conversationId == 'conv_old_1') {
+      return [
+        {
+          'senderType': 'manager',
+          'content': '**Pending Posts**: 2 awaiting approval.',
+          'suggestedActions': [
+            {
+              'id': 'act_1',
+              'label': 'Pending Posts',
+              'type': 'open_posts',
+              'payload': {'filter': 'pending'},
+            },
+            {
+              'id': 'act_2',
+              'label': 'Create Milestone',
+              'type': 'create_milestone',
+              'payload': {'title': 'Ship 30 Reels', 'targetCount': 30, 'unit': 'reels'},
+            },
+          ],
+        },
+      ];
+    }
+    return const [];
+  }
+
+  @override
+  Future<ManagerTurnResponse> chatWithManager({
+    required String message,
+    String? projectId,
+    String? conversationId,
+    String? attachedAssetUrl,
+  }) async {
+    return ManagerTurnResponse(
+      reply: '**Direct Status**: 2 pending posts ready.',
+      intent: 'general_query',
+      conversationId: conversationId ?? 'conv_new_1',
+      suggestedActions: [
+        ManagerActionModel(id: 'act_p', label: 'Pending Posts', type: 'open_posts', payload: {'filter': 'pending'}),
+      ],
     );
   }
 
@@ -400,5 +462,83 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('STUDIO'), findsOneWidget);
+  });
+
+  testWidgets('ManagerCopilotSheet uses menu button for in-sheet side drawer (New Chat + History) and compact action buttons', (tester) async {
+    final log = <String>[];
+    final router = GoRouter(
+      initialLocation: '/home',
+      routes: [
+        StatefulShellRoute.indexedStack(
+          builder: (_, _, shell) => Scaffold(body: shell),
+          branches: [
+            StatefulShellBranch(routes: [
+              GoRoute(
+                path: '/home',
+                builder: (ctx, _) => ElevatedButton(
+                  onPressed: () => show180ManagerCopilot(ctx, projectId: 'proj_1'),
+                  child: const Text('Open Manager'),
+                ),
+              ),
+            ]),
+            StatefulShellBranch(routes: [GoRoute(path: '/planner', builder: (_, _) => const Text('PLANNER'))]),
+            StatefulShellBranch(routes: [GoRoute(path: '/engagement', builder: (_, _) => const Text('ENGAGEMENT'))]),
+            StatefulShellBranch(routes: [GoRoute(path: '/library', builder: (_, _) => const Text('LIBRARY'))]),
+            StatefulShellBranch(routes: [GoRoute(path: '/studio', builder: (_, _) => const Text('STUDIO'))]),
+          ],
+        ),
+        GoRoute(
+          path: '/projects/:id/:tab',
+          builder: (_, s) {
+            log.add('${s.pathParameters['id']}:${s.pathParameters['tab']}');
+            return Text('PROJECT_TAB:${s.pathParameters['tab']}');
+          },
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          socialApiProvider.overrideWithValue(_FakeManagerSocialApi()),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open Manager'));
+    await tester.pumpAndSettle();
+
+    // Old header buttons must be gone; Menu button present!
+    expect(find.byKey(const Key('manager.newChat')), findsNothing);
+    expect(find.byKey(const Key('manager.history')), findsNothing);
+    expect(find.byKey(const Key('manager.menu')), findsOneWidget);
+
+    // Compact action pills rendered for restored chat
+    expect(find.text('Pending Posts'), findsOneWidget);
+    expect(find.text('Create Milestone'), findsOneWidget);
+
+    // Open in-sheet side menu -> shows New Chat and previous chats
+    await tester.tap(find.byKey(const Key('manager.menu')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('manager.sideMenu.newChat')), findsOneWidget);
+    expect(find.text('Weekly Pending Review'), findsOneWidget);
+
+    // Start New Chat inside side menu
+    await tester.tap(find.byKey(const Key('manager.sideMenu.newChat')));
+    await tester.pumpAndSettle();
+    expect(find.text(kManagerGreeting, findRichText: true), findsOneWidget);
+
+    // Re-open side menu and pick previous chat -> load Pending Posts action & navigate cleanly
+    await tester.tap(find.byKey(const Key('manager.menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Weekly Pending Review'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pending Posts'));
+    await tester.pumpAndSettle();
+    expect(find.text('PROJECT_TAB:publishing'), findsOneWidget);
+    expect(log, contains('proj_1:publishing'));
   });
 }
