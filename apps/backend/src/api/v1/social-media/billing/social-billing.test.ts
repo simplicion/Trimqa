@@ -511,6 +511,13 @@ function stubMultiProjectBillingEnv(initialProjects: any[] = []) {
             projects[idx] = { ...projects[idx], ...data, updatedAt: new Date() };
             return { ...projects[idx] };
         },
+        deleteMany: async ({ where }: any) => {
+            const before = projects.length;
+            const remaining = projects.filter((p) => !matchesProjectWhere(p, where));
+            projects.length = 0;
+            projects.push(...remaining);
+            return { count: before - projects.length };
+        },
     };
 
     const trialClaimDelegate = {
@@ -1054,6 +1061,102 @@ test('markWelcomeTourSeen persists claim and completion once per user in getBill
         } finally {
             await new Promise<void>((resolve) => server.close(() => resolve()));
         }
+    } finally {
+        env.restore();
+    }
+});
+
+test('Deleting paid 3rd project (or Base project while 3rd holds paid slot) preserves unexpired slot in unclaimedExtraSlots for free recreation', async () => {
+    const fixedExpiry = new Date(Date.now() + 18 * 86_400_000);
+    const env = stubMultiProjectBillingEnv([
+        { id: 'p1', userId: 'user_multi_1', name: 'Base One' },
+        { id: 'p2', userId: 'user_multi_1', name: 'Base Two' },
+        {
+            id: 'p3',
+            userId: 'user_multi_1',
+            name: 'Paid Third',
+            billingSlotType: 'extra',
+            extraAccessExpiresAt: fixedExpiry,
+            lastPaidSessionId: 'sess_slot_3',
+        },
+    ]);
+
+    try {
+        const { SocialProjectService } = await import('@workspace/social-media');
+        const { destroyProjectCompletely } = await import('../projects/project-destruction.service');
+
+        // 1) Before deletion: 0 unclaimed slots; creating a 4th project is blocked.
+        const stBefore = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stBefore.unclaimedExtraSlotsCount, 0);
+        await assert.rejects(
+            () => SocialProjectService.createProject(
+                { name: 'Fourth Blocked', niche: 'Tech', tone: 'Crisp', targetAudience: 'Devs', positioning: 'AI' },
+                'user_multi_1',
+            ),
+            (err: any) => err?.code === 'PROJECT_LIMIT_REACHED',
+        );
+
+        // 2) Permanently delete Project #3 (what DELETE /projects/:id runs) -> restores paid slot with exact original expiry.
+        const destroyed = await destroyProjectCompletely({ projectId: 'p3', userId: 'user_multi_1' });
+        assert.equal(destroyed.deleted, true);
+        assert.equal(destroyed.restoredExtraSlot, true);
+        assert.equal(destroyed.restoredSlotExpiresAt, fixedExpiry.toISOString());
+
+        const stAfterDelete = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stAfterDelete.unclaimedExtraSlotsCount, 1);
+        assert.equal(stAfterDelete.unclaimedExtraSlots[0].expiresAt, fixedExpiry.toISOString());
+
+        // 3) Recreate Project #3 WITHOUT paying again -> succeeds and retains original expiry!
+        const recreated = await SocialProjectService.createProject(
+            { name: 'Third Recreated', niche: 'Tech', tone: 'Crisp', targetAudience: 'Devs', positioning: 'AI' },
+            'user_multi_1',
+        );
+        assert.equal(recreated.name, 'Third Recreated');
+        assert.equal(recreated.billingStatus.slotKind, 'extra');
+        assert.equal(recreated.billingStatus.isActive, true);
+        assert.equal(recreated.billingStatus.extraAccessExpiresAt, fixedExpiry.toISOString());
+
+        const stAfterRecreate = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stAfterRecreate.unclaimedExtraSlotsCount, 0);
+
+        // 4) Deleting Base Project #1 promotes Third Recreated into Base slot #2 AND returns its unused paid slot to unclaimedExtraSlots!
+        const deletedBase = await destroyProjectCompletely({ projectId: 'p1', userId: 'user_multi_1' });
+        assert.equal(deletedBase.restoredExtraSlot, true);
+        assert.equal(deletedBase.restoredSlotExpiresAt, fixedExpiry.toISOString());
+
+        const stAfterBaseDelete = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stAfterBaseDelete.unclaimedExtraSlotsCount, 1);
+        assert.equal(stAfterBaseDelete.projectsBilling.length, 2);
+        assert.equal(stAfterBaseDelete.projectsBilling[1].slotKind, 'base');
+
+        // 5) Creating another 3rd project consumes that released slot without charging again!
+        const rebuiltThird = await SocialProjectService.createProject(
+            { name: 'New Third After Base Delete', niche: 'Tech', tone: 'Crisp', targetAudience: 'Devs', positioning: 'AI' },
+            'user_multi_1',
+        );
+        assert.equal(rebuiltThird.billingStatus.slotKind, 'extra');
+        assert.equal(rebuiltThird.billingStatus.isActive, true);
+        assert.equal(rebuiltThird.billingStatus.extraAccessExpiresAt, fixedExpiry.toISOString());
+
+        // 6) Expired or unpaid extra projects MUST NOT mint a free slot upon deletion
+        const pastExpiry = new Date(Date.now() - 2 * 86_400_000);
+        env.projects.push({
+            id: 'p_expired_extra',
+            userId: 'user_multi_1',
+            projectType: 'social_media',
+            name: 'Expired Extra',
+            deletedAt: null,
+            createdAt: new Date(),
+            extraAccessExpiresAt: pastExpiry,
+            billingSlotType: 'extra',
+            lastPaidSessionId: 'sess_expired',
+        });
+        const deletedExpired = await destroyProjectCompletely({ projectId: 'p_expired_extra', userId: 'user_multi_1' });
+        assert.equal(deletedExpired.deleted, true);
+        assert.equal(deletedExpired.restoredExtraSlot, false);
+        assert.equal(deletedExpired.restoredSlotExpiresAt, null);
+        const stFinal = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stFinal.unclaimedExtraSlotsCount, 0);
     } finally {
         env.restore();
     }

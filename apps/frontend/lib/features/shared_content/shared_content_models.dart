@@ -26,6 +26,7 @@ class SharedContentOutput {
     required this.payload,
     this.title,
     this.linkedPostId,
+    this.createdAt,
     this.updatedAt,
   });
 
@@ -35,6 +36,7 @@ class SharedContentOutput {
   final String? title;
   final Map<String, dynamic> payload;
   final String? linkedPostId;
+  final DateTime? createdAt;
   final DateTime? updatedAt;
 
   List<RenderedCarouselSlide> get renderedSlides {
@@ -55,6 +57,7 @@ class SharedContentOutput {
         title: j['title']?.toString(),
         payload: j['payloadJson'] is Map ? Map<String, dynamic>.from(j['payloadJson'] as Map) : const {},
         linkedPostId: j['linkedPostId']?.toString(),
+        createdAt: j['createdAt'] != null ? DateTime.tryParse(j['createdAt'].toString()) : null,
         updatedAt: j['updatedAt'] != null ? DateTime.tryParse(j['updatedAt'].toString()) : null,
       );
 }
@@ -83,6 +86,7 @@ class SharedContentItem {
     this.errorMessage,
     this.outputs = const [],
     this.createdAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -107,6 +111,7 @@ class SharedContentItem {
   final String? errorMessage;
   final List<SharedContentOutput> outputs;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   bool get isProcessing =>
       status == 'queued' || status == 'extracting' || status == 'analyzing';
@@ -141,6 +146,7 @@ class SharedContentItem {
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
         outputs: outputs,
         createdAt: createdAt,
+        updatedAt: updatedAt,
       );
 
   SharedContentOutput? latestOutput(String type) {
@@ -194,6 +200,7 @@ class SharedContentItem {
       errorMessage: j['errorMessage']?.toString(),
       outputs: outs,
       createdAt: j['createdAt'] != null ? DateTime.tryParse(j['createdAt'].toString()) : null,
+      updatedAt: j['updatedAt'] != null ? DateTime.tryParse(j['updatedAt'].toString()) : null,
     );
   }
 

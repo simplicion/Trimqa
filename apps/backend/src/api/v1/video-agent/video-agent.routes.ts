@@ -78,6 +78,7 @@ import {
     approveDelayedAutomation,
     disableCalendarAi2dBatch,
     listCalendarAi2dAutomations,
+    retryCalendarAutomation,
     scheduleCalendarAi2dBatch,
     triggerCalendarAutomationNow,
 } from './video-agent-calendar.service';
@@ -138,7 +139,12 @@ function handleError(res: Response, err: any) {
     if (status >= 500) {
         console.error('[video-agent]', err);
     }
-    return res.status(status).json({ success: false, code, error: message });
+    return res.status(status).json({
+        success: false,
+        code,
+        error: message,
+        ...(err?.details && typeof err.details === 'object' ? { details: err.details } : {}),
+    });
 }
 
 // ─── Agent Accounts (Strictly scoped to req.user.id) ──────────────────────────
@@ -522,6 +528,19 @@ router.post('/calendar-automation/:id/trigger-now', async (req: AuthenticatedReq
             automationId: String(req.params.id),
         });
         return res.status(201).json({ success: true, ...out });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.post('/calendar-automation/:id/retry', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const out = await retryCalendarAutomation({
+            userId,
+            automationId: String(req.params.id),
+        });
+        return res.status(200).json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
     }

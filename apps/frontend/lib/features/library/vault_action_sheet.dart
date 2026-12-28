@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/native_engine/media_engine_service.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -13,6 +14,43 @@ import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import 'url_media_import_sheet.dart';
 import 'vault_provider.dart';
+
+const int kMaxLibraryUploadBytes = 300 * 1024 * 1024; // 300 MB hard ceiling
+const int kMaxLibraryMediaDurationMs = 305 * 1000; // 5 minutes (+5s tolerance)
+
+Future<({String? error, int durationMs})> validateLibraryCandidateLimits({
+  required String name,
+  required VaultItemType type,
+  required int sizeBytes,
+  String? localPath,
+}) async {
+  if (sizeBytes > kMaxLibraryUploadBytes) {
+    return (
+      error: '"$name" is ${VaultItem.formatBytes(sizeBytes)} — max accepted file size is 300 MB.',
+      durationMs: 0,
+    );
+  }
+  var durationMs = 0;
+  if ((type == VaultItemType.video || type == VaultItemType.audio) &&
+      localPath != null &&
+      localPath.isNotEmpty) {
+    try {
+      final info = await MediaEngineService.getVideoInfo(localPath);
+      durationMs = info.durationMs;
+      if (durationMs > kMaxLibraryMediaDurationMs) {
+        final mins = durationMs ~/ 60000;
+        final secs = (durationMs % 60000) ~/ 1000;
+        return (
+          error: '"$name" is ${mins}m ${secs}s — max supported duration is 5 minutes.',
+          durationMs: durationMs,
+        );
+      }
+    } catch (_) {
+      // Headless/desktop fallback: backend ffprobe enforces 5-min duration cap authoritatively
+    }
+  }
+  return (error: null, durationMs: durationMs);
+}
 
 void showVaultActionSheet(BuildContext context, WidgetRef ref, {String? targetFolderId}) {
   showModalBottomSheet(
@@ -155,14 +193,32 @@ Future<List<VaultItem>> importAllFilesToLibrary(
     final seenPickedKeys = <String>{};
     final uniquePicked = <PlatformFile>[];
     final uniqueLengths = <int>[];
+    final uniqueDurations = <int>[];
+    final limitErrors = <String>[];
     for (final file in picked) {
       final length = await file.length() ?? 0;
       final dedupKey = '${file.name.trim().toLowerCase()}:$length:${file.path}';
-      if (seenPickedKeys.add(dedupKey)) {
-        uniquePicked.add(file);
-        uniqueLengths.add(length);
+      if (!seenPickedKeys.add(dedupKey)) continue;
+      final detected = classifyLibraryFileType(file.name);
+      final check = await validateLibraryCandidateLimits(
+        name: file.name,
+        type: detected,
+        sizeBytes: length,
+        localPath: file.path,
+      );
+      if (check.error != null) {
+        limitErrors.add(check.error!);
+        continue;
       }
+      uniquePicked.add(file);
+      uniqueLengths.add(length);
+      uniqueDurations.add(check.durationMs);
     }
+
+    if (limitErrors.isNotEmpty && context.mounted) {
+      showError(context, limitErrors.first);
+    }
+    if (uniquePicked.isEmpty) return const [];
 
     final detectedTypes = [for (final f in uniquePicked) classifyLibraryFileType(f.name)];
     var summary = LibraryImportDetectionSummary.fromTypes(detectedTypes, completed: 0, active: true);
@@ -177,6 +233,7 @@ Future<List<VaultItem>> importAllFilesToLibrary(
     for (var i = 0; i < uniquePicked.length; i++) {
       final file = uniquePicked[i];
       final type = detectedTypes[i];
+      final durationMs = uniqueDurations[i];
       try {
         final length = uniqueLengths[i];
         final path = file.path;
@@ -187,6 +244,7 @@ Future<List<VaultItem>> importAllFilesToLibrary(
             type: type,
             localPath: path,
             sizeBytes: length,
+            durationMs: durationMs,
             mimeType: _mimeFromFilename(file.name, type),
             tags: [type.name, 'cloud-library'],
           );
@@ -264,6 +322,16 @@ Future<List<VaultItem>> importAudioToLibrary(
     for (final file in result) {
       final length = await file.length() ?? 0;
       final path = file.path;
+      final check = await validateLibraryCandidateLimits(
+        name: file.name,
+        type: VaultItemType.audio,
+        sizeBytes: length,
+        localPath: path,
+      );
+      if (check.error != null) {
+        if (context.mounted) showError(context, check.error!);
+        continue;
+      }
       if (path != null && path.isNotEmpty && length > 0 && online) {
         try {
           final uploaded = await itemsNotifier.addAndUploadCloudFile(
@@ -272,6 +340,7 @@ Future<List<VaultItem>> importAudioToLibrary(
             type: VaultItemType.audio,
             localPath: path,
             sizeBytes: length,
+            durationMs: check.durationMs,
             mimeType: _mimeFromFilename(file.name, VaultItemType.audio),
             tags: ['audio', 'cloud-library'],
           );

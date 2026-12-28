@@ -1,10 +1,16 @@
 import { prisma } from '@workspace/db';
-import { SocialTokenVault } from '@workspace/social-media';
+import {
+    SocialTokenVault,
+    releaseProjectBillingSlotOnDelete,
+    withUserProjectLock,
+} from '@workspace/social-media';
 import { deleteObjectFromR2, isR2Configured } from '../../../../services/storage/r2-storage';
 
 export interface ProjectDestructionResult {
     deleted: true;
     projectId: string;
+    restoredExtraSlot: boolean;
+    restoredSlotExpiresAt: string | null;
     revokedAccounts: number;
     deletedR2Objects: number;
     deletedRecords: {
@@ -260,10 +266,25 @@ export async function destroyProjectCompletely(params: {
 
     const calendarIds = calendars.map((c: any) => c.id);
 
-    // 3. Remove all dependent project records in safe order
-    await safeDeleteMany(db.videoCalendarAutomation, {
-        userId,
-        OR: [{ projectId }, ...(calendarIds.length > 0 ? [{ calendarId: { in: calendarIds } }] : [])],
+    // 3. Release any unexpired 30-day paid extra slot atomically before wiping dependent records and Project row
+    const releaseSlotResult = await withUserProjectLock(userId, async () => {
+        const releaseDb = async (txDb: any) => {
+            const released = await releaseProjectBillingSlotOnDelete(txDb, userId, projectId);
+            await txDb.videoCalendarAutomation
+                ?.deleteMany?.({
+                    where: {
+                        userId,
+                        OR: [{ projectId }, ...(calendarIds.length > 0 ? [{ calendarId: { in: calendarIds } }] : [])],
+                    },
+                })
+                .catch(() => ({ count: 0 }));
+            return released;
+        };
+
+        if (typeof db.$transaction === 'function') {
+            return db.$transaction(async (tx: any) => releaseDb(tx.project ? tx : db));
+        }
+        return releaseDb(db);
     });
     const deletedRenderJobs = await safeDeleteMany(db.videoRenderJob, { projectId, userId });
     const deletedStyles = await safeDeleteMany(db.videoAgentStyle, { projectId, userId });
@@ -312,6 +333,8 @@ export async function destroyProjectCompletely(params: {
     return {
         deleted: true,
         projectId,
+        restoredExtraSlot: releaseSlotResult.restoredExtraSlot,
+        restoredSlotExpiresAt: releaseSlotResult.slotExpiresAt,
         revokedAccounts: accounts.length,
         deletedR2Objects,
         deletedRecords: {

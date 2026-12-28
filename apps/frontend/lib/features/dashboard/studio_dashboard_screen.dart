@@ -14,6 +14,7 @@ import '../../core/services/install_referrer_service.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
@@ -36,6 +37,7 @@ import '../trend_lab/trend_lab_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/cli_agents_sheet.dart';
 import '../welcome_tour/welcome_tour_controller.dart';
+import 'home_performance_showcase.dart';
 import 'home_upcoming_calendar.dart';
 
 /// One entry per web workspace tab (`/social-projects/:id?tab=`), plus mobile extras.
@@ -951,22 +953,13 @@ class _Overview extends ConsumerStatefulWidget {
 class _OverviewState extends ConsumerState<_Overview> {
   final _upcomingKey = GlobalKey();
 
-  void _scrollToUpcoming() {
-    final ctx = _upcomingKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.watch(themeModeProvider);
     final project = widget.project;
     final dashboard = ref.watch(projectDashboardProvider(project.id));
+    final tourVisible = ref.watch(welcomeTourProvider.select((t) => t.isVisible));
+    final anchors = ref.watch(tourAnchorsProvider);
 
     final now = DateTime.now();
 
@@ -1118,87 +1111,161 @@ class _OverviewState extends ConsumerState<_Overview> {
                       ),
                   ],
 
-                  SectionHeader(
-                    'Performance & Momentum',
-                    trailing: _buildPerformanceHeaderControls(
-                      context,
-                      ref,
-                      project,
-                    ),
-                  ),
-
-                  // 1. Adaptive Connected Platform Reach, Followers & Views (or Connect Grid when 0 linked)
-                  _buildCrossPlatformViewsCard(context, ref, project, now),
-                  const SizedBox(height: 8),
-
-                  // 2. Single Compact Delivery & Real Platform Paragraph Strip (replaces bulky usage cards)
-                  InkWell(
-                    key: const Key('home.cadenceStrip'),
-                    onTap: _scrollToUpcoming,
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 9,
-                      ),
-                      decoration: AppDecorations.card(
-                        color: AppTheme.surfaceElevated,
-                        borderColor: AppTheme.borderSubtle,
-                        radius: 10,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, bottom: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(
-                                Icons.trending_up_rounded,
-                                size: 14,
-                                color: AppTheme.accent,
-                              ),
-                              const SizedBox(width: 7),
-                              Expanded(
-                                child: Text(
-                                  isEmptyCadence
-                                      ? 'No posts queued yet'
-                                      : '$postedThisMonth delivered · $scheduledThisMonth in queue · This week: $scheduledThisWeek${draftsCount > 0 ? ' · $draftsCount ${draftsCount == 1 ? 'draft' : 'drafts'}' : ''}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.textPrimary,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              if (failuresCount > 0)
-                                Text(
-                                  '$failuresCount failed · ',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppTheme.error,
-                                  ),
-                                ),
                               Text(
-                                '$deliveredPct% delivered',
+                                'Performance Overview',
+                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                'Your social media at a glance',
                                 style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.accent,
+                                  fontSize: 11.5,
+                                  color: AppTheme.textSecondary,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            _buildCompactPlatformParagraph(d),
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1.35,
-                              color: AppTheme.textSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        _buildPerformanceHeaderControls(
+                          context,
+                          ref,
+                          project,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // 1. Adaptive Scrollable Showcase Cards (Instagram, YouTube, LinkedIn, Facebook)
+                  _buildCrossPlatformViewsCard(context, ref, project, now),
+                  const SizedBox(height: 10),
+
+                  // 2. Compact Delivery & Trimqa Platform Strip (tappable -> opens detailed breakdown sheet)
+                  InkWell(
+                    key: const Key('home.cadenceStrip'),
+                    onTap: () => showHomePlatformBreakdownSheet(
+                      context,
+                      project: project,
+                      dashboard: d,
+                      postedThisMonth: postedThisMonth,
+                      scheduledThisMonth: scheduledThisMonth,
+                      scheduledThisWeek: scheduledThisWeek,
+                      draftsCount: draftsCount,
+                      failuresCount: failuresCount,
+                      deliveredPct: deliveredPct,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      decoration: AppDecorations.card(
+                        color: AppTheme.surfaceElevated,
+                        borderColor: AppTheme.borderSubtle,
+                        radius: 14,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            margin: const EdgeInsets.only(top: 2),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AppTheme.primary.withValues(alpha: 0.14),
+                              border: Border.all(
+                                color: AppTheme.primary.withValues(alpha: 0.28),
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.trending_up_rounded,
+                              size: 17,
+                              color: AppTheme.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        isEmptyCadence
+                                            ? 'No posts queued yet'
+                                            : '$postedThisMonth delivered · $scheduledThisMonth in queue · This week: $scheduledThisWeek${draftsCount > 0 ? ' · $draftsCount ${draftsCount == 1 ? 'draft' : 'drafts'}' : ''}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.textPrimary,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    if (failuresCount > 0)
+                                      Text(
+                                        '$failuresCount failed · ',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.error,
+                                        ),
+                                      ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.primary.withValues(alpha: 0.18),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        '$deliveredPct% delivered',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.accent,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 16,
+                                      color: AppTheme.textMuted,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  _buildCompactPlatformParagraph(d),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    height: 1.4,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -1210,14 +1277,19 @@ class _OverviewState extends ConsumerState<_Overview> {
                   // 3. Single Pinned AI Milestone Box (hidden when user has zero active milestones)
                   _buildMilestonesBox(context, ref, project),
 
-                  // 4. Upcoming Content Section (inline month calendar + next 2 upcoming drops only)
-                  const SectionHeader('Upcoming content'),
-                  HomeUpcomingCalendar(
-                    key: _upcomingKey,
-                    projectId: project.id,
-                    dashboardUpcoming: d.upcomingContent,
-                    spotlightBuilder: (post) =>
-                        _buildNextDropSpotlightCard(context, ref, post),
+                  // 4. Unified Content Calendar Section (upcoming drops + AI content calendar)
+                  KeyedSubtree(
+                    key: const ValueKey('home.upcomingWrapper'),
+                    child: KeyedSubtree(
+                      key: tourVisible ? anchors.homeCalendarKey : null,
+                      child: HomeUpcomingCalendar(
+                        key: _upcomingKey,
+                        projectId: project.id,
+                        dashboardUpcoming: d.upcomingContent,
+                        spotlightBuilder: (post) =>
+                            _buildNextDropSpotlightCard(context, ref, post),
+                      ),
+                    ),
                   ),
                 ],
               );
@@ -1687,10 +1759,10 @@ class _OverviewState extends ConsumerState<_Overview> {
     };
 
     const ordered = [
-      SocialPlatform.facebook,
       SocialPlatform.instagram,
-      SocialPlatform.linkedin,
       SocialPlatform.youtube,
+      SocialPlatform.linkedin,
+      SocialPlatform.facebook,
     ];
 
     final connectedPlatforms = <SocialPlatform>[];
@@ -1752,35 +1824,63 @@ class _OverviewState extends ConsumerState<_Overview> {
       );
     }
 
-    // Adaptive connected-only row: 1 connected fills 100% width, 2 -> 50% each, 3 -> 33% each, 4 -> 25% each.
-    final isWideSingle = connectedPlatforms.length == 1;
-    return Row(
+    // 2-up horizontal scrollable row: Instagram & YouTube visible first; any additional cards scroll cleanly in the same row.
+    return LayoutBuilder(
       key: const Key('home.connectedPlatformRow'),
-      children: [
-        for (var i = 0; i < connectedPlatforms.length; i++) ...[
-          Expanded(
-            child: _CompactPlatformCard(
-              platform: connectedPlatforms[i],
-              summary: summaryByPlat[connectedPlatforms[i].id],
-              fallbackViews: (liveByPlat[connectedPlatforms[i].id]?['views'] as num?) ??
-                  (liveByPlat[connectedPlatforms[i].id]?['reach'] as num?) ??
-                  0,
-              fallbackFollowers: (liveByPlat[connectedPlatforms[i].id]?['followersCount'] as num?) ?? 0,
-              connected: true,
-              isWideSingle: isWideSingle,
-              loading: summariesAsync.isLoading && summaryByPlat.isEmpty,
-              onTapCard: () => showChannelAnalyticsSheet(
-                context,
-                platform: connectedPlatforms[i].id,
-                projectId: project.id,
-                projectName: project.name,
-                initialRange: range,
-              ),
-            ),
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 360.0;
+        final double cardWidth = connectedPlatforms.length == 1
+            ? maxW
+            : ((maxW - 10) / 2).clamp(150.0, 260.0);
+        return SizedBox(
+          height: 184,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            itemCount: connectedPlatforms.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (context, i) {
+              final plat = connectedPlatforms[i];
+              final summary = summaryByPlat[plat.id];
+              final live = liveByPlat[plat.id];
+              final views = jInt(summary?['totalViews']) ??
+                  (live?['views'] as num?) ??
+                  (live?['reach'] as num?) ??
+                  0;
+              final audienceCount = jInt(summary?['followersCount']) ??
+                  (live?['followersCount'] as num?) ??
+                  0;
+              final contentCount = jInt(summary?['totalVideosUploaded']) ?? 0;
+              final growthPct = (summary?['growthRatePct'] as num?)?.toDouble();
+              final rawSeries = summary?['viewsSeries'];
+              final viewsSeries = rawSeries is List
+                  ? rawSeries.map((e) => (e as num?)?.toDouble() ?? 0.0).toList()
+                  : const <double>[];
+
+              return SizedBox(
+                width: cardWidth,
+                child: HomeShowcasePlatformCard(
+                  platform: plat,
+                  views: views,
+                  audienceCount: audienceCount,
+                  contentCount: contentCount,
+                  growthRatePct: growthPct,
+                  viewsSeries: viewsSeries,
+                  loading: summariesAsync.isLoading && summaryByPlat.isEmpty,
+                  animationIndex: i,
+                  onTap: () => showChannelAnalyticsSheet(
+                    context,
+                    platform: plat.id,
+                    projectId: project.id,
+                    projectName: project.name,
+                    initialRange: range,
+                  ),
+                ),
+              );
+            },
           ),
-          if (i < connectedPlatforms.length - 1) const SizedBox(width: 6),
-        ],
-      ],
+        );
+      },
     );
   }
 
@@ -1912,211 +2012,7 @@ class _OverviewState extends ConsumerState<_Overview> {
   };
 }
 
-class _CompactPlatformCard extends StatelessWidget {
-  const _CompactPlatformCard({
-    required this.platform,
-    required this.summary,
-    required this.fallbackViews,
-    this.fallbackFollowers = 0,
-    required this.connected,
-    this.isWideSingle = false,
-    required this.loading,
-    required this.onTapCard,
-  });
 
-  final SocialPlatform platform;
-  final Json? summary;
-  final num fallbackViews;
-  final num fallbackFollowers;
-  final bool connected;
-  final bool isWideSingle;
-  final bool loading;
-  final VoidCallback onTapCard;
-
-  String _shortName() => switch (platform) {
-    SocialPlatform.youtube => 'YouTube',
-    SocialPlatform.facebook => 'Facebook',
-    SocialPlatform.instagram => 'Instagram',
-    SocialPlatform.linkedin => 'LinkedIn',
-    _ => platform.label,
-  };
-
-  String _lastAge(DateTime? dt) {
-    if (dt == null) return '—';
-    final diff = DateTime.now().difference(dt);
-    if (diff.inDays >= 30) return '${(diff.inDays / 30).floor()}mo ago';
-    if (diff.inDays >= 1) return '${diff.inDays}d ago';
-    if (diff.inHours >= 1) return '${diff.inHours}h ago';
-    return 'Today';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final views = jInt(summary?['totalViews']) ?? fallbackViews;
-    final followers = jInt(summary?['followersCount']) ?? fallbackFollowers;
-    final uploaded = jInt(summary?['totalVideosUploaded']) ?? 0;
-    final engRate = (summary?['engagementRate'] as num?)?.toDouble() ?? 0.0;
-    final latest = summary?['latestVideo'] is Map
-        ? jMap(summary!['latestVideo'])
-        : null;
-    final latestDate = latest == null ? null : jDate(latest['publishedAt']);
-
-    if (isWideSingle) {
-      return SectionCard(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        borderColor: platform.color.withValues(alpha: 0.45),
-        onTap: onTapCard,
-        child: Row(
-          children: [
-            PlatformBrandIcon(platform: platform, size: 26),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _shortName(),
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: AppTheme.textPrimary),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    engRate > 0 ? '${engRate.toStringAsFixed(1)}% ER · $uploaded posts' : '$uploaded ${uploaded == 1 ? 'post' : 'posts'} · ${_lastAge(latestDate)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  loading ? '…' : _formatCompact(followers),
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppTheme.textPrimary),
-                ),
-                Text('followers', style: TextStyle(fontSize: 9.5, color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
-              ],
-            ),
-            const SizedBox(width: 14),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  loading ? '…' : _formatCompact(views),
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppTheme.primary),
-                ),
-                Text('views', style: TextStyle(fontSize: 9.5, color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
-              ],
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
-          ],
-        ),
-      );
-    }
-
-    return SectionCard(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-      borderColor: connected
-          ? platform.color.withValues(alpha: 0.4)
-          : AppTheme.borderSubtle,
-      onTap: onTapCard,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PlatformBrandIcon(platform: platform, size: 20),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              _shortName(),
-              maxLines: 1,
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 10.5,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ),
-          const SizedBox(height: 5),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              loading ? '…' : _formatCompact(views),
-              maxLines: 1,
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 13.5,
-                color: connected ? AppTheme.textPrimary : AppTheme.textMuted,
-              ),
-            ),
-          ),
-          Text(
-            'views',
-            style: TextStyle(
-              fontSize: 8.5,
-              color: AppTheme.textMuted,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 3),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              '${loading ? '…' : _formatCompact(followers)} followers',
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 9.5,
-                color: AppTheme.primary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              '$uploaded ${uploaded == 1 ? 'post' : 'posts'}',
-              style: TextStyle(
-                fontSize: 9,
-                color: AppTheme.textSecondary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              engRate > 0
-                  ? '${engRate.toStringAsFixed(1)}% ER'
-                  : _lastAge(latestDate),
-              style: TextStyle(
-                fontSize: 8.5,
-                fontWeight: FontWeight.w700,
-                color: engRate > 0 ? AppTheme.success : AppTheme.textMuted,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-String _formatCompact(num number) {
-  if (number >= 1000000) {
-    final v = number / 1000000;
-    return '${v.toStringAsFixed(v >= 10 ? 0 : 1)}M';
-  }
-  if (number >= 1000) {
-    final v = number / 1000;
-    return '${v.toStringAsFixed(v >= 10 ? 0 : 1)}K';
-  }
-  return NumberFormat.decimalPattern().format(number);
-}
 
 /// Compact post row used across the app. Supports optional multi-select mode and delete actions.
 class PostTile extends StatelessWidget {
@@ -2212,9 +2108,18 @@ class PostTile extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-            ],
-          ),
+                ),
+                AuditMicroLine(
+                  padding: const EdgeInsets.only(top: 3),
+                  fontSize: 9.5,
+                  text: buildAuditSummary(
+                    createdAt: post.createdAt,
+                    updatedAt: post.updatedAt,
+                    versionNumber: post.versionNumber,
+                  ),
+                ),
+              ],
+            ),
         ),
         if (!selectable && onDelete != null && post.status != PostStatus.publishing)
           IconButton(

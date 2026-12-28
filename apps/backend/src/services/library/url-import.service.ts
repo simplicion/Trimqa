@@ -10,6 +10,8 @@ import {
     MAX_SINGLE_LIBRARY_FILE_BYTES,
     SocialDomainError,
     StudioLibraryService,
+    processMediaForLibrary,
+    type ProcessedMediaResult,
 } from '@workspace/social-media';
 import {
     YtDlpService,
@@ -22,7 +24,13 @@ import {
 } from '@workspace/video-engine-runtime';
 
 const execFileAsync = promisify(execFile);
-import { deleteObjectFromR2, isR2Configured, streamFileToR2 } from '../storage/r2-storage';
+import {
+    deleteObjectFromR2,
+    getR2PublicUrl,
+    isR2Configured,
+    streamFileToR2,
+    uploadDirectoryToR2Prefix,
+} from '../storage/r2-storage';
 import { NotificationService } from '../notifications/notification.service';
 import { redis } from '../../config/redis';
 
@@ -68,8 +76,13 @@ export interface UrlImportDeps {
         workDir: string;
         type: 'video' | 'audio' | 'image';
         filename: string;
-    }) => Promise<{ finalPath: string; finalExt: string; contentType: string }>;
+    }) => Promise<{ finalPath: string; finalExt: string; contentType: string } | ProcessedMediaResult>;
     uploadToR2?: (filePath: string, key: string, contentType: string) => Promise<string>;
+    uploadDirToR2?: (
+        localDir: string,
+        prefix: string,
+        concurrency?: number
+    ) => Promise<{ uploadedCount: number; totalBytes: number; uploadedKeys: string[] }>;
     deleteFromR2?: (key: string) => Promise<void>;
     r2Configured?: () => boolean;
     notify?: (params: { userId: string; projectId: string | null; title: string; body: string; data?: Record<string, string> }) => Promise<void>;
@@ -156,117 +169,13 @@ export async function defaultCompressForLibrary(params: {
     workDir: string;
     type: 'video' | 'audio' | 'image';
     filename: string;
-}): Promise<{ finalPath: string; finalExt: string; contentType: string }> {
-    const ffmpeg = resolveFfmpegBin();
-    const ext = path.extname(params.filename).toLowerCase();
-    const rawStat = await fs.promises.stat(params.inputPath);
-
-    if (params.type === 'video') {
-        const outPath = path.join(params.workDir, `comp_${crypto.randomUUID().slice(0, 8)}.mp4`);
-        const res = await runProcess(ffmpeg, [
-            '-y',
-            '-i',
-            params.inputPath,
-            '-c:v',
-            'libx264',
-            '-crf',
-            '20',
-            '-preset',
-            'medium',
-            '-profile:v',
-            'high',
-            '-pix_fmt',
-            'yuv420p',
-            '-vf',
-            "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-            '-c:a',
-            'aac',
-            '-b:a',
-            '128k',
-            '-movflags',
-            '+faststart',
-            outPath,
-        ]);
-        if (res.code === 0 && fs.existsSync(outPath)) {
-            const outStat = await fs.promises.stat(outPath);
-            if (outStat.size > 0 && (outStat.size < rawStat.size || rawStat.size > 25 * 1024 * 1024)) {
-                return { finalPath: outPath, finalExt: '.mp4', contentType: 'video/mp4' };
-            }
-        }
-        return {
-            finalPath: params.inputPath,
-            finalExt: ext || '.mp4',
-            contentType: ext === '.webm' ? 'video/webm' : 'video/mp4',
-        };
-    }
-
-    const isVideoInputForAudio = ['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.wav', '.flac'].includes(ext);
-    if (params.type === 'audio' && (isVideoInputForAudio || rawStat.size > 128 * 1024)) {
-        const outPath = path.join(params.workDir, `comp_${crypto.randomUUID().slice(0, 8)}.m4a`);
-        const res = await runProcess(ffmpeg, [
-            '-y',
-            '-i',
-            params.inputPath,
-            '-vn',
-            '-c:a',
-            'aac',
-            '-b:a',
-            '128k',
-            '-movflags',
-            '+faststart',
-            outPath,
-        ]);
-        if (res.code === 0 && fs.existsSync(outPath)) {
-            const outStat = await fs.promises.stat(outPath);
-            if (outStat.size > 0 && (isVideoInputForAudio || outStat.size < rawStat.size * 0.98)) {
-                return { finalPath: outPath, finalExt: '.m4a', contentType: 'audio/mp4' };
-            }
-        }
-        return {
-            finalPath: params.inputPath,
-            finalExt: ext || '.mp3',
-            contentType: ext === '.wav' ? 'audio/wav' : ext === '.m4a' ? 'audio/mp4' : 'audio/mpeg',
-        };
-    }
-
-    if (params.type === 'image' && ext !== '.svg' && ext !== '.gif' && rawStat.size > 150 * 1024) {
-        const outPath = path.join(params.workDir, `comp_${crypto.randomUUID().slice(0, 8)}.webp`);
-        const res = await runProcess(ffmpeg, [
-            '-y',
-            '-i',
-            params.inputPath,
-            '-vf',
-            "scale='min(2048,iw)':'min(2048,ih)':force_original_aspect_ratio=decrease",
-            '-quality',
-            '86',
-            outPath,
-        ]);
-        if (res.code === 0 && fs.existsSync(outPath)) {
-            const outStat = await fs.promises.stat(outPath);
-            if (outStat.size > 0 && outStat.size < rawStat.size * 0.95) {
-                return { finalPath: outPath, finalExt: '.webp', contentType: 'image/webp' };
-            }
-        }
-    }
-
-    const mimeMap: Record<string, string> = {
-        '.mp4': 'video/mp4',
-        '.mov': 'video/quicktime',
-        '.webm': 'video/webm',
-        '.mp3': 'audio/mpeg',
-        '.m4a': 'audio/mp4',
-        '.wav': 'audio/wav',
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.webp': 'image/webp',
-        '.gif': 'image/gif',
-    };
-    return {
-        finalPath: params.inputPath,
-        finalExt: ext || (params.type === 'image' ? '.jpg' : params.type === 'audio' ? '.mp3' : '.mp4'),
-        contentType: mimeMap[ext] || (params.type === 'image' ? 'image/jpeg' : params.type === 'audio' ? 'audio/mpeg' : 'video/mp4'),
-    };
+}): Promise<ProcessedMediaResult | { finalPath: string; finalExt: string; contentType: string }> {
+    return processMediaForLibrary({
+        inputPath: params.inputPath,
+        workDir: params.workDir,
+        type: params.type,
+        filename: params.filename,
+    });
 }
 
 async function downloadPublicUrlToFile(url: string, destPath: string, maxBytes = MAX_SINGLE_LIBRARY_FILE_BYTES): Promise<{ contentType: string; sizeBytes: number }> {
@@ -438,7 +347,7 @@ export async function defaultResolveAndDownloadUrl(params: {
     // 3) Multi-tier yt-dlp (Deno/Node EJS + proxy/cookies + multi-client YouTube cascade + platform extractors)
     let title = 'Imported Media';
     let lastExtractionErrorCode: 'DATACENTER_BOT_BLOCK' | 'AUTH_REQUIRED' | 'EXTRACTION_FAILED' | null = null;
-    const ffmpeg = YtDlpService.getFfmpegPath() || process.env.FFMPEG_PATH || 'ffmpeg';
+    const ffmpeg = YtDlpService.getFfmpegPath() || resolveFfmpegBin();
     const outDirFilesBefore = new Set(await fs.promises.readdir(params.workDir).catch(() => []));
     const hasNewDownloadedFiles = async () => {
         const cur = await fs.promises.readdir(params.workDir).catch(() => []);
@@ -773,6 +682,7 @@ export class LibraryUrlImportService {
         const resolveDownloadFn = deps.resolveDownload ?? defaultResolveAndDownloadUrl;
         const compressFn = deps.compressAsset ?? defaultCompressForLibrary;
         const uploadR2Fn = deps.uploadToR2 ?? streamFileToR2;
+        const uploadDirFn = deps.uploadDirToR2 ?? uploadDirectoryToR2Prefix;
         const deleteR2Fn = deps.deleteFromR2 ?? deleteObjectFromR2;
         const notifyFn =
             deps.notify ??
@@ -827,9 +737,12 @@ export class LibraryUrlImportService {
                     filename: candidate.filename,
                 });
 
-                const compStat = await fs.promises.stat(compressed.finalPath);
+                const isHls = 'kind' in compressed && compressed.kind === 'hls';
+                const compSize = isHls
+                    ? compressed.totalBytes
+                    : (await fs.promises.stat((compressed as any).finalPath)).size;
                 const usage = await getUserStorageUsage(job.userId, deps.db);
-                if (usage.usedBytes + compStat.size > LIBRARY_QUOTA_BYTES) {
+                if (usage.usedBytes + compSize > LIBRARY_QUOTA_BYTES) {
                     throw new SocialDomainError(
                         'STORAGE_QUOTA_EXCEEDED',
                         413,
@@ -838,18 +751,50 @@ export class LibraryUrlImportService {
                 }
 
                 const baseNoExt = path.basename(candidate.filename).replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || assetId;
-                const finalKey = `library-media/${job.userId}/${assetId}/${baseNoExt}${compressed.finalExt}`;
                 const rawKeyIfAny = `library-raw/${job.userId}/${assetId}/${baseNoExt}`;
 
-                const publicUrl = await uploadR2Fn(compressed.finalPath, finalKey, compressed.contentType);
-                // Ensure raw object is deleted if any raw key existed
-                await deleteR2Fn(rawKeyIfAny).catch(() => {});
+                let finalKey: string;
+                let publicUrl: string;
+                let thumbKey: string | null = null;
+                let thumbUrl: string | null = null;
+                let mediaMetadata: any = { format: 'single' };
+                let finalDurationMs = candidate.durationMs || 0;
+                let contentType = 'application/octet-stream';
 
-                // Delete local uncompressed & compressed temp files immediately after R2 upload
-                await fs.promises.rm(candidate.localPath, { force: true }).catch(() => {});
-                if (compressed.finalPath !== candidate.localPath) {
-                    await fs.promises.rm(compressed.finalPath, { force: true }).catch(() => {});
+                if (isHls) {
+                    const hlsPrefix = `library-media/${job.userId}/${assetId}/hls`;
+                    await uploadDirFn(compressed.hlsDir, hlsPrefix, 8);
+                    finalKey = `${hlsPrefix}/${compressed.masterFilename}`;
+                    publicUrl = getR2PublicUrl(finalKey);
+                    if (compressed.thumbPath && fs.existsSync(compressed.thumbPath)) {
+                        thumbKey = `${hlsPrefix}/thumb.jpg`;
+                        thumbUrl = getR2PublicUrl(thumbKey);
+                    }
+                    contentType = compressed.contentType;
+                    finalDurationMs = compressed.durationMs > 0 ? compressed.durationMs : finalDurationMs;
+                    mediaMetadata = {
+                        format: 'hls_fmp4',
+                        variants: compressed.variants,
+                        width: compressed.width,
+                        height: compressed.height,
+                        fps: compressed.fps,
+                        segmentCount: compressed.segmentCount,
+                        processingMs: compressed.processingMs,
+                    };
+                    await fs.promises.rm(compressed.hlsDir, { recursive: true, force: true }).catch(() => {});
+                } else {
+                    const single = compressed as { finalPath: string; finalExt: string; contentType: string; durationMs?: number };
+                    finalKey = `library-media/${job.userId}/${assetId}/${baseNoExt}${single.finalExt}`;
+                    contentType = single.contentType;
+                    publicUrl = await uploadR2Fn(single.finalPath, finalKey, single.contentType);
+                    if (single.durationMs && single.durationMs > 0) finalDurationMs = single.durationMs;
+                    if (single.finalPath !== candidate.localPath) {
+                        await fs.promises.rm(single.finalPath, { force: true }).catch(() => {});
+                    }
                 }
+
+                await deleteR2Fn(rawKeyIfAny).catch(() => {});
+                await fs.promises.rm(candidate.localPath, { force: true }).catch(() => {});
 
                 const displayTitle =
                     items.length > 1
@@ -864,14 +809,15 @@ export class LibraryUrlImportService {
                         folderId: job.folderId,
                         name: displayTitle,
                         type: candidate.type,
-                        durationMs: candidate.durationMs || 0,
-                        fileSizeBytes: BigInt(compStat.size),
+                        durationMs: finalDurationMs,
+                        fileSizeBytes: BigInt(compSize),
                         rawSizeBytes: BigInt(rawStat.size),
-                        compressedSizeBytes: BigInt(compStat.size),
-                        mimeType: compressed.contentType,
+                        compressedSizeBytes: BigInt(compSize),
+                        mimeType: contentType,
                         rawR2Key: null,
                         r2Key: finalKey,
                         r2Url: publicUrl,
+                        ...(isHls ? { hlsMasterKey: finalKey, hlsMasterUrl: publicUrl, thumbnailKey: thumbKey, thumbnailUrl: thumbUrl, mediaMetadata } : {}),
                         compressionStatus: 'ready',
                         compressionError: null,
                         tags: [candidate.type, 'url-import', 'cloud-library'],
@@ -887,9 +833,9 @@ export class LibraryUrlImportService {
                 importedAssetIds.push(assetId);
                 importedAssets.push({
                     ...createdRow,
-                    fileSizeBytes: Number(createdRow.fileSizeBytes ?? compStat.size),
-                    rawSizeBytes: Number(createdRow.rawSizeBytes ?? compStat.size),
-                    compressedSizeBytes: Number(createdRow.compressedSizeBytes ?? compStat.size),
+                    fileSizeBytes: Number(createdRow.fileSizeBytes ?? compSize),
+                    rawSizeBytes: Number(createdRow.rawSizeBytes ?? rawStat.size),
+                    compressedSizeBytes: Number(createdRow.compressedSizeBytes ?? compSize),
                 });
 
                 const pct = 60 + Math.round(((i + 1) / items.length) * 35);

@@ -19,6 +19,8 @@ class SocialAccount {
     this.tokenHealth,
     this.isSimulated = false,
     this.metadata = const {},
+    this.createdAt,
+    this.updatedAt,
   });
 
   /// A sandbox account created by the server's SIMULATE_SOCIAL_PUBLISHING mode (dev only): posts to it are never
@@ -37,6 +39,8 @@ class SocialAccount {
   final DateTime? tokenExpiresAt;
   final List<String> capabilities;
   final Json metadata;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   /// Server-computed: ok | expiring_soon | expired | reauth_required (null on older servers).
   final String? tokenHealth;
@@ -69,6 +73,8 @@ class SocialAccount {
       tokenHealth: jStr(j['tokenHealth']),
       isSimulated: jBool(meta['simulated']),
       metadata: meta,
+      createdAt: jDate(j['createdAt']),
+      updatedAt: jDate(j['updatedAt']),
     );
   }
 }

@@ -124,7 +124,7 @@ class SocialApi {
   }
 
   Future<Project> createProject(CreateProjectInput input) async {
-    final r = await _api.post('$base/projects', body: input.toJson(), idempotencyKey: _uuid.v4());
+    final r = await _api.post('$base/projects', body: input.toJson());
     return Project.fromJson(jMap(r['project']));
   }
 
@@ -196,6 +196,31 @@ class SocialApi {
     return jList(r['ideas'], ContentIdea.fromJson);
   }
 
+  /// Guided "Generate from Identity" (short_video | long_video | carousel | text | calendar_plan)
+  /// grounded in Brand Identity + latest niche news.
+  Future<Json> generateFromIdentity(String projectId, Json body) async => jMap(
+      (await _api.post('$base/brand-voice/$projectId/generate', body: body, timeout: AppConfig.aiReceiveTimeout))['data']);
+
+  /// Reads occupied calendar dates & suggested next empty start date for assigning new pieces.
+  Future<Json> getCalendarSlotAvailability(String projectId) async =>
+      jMap(await _api.get('$base/content-calendar/project/$projectId/slots'));
+
+  /// Assigns 1 piece (explicit date) or a batch of N pieces (skipping occupied dates) to the project calendar.
+  Future<Json> assignToCalendar(
+    String projectId, {
+    required List<Json> pieces,
+    String? startDate,
+    bool skipOccupiedDates = true,
+  }) async =>
+      jMap(await _api.post(
+        '$base/content-calendar/project/$projectId/assign',
+        body: compact({
+          'pieces': pieces,
+          'startDate': startDate,
+          'skipOccupiedDates': skipOccupiedDates,
+        }),
+      ));
+
   // ── Accounts ───────────────────────────────────────────────────────────────
 
   Future<List<SocialAccount>> listAccounts({String? projectId}) async {
@@ -254,7 +279,7 @@ class SocialApi {
   /// Slow: the server calls the workspace's LLM. Returns the new calendar id.
   Future<({String calendarId, int totalPieces, String? message})> createCalendar(CalendarConfig config) async {
     final r = await _api.post('$base/content-calendar/create',
-        body: config.toJson(), timeout: AppConfig.calendarGenerationTimeout, idempotencyKey: _uuid.v4());
+        body: config.toJson(), timeout: AppConfig.calendarGenerationTimeout);
     final id = jStr(r['calendar_id']);
     if (id == null || id.isEmpty) {
       throw ApiException(
@@ -401,6 +426,60 @@ class SocialApi {
         timeout: AppConfig.aiReceiveTimeout,
       ))['data']);
 
+  /// Rewrites a caption with AI to fix fold, spacing, hashtag cap, and CTA, returning Before/After scores.
+  Future<Json> improveCopy(String platform, {required String caption, List<String>? keywords, String? projectId}) async => jMap(
+      (await _api.post(
+        '$base/platform-team/$platform/copy/improve',
+        body: compact({'caption': caption, 'keywords': keywords, 'projectId': projectId}),
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
+  /// Tightens a video script for spoken pacing, <3s hook, and loop payoff, returning Before/After analysis.
+  Future<Json> improveScript(String platform, {required String script, int? targetSeconds, String? projectId}) async => jMap(
+      (await _api.post(
+        '$base/platform-team/$platform/beat-sheet/improve',
+        body: compact({'script': script, 'targetSeconds': targetSeconds, 'projectId': projectId}),
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
+  /// Deep-humanizes prose (burstiness, contractions, zero AI slop) returning Before/After naturalness scores.
+  Future<Json> rewriteHumanize(String platform, {required String text, String? tone, String? projectId}) async => jMap(
+      (await _api.post(
+        '$base/platform-team/$platform/humanize/rewrite',
+        body: compact({'text': text, 'tone': tone, 'projectId': projectId}),
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
+  /// Rewrites a hook, caption, or script to resolve audience panel friction and re-runs simulation.
+  Future<Json> improveReaction(
+    String platform, {
+    required String kind,
+    required String text,
+    List<String>? confusions,
+    String? projectId,
+  }) async =>
+      jMap((await _api.post(
+        '$base/platform-team/$platform/check/reaction/improve',
+        body: compact({'kind': kind, 'text': text, 'confusions': confusions, 'projectId': projectId}),
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
+  /// Rewrites a profile display name, bio, and CTA to fix audit deductions and returns Before/After score.
+  Future<Json> improveProfile(String platform, Json profileBody) async => jMap(
+      (await _api.post(
+        '$base/platform-team/$platform/profile/improve',
+        body: profileBody,
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
+  /// Generates strategic follow-up hook, format, brief, and action items from post metrics.
+  Future<Json> postAuditNextMoves(String platform, Json metricsBody) async => jMap(
+      (await _api.post(
+        '$base/platform-team/$platform/posts/audit/next-moves',
+        body: metricsBody,
+        timeout: AppConfig.aiReceiveTimeout,
+      ))['data']);
+
   /// Mines a topic, article, research, or launch update (backed by live SearXNG/trend-worker search) for content ideas.
   Future<Json> discoverIdeas(String platform, {required String input, String? projectId}) async => jMap(
       (await _api.post(
@@ -475,7 +554,7 @@ class SocialApi {
       if (fallbackToBuiltin) 'fallbackToBuiltin': true,
       'aiProvider': ?aiProvider,
       if (extendCalendarId != null && extendCalendarId.trim().isNotEmpty) 'extendCalendarId': extendCalendarId.trim(),
-    }), idempotencyKey: _uuid.v4());
+    }));
     final jobId = jStr(r['jobId']);
     final calendarId = jStr(r['calendarId']);
     if (jobId == null || calendarId == null) {
@@ -497,7 +576,7 @@ class SocialApi {
 
   /// Starts research on a topic. 429 = daily limit, 503 = research or AI not configured.
   Future<String> startTrendReport(String projectId, String topic) async {
-    final r = await _api.post('$base/projects/$projectId/trend-lab/reports', body: {'topic': topic.trim()}, idempotencyKey: _uuid.v4());
+    final r = await _api.post('$base/projects/$projectId/trend-lab/reports', body: {'topic': topic.trim()});
     final id = jStr(r['reportId']);
     if (id == null) throw ApiException(kind: ApiErrorKind.server, message: 'The server did not return a research job.');
     return id;
@@ -530,8 +609,7 @@ class SocialApi {
           'durationSec': durationSec,
           'mood': mood,
           if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
-        }),
-        idempotencyKey: _uuid.v4());
+        }));
     final id = jStr(r['pieceId']);
     if (id == null) throw ApiException(kind: ApiErrorKind.server, message: 'The server did not return a script job.');
     return id;
@@ -564,11 +642,11 @@ class SocialApi {
 
   /// AI thumbnail team: real frames in (base64 JPEG + face boxes), three QA'd designs out (slow: LLM team + render).
   Future<Json> designThumbnails(String projectId, Json body) =>
-      _api.post('$base/projects/$projectId/creative/thumbnails', body: body, timeout: AppConfig.aiReceiveTimeout, idempotencyKey: _uuid.v4());
+      _api.post('$base/projects/$projectId/creative/thumbnails', body: body, timeout: AppConfig.aiReceiveTimeout);
 
   /// Manual thumbnail (no AI): one frame + the creator's text through the same compositor and QA.
   Future<Json> renderThumbnail(String projectId, Json body) =>
-      _api.post('$base/projects/$projectId/creative/thumbnails/render', body: body, timeout: AppConfig.aiReceiveTimeout, idempotencyKey: _uuid.v4());
+      _api.post('$base/projects/$projectId/creative/thumbnails/render', body: body, timeout: AppConfig.aiReceiveTimeout);
 
   Future<CreativeJob> _startCreativeJob(
     String projectId, {
@@ -586,8 +664,7 @@ class SocialApi {
           'format': format,
           'useImageModel': useImageModel,
           'allowStockFallback': allowStockFallback,
-        },
-        idempotencyKey: _uuid.v4());
+        });
     return CreativeJob.fromJson(jMap(r['job']));
   }
 

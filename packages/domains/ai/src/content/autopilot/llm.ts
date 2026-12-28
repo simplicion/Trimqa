@@ -47,7 +47,29 @@ export class AutopilotError extends Error {
 }
 
 /** Which agent is calling; used to pick a model and to attribute token usage. */
-export type AgentRole = 'research' | 'strategist' | 'hook_script' | 'hook_lab' | 'hook_improver' | 'copy' | 'craft' | 'critic' | 'regenerate' | 'production_script' | 'platform_draft' | 'repurpose' | 'discover_ideas' | 'query_planner' | 'trend_analyst';
+export type AgentRole =
+    | 'research'
+    | 'strategist'
+    | 'hook_script'
+    | 'hook_lab'
+    | 'hook_improver'
+    | 'caption_improver'
+    | 'script_improver'
+    | 'humanizer_rewrite'
+    | 'reaction_improver'
+    | 'profile_improver'
+    | 'post_next_moves'
+    | 'identity_calendar'
+    | 'copy'
+    | 'craft'
+    | 'critic'
+    | 'regenerate'
+    | 'production_script'
+    | 'platform_draft'
+    | 'repurpose'
+    | 'discover_ideas'
+    | 'query_planner'
+    | 'trend_analyst';
 
 export interface LlmUsage {
     inputTokens: number;

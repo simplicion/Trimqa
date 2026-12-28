@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../core/native_engine/device_media_handoff_service.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../dashboard/studio_dashboard_screen.dart';
@@ -45,7 +47,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _syncCompressionPolling(List<VaultItem> items, bool online) {
     final hasInFlight = online && items.any((i) => i.isUploading || i.isCompressing);
     if (hasInFlight && _compressPollTimer == null) {
-      _compressPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      _compressPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
         if (!mounted) return;
         ref.read(vaultItemsProvider.notifier).refreshFromServer();
       });
@@ -75,23 +77,36 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _openItemInStudio(BuildContext context, WidgetRef ref, VaultItem item) {
+    if (!item.isProcessedReady) {
+      showInfo(
+        context,
+        item.isFailed
+            ? (item.compressionError ?? 'This item failed processing.')
+            : 'Processing media… Please wait until processing finishes before using it in Studio.',
+      );
+      return;
+    }
     final activeProjectId = ref.read(activeProjectProvider).valueOrNull?.id;
 
     if (item.type == VaultItemType.video ||
         item.type == VaultItemType.audio ||
         item.type == VaultItemType.image) {
+      final hasCloud = item.r2Key != null &&
+          item.r2Key!.isNotEmpty &&
+          (item.preferredPlaybackUrl?.isNotEmpty ?? false);
       if (item.type == VaultItemType.video) {
         showEditDestinationSheet(
           context,
           ref,
-          localVideoPath: item.localPath,
+          localVideoPath: hasCloud ? null : item.localPath,
+          initialLibraryItems: hasCloud ? [item] : null,
           projectId: activeProjectId,
           pieceId: item.pieceId,
           initialDurationSec: item.durationMs > 0 ? (item.durationMs / 1000).ceil() : null,
           onOpenTimelineEditor: () => context.push(
             '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
             extra: {
-              'sourcePath': item.localPath,
+              'sourcePath': item.localPath ?? item.preferredPlaybackUrl,
               'hook': item.name,
             },
           ),
@@ -99,14 +114,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         return;
       }
       final localPath = item.localPath;
-      if (localPath == null || localPath.trim().isEmpty) return;
+      if (!hasCloud && (localPath == null || localPath.trim().isEmpty)) return;
       open2dAnimationFlow(
         context,
         ref,
         projectId: activeProjectId,
         calendarPieceId: item.pieceId,
         initialPrompt: 'Create an animated 2D video incorporating "${item.name}".',
-        initialAttachmentPaths: [localPath],
+        initialAttachmentPaths: hasCloud ? null : [localPath!],
+        initialLibraryItems: hasCloud ? [item] : null,
         initialVoiceMode: item.type == VaultItemType.audio ? 'audio_file' : null,
       );
     }
@@ -364,6 +380,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final isNote = item.type == VaultItemType.note;
     final isVideo = item.type == VaultItemType.video;
     final isAudio = item.type == VaultItemType.audio;
+    final isImage = item.type == VaultItemType.image;
+    final isReady = item.isProcessedReady;
 
     await AppBottomSheet.show<void>(
       context: context,
@@ -384,6 +402,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+          if (!isNote) ...[
+            _LibraryProcessedSizeSummaryCard(item: item),
+            const SizedBox(height: 8),
+          ],
           if (isNote && (item.noteContent?.isNotEmpty ?? false))
             ListTile(
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
@@ -405,15 +427,54 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 _showNoteModal(context, ref, item);
               },
             ),
+          if (isVideo || isAudio || isImage)
+            ListTile(
+              key: const Key('library.sheet.preview'),
+              enabled: isReady,
+              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+              leading: Icon(
+                isImage ? Icons.image_outlined : Icons.play_circle_fill_rounded,
+                color: isReady ? AppTheme.primary : AppTheme.textMuted,
+              ),
+              title: Text(isImage ? 'Preview Image' : 'Play / Preview'),
+              subtitle: !isReady
+                  ? Text(
+                      item.isFailed ? 'Processing failed' : 'Processing… Wait until ready',
+                      style: TextStyle(fontSize: 11, color: item.isFailed ? AppTheme.error : AppTheme.warning),
+                    )
+                  : Text(
+                      isVideo ? 'Adaptive ${item.formatBadgeLabel} stream' : item.formatBadgeLabel,
+                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                    ),
+              onTap: !isReady
+                  ? null
+                  : () {
+                      Navigator.pop(ctx);
+                      _showMediaPreviewModal(context, item);
+                    },
+            ),
           if (isVideo || isAudio)
             ListTile(
+              key: const Key('library.sheet.editInStudio'),
+              enabled: isReady,
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-              leading: Icon(Icons.movie_creation_rounded, color: AppTheme.success),
+              leading: Icon(
+                Icons.movie_creation_rounded,
+                color: isReady ? AppTheme.success : AppTheme.textMuted,
+              ),
               title: const Text('Edit in Studio'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _openItemInStudio(context, ref, item);
-              },
+              subtitle: !isReady
+                  ? Text(
+                      item.isFailed ? 'Unavailable (processing failed)' : 'Available after processing',
+                      style: TextStyle(fontSize: 11, color: item.isFailed ? AppTheme.error : AppTheme.warning),
+                    )
+                  : null,
+              onTap: !isReady
+                  ? null
+                  : () {
+                      Navigator.pop(ctx);
+                      _openItemInStudio(context, ref, item);
+                    },
             ),
           if (isNote)
             ListTile(
@@ -425,43 +486,31 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 _shootWithTeleprompter(context, ref, item);
               },
             ),
-          if (isVideo && (item.localPath?.isNotEmpty ?? false)) ...[
+          if (!isNote)
             ListTile(
+              key: const Key('library.sheet.share'),
+              enabled: isReady,
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-              leading: Icon(Icons.video_settings_rounded, color: AppTheme.accent),
-              title: const Text('Open in Instagram Edits'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                try {
-                  await DeviceMediaHandoffService.openVideoInExternalApp(
-                    item.localPath!,
-                    preferInstagramEdits: true,
-                    title: item.name,
-                  );
-                } catch (e) {
-                  if (context.mounted) showError(context, '$e');
-                }
-              },
+              leading: Icon(
+                Icons.ios_share_rounded,
+                color: isReady ? AppTheme.textPrimary : AppTheme.textMuted,
+              ),
+              title: const Text('Share'),
+              subtitle: !isReady
+                  ? Text(
+                      item.isFailed ? 'Unavailable (processing failed)' : 'Available after processing',
+                      style: TextStyle(fontSize: 11, color: item.isFailed ? AppTheme.error : AppTheme.warning),
+                    )
+                  : null,
+              onTap: !isReady
+                  ? null
+                  : () async {
+                      Navigator.pop(ctx);
+                      await _shareProcessedItem(context, item);
+                    },
             ),
-            ListTile(
-              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-              leading: Icon(Icons.ios_share_rounded, color: AppTheme.textPrimary),
-              title: const Text('Share / Open in Other App'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                try {
-                  await DeviceMediaHandoffService.openVideoInExternalApp(
-                    item.localPath!,
-                    preferInstagramEdits: false,
-                    title: item.name,
-                  );
-                } catch (e) {
-                  if (context.mounted) showError(context, '$e');
-                }
-              },
-            ),
-          ],
           ListTile(
+            key: const Key('library.sheet.move'),
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
             leading: Icon(Icons.drive_file_move_rounded, color: AppTheme.textPrimary),
             title: const Text('Move to Another Folder'),
@@ -471,6 +520,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             },
           ),
           ListTile(
+            key: const Key('library.sheet.delete'),
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
             leading: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
             title: Text('Delete', style: TextStyle(color: AppTheme.error)),
@@ -479,7 +529,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               final ok = await confirm(
                 context,
                 title: 'Delete "${item.name}"?',
-                message: 'This removes the item from your Library.',
+                message: 'This removes the item and all processed cloud chunks from your Library.',
                 action: 'Delete',
                 destructive: true,
               );
@@ -492,6 +542,44 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ],
       ),
       ),
+    );
+  }
+
+  Future<void> _shareProcessedItem(BuildContext context, VaultItem item) async {
+    try {
+      final local = item.localPath;
+      if (!kIsWeb && local != null && local.isNotEmpty && File(local).existsSync()) {
+        if (item.type == VaultItemType.video) {
+          await DeviceMediaHandoffService.openVideoInExternalApp(
+            local,
+            preferInstagramEdits: false,
+            title: item.name,
+          );
+          return;
+        }
+        await SharePlus.instance.share(
+          ShareParams(files: [XFile(local)], text: item.name),
+        );
+        return;
+      }
+      final url = item.preferredPlaybackUrl ?? '';
+      if (url.isNotEmpty) {
+        await SharePlus.instance.share(
+          ShareParams(text: '${item.name}\n$url', subject: item.name),
+        );
+        return;
+      }
+      if (context.mounted) showError(context, 'Media file is not available to share yet.');
+    } catch (e) {
+      if (context.mounted) showError(context, '$e');
+    }
+  }
+
+  void _showMediaPreviewModal(BuildContext context, VaultItem item) {
+    showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      builder: (_) => _LibraryMediaPreviewDialog(item: item),
     );
   }
 
@@ -1078,10 +1166,27 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
         leading: BackButton(
           onPressed: () => Navigator.of(context).maybePop(),
         ),
-        title: Text(
-          folder?.name ?? 'Folder',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              folder?.name ?? 'Folder',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (folder != null)
+              AuditMicroLine(
+                showIcon: false,
+                fontSize: 10,
+                text: buildAuditSummary(
+                  createdAt: folder.createdAt,
+                  updatedAt: folder.updatedAt,
+                  createdVerb: 'Created',
+                  updatedVerb: 'Edited',
+                ),
+              ),
+          ],
         ),
         actions: [
           if (items.isNotEmpty)
@@ -1536,7 +1641,13 @@ class _FolderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final activeBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
-    final updated = DateFormat('MMM d').format(folder.updatedAt);
+    final auditLabel = buildAuditSummary(
+          createdAt: folder.createdAt,
+          updatedAt: folder.updatedAt,
+          createdVerb: 'Created',
+          updatedVerb: 'Edited',
+        ) ??
+        'Created ${fmtAuditDateTime(folder.createdAt)}';
 
     return Material(
       color: selected ? AppTheme.primary.withValues(alpha: 0.08) : AppTheme.surface,
@@ -1593,10 +1704,10 @@ class _FolderCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Updated $updated',
+                          auditLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                          style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
                         ),
                       ],
                     ),
@@ -1776,7 +1887,10 @@ class _VaultItemTile extends StatelessWidget {
                 : isNote
                     ? item.noteCategory.label
                     : 'Document';
-    final dateLabel = DateFormat('MMM d').format(item.updatedAt);
+    final edited = isMeaningfullyUpdated(item.createdAt, item.updatedAt);
+    final dateLabel = edited
+        ? 'Added ${fmtAuditDateTime(item.createdAt)} · Edited ${fmtAuditDateTime(item.updatedAt)}'
+        : 'Added ${fmtAuditDateTime(item.createdAt)}';
     final formattedSavings = item.formattedSizeWithSavings;
     final sizeLabel = formattedSavings.isNotEmpty
         ? formattedSavings
@@ -1828,10 +1942,23 @@ class _VaultItemTile extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '$sizeLabel · $dateLabel · $fileTypeLabel${item.isUploading ? " · Uploading…" : item.isCompressing ? " · Optimizing…" : item.isCloudReady ? " · Cloud" : ""}',
+                          '$sizeLabel · $fileTypeLabel${item.isUploading ? " · Uploading…" : item.isCompressing ? " · Processing…" : item.isFailed ? " · Failed" : item.isCloudReady ? " · ${item.formatBadgeLabel}" : ""}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: item.isFailed
+                                ? AppTheme.error
+                                : item.isCompressing
+                                    ? AppTheme.warning
+                                    : AppTheme.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        AuditMicroLine(
+                          showIcon: false,
+                          fontSize: 10,
+                          text: dateLabel,
                         ),
                       ],
                     ),
@@ -1904,9 +2031,47 @@ class _VaultMediaLeading extends StatelessWidget {
           ),
         );
       }
+      final netImg = item.thumbnailUrl ?? item.r2Url;
+      if (netImg != null && netImg.isNotEmpty) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.network(
+            netImg,
+            width: 44,
+            height: 44,
+            fit: BoxFit.cover,
+            cacheWidth: 160,
+            errorBuilder: (_, _, _) => _iconFallback(AppTheme.primary, Icons.image_rounded),
+          ),
+        );
+      }
       return _iconFallback(AppTheme.primary, Icons.image_rounded);
     }
     if (item.type == VaultItemType.video) {
+      if (item.thumbnailUrl != null && item.thumbnailUrl!.isNotEmpty) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.network(
+                  item.thumbnailUrl!,
+                  fit: BoxFit.cover,
+                  cacheWidth: 160,
+                  errorBuilder: (_, _, _) => _iconFallback(AppTheme.success, Icons.videocam_rounded),
+                ),
+                Container(color: Colors.black.withValues(alpha: 0.22)),
+                const Center(
+                  child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 18),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       final path = item.localPath;
       if (!kIsWeb && path != null && VideoThumbnails.isLocalVideo(path)) {
         return FutureBuilder<String?>(
@@ -1944,5 +2109,248 @@ class _VaultMediaLeading extends StatelessWidget {
       return _iconFallback(AppTheme.success, Icons.videocam_rounded);
     }
     return _iconFallback(AppTheme.accent, Icons.description_rounded);
+  }
+}
+
+class _LibraryProcessedSizeSummaryCard extends StatelessWidget {
+  const _LibraryProcessedSizeSummaryCard({required this.item});
+
+  final VaultItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final rawText = item.rawSizeBytes > 0 ? VaultItem.formatBytes(item.rawSizeBytes) : '—';
+    final processedBytes = item.effectiveFinalSizeBytes;
+    final processedText = item.isProcessedReady && processedBytes > 0
+        ? VaultItem.formatBytes(processedBytes)
+        : (item.isCompressing || item.isUploading ? 'Processing…' : '—');
+    final pct = item.savingsPercent;
+
+    return Container(
+      key: const Key('library.sheet.sizeCard'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Original Raw', style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                    const SizedBox(height: 2),
+                    Text(
+                      rawText,
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.arrow_forward_rounded, size: 16, color: AppTheme.textMuted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Processed (${item.formatBadgeLabel})',
+                        style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                    const SizedBox(height: 2),
+                    Text(
+                      pct > 0 ? '$processedText (-$pct%)' : processedText,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: item.isProcessedReady
+                            ? AppTheme.success
+                            : (item.isFailed ? AppTheme.error : AppTheme.warning),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          AuditMicroLine(
+            padding: const EdgeInsets.only(top: 6),
+            fontSize: 10,
+            text: buildAuditSummary(
+              createdAt: item.createdAt,
+              updatedAt: item.updatedAt,
+              createdVerb: 'Added',
+              updatedVerb: 'Edited',
+            ),
+          ),
+          if (!item.isProcessedReady) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (!item.isFailed)
+                  const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 1.8),
+                  )
+                else
+                  Icon(Icons.error_outline_rounded, size: 14, color: AppTheme.error),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    item.isFailed
+                        ? (item.compressionError ?? 'Processing failed. Delete and re-upload.')
+                        : 'Processing into compressed 360p + 1080p chunks. Raw file deletes automatically once done.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: item.isFailed ? AppTheme.error : AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryMediaPreviewDialog extends StatefulWidget {
+  const _LibraryMediaPreviewDialog({required this.item});
+
+  final VaultItem item;
+
+  @override
+  State<_LibraryMediaPreviewDialog> createState() => _LibraryMediaPreviewDialogState();
+}
+
+class _LibraryMediaPreviewDialogState extends State<_LibraryMediaPreviewDialog> {
+  VideoPlayerController? _controller;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    if (widget.item.type == VaultItemType.image) return;
+    try {
+      final url = widget.item.preferredPlaybackUrl ?? '';
+      final local = widget.item.localPath ?? '';
+      final VideoPlayerController ctl;
+      if (url.isNotEmpty) {
+        ctl = VideoPlayerController.networkUrl(Uri.parse(url));
+      } else if (!kIsWeb && local.isNotEmpty && File(local).existsSync()) {
+        ctl = VideoPlayerController.file(File(local));
+      } else {
+        setState(() => _error = 'Media stream URL not ready yet.');
+        return;
+      }
+      _controller = ctl;
+      await ctl.initialize();
+      await ctl.play();
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Preview error: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final imgUrl = widget.item.thumbnailUrl ?? widget.item.r2Url;
+    return Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      backgroundColor: AppTheme.surfaceElevated,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppTheme.textPrimary),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (widget.item.type == VaultItemType.image)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 380),
+                  child: imgUrl != null && imgUrl.isNotEmpty
+                      ? Image.network(imgUrl, fit: BoxFit.contain)
+                      : const SizedBox(height: 160, child: Center(child: Icon(Icons.image_outlined, size: 42))),
+                ),
+              )
+            else if (_error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 28),
+                child: Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: AppTheme.error)),
+              )
+            else if (_controller == null || !_controller!.value.isInitialized)
+              const SizedBox(
+                height: 220,
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else ...[
+              AspectRatio(
+                aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: VideoPlayer(_controller!),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton.filledTonal(
+                    onPressed: () {
+                      setState(() {
+                        if (_controller!.value.isPlaying) {
+                          _controller!.pause();
+                        } else {
+                          _controller!.play();
+                        }
+                      });
+                    },
+                    icon: Icon(_controller!.value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }

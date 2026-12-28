@@ -55,17 +55,55 @@ export function createNotificationsRouter(dbOverride?: any) {
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
             const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 25));
             const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
-            const where = buildNotificationScopeWhere(userId, projectId);
-            const [items, unreadCount] = await Promise.all([
+            const searchQuery = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+            const typeFilter = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : '';
+            const baseWhere = buildNotificationScopeWhere(userId, projectId);
+            const where: Record<string, unknown> = { ...baseWhere };
+            if (searchQuery) {
+                where.AND = [
+                    baseWhere,
+                    {
+                        OR: [
+                            { title: { contains: searchQuery, mode: 'insensitive' } },
+                            { message: { contains: searchQuery, mode: 'insensitive' } },
+                        ],
+                    },
+                ];
+            }
+            const [rawItems, unreadCount] = await Promise.all([
                 db().notification.findMany({
-                    where,
+                    where: searchQuery ? where : baseWhere,
                     orderBy: [{ createdAt: 'desc' }],
-                    take: limit,
+                    take: typeFilter || searchQuery ? 50 : limit,
                 }),
                 typeof db().notification.count === 'function'
-                    ? db().notification.count({ where: { ...where, isRead: false } })
+                    ? db().notification.count({ where: { ...baseWhere, isRead: false } })
                     : Promise.resolve(0),
             ]);
+            const filtered = (Array.isArray(rawItems) ? rawItems : []).filter((n: any) => {
+                if (searchQuery) {
+                    const hay = `${String(n?.title || '')} ${String(n?.message || '')}`.toLowerCase();
+                    if (!hay.includes(searchQuery)) return false;
+                }
+                if (typeFilter && typeFilter !== 'all') {
+                    const t = String(n?.type || '').toLowerCase();
+                    if (typeFilter === 'failed') {
+                        return t.includes('failed') || t.includes('skipped') || t.includes('error') || t.includes('quota_paused');
+                    }
+                    if (typeFilter === 'automation') {
+                        return t.includes('auto_') || t.includes('automation_') || t.includes('calendar');
+                    }
+                    if (typeFilter === 'studio') {
+                        return t.includes('video_') || t.includes('library');
+                    }
+                    if (typeFilter === 'published') {
+                        return t === 'auto_post_published' || t.includes('publish') || t === 'post_outlier';
+                    }
+                    return t === typeFilter;
+                }
+                return true;
+            });
+            const items = filtered.slice(0, limit);
             const resolvedUnread = typeof db().notification.count === 'function'
                 ? unreadCount
                 : items.filter((n: any) => !n.isRead).length;

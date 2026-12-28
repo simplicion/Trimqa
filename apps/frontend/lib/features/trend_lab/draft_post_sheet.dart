@@ -7,10 +7,8 @@ import '../../core/util/json.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/platform.dart';
-import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
-import '../library/save_to_folder_sheet.dart';
-import '../shared_content/carousel_slide_renderer.dart' show saveCarouselSlidesToGallery;
+import 'content_action_dock.dart';
 import 'repurpose_ideas_sheet.dart';
 
 /// Choice bottom sheet shown when tapping "Draft from Idea" in Trend Lab.
@@ -273,6 +271,7 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
   int _maxParagraphs = 4;
   int _maxLines = 12;
   Set<String> _platforms = {'instagram'};
+  bool _useLatestNews = true;
   bool _busy = false;
   Map<String, Json> _results = const {};
   Map<String, Json> _prevResults = const {};
@@ -316,6 +315,7 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
           'idea': idea,
           'format': _format,
           'projectId': widget.projectId,
+          'useLatestNews': _useLatestNews,
           if (_format == 'video') 'videoForm': _videoForm,
           if (_format == 'video') 'durationMinutes': _durationMin,
           if (_format == 'video') 'targetSeconds': _videoForm == 'short' && _durationMin == 1 ? 45 : _durationMin * 60,
@@ -338,37 +338,6 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  String _formatSaveContent(Json draft) {
-    final hooks = jList(draft['hooks'], (m) => m);
-    final script = jMap(draft['script']);
-    final slides = jList(draft['slides'], (m) => m);
-    final caption = jStrOr(draft['caption'], '');
-    final hashtags = jStrList(draft['hashtags']);
-    final parts = <String>[];
-    if (hooks.isNotEmpty) {
-      parts.add('HOOK:\n${jStrOr(hooks.first['hook'], '')}');
-    }
-    if (jStrOr(script['teleprompterText'], '').isNotEmpty) {
-      parts.add('SCRIPT:\n${jStrOr(script['teleprompterText'], '')}');
-    } else if (jList(script['beats'], (m) => m).isNotEmpty) {
-      final beats = jList(script['beats'], (m) => m)
-          .map((b) => '${jStrOr(b['timecode'], '')} ${jStrOr(b['spokenWords'], '')}'.trim())
-          .join('\n');
-      parts.add('SCRIPT:\n$beats');
-    }
-    if (slides.isNotEmpty) {
-      final sText = [
-        for (var i = 0; i < slides.length; i++)
-          'Slide ${i + 1}: ${jStrOr(slides[i]['headline'], '')}\n${jStrOr(slides[i]['body'], '')}'.trim(),
-      ].join('\n\n');
-      parts.add('CAROUSEL SLIDES:\n$sText');
-    }
-    if (caption.isNotEmpty) {
-      parts.add('CAPTION:\n$caption${hashtags.isNotEmpty ? '\n\n${hashtags.join(' ')}' : ''}');
-    }
-    return parts.join('\n\n---\n\n');
   }
 
   @override
@@ -467,7 +436,14 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
               controller: _keywordsCtl,
               decoration: fieldDecoration('Search Keywords (optional)', hint: 'comma separated, e.g. ai editing, reels hooks'),
             ),
-            const SizedBox(height: 14),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Ground with latest niche news', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+              subtitle: Text('Pulls timely updates matching your topic and Brand Identity', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+              value: _useLatestNews,
+              onChanged: (v) => setState(() => _useLatestNews = v),
+            ),
+            const SizedBox(height: 8),
 
             // Format-specific parameters
             if (_format == 'video') ...[
@@ -671,19 +647,11 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
                   ),
                 ),
               _GeneratedDraftView(
+                projectId: widget.projectId,
                 platform: activeKey,
+                format: _format,
+                ideaTitle: _ideaCtl.text.trim(),
                 draft: activeDraft,
-                onSave: () {
-                  final rawIdea = _ideaCtl.text.trim();
-                  final defaultTitle = rawIdea.length > 36 ? '${rawIdea.substring(0, 36)}...' : rawIdea;
-                  SaveToFolderSheet.show(
-                    context,
-                    defaultTitle: defaultTitle.isEmpty ? 'Drafted $_format' : defaultTitle,
-                    content: _formatSaveContent(activeDraft),
-                    category: VaultNoteCategory.script,
-                    tags: ['trend-lab', 'draft', _format, activeKey],
-                  );
-                },
               ),
               const SizedBox(height: 10),
               AiCommandEditBar(
@@ -738,14 +706,18 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
 
 class _GeneratedDraftView extends StatelessWidget {
   const _GeneratedDraftView({
+    required this.projectId,
     required this.platform,
+    required this.format,
+    required this.ideaTitle,
     required this.draft,
-    required this.onSave,
   });
 
+  final String projectId;
   final String platform;
+  final String format;
+  final String ideaTitle;
   final Json draft;
-  final VoidCallback onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -756,6 +728,7 @@ class _GeneratedDraftView extends StatelessWidget {
     final caption = jStrOr(draft['caption'], '');
     final hashtags = jStrList(draft['hashtags']);
     final teleprompter = jStrOr(script['teleprompterText'], '');
+    final resolvedTitle = ideaTitle.length > 42 ? '${ideaTitle.substring(0, 42)}...' : (ideaTitle.isNotEmpty ? ideaTitle : jStrOr(hooks.firstOrNull?['hook'], 'Drafted $format'));
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -767,19 +740,9 @@ class _GeneratedDraftView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Text(
-                '${SocialPlatform.parse(platform).label} Draft',
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-              ),
-              const Spacer(),
-              FilledButton.tonalIcon(
-                onPressed: onSave,
-                icon: const Icon(Icons.create_new_folder_rounded, size: 16),
-                label: const Text('Save to Folder'),
-              ),
-            ],
+          Text(
+            '${SocialPlatform.parse(platform).label} Draft',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
           ),
           if (hooks.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -857,30 +820,19 @@ class _GeneratedDraftView extends StatelessWidget {
             ],
           ],
           const SizedBox(height: 12),
-          if (slides.isNotEmpty) ...[
-            FilledButton.tonalIcon(
-              onPressed: () async {
-                try {
-                  final count = await saveCarouselSlidesToGallery(slides);
-                  if (context.mounted) {
-                    showSuccess(context, 'Saved $count carousel slide${count == 1 ? '' : 's'} to Pictures/Trimqa.');
-                  }
-                } catch (e) {
-                  if (context.mounted) showError(context, 'Could not save slides: $e');
-                }
-              },
-              icon: const Icon(Icons.download_rounded, size: 16),
-              label: Text('Save Carousel PNGs to Phone (${slides.length})'),
-            ),
-            const SizedBox(height: 8),
-          ],
-          OutlinedButton.icon(
-            onPressed: () {
-              final copyBody = teleprompter.isNotEmpty ? '$teleprompter\n\n$caption' : caption;
-              copyText(context, hashtags.isEmpty ? copyBody : '$copyBody\n\n${hashtags.join(' ')}', 'Content');
-            },
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: const Text('Copy All'),
+          ContentActionDock(
+            projectId: projectId,
+            format: format,
+            title: resolvedTitle,
+            platform: platform,
+            hook: jStrOr(hooks.firstOrNull?['hook'], ''),
+            scriptText: teleprompter,
+            slides: slides,
+            caption: caption,
+            cta: jStrOr(draft['cta'], ''),
+            hashtags: hashtags,
+            durationSec: jInt(script['totalSeconds']),
+            pillar: 'Draft from Idea',
           ),
         ],
       ),

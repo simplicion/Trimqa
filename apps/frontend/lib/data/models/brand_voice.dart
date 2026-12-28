@@ -31,6 +31,8 @@ class BrandVoice {
     this.primaryGoal,
     this.contentLanguages = ProjectContentLanguages.defaults,
     this.metadata = const {},
+    this.createdAt,
+    this.updatedAt,
   });
 
   final String? id;
@@ -56,6 +58,8 @@ class BrandVoice {
   final String? primaryGoal;
   final ProjectContentLanguages contentLanguages;
   final Json metadata;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   /// True when the server returned its synthetic default (no row yet).
   bool get isUnsaved => id == null;
@@ -100,6 +104,8 @@ class BrandVoice {
       primaryGoal: jStr(meta['primaryGoal'] ?? objectives['primary']),
       contentLanguages: ProjectContentLanguages.fromJson(meta['contentLanguages']),
       metadata: meta,
+      createdAt: jDate(j['createdAt']),
+      updatedAt: jDate(j['updatedAt']),
     );
   }
 

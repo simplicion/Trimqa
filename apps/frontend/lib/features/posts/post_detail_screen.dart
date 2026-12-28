@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers.dart';
 import '../../core/services/install_referrer_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
@@ -738,6 +739,15 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                         if (p.publishedAt != null) 'Published ${fmtDateTime(p.publishedAt)}',
                       ].join(' · '),
                       style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    AuditMicroLine(
+                      padding: const EdgeInsets.only(top: 6),
+                      fontSize: 10,
+                      text: buildAuditSummary(
+                        createdAt: p.createdAt,
+                        updatedAt: p.updatedAt,
+                        versionNumber: p.versionNumber,
+                      ),
                     ),
                   ],
                 ),

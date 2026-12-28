@@ -12,6 +12,7 @@ import '../../../core/services/active_tasks_service.dart';
 import '../../../core/services/media_upload_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/widgets/common.dart';
+import '../../../data/models/vault_item.dart';
 import '../../projects/project_provider.dart';
 import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
@@ -366,6 +367,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   String? calendarPieceId,
   String? initialPrompt,
   List<String>? initialAttachmentPaths,
+  List<VaultItem>? initialLibraryItems,
   String? initialVoiceMode,
   int? initialDurationSec,
   Create2dInputMode? initialInputMode,
@@ -457,6 +459,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
     calendarPieceId: calendarPieceId,
     initialPrompt: initialPrompt,
     initialAttachmentPaths: initialAttachmentPaths,
+    initialLibraryItems: initialLibraryItems,
     initialVoiceMode: initialVoiceMode,
     initialDurationSec: initialDurationSec,
     initialInputMode: initialInputMode,

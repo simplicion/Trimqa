@@ -511,6 +511,8 @@ class BrandConsciousness {
     this.publishingAutonomy,
     this.percent = 0,
     this.missingRequired = const [],
+    this.createdAt,
+    this.updatedAt,
   });
 
   final String? brandName;
@@ -537,6 +539,8 @@ class BrandConsciousness {
   final String? publishingAutonomy;
   final int percent;
   final List<String> missingRequired;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   static const brandTypes = {'company': 'Company', 'creator': 'Creator', 'agency': 'Agency'};
   static const platforms = {
@@ -588,6 +592,8 @@ class BrandConsciousness {
       publishingAutonomy: jStr(aut['publishing']),
       percent: jInt(c['percent']) ?? 0,
       missingRequired: jStrList(c['missingRequired']),
+      createdAt: jDate(j['createdAt']),
+      updatedAt: jDate(j['updatedAt']),
     );
   }
 

@@ -15,7 +15,7 @@ import '../welcome_tour/cloud_callout_tour_overlay.dart';
 import '../welcome_tour/confetti_celebration_modal.dart';
 import '../welcome_tour/welcome_tour_controller.dart';
 
-/// Bottom navigation: Home (active project), Calendar (AI calendars), Engage (Auto-DM & Automations), Library, Studio.
+/// Bottom navigation: Home (with unified Content Calendar), Engage (Auto-DM & Automations), Library, Studio.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
@@ -26,11 +26,10 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   static const _destinations = [
-    (Icons.dashboard_outlined, Icons.dashboard_rounded, 'Home'),
-    (Icons.calendar_today_outlined, Icons.calendar_month_rounded, 'Calendar'),
+    (Icons.home_outlined, Icons.home_rounded, 'Home'),
     (Icons.bolt_outlined, Icons.bolt_rounded, 'Engage'),
     (Icons.folder_outlined, Icons.folder_rounded, 'Library'),
-    (Icons.videocam_outlined, Icons.videocam_rounded, 'Studio'),
+    (Icons.smart_display_outlined, Icons.smart_display_rounded, 'Studio'),
   ];
 
   @override
@@ -38,11 +37,17 @@ class _AppShellState extends ConsumerState<AppShell> {
     final shell = widget.shell;
     ref.watch(themeModeProvider);
     final isLight = Theme.of(context).brightness == Brightness.light;
-    final barSurface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF0C0C0E);
-    final barBorder = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
-    final inactiveColor = isLight ? const Color(0xFF71717A) : const Color(0xFF71717A);
-    final selectedAccent = isLight ? AppTheme.primary : const Color(0xFFFAFAFA);
-    final selectedPill = AppTheme.primary.withValues(alpha: isLight ? 0.12 : 0.22);
+    final barSurface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF14151B);
+    final barBorder = isLight
+        ? const Color(0xFFE4E4E7)
+        : Colors.white.withValues(alpha: 0.10);
+    final inactiveColor = isLight
+        ? const Color(0xFF52525B)
+        : Colors.white.withValues(alpha: 0.85);
+    final selectedIconColor = isLight ? AppTheme.primary : Colors.white;
+    final selectedPill = isLight
+        ? AppTheme.primary.withValues(alpha: 0.13)
+        : const Color(0xFF282A34);
     final outbox = ref.watch(outboxProvider);
     final tour = ref.watch(welcomeTourProvider);
     final anchors = ref.watch(tourAnchorsProvider);
@@ -81,10 +86,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     GlobalKey? keyForNavIndex(int idx) => !tour.isVisible
         ? null
         : switch (idx) {
-            1 => anchors.calendarNavKey,
-            2 => anchors.engageNavKey,
-            3 => anchors.libraryNavKey,
-            4 => anchors.studioNavKey,
+            1 => anchors.engageNavKey,
+            2 => anchors.libraryNavKey,
+            3 => anchors.studioNavKey,
             _ => null,
           };
 
@@ -154,68 +158,72 @@ class _AppShellState extends ConsumerState<AppShell> {
           Expanded(child: shell),
         ],
       ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: barSurface,
-          border: Border(top: BorderSide(color: barBorder, width: 0.8)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: NavigationBarTheme(
-            data: NavigationBarThemeData(
-              height: 58,
-              elevation: 0,
-              backgroundColor: barSurface,
-              surfaceTintColor: Colors.transparent,
-              indicatorColor: selectedPill,
-              indicatorShape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          key: const Key('appShell.floatingNavBar'),
+          margin: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+          decoration: BoxDecoration(
+            color: barSurface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: barBorder, width: 0.9),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isLight ? 0.10 : 0.42),
+                blurRadius: 22,
+                offset: const Offset(0, 8),
               ),
-              overlayColor: WidgetStateProperty.all(Colors.transparent),
-              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-              labelTextStyle: WidgetStateProperty.resolveWith((states) {
-                final selected = states.contains(WidgetState.selected);
-                return TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? selectedAccent : inactiveColor,
-                  letterSpacing: 0.1,
-                );
-              }),
-              iconTheme: WidgetStateProperty.resolveWith((states) {
-                final selected = states.contains(WidgetState.selected);
-                return IconThemeData(
-                  size: 20,
-                  color: selected ? (isLight ? AppTheme.primary : const Color(0xFF60A5FA)) : inactiveColor,
-                );
-              }),
-            ),
-            child: NavigationBar(
-              selectedIndex: shell.currentIndex,
-              backgroundColor: barSurface,
-              surfaceTintColor: Colors.transparent,
-              elevation: 0,
-              animationDuration: Duration.zero,
-              indicatorColor: selectedPill,
-              onDestinationSelected: (i) =>
-                  shell.goBranch(i, initialLocation: i == shell.currentIndex),
-              destinations: [
-                for (var i = 0; i < _destinations.length; i++)
-                  () {
-                    final (icon, activeIcon, label) = _destinations[i];
-                    final tourKey = shell.currentIndex == 0 ? keyForNavIndex(i) : null;
-                    final isSelected = shell.currentIndex == i;
-                    return NavigationDestination(
-                      icon: !isSelected && tourKey != null
-                          ? KeyedSubtree(key: tourKey, child: Icon(icon))
-                          : Icon(icon),
-                      selectedIcon: isSelected && tourKey != null
-                          ? KeyedSubtree(key: tourKey, child: Icon(activeIcon))
-                          : Icon(activeIcon),
-                      label: label,
-                    );
-                  }(),
-              ],
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: NavigationBarTheme(
+              data: NavigationBarThemeData(
+                height: 58,
+                elevation: 0,
+                backgroundColor: barSurface,
+                surfaceTintColor: Colors.transparent,
+                indicatorColor: selectedPill,
+                indicatorShape: const StadiumBorder(),
+                overlayColor: WidgetStateProperty.all(Colors.transparent),
+                labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+                iconTheme: WidgetStateProperty.resolveWith((states) {
+                  final selected = states.contains(WidgetState.selected);
+                  return IconThemeData(
+                    size: selected ? 23 : 22,
+                    color: selected ? selectedIconColor : inactiveColor,
+                  );
+                }),
+              ),
+              child: NavigationBar(
+                selectedIndex: shell.currentIndex,
+                backgroundColor: barSurface,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                animationDuration: const Duration(milliseconds: 220),
+                labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+                indicatorColor: selectedPill,
+                onDestinationSelected: (i) =>
+                    shell.goBranch(i, initialLocation: i == shell.currentIndex),
+                destinations: [
+                  for (var i = 0; i < _destinations.length; i++)
+                    () {
+                      final (icon, activeIcon, label) = _destinations[i];
+                      final tourKey = shell.currentIndex == 0 ? keyForNavIndex(i) : null;
+                      final isSelected = shell.currentIndex == i;
+                      return NavigationDestination(
+                        tooltip: label,
+                        icon: !isSelected && tourKey != null
+                            ? KeyedSubtree(key: tourKey, child: Icon(icon))
+                            : Icon(icon),
+                        selectedIcon: isSelected && tourKey != null
+                            ? KeyedSubtree(key: tourKey, child: Icon(activeIcon))
+                            : Icon(activeIcon),
+                        label: label,
+                      );
+                    }(),
+                ],
+              ),
             ),
           ),
         ),

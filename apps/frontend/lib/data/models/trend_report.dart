@@ -14,7 +14,7 @@ class TrendLabLane {
 }
 
 class TrendReportJob {
-  const TrendReportJob({required this.reportId, required this.topic, required this.status, required this.stage, required this.progress, this.detail, this.errorCode, this.errorMessage, this.report});
+  const TrendReportJob({required this.reportId, required this.topic, required this.status, required this.stage, required this.progress, this.detail, this.errorCode, this.errorMessage, this.report, this.createdAt, this.updatedAt});
   final String reportId;
   final String topic;
 
@@ -28,6 +28,8 @@ class TrendReportJob {
   final String? errorCode;
   final String? errorMessage;
   final TrendReport? report;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   bool get isDone => status == 'done';
   bool get isFailed => status == 'failed';
@@ -46,16 +48,19 @@ class TrendReportJob {
       errorCode: jStr(err['code']),
       errorMessage: jStr(err['message']),
       report: rep.isEmpty ? null : TrendReport.fromJson(rep),
+      createdAt: jDate(j['createdAt']),
+      updatedAt: jDate(j['updatedAt']),
     );
   }
 }
 
 class TrendReportSummary {
-  const TrendReportSummary({required this.reportId, required this.topic, required this.status, this.createdAt, this.topTrendTitle, this.topVerdict, this.topOpportunity});
+  const TrendReportSummary({required this.reportId, required this.topic, required this.status, this.createdAt, this.updatedAt, this.topTrendTitle, this.topVerdict, this.topOpportunity});
   final String reportId;
   final String topic;
   final String status;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
   final String? topTrendTitle;
   final String? topVerdict;
   final int? topOpportunity;
@@ -67,6 +72,7 @@ class TrendReportSummary {
       topic: jStrOr(j['topic'], ''),
       status: jStrOr(j['status'], ''),
       createdAt: jDate(j['createdAt']),
+      updatedAt: jDate(j['updatedAt']),
       topTrendTitle: jStr(top['title']),
       topVerdict: jStr(top['verdict']),
       topOpportunity: jInt(top['opportunityScore']),

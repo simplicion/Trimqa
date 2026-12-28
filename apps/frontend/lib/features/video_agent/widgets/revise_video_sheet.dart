@@ -228,6 +228,7 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     final promptText = _promptController.text.trim();
     if (promptText.length < 3 && !_hasSettingChanges) {
       setState(() => _error = 'Describe the edit you want, or customize settings below.');

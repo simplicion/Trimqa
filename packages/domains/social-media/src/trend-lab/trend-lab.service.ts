@@ -285,7 +285,7 @@ export class TrendLabService {
         const platforms = normalizePlatforms(b.platforms);
         if (!platforms.length) throw new TrendLabError('INVALID_INPUT', 400, 'Pick at least one platform.');
         const durationSec = format === 'reel' ? Math.round(Number(b.durationSec) || 45) : undefined;
-        if (durationSec !== undefined && (durationSec < 15 || durationSec > 180)) throw new TrendLabError('INVALID_INPUT', 400, 'Video length must be 15 to 180 seconds.');
+        if (durationSec !== undefined && (durationSec < 15 || durationSec > 600)) throw new TrendLabError('INVALID_INPUT', 400, 'Video length must be 15 to 600 seconds.');
         const mood = b.mood === undefined || b.mood === null ? undefined : (CONTENT_MOODS as readonly string[]).includes(b.mood) ? (b.mood as ContentMood) : null;
         if (mood === null) throw new TrendLabError('INVALID_INPUT', 400, `"mood" must be one of ${CONTENT_MOODS.join(', ')}.`);
         const notes = typeof b.notes === 'string' ? b.notes.trim().slice(0, 600) : '';

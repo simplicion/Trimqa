@@ -129,6 +129,7 @@ export interface BrandConsciousness {
     objectives: BrandObjectives;
     /** Always present: the stored choice or the policy default (editing ASSISTED, publishing MANUAL). */
     autonomy: BrandAutonomy;
+    createdAt: string | null;
     updatedAt: string | null;
     completeness: BrandCompleteness;
 }
@@ -585,6 +586,7 @@ export function readBrandConsciousness(project: { id: string; name?: string | nu
         postingFrequency: readPostingFrequency(brand.postingFrequency),
         objectives: readObjectives(brand.objectives),
         autonomy: readAutonomy(brand.autonomy),
+        createdAt: row?.createdAt ? new Date(row.createdAt).toISOString() : null,
         updatedAt: row?.updatedAt ? new Date(row.updatedAt).toISOString() : null,
     };
     return { ...base, completeness: computeBrandCompleteness(base) };

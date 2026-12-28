@@ -90,6 +90,50 @@ function asObj(val: unknown): Record<string, any> {
     return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, any>) : {};
 }
 
+/**
+ * Deterministic hash of user-editable CalendarContentPiece copy/media fields.
+ * System-written columns (`finalVideoUrl`, `thumbnailUrl`, `status`, `updatedAt`) are excluded so
+ * completing a render/post never looks like a user copy edit on the next scheduler tick.
+ */
+export function computePieceContentDigest(piece: any): string {
+    if (!piece || typeof piece !== 'object') return '';
+    const payload = {
+        contentType: String(piece.contentType || '').trim().toLowerCase(),
+        headline: String(piece.headline || '').trim(),
+        adCopyFull: String(piece.adCopyFull || '').trim(),
+        videoScriptOrHooks: String(piece.videoScriptOrHooks || '').trim(),
+        visualAssetsBrief: String(piece.visualAssetsBrief || '').trim(),
+        callToAction: String(piece.callToAction || '').trim(),
+        hashtagsResearched: String(piece.hashtagsResearched || '').trim(),
+        rawMediaUrls: Array.isArray(piece.rawMediaUrls) ? piece.rawMediaUrls.map(String) : [],
+        dateScheduled: piece.dateScheduled ? new Date(piece.dateScheduled).toISOString().slice(0, 10) : '',
+    };
+    return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+function buildRetryNotificationPayload(row: any, piece: any, errMsg: string) {
+    const headline = String(piece?.headline || 'Scheduled item').trim() || 'Scheduled item';
+    const calendarId = String(row.calendarId || '').trim();
+    const pieceId = String(row.calendarPieceId || piece?.id || '').trim();
+    const automationId = String(row.id || '').trim();
+    const qs = `pieceId=${encodeURIComponent(pieceId)}&retryAutomationId=${encodeURIComponent(automationId)}`;
+    const link = calendarId ? `/planner/${encodeURIComponent(calendarId)}?${qs}` : `/home?${qs}`;
+    return {
+        userId: row.userId,
+        projectId: row.projectId ?? null,
+        type: 'automation_item_skipped',
+        title: `Skipped after ${MAX_GENERATION_RETRIES} attempts: ${headline.slice(0, 90)}`,
+        message: `${errMsg.slice(0, 320)} — Remaining calendar days continue uninterrupted. Tap to review & retry.`,
+        link,
+        pushData: {
+            automationId,
+            calendarId,
+            calendarPieceId: pieceId,
+            retryable: 'true',
+        },
+    };
+}
+
 function toPublicAutomation(row: any) {
     return {
         id: row.id,
@@ -821,11 +865,13 @@ async function produceNonVideoAutomation(
             generationStatus: 'Ready',
             publishingStatus: nextStatus === 'READY_DELAYED_APPROVAL' ? 'Needs Attention' : 'Scheduled',
             socialPostId,
+            pieceUpdatedAt: piece.updatedAt || now,
             assetsPayload: {
                 title,
                 caption,
                 mediaUrls,
                 thumbnailUrl,
+                sourceDigest: computePieceContentDigest(piece),
                 producedAt: now.toISOString(),
             },
             lastError: null,
@@ -833,15 +879,110 @@ async function produceNonVideoAutomation(
     });
 }
 
+async function handleGenerationFailureWithRetry(
+    db: any,
+    pushFn: typeof sendPushToUser | undefined,
+    now: Date,
+    row: any,
+    piece: any,
+    errMsg: string,
+    opts: { isQuota?: boolean; retryable?: boolean } = {}
+): Promise<{ skipped: boolean; retrying: boolean; retryCount: number }> {
+    const nextRetries = Number(row.generationRetryCount || 0) + 1;
+    const allowRetry = opts.retryable !== false && nextRetries < MAX_GENERATION_RETRIES;
+    if (allowRetry) {
+        const backoffMin = RETRY_BACKOFF_MINUTES[Math.min(nextRetries - 1, RETRY_BACKOFF_MINUTES.length - 1)];
+        await db.videoCalendarAutomation.update({
+            where: { id: row.id },
+            data: {
+                status: opts.isQuota ? 'PAUSED_QUOTA' : 'SCHEDULED',
+                generationStatus: opts.isQuota ? 'Pending' : 'Queued',
+                publishingStatus: 'Not Scheduled',
+                generationRetryCount: nextRetries,
+                triggerAt: new Date(now.getTime() + backoffMin * 60_000),
+                lastError: `Retry ${nextRetries}/${MAX_GENERATION_RETRIES}: ${errMsg.slice(0, 600)}`,
+            },
+        });
+        return { skipped: false, retrying: true, retryCount: nextRetries };
+    }
+
+    await db.videoCalendarAutomation.update({
+        where: { id: row.id },
+        data: {
+            status: 'SKIPPED',
+            generationStatus: 'Skipped',
+            publishingStatus: 'Skipped',
+            generationRetryCount: Math.max(nextRetries, MAX_GENERATION_RETRIES),
+            lastError: errMsg.slice(0, 800),
+        },
+    });
+    if (piece?.id && typeof db.calendarContentPiece?.update === 'function') {
+        await db.calendarContentPiece
+            .update({
+                where: { id: piece.id },
+                data: { status: 'failed' },
+            })
+            .catch(() => {});
+    }
+    await writeNotification(db, pushFn, buildRetryNotificationPayload(row, piece, errMsg));
+    return { skipped: true, retrying: false, retryCount: nextRetries };
+}
+
 async function queueVideoAutomationRender(
     row: any,
     piece: any,
     deps: CalendarEngineDeps
-): Promise<{ queued: boolean; quotaPaused: boolean; deferredConcurrency: boolean }> {
+): Promise<{ queued: boolean; quotaPaused: boolean; deferredConcurrency: boolean; reusedExisting?: boolean }> {
     const db = deps.db ?? (prisma as any);
     const now = deps.now ? deps.now() : new Date();
     const pushFn = deps.pushFn;
     const createJob = deps.createRenderJobFn ?? createRenderJob;
+
+    // 0. Never duplicate an existing active or completed render job for the same calendar piece
+    if (typeof db.videoRenderJob?.findFirst === 'function') {
+        const existingJob = await db.videoRenderJob
+            .findFirst({
+                where: {
+                    userId: row.userId,
+                    calendarPieceId: piece.id,
+                    status: {
+                        in: [
+                            'QUEUED',
+                            'PREPARING_SANDBOX',
+                            'PLANNING',
+                            'GENERATING_SCENES',
+                            'RENDERING',
+                            'UPLOADING',
+                            'COMPLETED',
+                        ],
+                    },
+                },
+                orderBy: { createdAt: 'desc' },
+            })
+            .catch(() => null);
+
+        if (existingJob) {
+            if (existingJob.status === 'COMPLETED' && existingJob.outputVideoUrl) {
+                await handleCalendarVideoOutcome(existingJob, deps).catch(() => null);
+                return { queued: false, quotaPaused: false, deferredConcurrency: false, reusedExisting: true };
+            }
+            await db.videoCalendarAutomation.update({
+                where: { id: row.id },
+                data: {
+                    status: 'RENDERING',
+                    generationStatus: 'Rendering',
+                    renderJobId: existingJob.id,
+                    pieceUpdatedAt: piece.updatedAt || now,
+                    assetsPayload: {
+                        ...asObj(row.assetsPayload),
+                        sourceDigest: computePieceContentDigest(piece),
+                    },
+                    lastError: null,
+                },
+            });
+            return { queued: false, quotaPaused: false, deferredConcurrency: false, reusedExisting: true };
+        }
+    }
 
     // 1. Check active concurrency for this user (max 2 concurrent AI video renders per user)
     const activeUserJobs = await db.videoRenderJob.count({
@@ -879,37 +1020,35 @@ async function queueVideoAutomationRender(
     });
 
     if (!account) {
-        await db.videoCalendarAutomation.update({
-            where: { id: row.id },
-            data: {
-                status: 'PAUSED_QUOTA',
-                generationStatus: 'Pending',
-                publishingStatus: 'Needs Attention',
-                lastError: `${provider} account disconnected. Connect it in Studio to resume.`,
-            },
-        });
+        await handleGenerationFailureWithRetry(
+            db,
+            pushFn,
+            now,
+            row,
+            piece,
+            `${provider} account disconnected. Connect it in Studio to resume.`,
+            { isQuota: true, retryable: true }
+        );
         return { queued: false, quotaPaused: true, deferredConcurrency: false };
     }
 
     const quota = getAccountQuotaStatus(account, now);
     if (quota.quotaExhausted) {
-        await db.videoCalendarAutomation.update({
-            where: { id: row.id },
-            data: {
-                status: 'PAUSED_QUOTA',
-                generationStatus: 'Pending',
-                publishingStatus: 'Needs Attention',
-                lastError: quota.lastQuotaMessage || 'AI engine credits exhausted. Switch ID or wait for reset.',
-            },
+        const msg = quota.lastQuotaMessage || 'AI engine credits exhausted. Switch ID or wait for reset.';
+        const failRes = await handleGenerationFailureWithRetry(db, pushFn, now, row, piece, msg, {
+            isQuota: true,
+            retryable: true,
         });
-        await writeNotification(db, pushFn, {
-            userId: row.userId,
-            projectId: row.projectId ?? null,
-            type: 'auto_post_quota_paused',
-            title: 'AI Auto Post paused — credits exhausted',
-            message: `Paused "${piece.headline || 'Scheduled video'}" cleanly (no silent provider switch). Link a new ${provider} ID or wait for quota reset.`,
-            link: '/studio',
-        });
+        if (failRes.retrying && failRes.retryCount === 1) {
+            await writeNotification(db, pushFn, {
+                userId: row.userId,
+                projectId: row.projectId ?? null,
+                type: 'auto_post_quota_paused',
+                title: 'AI Auto Post paused — credits exhausted',
+                message: `Paused "${piece.headline || 'Scheduled video'}" (retry 1/${MAX_GENERATION_RETRIES}). Link a fresh ${provider} ID or retry later; other calendar days continue cleanly.`,
+                link: '/studio',
+            });
+        }
         return { queued: false, quotaPaused: true, deferredConcurrency: false };
     }
 
@@ -975,6 +1114,11 @@ async function queueVideoAutomationRender(
             status: 'RENDERING',
             generationStatus: 'Rendering',
             renderJobId: job.id,
+            pieceUpdatedAt: piece.updatedAt || now,
+            assetsPayload: {
+                ...asObj(row.assetsPayload),
+                sourceDigest: computePieceContentDigest(piece),
+            },
             lastError: null,
         },
     });
@@ -1009,15 +1153,29 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
         errors: 0,
     };
 
-    // 1. Recover PAUSED_QUOTA automations whose provider is now ready
+    // 1. Recover PAUSED_QUOTA automations whose retry backoff elapsed and provider is ready (max 3 attempts)
     const pausedQuotaRows: any[] = await db.videoCalendarAutomation
         .findMany({
             where: { enabled: true, status: 'PAUSED_QUOTA' },
+            include: { calendarPiece: true },
             take: 30,
         })
         .catch(() => []);
 
     for (const row of pausedQuotaRows) {
+        const retries = Number(row.generationRetryCount || 0);
+        if (retries >= MAX_GENERATION_RETRIES) {
+            await handleGenerationFailureWithRetry(
+                db,
+                pushFn,
+                now,
+                row,
+                row.calendarPiece,
+                row.lastError || 'AI credits remained exhausted after 3 retries.',
+                { isQuota: true, retryable: false }
+            );
+            continue;
+        }
         const provider = row.provider || 'ANTIGRAVITY';
         const rowProjectId = String(row.projectId || '').trim();
         const acc = await db.userVideoAgentAccount
@@ -1029,10 +1187,20 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
                 data: { status: 'SCHEDULED', generationStatus: 'Queued', lastError: null },
             });
             stats.recoveredQuota++;
+        } else if (retries > 0 && (!row.triggerAt || new Date(row.triggerAt).getTime() <= now.getTime())) {
+            await handleGenerationFailureWithRetry(
+                db,
+                pushFn,
+                now,
+                row,
+                row.calendarPiece,
+                row.lastError || `${provider} credits still exhausted.`,
+                { isQuota: true, retryable: true }
+            );
         }
     }
 
-    // 2. Reconcile edited future items whose READY_TO_POST / READY_DELAYED_APPROVAL copy is now stale
+    // 2. Reconcile genuine user copy edits on future READY items (never re-queue system finalVideoUrl/status writes)
     const futureReadyRows: any[] = await db.videoCalendarAutomation
         .findMany({
             where: {
@@ -1049,20 +1217,66 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
         if (!row.calendarPiece || !row.pieceUpdatedAt) continue;
         const pieceMod = new Date(row.calendarPiece.updatedAt).getTime();
         const snapMod = new Date(row.pieceUpdatedAt).getTime();
-        if (pieceMod > snapMod + 1000) {
+        if (pieceMod <= snapMod + 1000) continue;
+
+        const payloadObj = asObj(row.assetsPayload);
+        const currentDigest = computePieceContentDigest(row.calendarPiece);
+        const priorDigest = typeof payloadObj.sourceDigest === 'string' ? payloadObj.sourceDigest : '';
+        const isUnchangedCopy = Boolean(priorDigest && priorDigest === currentDigest);
+
+        // Also guard legacy rows that already produced the piece's finalVideoUrl / active renderJobId
+        const isLegacySystemBump =
+            !priorDigest &&
+            Boolean(
+                row.renderJobId ||
+                    (row.calendarPiece.finalVideoUrl &&
+                        Array.isArray(payloadObj.mediaUrls) &&
+                        payloadObj.mediaUrls.includes(row.calendarPiece.finalVideoUrl))
+            );
+
+        if (isUnchangedCopy || isLegacySystemBump) {
             await db.videoCalendarAutomation.update({
                 where: { id: row.id },
                 data: {
-                    status: 'SCHEDULED',
-                    generationStatus: 'Queued',
-                    publishingStatus: 'Not Scheduled',
                     pieceUpdatedAt: row.calendarPiece.updatedAt,
-                    assetsPayload: {},
-                    lastError: null,
+                    assetsPayload: {
+                        ...payloadObj,
+                        sourceDigest: currentDigest,
+                    },
                 },
             });
-            stats.reconciledEdits++;
+            continue;
         }
+
+        // Strict "Create Once, Edit Only (Unless Deleted)":
+        // Never duplicate an already-produced video when future copy changes without explicit delete/revise.
+        const kind = normalizeCalendarContentType(row.contentType || row.calendarPiece.contentType);
+        if (kind === 'video' && (row.renderJobId || row.calendarPiece.finalVideoUrl)) {
+            await db.videoCalendarAutomation.update({
+                where: { id: row.id },
+                data: {
+                    pieceUpdatedAt: row.calendarPiece.updatedAt,
+                    assetsPayload: {
+                        ...payloadObj,
+                        sourceDigest: currentDigest,
+                    },
+                },
+            });
+            continue;
+        }
+
+        await db.videoCalendarAutomation.update({
+            where: { id: row.id },
+            data: {
+                status: 'SCHEDULED',
+                generationStatus: 'Queued',
+                publishingStatus: 'Not Scheduled',
+                pieceUpdatedAt: row.calendarPiece.updatedAt,
+                assetsPayload: { sourceDigest: currentDigest },
+                lastError: null,
+            },
+        });
+        stats.reconciledEdits++;
     }
 
     // 3. Produce pending items up to 30 days ahead sorted by earliest date then Text -> Carousel -> Video
@@ -1168,32 +1382,9 @@ export async function producePendingCalendarItems(deps: CalendarEngineDeps = {})
         } catch (err: any) {
             stats.errors++;
             const msg = String(err?.message || err);
-            const nextRetries = Number(row.generationRetryCount || 0) + 1;
-            const retryable = !msg.startsWith('VALIDATION_FAILED:') && nextRetries < MAX_GENERATION_RETRIES;
-            if (retryable) {
-                const backoffMin = RETRY_BACKOFF_MINUTES[Math.min(nextRetries - 1, RETRY_BACKOFF_MINUTES.length - 1)];
-                await db.videoCalendarAutomation.update({
-                    where: { id: row.id },
-                    data: {
-                        status: 'SCHEDULED',
-                        generationStatus: 'Queued',
-                        generationRetryCount: nextRetries,
-                        triggerAt: new Date(now.getTime() + backoffMin * 60_000),
-                        lastError: `Retrying (${nextRetries}/${MAX_GENERATION_RETRIES}): ${msg.slice(0, 600)}`,
-                    },
-                });
-            } else {
-                await db.videoCalendarAutomation.update({
-                    where: { id: row.id },
-                    data: {
-                        status: 'FAILED',
-                        generationStatus: 'Failed',
-                        publishingStatus: 'Needs Attention',
-                        generationRetryCount: nextRetries,
-                        lastError: msg.slice(0, 800),
-                    },
-                });
-            }
+            await handleGenerationFailureWithRetry(db, pushFn, now, row, piece, msg, {
+                retryable: !msg.startsWith('VALIDATION_FAILED:'),
+            });
         }
     }
 
@@ -1228,14 +1419,10 @@ export async function handleCalendarVideoOutcome(
 
     if (job.status === 'FAILED') {
         const isQuota = job.errorCode === 'AGENT_QUOTA_REACHED';
-        await db.videoCalendarAutomation.update({
-            where: { id: automation.id },
-            data: {
-                status: isQuota ? 'PAUSED_QUOTA' : 'FAILED',
-                generationStatus: isQuota ? 'Pending' : 'Failed',
-                publishingStatus: 'Needs Attention',
-                lastError: job.errorMessage || (isQuota ? 'AI credits exhausted.' : 'Video render failed.'),
-            },
+        const errMsg = job.errorMessage || (isQuota ? 'AI credits exhausted.' : 'Video render failed.');
+        await handleGenerationFailureWithRetry(db, pushFn, now, automation, automation.calendarPiece, errMsg, {
+            isQuota,
+            retryable: true,
         });
         return null;
     }
@@ -1255,7 +1442,7 @@ export async function handleCalendarVideoOutcome(
         extraMetadata: { renderJobId: job.id },
     });
 
-    await db.calendarContentPiece
+    const updatedPiece = await db.calendarContentPiece
         .update({
             where: { id: automation.calendarPieceId },
             data: {
@@ -1264,16 +1451,19 @@ export async function handleCalendarVideoOutcome(
                 status: 'ready',
             },
         })
-        .catch(() => {});
+        .catch(() => null);
 
     const postDue = new Date(automation.scheduledPostAt).getTime() <= now.getTime();
     const holdDelayed = postDue && automation.delayedPolicy === 'notify_hold';
+    const syncedPieceUpdatedAt = updatedPiece?.updatedAt || automation.calendarPiece.updatedAt || now;
+    const sourceDigest = computePieceContentDigest(updatedPiece || automation.calendarPiece);
 
     await db.videoCalendarAutomation.update({
         where: { id: automation.id },
         data: {
             renderJobId: job.id,
             socialPostId: postId,
+            pieceUpdatedAt: syncedPieceUpdatedAt,
             status: holdDelayed ? 'READY_DELAYED_APPROVAL' : 'READY_TO_POST',
             generationStatus: 'Ready',
             publishingStatus: holdDelayed ? 'Needs Attention' : 'Scheduled',
@@ -1282,6 +1472,7 @@ export async function handleCalendarVideoOutcome(
                 caption: copy.caption,
                 mediaUrls: [job.outputVideoUrl],
                 thumbnailUrl: job.outputThumbnailUrl || null,
+                sourceDigest,
                 producedAt: now.toISOString(),
             },
             lastError: null,
@@ -1508,12 +1699,13 @@ export async function approveDelayedAutomation(params: { userId: string; automat
     return publishDueCalendarPosts(deps);
 }
 
-/** Immediate manual trigger for one piece (Text / Carousel / Video). */
+/** Immediate manual trigger for one piece (Text / Carousel / Video) with strict single-flight claim. */
 export async function triggerCalendarAutomationNow(
     params: { userId: string; automationId: string },
     deps: CalendarEngineDeps = {}
 ) {
     const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
     const row = await db.videoCalendarAutomation.findFirst({
         where: { id: params.automationId, userId: params.userId },
         include: { calendarPiece: true },
@@ -1521,13 +1713,114 @@ export async function triggerCalendarAutomationNow(
     if (!row || !row.calendarPiece) {
         throw new VideoAgentError(404, 'AUTOMATION_NOT_FOUND', 'Calendar automation not found.');
     }
+    if (['PRODUCING', 'RENDERING'].includes(String(row.status))) {
+        throw new VideoAgentError(409, 'AUTOMATION_ALREADY_RUNNING', 'This calendar item is already generating.');
+    }
     const kind = normalizeCalendarContentType(row.contentType || row.calendarPiece.contentType);
+    if (kind === 'video' && (row.renderJobId || row.calendarPiece.finalVideoUrl) && ['READY_TO_POST', 'READY_DELAYED_APPROVAL', 'POSTED'].includes(String(row.status))) {
+        throw new VideoAgentError(
+            409,
+            'VIDEO_ALREADY_EXISTS',
+            'A video is already created for this calendar item. Edit the existing video or delete it first to recreate.'
+        );
+    }
+
+    const claim = await db.videoCalendarAutomation.updateMany({
+        where: {
+            id: row.id,
+            status: { in: ['SCHEDULED', 'FAILED', 'SKIPPED', 'PAUSED_QUOTA', 'PAUSED_ACCOUNT', 'PAUSED_BILLING'] },
+        },
+        data: { status: 'PRODUCING', generationStatus: 'Generating', pieceUpdatedAt: row.calendarPiece.updatedAt || now, lastError: null },
+    });
+    if (!claim || Number(claim.count || 0) === 0) {
+        throw new VideoAgentError(409, 'AUTOMATION_BUSY_OR_DONE', 'This calendar item is already active or completed.');
+    }
+
     if (kind === 'video') {
         const res = await queueVideoAutomationRender(row, row.calendarPiece, deps);
         return { kind, ...res };
     }
     await produceNonVideoAutomation(row, row.calendarPiece, deps);
     return { kind, produced: true };
+}
+
+/** User-initiated Retry for a failed, skipped, or paused calendar automation item. */
+export async function retryCalendarAutomation(
+    params: { userId: string; automationId: string },
+    deps: CalendarEngineDeps = {}
+) {
+    const db = deps.db ?? (prisma as any);
+    const now = deps.now ? deps.now() : new Date();
+    const row = await db.videoCalendarAutomation.findFirst({
+        where: { id: params.automationId, userId: params.userId },
+        include: { calendarPiece: true },
+    });
+    if (!row || !row.calendarPiece) {
+        throw new VideoAgentError(404, 'AUTOMATION_NOT_FOUND', 'Calendar automation not found.');
+    }
+    if (['PRODUCING', 'RENDERING'].includes(String(row.status))) {
+        throw new VideoAgentError(409, 'AUTOMATION_ALREADY_RUNNING', 'This calendar item is already rendering.');
+    }
+    const kind = normalizeCalendarContentType(row.contentType || row.calendarPiece.contentType);
+    if (kind === 'video' && typeof db.videoRenderJob?.findFirst === 'function') {
+        const completedJob = await db.videoRenderJob
+            .findFirst({
+                where: {
+                    userId: params.userId,
+                    calendarPieceId: row.calendarPieceId,
+                    status: 'COMPLETED',
+                },
+                select: { id: true },
+            })
+            .catch(() => null);
+        if (completedJob) {
+            throw new VideoAgentError(
+                409,
+                'VIDEO_ALREADY_EXISTS',
+                'A video already exists for this calendar item. Edit the existing video or delete it first to recreate.',
+                { existingJobId: completedJob.id }
+            );
+        }
+    }
+
+    await db.videoCalendarAutomation.update({
+        where: { id: row.id },
+        data: {
+            enabled: true,
+            status: 'SCHEDULED',
+            generationStatus: 'Queued',
+            publishingStatus: 'Not Scheduled',
+            generationRetryCount: 0,
+            triggerAt: now,
+            lastError: null,
+        },
+    });
+    if (typeof db.calendarContentPiece?.update === 'function') {
+        await db.calendarContentPiece
+            .update({ where: { id: row.calendarPieceId }, data: { status: 'planned' } })
+            .catch(() => {});
+    }
+
+    const freshRow = await db.videoCalendarAutomation.findFirst({
+        where: { id: row.id, userId: params.userId },
+        include: { calendarPiece: true },
+    });
+    if (kind === 'video') {
+        const claimed = await db.videoCalendarAutomation.updateMany({
+            where: { id: row.id, status: 'SCHEDULED' },
+            data: { status: 'PRODUCING', generationStatus: 'Generating', pieceUpdatedAt: row.calendarPiece.updatedAt || now },
+        });
+        if (claimed && Number(claimed.count || 0) > 0) {
+            const res = await queueVideoAutomationRender(freshRow || row, row.calendarPiece, deps);
+            const after = await db.videoCalendarAutomation.findFirst({ where: { id: row.id } }).catch(() => null);
+            return { kind, ...res, automation: after ? toPublicAutomation(after) : null };
+        }
+        return { kind, queued: false, automation: freshRow ? toPublicAutomation(freshRow) : null };
+    }
+
+    await produceNonVideoAutomation(freshRow || row, row.calendarPiece, deps);
+    const after = await db.videoCalendarAutomation.findFirst({ where: { id: row.id } }).catch(() => null);
+    return { kind, produced: true, automation: after ? toPublicAutomation(after) : null };
 }
 
 /**

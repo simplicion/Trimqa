@@ -18,8 +18,10 @@ import rateLimit from 'express-rate-limit';
 import { protect, AuthenticatedRequest } from './middleware/auth';
 import { requireActiveSubscriptionOrPass } from './middleware/creator-access-guard';
 import authRoutes from './routes/auth.routes';
+import { idempotencyMiddleware } from './middleware/idempotency';
 import filesRoutes from './routes/files.routes';
-import { isR2Configured, uploadBufferToR2 } from './services/storage/r2-storage';
+import os from 'os';
+import { isR2Configured, materializeHlsToMp4, streamFileToR2, uploadBufferToR2 } from './services/storage/r2-storage';
 
 // Import existing social media & media editor routers from workspace
 const socialMediaRoutes = require('./api/v1/social-media/index').default;
@@ -111,6 +113,7 @@ app.use(
     })
 );
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(idempotencyMiddleware);
 
 // Static file serving for uploads (enforce nosniff + attachment for non-media files)
 const SAFE_INLINE_UPLOAD_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v', '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf']);
@@ -131,6 +134,7 @@ try {
     const {
         setPublishMediaUploader,
         setPublishMediaReader,
+        setPublishHlsVideoMaterializer,
         setAutomationAssetStore,
     } = require('@workspace/social-media');
     const storeBytes = async (key: string, body: Buffer, contentType: string) => {
@@ -148,6 +152,22 @@ try {
         return `${baseUrl}/uploads/${safeName}`;
     };
     setPublishMediaUploader(storeBytes);
+    setPublishHlsVideoMaterializer(async (hlsUrl: string, postId: string) => {
+        if (!isR2Configured()) return null;
+        const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trimqa-pub-hls-'));
+        const outMp4 = path.join(tmpDir, `${postId}.mp4`);
+        try {
+            await materializeHlsToMp4(hlsUrl, outMp4, ['1080p', '360p']);
+            const stat = await fs.promises.stat(outMp4);
+            const tmpKey = `publish-tmp/${postId}/${Date.now()}.mp4`;
+            const url = await streamFileToR2(outMp4, tmpKey, 'video/mp4');
+            return { url, mimeType: 'video/mp4', sizeBytes: stat.size };
+        } catch {
+            return null;
+        } finally {
+            await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        }
+    });
     setAutomationAssetStore({ put: storeBytes });
     setPublishMediaReader(async (url: string) => {
         const m = /\/uploads\/([^/?#]+)$/.exec(String(url || ''));

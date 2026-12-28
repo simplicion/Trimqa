@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/auth_provider.dart';
 import '../../features/planner/planner_providers.dart';
 import '../../features/projects/project_provider.dart';
+import '../../features/video_agent/providers/video_agent_providers.dart';
 import '../providers.dart';
 import 'push_notifications.dart';
 import '../theme/app_theme.dart';
@@ -222,7 +223,8 @@ class ServerNotificationItem {
         'trend_failed' => Icons.warning_amber_rounded,
         'shared_content_ready' => Icons.share_rounded,
         'shared_content_error' => Icons.broken_image_outlined,
-        'library_import' => Icons.folder_copy_rounded,
+        'library_import' || 'library_media_ready' => Icons.folder_copy_rounded,
+        'library_media_failed' => Icons.error_outline_rounded,
         'lead_captured' || 'social_lead_qualified' => Icons.person_add_alt_1_rounded,
         'post_outlier' => Icons.local_fire_department_rounded,
         'account_reauth' => Icons.vpn_key_off_rounded,
@@ -405,7 +407,7 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
       try {
         final notifRes = await api.get(
           '/api/v1/social-media/notifications',
-          query: {'limit': '25', if (project != null) 'projectId': project.id},
+          query: {'limit': '50', if (project != null) 'projectId': project.id},
         );
         // Prevent slower Project A responses from overwriting Project B after a quick project switch.
         if (!mounted || ref.read(activeProjectProvider).valueOrNull?.id != project?.id) {
@@ -712,18 +714,187 @@ class _NotificationPreferencesSheetState extends ConsumerState<NotificationPrefe
   }
 }
 
-class ActiveTasksSheet extends ConsumerWidget {
+class ActiveTasksSheet extends ConsumerStatefulWidget {
   const ActiveTasksSheet({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ActiveTasksSheet> createState() => _ActiveTasksSheetState();
+}
+
+class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+  String _filter = 'all'; // all | failed | automation | studio | published
+  final Set<String> _retryingNotifIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshNotificationsNow());
+  }
+
+  Future<void> _refreshNotificationsNow() async {
+    if (!mounted) return;
+    try {
+      final session = ref.read(sessionProvider).valueOrNull;
+      if (session == null) return;
+      final project = ref.read(activeProjectProvider).valueOrNull;
+      final res = await ref.read(apiClientProvider).get(
+        '/api/v1/social-media/notifications',
+        query: {'limit': '50', if (project != null) 'projectId': project.id},
+      );
+      final rawItems = res['items'];
+      if (!mounted || rawItems is! List) return;
+      final rawParsed = rawItems
+          .whereType<Map>()
+          .map((m) => ServerNotificationItem(
+                id: (m['id'] ?? '').toString(),
+                type: (m['type'] ?? 'system').toString(),
+                title: (m['title'] ?? '').toString(),
+                message: (m['message'] ?? '').toString(),
+                isRead: m['isRead'] == true,
+                createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
+                projectId: m['projectId']?.toString(),
+                link: m['link']?.toString(),
+              ))
+          .toList();
+      final parsed = filterNotificationsForProject(rawParsed, project?.id);
+      if (parsed.isNotEmpty) {
+        ref.read(serverNotificationsProvider.notifier).state = parsed;
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  static String? _extractRetryAutomationId(String? link) {
+    if (link == null || link.isEmpty) return null;
+    final parsed = Uri.tryParse(link);
+    final id = parsed?.queryParameters['retryAutomationId']?.trim();
+    return (id != null && id.isNotEmpty) ? id : null;
+  }
+
+  static String? _extractCalendarId(String? link) {
+    if (link == null || link.isEmpty) return null;
+    final parsed = Uri.tryParse(link);
+    final qCal = parsed?.queryParameters['calendarId']?.trim();
+    if (qCal != null && qCal.isNotEmpty) return qCal;
+    final segs = parsed?.pathSegments ?? const <String>[];
+    if (segs.length >= 2 && segs[0] == 'planner' && segs[1].isNotEmpty) {
+      return segs[1];
+    }
+    return null;
+  }
+
+  bool _matchesNotif(ServerNotificationItem n) {
+    final t = n.type.toLowerCase();
+    final filterMatch = switch (_filter) {
+      'failed' =>
+        t.contains('failed') || t.contains('skipped') || t.contains('error') || t.contains('quota_paused'),
+      'automation' => t.contains('auto_') || t.contains('automation_') || t.contains('calendar'),
+      'studio' => t.contains('video_') || t.contains('library'),
+      'published' => t == 'auto_post_published' || t.contains('publish') || t == 'post_outlier',
+      _ => true,
+    };
+    if (!filterMatch) return false;
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return n.title.toLowerCase().contains(q) ||
+        n.message.toLowerCase().contains(q) ||
+        t.contains(q);
+  }
+
+  bool _matchesTask(ActiveTaskItem t) {
+    final filterMatch = switch (_filter) {
+      'failed' => t.status == ActiveTaskStatus.failed,
+      'automation' => t.kind == 'calendar_swarm',
+      'studio' => t.kind == 'video_export' || t.kind == 'carousel_render',
+      'published' => t.status == ActiveTaskStatus.completed,
+      _ => true,
+    };
+    if (!filterMatch) return false;
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return t.title.toLowerCase().contains(q) ||
+        t.stage.toLowerCase().contains(q) ||
+        (t.errorMessage?.toLowerCase().contains(q) ?? false);
+  }
+
+  Future<void> _retryFailedNotification(ServerNotificationItem n, String automationId) async {
+    if (_retryingNotifIds.contains(n.id)) return;
+    setState(() => _retryingNotifIds.add(n.id));
+    try {
+      await ref.read(videoAgentApiProvider).retryCalendarAutomation(automationId);
+      final calId = _extractCalendarId(n.link);
+      if (calId != null) {
+        ref.invalidate(videoAgentCalendarAutomationsProvider(calId));
+        ref.invalidate(calendarDetailProvider(calId));
+      }
+      if (!n.id.startsWith('local_') && !n.isRead) {
+        await ref.read(apiClientProvider).post(
+          '/api/v1/social-media/notifications/read',
+          body: {'ids': [n.id]},
+        ).catchError((_) => <String, dynamic>{});
+      }
+      final current = ref.read(serverNotificationsProvider);
+      ref.read(serverNotificationsProvider.notifier).state = [
+        for (final item in current)
+          if (item.id == n.id)
+            ServerNotificationItem(
+              id: item.id,
+              type: item.type,
+              title: item.title,
+              message: item.message,
+              isRead: true,
+              createdAt: item.createdAt,
+              projectId: item.projectId,
+              link: item.link,
+            )
+          else
+            item,
+      ];
+      if (mounted) {
+        showSuccess(context, 'Retry started cleanly.');
+      }
+    } catch (e) {
+      if (mounted) {
+        showError(context, 'Could not retry: ${errorText(e)}');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _retryingNotifIds.remove(n.id));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final activeProjectId = ref.watch(activeProjectProvider).valueOrNull?.id;
-    final tasks = filterTasksForProject(ref.watch(activeTasksProvider), activeProjectId);
+    final allTasks = filterTasksForProject(ref.watch(activeTasksProvider), activeProjectId);
     final allNotifications = ref.watch(serverNotificationsProvider);
-    final notifications = filterNotificationsForProject(allNotifications, activeProjectId);
-    final hasUnread = notifications.any((n) => !n.isRead);
-    final hasReadNotifications = notifications.any((n) => n.isRead);
-    final hasFinished = tasks.any((t) => t.status != ActiveTaskStatus.running);
+    final projectNotifications = filterNotificationsForProject(allNotifications, activeProjectId);
+    final notifications = projectNotifications.where(_matchesNotif).toList();
+    final tasks = allTasks.where(_matchesTask).toList();
+    final hasUnread = projectNotifications.any((n) => !n.isRead);
+    final hasReadNotifications = projectNotifications.any((n) => n.isRead);
+    final hasFinished = allTasks.any((t) => t.status != ActiveTaskStatus.running);
+    final failedCount = projectNotifications.where((n) {
+          final t = n.type.toLowerCase();
+          return t.contains('failed') || t.contains('skipped') || t.contains('error') || t.contains('quota_paused');
+        }).length +
+        allTasks.where((t) => t.status == ActiveTaskStatus.failed).length;
+
+    const filters = [
+      ('all', 'All'),
+      ('failed', 'Failed'),
+      ('automation', 'Automation'),
+      ('studio', 'Studio'),
+      ('published', 'Published'),
+    ];
 
     return SafeArea(
       child: Padding(
@@ -835,6 +1006,73 @@ class ActiveTasksSheet extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 8),
+            TextField(
+              key: const Key('notifications.searchField'),
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _query = v),
+              style: const TextStyle(fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'Search notifications & tasks...',
+                hintStyle: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                prefixIcon: Icon(Icons.search_rounded, size: 18, color: AppTheme.textMuted),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 16),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _query = '');
+                        },
+                      ),
+                isDense: true,
+                filled: true,
+                fillColor: AppTheme.surfaceElevated,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: AppTheme.border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: AppTheme.border),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (key, label) in filters) ...[
+                    ChoiceChip(
+                      key: Key('notifications.filter.$key'),
+                      label: Text(
+                        key == 'failed' && failedCount > 0 ? '$label ($failedCount)' : label,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: _filter == key
+                              ? Colors.white
+                              : (key == 'failed' && failedCount > 0 ? AppTheme.error : AppTheme.textSecondary),
+                        ),
+                      ),
+                      selected: _filter == key,
+                      selectedColor: key == 'failed' ? AppTheme.error : AppTheme.primary,
+                      backgroundColor: AppTheme.surfaceElevated,
+                      visualDensity: VisualDensity.compact,
+                      side: BorderSide(
+                        color: _filter == key
+                            ? (key == 'failed' ? AppTheme.error : AppTheme.primary)
+                            : AppTheme.border,
+                      ),
+                      onSelected: (_) => setState(() => _filter = key),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
             if (tasks.isEmpty && notifications.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 28),
@@ -842,8 +1080,12 @@ class ActiveTasksSheet extends ConsumerWidget {
                   children: [
                     Icon(Icons.check_circle_outline_rounded, size: 36, color: AppTheme.textMuted),
                     const SizedBox(height: 8),
-                    Text('All caught up — no background tasks running.',
-                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 13.5)),
+                    Text(
+                      (_query.isNotEmpty || _filter != 'all')
+                          ? 'No matching notifications or tasks.'
+                          : 'All caught up — no background tasks running.',
+                      style: TextStyle(color: AppTheme.textSecondary, fontSize: 13.5),
+                    ),
                   ],
                 ),
               )
@@ -858,7 +1100,7 @@ class ActiveTasksSheet extends ConsumerWidget {
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Text('Notifications', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
                       ),
-                      for (final n in notifications.take(15))
+                      for (final n in notifications.take(30))
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Dismissible(
@@ -897,40 +1139,74 @@ class ActiveTasksSheet extends ConsumerWidget {
                                   }
                                 },
                                 child: Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: n.isRead ? AppTheme.border : AppTheme.primary.withValues(alpha: 0.45),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: n.isRead
+                                          ? AppTheme.border
+                                          : (n.type.contains('failed') || n.type.contains('skipped')
+                                              ? AppTheme.error.withValues(alpha: 0.55)
+                                              : AppTheme.primary.withValues(alpha: 0.45)),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        n.icon,
+                                        size: 18,
+                                        color: (n.type.contains('failed') || n.type.contains('skipped'))
+                                            ? AppTheme.error
+                                            : n.type == 'auto_post_published'
+                                                ? AppTheme.success
+                                                : AppTheme.primary,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800, fontSize: 13)),
+                                            const SizedBox(height: 2),
+                                            Text(n.message, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                            if (_extractRetryAutomationId(n.link) != null) ...[
+                                              const SizedBox(height: 6),
+                                              Align(
+                                                alignment: Alignment.centerRight,
+                                                child: TextButton.icon(
+                                                  key: Key('notif.retry.${n.id}'),
+                                                  style: TextButton.styleFrom(
+                                                    visualDensity: VisualDensity.compact,
+                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                    minimumSize: Size.zero,
+                                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                    foregroundColor: AppTheme.error,
+                                                  ),
+                                                  onPressed: _retryingNotifIds.contains(n.id)
+                                                      ? null
+                                                      : () => _retryFailedNotification(n, _extractRetryAutomationId(n.link)!),
+                                                  icon: _retryingNotifIds.contains(n.id)
+                                                      ? const SizedBox(
+                                                          width: 12,
+                                                          height: 12,
+                                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                                        )
+                                                      : const Icon(Icons.refresh_rounded, size: 14),
+                                                  label: Text(
+                                                    _retryingNotifIds.contains(n.id) ? 'Retrying...' : 'Retry Now',
+                                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Icon(
-                                      n.icon,
-                                      size: 18,
-                                      color: n.type.contains('failed')
-                                          ? AppTheme.error
-                                          : n.type == 'auto_post_published'
-                                              ? AppTheme.success
-                                              : AppTheme.primary,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800, fontSize: 13)),
-                                          const SizedBox(height: 2),
-                                          Text(n.message, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
                               ),
-                            ),
                             ),
                           ),
                         ),

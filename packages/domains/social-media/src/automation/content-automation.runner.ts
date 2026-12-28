@@ -387,8 +387,27 @@ export class ContentAutomationService {
     }
 }
 
+const MAX_SLOT_RETRIES = 3;
+const SLOT_RETRY_BACKOFF_MINUTES = [1, 5, 15];
+
+function parseSlotStateMap(rawMeta: unknown): {
+    slotRetries: Record<string, { count: number; nextRetryAt: string; lastError?: string }>;
+    skippedSlots: Record<string, { at: string; error?: string }>;
+} {
+    const obj = asObj(rawMeta);
+    const state = asObj(obj.contentAutomationState);
+    return {
+        slotRetries: asObj(state.slotRetries),
+        skippedSlots: asObj(state.skippedSlots),
+    };
+}
+
 export class ContentAutomationRunner {
     private deps: Required<Pick<AutomationDeps, 'now' | 'log' | 'missedGraceMinutes'>> & AutomationDeps;
+    private memorySlotStates = new Map<string, {
+        slotRetries: Record<string, { count: number; nextRetryAt: string; lastError?: string }>;
+        skippedSlots: Record<string, { at: string; error?: string }>;
+    }>();
 
     constructor(deps: AutomationDeps = {}) {
         this.deps = {
@@ -523,10 +542,24 @@ export class ContentAutomationRunner {
             }
         }
 
+        const stateKey = `${userId}:${projectId}`;
+        const persistedState = parseSlotStateMap(profile.metadata);
+        const memState = this.memorySlotStates.get(stateKey);
+        const slotState = {
+            slotRetries: { ...(memState?.slotRetries || {}), ...persistedState.slotRetries },
+            skippedSlots: { ...(memState?.skippedSlots || {}), ...persistedState.skippedSlots },
+        };
+        let stateDirty = false;
+
         for (const slot of slotDefs) {
             if (runsToday >= config.maxAutoPostsPerDay) break;
             const slotKey = buildAutomationSlotKey(local.dateStr, slot.kind, slot.time);
-            if (usedSlotKeys.has(slotKey)) continue;
+            if (usedSlotKeys.has(slotKey) || slotState.skippedSlots[slotKey]) continue;
+
+            const retryEntry = slotState.slotRetries[slotKey];
+            if (retryEntry?.nextRetryAt && new Date(retryEntry.nextRetryAt).getTime() > now.getTime()) {
+                continue;
+            }
 
             const scheduledUtc = zonedTimeToUtc(local.dateStr, slot.time, config.timezone);
             const deltaMs = scheduledUtc.getTime() - now.getTime();
@@ -541,22 +574,74 @@ export class ContentAutomationRunner {
                 continue;
             }
 
-            const created = await this.executeSlot({
-                userId: userId || ownerUserId,
-                projectId,
-                notifyUserId: ownerUserId,
-                config,
-                kind: slot.kind,
-                slotDateStr: local.dateStr,
-                slotTime: slot.time,
-                scheduledFor: scheduledUtc.getTime() > now.getTime() ? scheduledUtc : now,
-                slotKey,
-                allowEmptyCalendarFallback: config.sourceMode === 'calendar_or_generate',
-            });
-            if (created) {
-                usedSlotKeys.add(slotKey);
-                runsToday += 1;
-                summary.generated.push({ projectId, postId: created.post.id, kind: slot.kind, slotKey, status: created.post.status });
+            try {
+                const created = await this.executeSlot({
+                    userId: userId || ownerUserId,
+                    projectId,
+                    notifyUserId: ownerUserId,
+                    config,
+                    kind: slot.kind,
+                    slotDateStr: local.dateStr,
+                    slotTime: slot.time,
+                    scheduledFor: scheduledUtc.getTime() > now.getTime() ? scheduledUtc : now,
+                    slotKey,
+                    allowEmptyCalendarFallback: config.sourceMode === 'calendar_or_generate',
+                });
+                if (created) {
+                    usedSlotKeys.add(slotKey);
+                    if (slotState.slotRetries[slotKey]) {
+                        delete slotState.slotRetries[slotKey];
+                        stateDirty = true;
+                    }
+                    runsToday += 1;
+                    summary.generated.push({ projectId, postId: created.post.id, kind: slot.kind, slotKey, status: created.post.status });
+                }
+            } catch (slotErr: any) {
+                const msg = String(slotErr?.message || slotErr);
+                summary.errors.push({ projectId, error: `${slotKey}: ${msg}` });
+                const nextCount = Number(slotState.slotRetries[slotKey]?.count || 0) + 1;
+                if (nextCount < MAX_SLOT_RETRIES) {
+                    const backoffMin = SLOT_RETRY_BACKOFF_MINUTES[Math.min(nextCount - 1, SLOT_RETRY_BACKOFF_MINUTES.length - 1)];
+                    slotState.slotRetries[slotKey] = {
+                        count: nextCount,
+                        nextRetryAt: new Date(now.getTime() + backoffMin * 60_000).toISOString(),
+                        lastError: msg.slice(0, 400),
+                    };
+                    stateDirty = true;
+                } else {
+                    delete slotState.slotRetries[slotKey];
+                    slotState.skippedSlots[slotKey] = {
+                        at: now.toISOString(),
+                        error: msg.slice(0, 400),
+                    };
+                    usedSlotKeys.add(slotKey);
+                    stateDirty = true;
+                    await this.notify(ownerUserId, {
+                        projectId,
+                        type: 'auto_post_failed',
+                        title: `Auto-${slot.kind} skipped after ${MAX_SLOT_RETRIES} retries`,
+                        message: `${local.dateStr} ${slot.time} failed: ${msg.slice(0, 260)}. Remaining dates continue automatically.`,
+                        link: `/planner`,
+                    });
+                }
+            }
+        }
+
+        if (stateDirty) {
+            this.memorySlotStates.set(stateKey, slotState);
+            if (typeof db.brandVoiceProfile?.update === 'function') {
+                const baseMeta = asObj(profile.metadata);
+                await db.brandVoiceProfile
+                    .update({
+                        where: { id: profile.id },
+                        data: {
+                            metadata: {
+                                ...baseMeta,
+                                contentAutomationState: slotState,
+                            },
+                        },
+                    })
+                    .catch(() => null);
             }
         }
     }

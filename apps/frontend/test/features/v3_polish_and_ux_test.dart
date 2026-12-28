@@ -165,11 +165,13 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('Take 1.mp4'), findsOneWidget);
 
-    // Tapping video item shows Open in Instagram Edits & Share / Open in Other App
+    // Tapping video item removes Open in Instagram Edits and shows Size Summary, Edit in Studio, Share, Move & Delete
     await tester.tap(find.text('Take 1.mp4'));
     await settle(tester);
-    expect(find.text('Open in Instagram Edits'), findsOneWidget);
-    expect(find.text('Share / Open in Other App'), findsOneWidget);
+    expect(find.text('Open in Instagram Edits'), findsNothing);
+    expect(find.text('Edit in Studio'), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Move to Another Folder'), findsOneWidget);
   });
 
   appTest('Home screen hides Overview, In progress, and hardcoded 12 days left text', (tester) async {

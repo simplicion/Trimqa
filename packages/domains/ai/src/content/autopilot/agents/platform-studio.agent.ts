@@ -9,12 +9,16 @@
  * Both return real model output validated with zod; there is no canned fallback.
  */
 import { z } from 'zod';
+import { BeatSheetAnalysis, BeatSheetLinter } from '../../craft/beat-sheet';
 import { CopyLintResult, PlatformCopyLinter, splitIntoThread } from '../../craft/copy-linter';
 import { buildTimedBeats, inventedFigures, TimedBeat } from '../../craft/craft-review';
 import { HOOKS_DATA } from '../../craft/data/hooks.data';
 import { HookEvaluation, HookScorer } from '../../craft/hook-scorer';
+import { PlatformProfileInput, auditPlatformProfile } from '../../craft/platform-profile-audit';
 import { CraftPlatform, PLATFORM_CRAFT } from '../../craft/platform-specs';
-import { AiDetectionReport, TextHumanizer } from '../../craft/text-humanizer';
+import { ProfileAuditReport } from '../../craft/profile-auditor';
+import { AiDetectionReport, HumanizerResult, TextHumanizer } from '../../craft/text-humanizer';
+import { CHECK_KINDS, CheckKind, CraftSignals, OwnHookOutcome, ReactionReport, craftSignals, simulateReaction } from '../../check/reaction-simulator';
 import { runJsonAgent } from '../json-agent';
 import { AutopilotError, AutopilotLLM, UsageMeter } from '../llm';
 import { skillRegistry } from '../../../skills/skill-registry';
@@ -378,4 +382,599 @@ export async function runDiscoverIdeasAgent(params: {
             sourceUrl: it.sourceUrl,
         })),
     };
+}
+
+// ---------------------------------------------------------------- caption / copy improver
+
+const CaptionImproveSchema = z.object({
+    improvedCaption: z.string().trim().min(10).max(5000),
+    cta: z.string().trim().max(240).default(''),
+    hashtags: z.array(z.string().trim().min(2).max(60)).max(8).default([]),
+    whatChanged: z.array(z.string().trim().min(3).max(220)).min(1).max(5),
+});
+
+export interface CaptionImprovementResult {
+    before: CopyLintResult;
+    after: CopyLintResult;
+    improvedCaption: string;
+    cta: string;
+    hashtags: string[];
+    whatChanged: string[];
+    delta: number;
+}
+
+export async function runCaptionImproveAgent(params: {
+    llm: AutopilotLLM;
+    platform: CraftPlatform;
+    caption: string;
+    keywords?: string[];
+    brandContext?: string;
+    meter?: UsageMeter;
+}): Promise<CaptionImprovementResult> {
+    const rawCaption = (params.caption || '').trim();
+    if (rawCaption.length < 10) throw new AutopilotError('INVALID_INPUT', 'Paste at least a short caption to improve');
+    const spec = PLATFORM_CRAFT[params.platform];
+    if (!spec) throw new AutopilotError('INVALID_INPUT', `Unsupported platform: ${params.platform}`);
+    const keywords = (params.keywords || []).map((k) => k.trim()).filter(Boolean).slice(0, 8);
+    const before = PlatformCopyLinter.analyze(params.platform, rawCaption, { targetKeywords: keywords });
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'caption_improver',
+        meter: params.meter,
+        maxTokens: 1800,
+        schema: CaptionImproveSchema,
+        system: `You rewrite ${spec.label} captions so the first ${spec.foldChars} characters force a tap/hold, the structure boosts dwell/DM sends/saves, and every craft linter issue is resolved without inventing stats or fake promises.`,
+        prompt: [
+            params.brandContext || '',
+            `Platform: ${spec.label} (feed fold: ~${spec.foldChars} chars before "${spec.foldLabel}", max hashtags: ${spec.hashtagMax}, links: ${spec.links} - ${spec.linkAdvice}).`,
+            keywords.length ? `Include these search keywords naturally near the opening: ${keywords.join(', ')}` : '',
+            `Current caption (score ${before.score}/100):\n${rawCaption}`,
+            before.recommendations.length ? `Issues to fix:\n- ${before.recommendations.join('\n- ')}` : 'Polish hook punch, spacing, and one clear ask.',
+            'Rules: Zero generic greetings ("Hey guys"), zero AI cliché words, at most 1 clear ask, include up to the allowed niche hashtags inside improvedCaption (never filler tags like #viral #fyp #instagood), crisp mobile paragraph spacing.',
+            'Return JSON only: {"improvedCaption":"...","cta":"...","hashtags":["#niche"],"whatChanged":["..."]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    const improvedCaption = tidy(value.improvedCaption);
+    const after = PlatformCopyLinter.analyze(params.platform, improvedCaption, { targetKeywords: keywords });
+    return {
+        before,
+        after,
+        improvedCaption,
+        cta: tidy(value.cta),
+        hashtags: value.hashtags.slice(0, spec.hashtagMax),
+        whatChanged: value.whatChanged.map(tidy),
+        delta: after.score - before.score,
+    };
+}
+
+// ---------------------------------------------------------------- script / beat-sheet improver
+
+const ScriptImproveSchema = z.object({
+    improvedScript: z.string().trim().min(15).max(8000),
+    hookLine: z.string().trim().min(3).max(220).default(''),
+    loopLine: z.string().trim().max(220).default(''),
+    whatChanged: z.array(z.string().trim().min(3).max(220)).min(1).max(5),
+});
+
+export interface ScriptImprovementResult {
+    before: BeatSheetAnalysis;
+    after: BeatSheetAnalysis;
+    beforeHook: HookEvaluation;
+    afterHook: HookEvaluation;
+    beforeScore: number;
+    afterScore: number;
+    improvedScript: string;
+    hookLine: string;
+    loopLine: string;
+    whatChanged: string[];
+    delta: number;
+}
+
+const scoreBeatSheetComposite = (beat: BeatSheetAnalysis, hookEval: HookEvaluation): number => {
+    const beatScore = Math.max(0, Math.min(100, 100 - beat.flags.length * 14 + (beat.loopDetected ? 6 : 0)));
+    return Math.round(0.42 * hookEval.totalScore + 0.58 * beatScore);
+};
+
+export async function runScriptImproveAgent(params: {
+    llm: AutopilotLLM;
+    platform: CraftPlatform;
+    script: string;
+    targetSeconds?: number;
+    brandContext?: string;
+    meter?: UsageMeter;
+}): Promise<ScriptImprovementResult> {
+    const rawScript = (params.script || '').trim();
+    if (rawScript.length < 15) throw new AutopilotError('INVALID_INPUT', 'Paste at least 2 spoken lines to improve');
+    const spec = PLATFORM_CRAFT[params.platform];
+    if (!spec) throw new AutopilotError('INVALID_INPUT', `Unsupported platform: ${params.platform}`);
+    const targetSec = params.targetSeconds && params.targetSeconds >= 10 && params.targetSeconds <= 600
+        ? Math.round(params.targetSeconds)
+        : undefined;
+
+    const before = BeatSheetLinter.analyze(rawScript, { wpm: spec.video.wpm, targetSeconds: targetSec });
+    const firstBefore = before.beats[0]?.text || rawScript.split(/\r?\n/)[0] || rawScript;
+    const beforeHook = HookScorer.score(firstBefore, {});
+    const beforeScore = scoreBeatSheetComposite(before, beforeHook);
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'script_improver',
+        meter: params.meter,
+        maxTokens: 2400,
+        schema: ScriptImproveSchema,
+        system: `You tighten spoken video scripts for ${spec.label} (${spec.video.wpm} WPM) so the spoken hook lands inside ${spec.video.hookWindowSec}s, beats cut every <=4s with concrete specifics, and the ending loops smoothly back to the opener without inventing facts.`,
+        prompt: [
+            params.brandContext || '',
+            `Platform: ${spec.label}. Target pacing: ${spec.video.wpm} WPM${targetSec ? `, target runtime ~${targetSec}s` : ''}.`,
+            `Current script (composite score ${beforeScore}/100, hook ${before.hookDurationSec.toFixed(1)}s, total ${before.totalSeconds.toFixed(1)}s, loop=${before.loopDetected}):\n${rawScript}`,
+            before.flags.length ? `Pacing / retention issues:\n- ${before.flags.join('\n- ')}` : '',
+            beforeHook.recommendations.length ? `Hook weaknesses:\n- ${beforeHook.recommendations.join('\n- ')}` : '',
+            'Format improvedScript with one crisp spoken beat per newline (each line 4-11 words so it lands under 4s). Line 1 is the spoken hook (<=8 words, zero greeting). The final line must repeat at least one key content word (>3 letters) from Line 1 to create a seamless loop.',
+            'Return JSON only: {"improvedScript":"line 1\\nline 2\\n...","hookLine":"...","loopLine":"...","whatChanged":["..."]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    const improvedScript = value.improvedScript
+        .split(/\r?\n/)
+        .map((l) => tidy(l))
+        .filter(Boolean)
+        .join('\n');
+    const after = BeatSheetLinter.analyze(improvedScript, { wpm: spec.video.wpm, targetSeconds: targetSec });
+    const firstAfter = after.beats[0]?.text || tidy(value.hookLine) || improvedScript.split(/\r?\n/)[0];
+    const afterHook = HookScorer.score(firstAfter, {});
+    const afterScore = scoreBeatSheetComposite(after, afterHook);
+
+    return {
+        before,
+        after,
+        beforeHook,
+        afterHook,
+        beforeScore,
+        afterScore,
+        improvedScript,
+        hookLine: tidy(value.hookLine || firstAfter),
+        loopLine: tidy(value.loopLine || after.beats[after.beats.length - 1]?.text || ''),
+        whatChanged: value.whatChanged.map(tidy),
+        delta: afterScore - beforeScore,
+    };
+}
+
+// ---------------------------------------------------------------- deep AI humanizer rewrite
+
+const HumanizeRewriteSchema = z.object({
+    improvedText: z.string().trim().min(10).max(12000),
+    whatChanged: z.array(z.string().trim().min(3).max(220)).min(1).max(5),
+});
+
+export interface HumanizeRewriteResult {
+    before: AiDetectionReport;
+    after: AiDetectionReport;
+    cleaned: HumanizerResult;
+    improvedText: string;
+    removedSlop: string[];
+    whatChanged: string[];
+    delta: number;
+}
+
+export async function runHumanizeRewriteAgent(params: {
+    llm: AutopilotLLM;
+    platform: CraftPlatform;
+    text: string;
+    tone?: string;
+    brandContext?: string;
+    meter?: UsageMeter;
+}): Promise<HumanizeRewriteResult> {
+    const rawText = (params.text || '').trim();
+    if (rawText.length < 15) throw new AutopilotError('INVALID_INPUT', 'Paste at least a sentence or two to humanize');
+    const spec = PLATFORM_CRAFT[params.platform];
+    if (!spec) throw new AutopilotError('INVALID_INPUT', `Unsupported platform: ${params.platform}`);
+    const before = TextHumanizer.detect(rawText);
+    const removedSlop = TextHumanizer.findSlop(rawText);
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'humanizer_rewrite',
+        meter: params.meter,
+        maxTokens: 2400,
+        schema: HumanizeRewriteSchema,
+        system: `You rewrite stiff or AI-sounding ${spec.label} writing into natural, high-burstiness human prose. Keep every factual claim accurate and inject zero generic AI templates.`,
+        prompt: [
+            params.brandContext || '',
+            params.tone ? `Desired voice: ${params.tone}` : '',
+            `Current draft (human score ${before.overallScore}/100, verdict ${before.verdict}, burstiness CV=${before.burstiness?.coefficientOfVariation ?? 0}):\n${rawText}`,
+            before.recommendations.length ? `AI tells detected:\n- ${before.recommendations.join('\n- ')}` : '',
+            removedSlop.length ? `Stock AI words/phrases to eliminate completely: ${removedSlop.join(', ')}` : '',
+            'Rewrite rules:',
+            '1. Vary sentence lengths sharply (mix short 3-5 word punch lines with longer concrete sentences so burstiness is natural).',
+            '2. Use everyday contractions ("don\'t", "it\'s", "you\'ll") and direct first/second person voice ("I", "you") where fitting.',
+            '3. ZERO em-dashes (—), ZERO "It\'s not X, it\'s Y" setups, ZERO Rule-of-Three adjective triads, ZERO Hallmark essay wrap-ups ("in conclusion", "ultimately").',
+            '4. Keep concrete specifics/numbers intact.',
+            'Return JSON only: {"improvedText":"...","whatChanged":["..."]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    const cleaned = TextHumanizer.humanize(value.improvedText);
+    const after = TextHumanizer.detect(cleaned.cleanedText);
+    return {
+        before,
+        after,
+        cleaned,
+        improvedText: cleaned.cleanedText,
+        removedSlop,
+        whatChanged: value.whatChanged.map(tidy),
+        delta: after.overallScore - before.overallScore,
+    };
+}
+
+// ---------------------------------------------------------------- reaction-informed rewriter
+
+const ReactionImproveSchema = z.object({
+    improvedText: z.string().trim().min(5).max(8000),
+    whatChanged: z.array(z.string().trim().min(3).max(220)).min(1).max(5),
+});
+
+export interface ReactionImprovementResult {
+    kind: CheckKind;
+    platform: CraftPlatform;
+    beforeCraft: CraftSignals;
+    beforeScore: number;
+    after: ReactionReport;
+    afterScore: number;
+    improvedText: string;
+    whatChanged: string[];
+    delta: number;
+}
+
+export async function runReactionImproveAgent(params: {
+    llm: AutopilotLLM;
+    platform: CraftPlatform;
+    kind: CheckKind;
+    text: string;
+    brand: { promptContext: string; audience: string };
+    history: OwnHookOutcome[];
+    format?: string;
+    confusions?: string[];
+    meter?: UsageMeter;
+}): Promise<ReactionImprovementResult> {
+    const rawText = (params.text || '').trim();
+    if (!CHECK_KINDS.includes(params.kind)) throw new AutopilotError('INVALID_INPUT', '"kind" must be hook, caption or script');
+    if (rawText.length < 4) throw new AutopilotError('INVALID_INPUT', 'Enter text to improve first');
+    const spec = PLATFORM_CRAFT[params.platform];
+    const beforeCraft = craftSignals(params.kind, params.platform, rawText);
+    const beforeScore = beforeCraft.score;
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'reaction_improver',
+        meter: params.meter,
+        maxTokens: 2000,
+        schema: ReactionImproveSchema,
+        system: `You upgrade ${params.kind} drafts for ${spec.label} so real skeptical readers stop scrolling, understand the promise immediately, and feel compelled to save, reply, or share.`,
+        prompt: [
+            params.brand.promptContext || '',
+            params.brand.audience ? `Target audience: ${params.brand.audience}` : '',
+            `Current ${params.kind} (craft score ${beforeScore}/100, hook ${beforeCraft.hook.score}/100):\n${rawText}`,
+            beforeCraft.hook.recommendations.length ? `Opening hook issues: ${beforeCraft.hook.recommendations.join('; ')}` : '',
+            beforeCraft.lintFails.length ? `Platform copy fails: ${beforeCraft.lintFails.join('; ')}` : '',
+            params.confusions?.length ? `Audience confusion points to clarify:\n- ${params.confusions.join('\n- ')}` : '',
+            'Rewrite to eliminate confusion, front-load specific stakes in the first line, keep a natural human voice, and earn a clear save/reply/share response without fake numbers.',
+            'Return JSON only: {"improvedText":"...","whatChanged":["..."]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    const improvedText = tidy(value.improvedText);
+    const after = await simulateReaction({
+        llm: params.llm,
+        meter: params.meter,
+        platform: params.platform,
+        kind: params.kind,
+        text: improvedText,
+        brand: params.brand,
+        history: params.history,
+        format: params.format,
+    });
+    const afterScore = after.craft.score;
+    return {
+        kind: params.kind,
+        platform: params.platform,
+        beforeCraft,
+        beforeScore,
+        after,
+        afterScore,
+        improvedText,
+        whatChanged: value.whatChanged.map(tidy),
+        delta: afterScore - beforeScore,
+    };
+}
+
+// ---------------------------------------------------------------- profile bio & positioning improver
+
+const ProfileImproveSchema = z.object({
+    improvedDisplayName: z.string().trim().min(1).max(120),
+    improvedBio: z.string().trim().min(8).max(1200),
+    improvedCta: z.string().trim().max(180).default(''),
+    whatChanged: z.array(z.string().trim().min(3).max(220)).min(1).max(5),
+});
+
+export interface ProfileImprovementResult {
+    before: ProfileAuditReport;
+    after: ProfileAuditReport;
+    improvedDisplayName: string;
+    improvedBio: string;
+    improvedCta: string;
+    whatChanged: string[];
+    delta: number;
+}
+
+export async function runProfileImproveAgent(params: {
+    llm: AutopilotLLM;
+    platform: CraftPlatform;
+    profile: PlatformProfileInput;
+    brandContext?: string;
+    meter?: UsageMeter;
+}): Promise<ProfileImprovementResult> {
+    const spec = PLATFORM_CRAFT[params.platform];
+    if (!spec) throw new AutopilotError('INVALID_INPUT', `Unsupported platform: ${params.platform}`);
+    const before = auditPlatformProfile(params.platform, params.profile);
+    const gaps = (before.items || []).filter((r) => r.status !== 'FULL').map((r) => `${r.name}: ${r.feedback}`);
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'profile_improver',
+        meter: params.meter,
+        maxTokens: 1600,
+        schema: ProfileImproveSchema,
+        system: `You optimize ${spec.label} creator profiles for profile-visit-to-follow conversion, searchability, clear outcome framing, and social proof without inventing fake credentials or stats.`,
+        prompt: [
+            params.brandContext || '',
+            `Platform: ${spec.label}`,
+            `Handle: ${params.profile.handle}`,
+            params.profile.displayName ? `Current display name: ${params.profile.displayName}` : '',
+            params.profile.bio ? `Current bio / headline (${params.profile.bio.length} chars):\n${params.profile.bio}` : 'Current bio is empty.',
+            params.profile.keyword ? `Search keyword to rank for: ${params.profile.keyword}` : '',
+            `Current profile score: ${before.totalScore}/100 (Grade ${before.grade})`,
+            gaps.length ? `Rubric items to fix:\n- ${gaps.join('\n- ')}` : '',
+            params.platform === 'instagram'
+                ? 'Instagram rules: Bio must be <= 150 characters total, displayName <= 30 chars, name who you help + outcome + proof (only what is known) + 1 crisp CTA.'
+                : params.platform === 'linkedin'
+                    ? 'LinkedIn rules: Headline <= 220 chars ("I help [who] [outcome] | [proof/niche]"); clear keyword match.'
+                    : 'Lead with who this channel/page helps, specific outcome, upload cadence or niche keyword, and one next step.',
+            'Return JSON only: {"improvedDisplayName":"...","improvedBio":"...","improvedCta":"...","whatChanged":["..."]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    const improvedDisplayName = tidy(value.improvedDisplayName);
+    const improvedBio = params.platform === 'instagram'
+        ? tidy(value.improvedBio).slice(0, 150)
+        : params.platform === 'linkedin'
+            ? tidy(value.improvedBio).slice(0, 220)
+            : tidy(value.improvedBio);
+    const after = auditPlatformProfile(params.platform, {
+        ...params.profile,
+        displayName: improvedDisplayName,
+        bio: improvedBio,
+    });
+    return {
+        before,
+        after,
+        improvedDisplayName,
+        improvedBio,
+        improvedCta: tidy(value.improvedCta),
+        whatChanged: value.whatChanged.map(tidy),
+        delta: after.totalScore - before.totalScore,
+    };
+}
+
+// ---------------------------------------------------------------- post audit next-moves strategist
+
+const PostNextMovesSchema = z.object({
+    verdict: z.enum(['double_down', 'fix_hook', 'broaden_topic', 'sharpen_cta', 'iterate']),
+    diagnosis: z.string().trim().min(10).max(500),
+    followUpHook: z.string().trim().min(4).max(220),
+    followUpFormat: z.enum(DRAFT_FORMATS),
+    followUpBrief: z.string().trim().min(10).max(800),
+    captionAngle: z.string().trim().min(6).max(400),
+    actionItems: z.array(z.string().trim().min(4).max(220)).min(2).max(5),
+});
+
+export interface PostNextMovesResult {
+    verdict: z.infer<typeof PostNextMovesSchema>['verdict'];
+    diagnosis: string;
+    followUpHook: HookEvaluation;
+    followUpFormat: DraftFormat;
+    followUpBrief: string;
+    captionAngle: string;
+    actionItems: string[];
+}
+
+export async function runPostNextMovesAgent(params: {
+    llm: AutopilotLLM;
+    platform: CraftPlatform;
+    metricsSummary: string;
+    findings: string[];
+    topic?: string;
+    caption?: string;
+    hook?: string;
+    brandContext?: string;
+    meter?: UsageMeter;
+}): Promise<PostNextMovesResult> {
+    const spec = PLATFORM_CRAFT[params.platform];
+    if (!spec) throw new AutopilotError('INVALID_INPUT', `Unsupported platform: ${params.platform}`);
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'post_next_moves',
+        meter: params.meter,
+        maxTokens: 1600,
+        schema: PostNextMovesSchema,
+        system: `You turn real post metrics on ${spec.label} into one concrete, high-leverage next post or fix without inventing analytics numbers.`,
+        prompt: [
+            params.brandContext || '',
+            `Platform: ${spec.label}. Key rewarded signals: ${spec.rewardedSignals.join(', ')}.`,
+            `Observed post metrics: ${params.metricsSummary}`,
+            params.findings.length ? `Diagnostic findings:\n- ${params.findings.join('\n- ')}` : '',
+            params.topic ? `Topic / title: ${params.topic}` : '',
+            params.hook ? `Original hook: ${params.hook}` : '',
+            params.caption ? `Original caption excerpt: ${params.caption.slice(0, 500)}` : '',
+            `Pick the single highest-ROI follow-up format (${DRAFT_FORMATS.join(', ')}) and write a strong new opening hook, a concrete follow-up brief ready to draft or turn into a 2D video, a caption angle, and 2-4 crisp action steps.`,
+            'Return JSON only: {"verdict":"fix_hook","diagnosis":"...","followUpHook":"...","followUpFormat":"video","followUpBrief":"...","captionAngle":"...","actionItems":["..."]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    const hookEval = HookScorer.score(
+        tidy(value.followUpHook),
+        value.followUpFormat === 'video' ? {} : { spoken: false, maxWords: spec.openingLineMaxWords },
+    );
+    return {
+        verdict: value.verdict,
+        diagnosis: tidy(value.diagnosis),
+        followUpHook: hookEval,
+        followUpFormat: value.followUpFormat === 'carousel' && !spec.carousel ? 'text' : value.followUpFormat,
+        followUpBrief: tidy(value.followUpBrief),
+        captionAngle: tidy(value.captionAngle),
+        actionItems: value.actionItems.map(tidy),
+    };
+}
+
+// ---------------------------------------------------------------- guided Identity multi-day calendar planner
+
+export const IDENTITY_OUTPUT_TYPES = ['short_video', 'long_video', 'carousel', 'text', 'calendar_plan'] as const;
+export type IdentityOutputType = (typeof IDENTITY_OUTPUT_TYPES)[number];
+
+const IdentityCalendarPieceSchema = z.object({
+    dayOffset: z.coerce.number().int().min(0).max(60),
+    platform: z.enum(['instagram', 'linkedin', 'youtube', 'facebook', 'tiktok']),
+    format: z.enum(['reel', 'carousel', 'text']),
+    pillar: z.string().trim().min(2).max(80),
+    headline: z.string().trim().min(3).max(160),
+    hook: z.string().trim().min(3).max(220),
+    onScreenHook: z.string().trim().max(100).default(''),
+    scriptBeats: z.array(z.string().trim().min(2).max(320)).max(20).default([]),
+    loopLine: z.string().trim().max(220).default(''),
+    slides: z.array(z.object({ headline: z.string().trim().min(1).max(120), body: z.string().trim().max(360).default('') })).max(15).default([]),
+    caption: z.string().trim().min(5).max(3000),
+    cta: z.string().trim().min(2).max(200),
+    hashtags: z.array(z.string().trim().min(2).max(60)).max(8).default([]),
+    newsSourceTitle: z.string().trim().max(200).default(''),
+    newsSourceUrl: z.string().trim().max(500).default(''),
+});
+
+export interface IdentityCalendarPieceOutput {
+    dayOffset: number;
+    platform: CraftPlatform;
+    format: 'reel' | 'carousel' | 'text';
+    contentType: 'Reel' | 'Carousel' | 'Text Post';
+    pillar: string;
+    headline: string;
+    hook: string;
+    hookScore: number;
+    onScreenHook: string;
+    scriptBeats: string[];
+    loopLine: string;
+    slides: { headline: string; body: string }[];
+    caption: string;
+    cta: string;
+    hashtags: string[];
+    newsSourceTitle: string;
+    newsSourceUrl: string;
+}
+
+export async function runIdentityCalendarAgent(params: {
+    llm: AutopilotLLM;
+    brandContext: string;
+    days: number;
+    platforms: CraftPlatform[];
+    topic?: string;
+    autonomous?: boolean;
+    newsBlock?: string;
+    contentMix?: { reels?: number; carousels?: number; text?: number };
+    forbiddenWords?: string[];
+    language?: ContentLanguageSpec;
+    meter?: UsageMeter;
+}): Promise<{ pieces: IdentityCalendarPieceOutput[] }> {
+    const days = Math.min(31, Math.max(1, Math.round(params.days || 7)));
+    const plats: CraftPlatform[] = params.platforms.length ? params.platforms : ['instagram'];
+    const mix = params.contentMix || {};
+    const banned = (params.forbiddenWords || []).filter(Boolean);
+    const Schema = z.object({
+        pieces: z.array(IdentityCalendarPieceSchema).min(1).max(days + 2),
+    });
+
+    const allowedFormatGuide = plats.map((p) => {
+        const spec = PLATFORM_CRAFT[p];
+        const fmts = ['reel', ...(spec?.carousel ? ['carousel'] : []), ...(p === 'linkedin' || p === 'facebook' ? ['text'] : [])];
+        return `${p}: [${fmts.join(', ')}] (max ${spec?.hashtagMax ?? 3} hashtags)`;
+    }).join('; ');
+
+    const { value } = await runJsonAgent({
+        llm: params.llm,
+        role: 'identity_calendar',
+        meter: params.meter,
+        maxTokens: days > 14 ? 7500 : 4800,
+        schema: Schema,
+        system: 'You are an executive social media strategist building a diverse, timely, execution-ready multi-day content calendar grounded strictly in the creator brand identity and live current news.',
+        prompt: [
+            params.brandContext || '(plain creator voice)',
+            params.language
+                ? [
+                      buildLanguageDirective(params.language, 'video'),
+                      buildLanguageDirective(params.language, 'carousel'),
+                      buildLanguageDirective(params.language, 'textPost'),
+                  ]
+                      .filter(Boolean)
+                      .join('\n')
+                : '',
+            params.autonomous !== false
+                ? 'Mode: AUTONOMOUS LATEST-NEWS PLANNER — align pieces with timely current trends, breakthroughs, and live questions in this brand identity niche.'
+                : `Focus Topic: ${(params.topic || '').trim()}`,
+            params.newsBlock ? `\nLIVE INDUSTRY NEWS & UPDATES:\n${params.newsBlock}` : '',
+            `Plan exactly ${days} daily pieces (dayOffset 0 through ${days - 1}).`,
+            `Allowed platforms & formats: ${allowedFormatGuide}`,
+            (mix.reels || mix.carousels || mix.text)
+                ? `Preferred weekly ratio: ~${mix.reels ?? 3} reels, ~${mix.carousels ?? 2} carousels, ~${mix.text ?? 2} text posts.`
+                : 'Rotate formats naturally across reel, carousel (if platform supports it), and text (if LinkedIn/Facebook is included).',
+            banned.length ? `Forbidden words (NEVER use): ${banned.join(', ')}` : '',
+            'Rules:',
+            '- For format="reel": provide 4-8 crisp spoken scriptBeats + loopLine echoing hook + short onScreenHook.',
+            '- For format="carousel": provide 5-8 slides [{headline, body}].',
+            '- For format="text": provide strong above-the-fold caption + concrete CTA.',
+            '- Never invent statistics or fake client outcomes.',
+            'Return JSON only: {"pieces":[{"dayOffset":0,"platform":"instagram","format":"reel","pillar":"...","headline":"...","hook":"...","onScreenHook":"...","scriptBeats":["..."],"loopLine":"...","slides":[],"caption":"...","cta":"...","hashtags":["#niche"],"newsSourceTitle":"","newsSourceUrl":""}]}',
+        ].filter(Boolean).join('\n\n'),
+    });
+
+    const filtered: IdentityCalendarPieceOutput[] = [];
+    for (let i = 0; i < value.pieces.length && filtered.length < days; i++) {
+        const raw = value.pieces[i];
+        const plat = plats.includes(raw.platform as CraftPlatform) ? (raw.platform as CraftPlatform) : plats[i % plats.length];
+        let fmt = raw.format;
+        if (fmt === 'carousel' && !PLATFORM_CRAFT[plat]?.carousel) fmt = 'reel';
+        if (fmt === 'text' && (plat === 'instagram' || plat === 'youtube')) fmt = 'reel';
+        const combined = `${raw.headline} ${raw.hook} ${raw.caption}`.toLowerCase();
+        if (banned.some((w) => combined.includes(w.toLowerCase()))) continue;
+
+        const cleanHook = tidy(raw.hook);
+        const hookEval = HookScorer.score(cleanHook, fmt === 'reel' ? {} : { spoken: false, maxWords: PLATFORM_CRAFT[plat]?.openingLineMaxWords ?? 16 });
+        filtered.push({
+            dayOffset: Number.isFinite(raw.dayOffset) ? Math.min(days - 1, Math.max(0, raw.dayOffset)) : filtered.length,
+            platform: plat,
+            format: fmt,
+            contentType: fmt === 'reel' ? 'Reel' : fmt === 'carousel' ? 'Carousel' : 'Text Post',
+            pillar: tidy(raw.pillar),
+            headline: tidy(raw.headline),
+            hook: cleanHook,
+            hookScore: hookEval.totalScore,
+            onScreenHook: tidy(raw.onScreenHook),
+            scriptBeats: raw.scriptBeats.map(tidy).filter(Boolean),
+            loopLine: tidy(raw.loopLine),
+            slides: raw.slides.map((s) => ({ headline: tidy(s.headline), body: tidy(s.body) })),
+            caption: tidy(raw.caption),
+            cta: tidy(raw.cta),
+            hashtags: raw.hashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).slice(0, PLATFORM_CRAFT[plat]?.hashtagMax ?? 3),
+            newsSourceTitle: tidy(raw.newsSourceTitle),
+            newsSourceUrl: raw.newsSourceUrl,
+        });
+    }
+    return { pieces: filtered };
 }

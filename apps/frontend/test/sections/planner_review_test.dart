@@ -1,51 +1,144 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/core/widgets/universal_skeleton.dart';
-import 'package:social_studio_mobile/features/planner/calendar_detail_screen.dart';
+import 'package:social_studio_mobile/data/models/content_calendar.dart';
+import 'package:social_studio_mobile/data/models/social_post.dart';
+import 'package:social_studio_mobile/features/dashboard/home_calendar_sheets.dart';
+import 'package:social_studio_mobile/features/dashboard/home_upcoming_calendar.dart';
+import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/planner/calendar_generator_screen.dart';
 import 'package:social_studio_mobile/features/planner/detailed_script_screen.dart';
 
 import '../support/app_harness.dart';
-import '../support/fake_backend.dart';
 import '../support/fixtures.dart';
 
 void main() {
-  group('Calendar', () {
-    appTest('loads single active calendar inline with Content Calendar header, add & menu, without switcher dropdown', (tester) async {
-      final b = seededBackend();
-      final gate = b.hold('GET', '$sm/content-calendar', {
-        'calendars': [
-          calendarJson(),
-        ],
-      });
-      final h = await pumpApp(tester, b);
-      h.router.go('/planner');
-      await settle(tester);
-      expect(find.byType(UniversalSkeleton), findsWidgets);
-      gate.complete();
-      await settle(tester);
+  group('Unified Home Content Calendar', () {
+    appTest('format color rules strictly map Video=Red, Carousel=Green, Text=White', (tester) async {
+      expect(
+        calendarPieceFormatColor(CalendarPiece(id: 'p1', calendarId: 'c1', headline: 'V', contentType: 'Reel')),
+        kCalendarVideoRed,
+      );
+      expect(
+        calendarPieceFormatColor(CalendarPiece(id: 'p2', calendarId: 'c1', headline: 'C', contentType: 'Carousel')),
+        kCalendarCarouselGreen,
+      );
+      expect(
+        calendarPieceFormatColor(CalendarPiece(id: 'p3', calendarId: 'c1', headline: 'T', contentType: 'Text Post')),
+        kCalendarTextWhite,
+      );
 
-      // Loads first active calendar inline on Calendar tab with clean single-calendar header
-      expect(find.byType(CalendarDetailScreen), findsOneWidget);
-      expect(find.byTooltip('Switch to Week List'), findsNothing);
-      expect(find.byKey(const Key('calendar.selectorDropdown')), findsNothing);
-      expect(find.text('Content Calendar'), findsWidgets);
-      expect(find.byTooltip('Add post / carousel / video'), findsOneWidget);
+      expect(
+        scheduledPostFormatColor(SocialPost.fromJson({'id': 's1', 'mediaType': 'video'})),
+        kCalendarVideoRed,
+      );
+      expect(
+        scheduledPostFormatColor(SocialPost.fromJson({'id': 's2', 'mediaType': 'carousel'})),
+        kCalendarCarouselGreen,
+      );
+      expect(
+        scheduledPostFormatColor(SocialPost.fromJson({'id': 's3', 'mediaType': 'text'})),
+        kCalendarTextWhite,
+      );
     });
 
-    appTest('multi-date Select Dates supports Select All and bulk Delete across selected pieces', (tester) async {
+    appTest('Home embeds Content Calendar with 3-dot menu (no header + button) and AI Auto Post strip', (tester) async {
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar', {
+          'calendars': [calendarJson()],
+        });
+      await pumpApp(tester, b, location: '/home');
+      await settle(tester);
+
+      await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+      await settle(tester);
+
+      expect(find.byType(HomeUpcomingCalendar), findsOneWidget);
+      expect(find.text('Content Calendar'), findsOneWidget);
+      expect(find.text('Upcoming & planned content'), findsOneWidget);
+      expect(find.byKey(const Key('homeCalendar.menu')), findsOneWidget);
+      expect(find.byTooltip('Add post / carousel / video'), findsNothing);
+      expect(find.byKey(const Key('homeCalendar.selectDatesBtn')), findsOneWidget);
+    });
+
+    appTest('date tap opens 2-tab Bottom Sheet defaulting to Upcoming and toggling to Content Calendar', (tester) async {
+      final now = DateTime.now();
+      final scheduledIso = DateTime(now.year, now.month, 2, 10, 0).toUtc().toIso8601String();
+      final pieceOnDay2 = {
+        ...pieceJson(),
+        'id': 'piece_day2',
+        'headline': 'Day 2 Planned Carousel',
+        'contentType': 'Carousel',
+        'dateScheduled': scheduledIso,
+      };
+      final b = seededBackend()
+        ..json('GET', '$sm/posts', {
+          'success': true,
+          'posts': [
+            postJson(
+              id: 'post_day2',
+              title: 'Day 2 Scheduled Video',
+              status: 'scheduled',
+              scheduledFor: scheduledIso,
+            ),
+          ],
+        })
+        ..json('GET', '$sm/content-calendar', {
+          'calendars': [calendarJson()],
+        })
+        ..json('GET', '$sm/content-calendar/:id', {
+          'calendar': calendarJson(),
+          'pieces': [pieceOnDay2],
+        });
+
+      await pumpApp(tester, b, location: '/home');
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+      await settle(tester);
+
+      await tapVisible(tester, find.byKey(const Key('calendarDay.2')));
+      await settle(tester);
+
+      expect(find.byKey(const Key('homeCalendar.daySheet')), findsOneWidget);
+      expect(find.byKey(const Key('daySheet.tab.upcoming')), findsOneWidget);
+      expect(find.byKey(const Key('daySheet.tab.calendar')), findsOneWidget);
+      expect(find.byKey(const Key('calendarDaySheet.addPost')), findsOneWidget);
+
+      // Defaults to Upcoming
+      expect(find.text('Day 2 Scheduled Video'), findsOneWidget);
+      expect(find.text('Day 2 Planned Carousel'), findsNothing);
+
+      // Switch to Content Calendar tab
+      await tester.tap(find.byKey(const Key('daySheet.tab.calendar')));
+      await settle(tester);
+      expect(find.text('Day 2 Planned Carousel'), findsOneWidget);
+
+      // + Add offers both Schedule Post and Add Calendar Piece when a calendar exists
+      await tester.tap(find.byKey(const Key('calendarDaySheet.addPost')));
+      await settle(tester);
+      expect(find.text('Schedule Post'), findsOneWidget);
+      expect(find.text('Add Calendar Piece'), findsOneWidget);
+    });
+
+    appTest('multi-date Select Dates -> Select All opens creative Bottom Sheet & supports bulk Delete', (tester) async {
       final b = seededBackend()
         ..json('POST', '$sm/content-calendar/cal1/pieces/bulk-delete', {
           'deletedCount': 1,
           'deletedIds': ['piece1'],
         });
-      await pumpApp(tester, b, location: '/planner/cal1');
-      await tester.tap(find.text('Select Dates'));
+      await pumpApp(tester, b, location: '/home');
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
       await settle(tester);
 
-      await tester.tap(find.text('Select All (1)'));
+      await tapVisible(tester, find.byKey(const Key('homeCalendar.selectDatesBtn')));
       await settle(tester);
 
+      expect(find.byKey(const Key('homeCalendar.selectionBar')), findsOneWidget);
+      await tapVisible(tester, find.byKey(const Key('homeCalendar.selectAllBtn')));
+      await settle(tester);
+
+      // Creative Bottom Sheet opens (without expanding 30+ chips onto Home)
+      expect(find.byKey(const Key('homeCalendar.selectionSheet')), findsOneWidget);
       expect(find.byKey(const Key('calendar.deleteSelectedBtn')), findsOneWidget);
       await tester.tap(find.byKey(const Key('calendar.deleteSelectedBtn')));
       await settle(tester);
@@ -58,10 +151,34 @@ void main() {
       });
     });
 
-    appTest('generator includes Text posts per day stepper alongside Reels and Carousels', (tester) async {
+    appTest('PageView horizontal swipe transitions months smoothly', (tester) async {
+      await pumpApp(tester, seededBackend(), location: '/home');
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+      await settle(tester);
+
+      final pager = find.byKey(const Key('homeCalendar.monthPager'));
+      expect(pager, findsOneWidget);
+      await tester.drag(pager, const Offset(-320, 0));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+    });
+
+    appTest('empty calendar state on Home offers Generate button opening CalendarGeneratorScreen', (tester) async {
       final b = seededBackend()..json('GET', '$sm/content-calendar', {'calendars': []});
-      await pumpApp(tester, b, location: '/planner');
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Generate calendar'));
+      await pumpApp(tester, b, location: '/home');
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+      await settle(tester);
+
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'Generate'));
+      await settle(tester);
+      expect(find.byType(CalendarGeneratorScreen), findsOneWidget);
+    });
+
+    appTest('generator includes Text posts per day stepper alongside Reels and Carousels', (tester) async {
+      final b = seededBackend();
+      await pumpApp(tester, b, location: '/planner/new');
       await settle(tester);
       expect(find.byType(CalendarGeneratorScreen), findsOneWidget);
       expect(find.text('Reels per day:'), findsOneWidget);
@@ -74,20 +191,11 @@ void main() {
       expect(find.text('3 / day'), findsOneWidget);
     });
 
-    appTest('empty planner offers "Generate calendar"', (tester) async {
-      final b = seededBackend()..json('GET', '$sm/content-calendar', {'calendars': []});
+    appTest('legacy /planner redirects to Home unified calendar', (tester) async {
+      final b = seededBackend();
       await pumpApp(tester, b, location: '/planner');
-      expect(find.text('No content calendars yet'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Generate calendar'));
       await settle(tester);
-      expect(find.byType(CalendarGeneratorScreen), findsOneWidget);
-    });
-
-    appTest('planner error offers retry', (tester) async {
-      final b = seededBackend()..on('GET', '$sm/content-calendar', (_) => FakeResponse.json({'error': 'LLM quota exceeded'}, status: 500));
-      await pumpApp(tester, b, location: '/planner');
-      expect(find.text('LLM quota exceeded'), findsOneWidget);
-      expect(find.text('Try again'), findsOneWidget);
+      expect(find.byType(StudioDashboardScreen), findsOneWidget);
     });
 
     appTest('piece status change PUTs to the piece', (tester) async {

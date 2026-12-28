@@ -140,6 +140,11 @@ class VaultItem {
     this.localPath,
     this.r2Key,
     this.r2Url,
+    this.hlsMasterKey,
+    this.hlsMasterUrl,
+    this.thumbnailKey,
+    this.thumbnailUrl,
+    this.mediaMetadata,
     this.mimeType,
     this.compressionStatus = 'none',
     this.compressionError,
@@ -164,6 +169,11 @@ class VaultItem {
   final String? localPath;
   final String? r2Key;
   final String? r2Url;
+  final String? hlsMasterKey;
+  final String? hlsMasterUrl;
+  final String? thumbnailKey;
+  final String? thumbnailUrl;
+  final Map<String, dynamic>? mediaMetadata;
   final String? mimeType;
   final String compressionStatus;
   final String? compressionError;
@@ -182,8 +192,60 @@ class VaultItem {
   final DateTime updatedAt;
 
   bool get isUploading => compressionStatus == 'uploading';
-  bool get isCompressing => compressionStatus == 'queued' || compressionStatus == 'compressing';
-  bool get isCloudReady => r2Key != null && r2Key!.isNotEmpty && r2Url != null && r2Url!.isNotEmpty && !isUploading;
+  bool get isCompressing =>
+      compressionStatus == 'queued' ||
+      compressionStatus == 'processing' ||
+      compressionStatus == 'compressing';
+  bool get isFailed => compressionStatus == 'failed';
+  bool get isCloudReady =>
+      compressionStatus == 'ready' &&
+      ((hlsMasterUrl != null && hlsMasterUrl!.isNotEmpty) ||
+          (r2Key != null && r2Key!.isNotEmpty && r2Url != null && r2Url!.isNotEmpty));
+
+  /// Strict workspace gate: non-note files cannot be used in Studio, Composer, or Calendar
+  /// until upload & server compression/HLS packaging reach `ready`.
+  bool get isProcessedReady {
+    if (type == VaultItemType.note) return true;
+    if (isUploading || isCompressing || isFailed) return false;
+    if (compressionStatus == 'ready') return true;
+    // Un-uploaded offline local-only draft
+    if (compressionStatus == 'none' &&
+        (r2Key == null || r2Key!.isEmpty) &&
+        localPath != null &&
+        localPath!.isNotEmpty) {
+      return true;
+    }
+    return false;
+  }
+
+  String? get preferredPlaybackUrl =>
+      (hlsMasterUrl != null && hlsMasterUrl!.isNotEmpty) ? hlsMasterUrl : r2Url;
+
+  int get effectiveFinalSizeBytes =>
+      compressedSizeBytes > 0 ? compressedSizeBytes : fileSizeBytes;
+
+  int get savingsPercent {
+    final finalSize = effectiveFinalSizeBytes;
+    if (rawSizeBytes > 0 && finalSize > 0 && finalSize < rawSizeBytes) {
+      return (((rawSizeBytes - finalSize) / rawSizeBytes) * 100).round().clamp(1, 99);
+    }
+    return 0;
+  }
+
+  String get formatBadgeLabel {
+    final fmt = mediaMetadata?['format']?.toString();
+    if (fmt == 'hls_fmp4') {
+      final vars = (mediaMetadata?['variants'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      if (vars.isNotEmpty) return 'HLS ${vars.join(' + ')}';
+      return 'HLS 1080p + 360p';
+    }
+    if (mimeType == 'image/webp') return 'WebP';
+    if (mimeType == 'audio/mp4') return 'M4A AAC';
+    if (type == VaultItemType.video) return 'MP4';
+    if (type == VaultItemType.audio) return 'Audio';
+    if (type == VaultItemType.image) return 'Image';
+    return 'File';
+  }
 
   static String formatBytes(int bytes) {
     if (bytes <= 0) return '';
@@ -221,6 +283,11 @@ class VaultItem {
     String? localPath,
     String? r2Key,
     String? r2Url,
+    String? hlsMasterKey,
+    String? hlsMasterUrl,
+    String? thumbnailKey,
+    String? thumbnailUrl,
+    Map<String, dynamic>? mediaMetadata,
     String? mimeType,
     String? compressionStatus,
     String? compressionError,
@@ -242,6 +309,11 @@ class VaultItem {
         localPath: localPath ?? this.localPath,
         r2Key: r2Key ?? this.r2Key,
         r2Url: r2Url ?? this.r2Url,
+        hlsMasterKey: hlsMasterKey ?? this.hlsMasterKey,
+        hlsMasterUrl: hlsMasterUrl ?? this.hlsMasterUrl,
+        thumbnailKey: thumbnailKey ?? this.thumbnailKey,
+        thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
+        mediaMetadata: mediaMetadata ?? this.mediaMetadata,
         mimeType: mimeType ?? this.mimeType,
         compressionStatus: compressionStatus ?? this.compressionStatus,
         compressionError: compressionError ?? this.compressionError,
@@ -266,6 +338,11 @@ class VaultItem {
         'localPath': localPath,
         'r2Key': r2Key,
         'r2Url': r2Url,
+        'hlsMasterKey': hlsMasterKey,
+        'hlsMasterUrl': hlsMasterUrl,
+        'thumbnailKey': thumbnailKey,
+        'thumbnailUrl': thumbnailUrl,
+        'mediaMetadata': mediaMetadata,
         'mimeType': mimeType,
         'compressionStatus': compressionStatus,
         'compressionError': compressionError,
@@ -290,6 +367,13 @@ class VaultItem {
         localPath: jStr(j['localPath']),
         r2Key: jStr(j['r2Key']),
         r2Url: jStr(j['r2Url']),
+        hlsMasterKey: jStr(j['hlsMasterKey']),
+        hlsMasterUrl: jStr(j['hlsMasterUrl']),
+        thumbnailKey: jStr(j['thumbnailKey']),
+        thumbnailUrl: jStr(j['thumbnailUrl']),
+        mediaMetadata: j['mediaMetadata'] is Map
+            ? Map<String, dynamic>.from(j['mediaMetadata'] as Map)
+            : null,
         mimeType: jStr(j['mimeType']),
         compressionStatus: jStr(j['compressionStatus']) ?? 'none',
         compressionError: jStr(j['compressionError']),

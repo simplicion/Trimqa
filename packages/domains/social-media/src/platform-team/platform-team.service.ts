@@ -15,7 +15,9 @@
 import { prisma } from '@workspace/db';
 import {
     AutopilotLLM, DraftFormat, DRAFT_FORMATS, UsageMeter, buildBrandContext, createCompanyAutopilotLLM,
-    runDiscoverIdeasAgent, runHookImproveAgent, runPlatformDraftAgent, runRepurposeAgent,
+    runCaptionImproveAgent, runDiscoverIdeasAgent, runHookImproveAgent, runHumanizeRewriteAgent,
+    runPlatformDraftAgent, runPostNextMovesAgent, runProfileImproveAgent, runReactionImproveAgent,
+    runRepurposeAgent, runScriptImproveAgent,
 } from '@workspace/ai/content/autopilot';
 import { createTrendWorkerClientFromEnv } from '@workspace/ai/research';
 import { CHECK_KINDS, CheckKind, simulateReaction } from '@workspace/ai/content/check';
@@ -26,6 +28,7 @@ import {
     PlatformProfileInput, SwipeClassifier, TextHumanizer, auditPlatformProfile, splitIntoThread, toCraftPlatform,
 } from '@workspace/ai/content/craft';
 import { defaultLoadBrand } from '../autopilot-calendar.service';
+import { fetchLatestIdentityNews } from '../research/identity-news';
 import { SAFE_ACCOUNT_SELECT, SocialDomainError, requireUserId } from '../tenant-scope';
 import { TriageInput, triageComment, triageComments } from './comment-triage';
 import { computeRadarBenchmarks, getRadar, scanRadar, setRadarHandles } from './competitor-radar';
@@ -117,8 +120,19 @@ export class PlatformTeamService {
     humanize(body: any) {
         const text = str(body?.text, 'text');
         const before = TextHumanizer.detect(text);
+        const slopMatches = TextHumanizer.findSlop(text);
         const cleaned = TextHumanizer.humanize(text);
-        return { cleaned, before, after: TextHumanizer.detect(cleaned.cleanedText) };
+        const after = TextHumanizer.detect(cleaned.cleanedText);
+        return {
+            cleaned,
+            before,
+            after,
+            slopMatches,
+            naturalnessBefore: before.overallScore,
+            naturalnessAfter: after.overallScore,
+            burstiness: after.burstiness,
+            monotoneWarning: after.burstiness?.monotoneWarning ?? false,
+        };
     }
 
     auditProfile(platform: CraftPlatform, body: any) {
@@ -221,15 +235,29 @@ export class PlatformTeamService {
     async draft(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
         const userId = requireUserId(params.userId);
         const format: DraftFormat = DRAFT_FORMATS.includes(params.body?.format) ? params.body.format : 'video';
+        const idea = str(params.body?.idea, 'idea', 4000);
         const brand = await this.brandFor(params.projectId, userId);
+
+        let newsContextPrompt = '';
+        let newsSources: Array<{ title: string; url: string; snippet: string }> = [];
+        if (params.body?.useLatestNews !== false && params.projectId) {
+            const voiceProfile = await this.deps.loadBrand(params.projectId, userId).catch(() => ({ profile: null }));
+            const project = await this.deps.db.project.findFirst({ where: { id: params.projectId, userId }, select: { id: true, name: true, description: true } });
+            const live = await fetchLatestIdentityNews({ project, voice: voiceProfile?.profile, topic: idea, maxResults: 4 });
+            if (live.newsItems.length) {
+                newsContextPrompt = `\n\nTIMELY WORLD/NICHE NEWS CONTEXT (reference accurate details if relevant):\n${live.promptBlock}`;
+                newsSources = live.newsItems.map((n) => ({ title: n.title, url: n.url, snippet: n.snippet }));
+            }
+        }
+
         const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
         const draft = await runPlatformDraftAgent({
             llm,
             platform,
             format,
-            idea: str(params.body?.idea, 'idea', 4000),
-            brandContext: brand.promptContext,
+            idea,
+            brandContext: `${brand.promptContext}${newsContextPrompt}`,
             forbiddenWords: brand.forbiddenWords,
             targetSeconds: Number(params.body?.targetSeconds) || undefined,
             durationMinutes: Number(params.body?.durationMinutes) || undefined,
@@ -241,18 +269,20 @@ export class PlatformTeamService {
             keywords: Array.isArray(params.body?.keywords) ? params.body.keywords.filter((k: unknown) => typeof k === 'string').slice(0, 8) : undefined,
             meter,
         });
-        return { draft, usage: meter.totals() };
+        return { draft, newsSources, usage: meter.totals() };
     }
 
     async improveHook(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
         const userId = requireUserId(params.userId);
+        const hook = str(params.body?.hook, 'hook', 400);
+        if (hook.trim().length < 3) throw bad('Type a hook to improve first');
         const brand = await this.brandFor(params.projectId, userId);
         const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
         const result = await runHookImproveAgent({
             llm,
             platform,
-            hook: str(params.body?.hook, 'hook', 400),
+            hook,
             spoken: params.body?.spoken !== false,
             brandContext: brand.promptContext,
             meter,
@@ -260,32 +290,187 @@ export class PlatformTeamService {
         return { ...result, usage: meter.totals() };
     }
 
+    async improveCopy(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const caption = str(params.body?.caption ?? params.body?.text, 'caption', 70000);
+        if (caption.trim().length < 10) throw bad('Paste at least a short caption to improve');
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
+        const meter = new UsageMeter();
+        const keywords = Array.isArray(params.body?.keywords)
+            ? params.body.keywords.filter((k: unknown) => typeof k === 'string').slice(0, 8)
+            : undefined;
+        const result = await runCaptionImproveAgent({
+            llm,
+            platform,
+            caption,
+            keywords,
+            brandContext: brand.promptContext,
+            meter,
+        });
+        return { ...result, usage: meter.totals() };
+    }
+
+    async improveScript(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const script = str(params.body?.script, 'script', 25000);
+        if (script.trim().length < 15) throw bad('Paste at least 2 spoken lines to improve');
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
+        const meter = new UsageMeter();
+        const target = Number(params.body?.targetSeconds);
+        const result = await runScriptImproveAgent({
+            llm,
+            platform,
+            script,
+            targetSeconds: Number.isFinite(target) && target > 0 ? target : undefined,
+            brandContext: brand.promptContext,
+            meter,
+        });
+        return { ...result, usage: meter.totals() };
+    }
+
+    async rewriteHumanize(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const text = str(params.body?.text, 'text', 25000);
+        if (text.trim().length < 15) throw bad('Paste at least a sentence or two to humanize');
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
+        const meter = new UsageMeter();
+        const result = await runHumanizeRewriteAgent({
+            llm,
+            platform,
+            text,
+            tone: typeof params.body?.tone === 'string' ? params.body.tone.slice(0, 120) : undefined,
+            brandContext: brand.promptContext,
+            meter,
+        });
+        return { ...result, usage: meter.totals() };
+    }
+
+    async improveReaction(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const kind = (CHECK_KINDS as readonly string[]).includes(params.body?.kind) ? (params.body.kind as CheckKind) : null;
+        if (!kind) throw bad('"kind" must be hook, caption or script');
+        const text = str(params.body?.text, 'text', kind === 'hook' ? 400 : 8000);
+        if (text.trim().length < 4) throw bad('Enter text to improve first');
+        const brand = await this.brandFor(params.projectId, userId);
+        let audience = '';
+        if (params.projectId) audience = String((await this.deps.loadBrand(params.projectId, userId)).profile?.targetAudience || '');
+        const llm = await this.deps.createLLM(userId);
+        const history = params.projectId
+            ? (await loadOwnPostOutcomes(this.deps.db, { userId, projectId: params.projectId }).catch(() => [])).map((o) => ({ hook: o.hook, format: o.format, multiple: o.multiple }))
+            : [];
+        const confusions = Array.isArray(params.body?.confusions)
+            ? params.body.confusions.filter((c: unknown) => typeof c === 'string').slice(0, 5)
+            : undefined;
+        const meter = new UsageMeter();
+        const result = await runReactionImproveAgent({
+            llm,
+            platform,
+            kind,
+            text,
+            brand: { promptContext: brand.promptContext, audience },
+            history,
+            format: typeof params.body?.format === 'string' ? params.body.format : undefined,
+            confusions,
+            meter,
+        });
+        return { ...result, usage: meter.totals() };
+    }
+
+    async improveProfile(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const input = (params.body || {}) as PlatformProfileInput;
+        const handle = str(input.handle, 'handle', 200);
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
+        const meter = new UsageMeter();
+        const result = await runProfileImproveAgent({
+            llm,
+            platform,
+            profile: { ...input, handle },
+            brandContext: brand.promptContext,
+            meter,
+        });
+        return { ...result, usage: meter.totals() };
+    }
+
+    async postAuditNextMoves(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
+        const userId = requireUserId(params.userId);
+        const audit = this.auditPost(platform, params.body);
+        const brand = await this.brandFor(params.projectId, userId);
+        const llm = await this.deps.createLLM(userId);
+        const meter = new UsageMeter();
+        const b = params.body || {};
+        const metricsSummary = [
+            `views=${audit.views}`,
+            audit.outlierMultiple !== null ? `outlierMultiple=${audit.outlierMultiple}x` : null,
+            audit.sharesPer1k !== null ? `sharesPer1k=${audit.sharesPer1k}` : null,
+            audit.savesPer1k !== null ? `savesPer1k=${audit.savesPer1k}` : null,
+            b.holdAt3sPercent !== undefined && b.holdAt3sPercent !== '' ? `holdAt3s=${b.holdAt3sPercent}%` : null,
+            b.nonFollowerReachPercent !== undefined && b.nonFollowerReachPercent !== '' ? `nonFollowerReach=${b.nonFollowerReachPercent}%` : null,
+        ].filter(Boolean).join(', ');
+        const nextMoves = await runPostNextMovesAgent({
+            llm,
+            platform,
+            metricsSummary,
+            findings: audit.findings,
+            topic: typeof b.topic === 'string' ? b.topic.slice(0, 200) : undefined,
+            hook: typeof b.hook === 'string' ? b.hook.slice(0, 300) : undefined,
+            caption: typeof b.caption === 'string' ? b.caption.slice(0, 1000) : undefined,
+            brandContext: brand.promptContext,
+            meter,
+        });
+        return { audit, nextMoves, usage: meter.totals() };
+    }
+
     async discoverIdeas(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
         const userId = requireUserId(params.userId);
-        const input = str(params.body?.input ?? params.body?.text, 'input', 30000);
+        const rawInput = str(params.body?.input ?? params.body?.text, 'input', 30000);
+        const isAutonomousNews = rawInput.trim() === '__AUTONOMOUS_IDENTITY_NEWS__' || params.body?.autonomous === true;
         const brand = await this.brandFor(params.projectId, userId);
 
         let webResults: Array<{ title: string; url: string; snippet: string }> = [];
+        const voiceProfile = params.projectId
+            ? await this.deps.loadBrand(params.projectId, userId).catch(() => ({ profile: null }))
+            : { profile: null };
+        const project = params.projectId
+            ? await this.deps.db.project.findFirst({ where: { id: params.projectId, userId }, select: { id: true, name: true, description: true } })
+            : null;
+
         const worker = createTrendWorkerClientFromEnv();
         if (worker) {
             try {
-                const query = input.replace(/\s+/g, ' ').trim().slice(0, 140);
-                const searchRes = await worker.search({ queries: [query], days: 30, maxResults: 6 });
-                webResults = (searchRes?.results || []).map((r) => ({
-                    title: r.title,
-                    url: r.url,
-                    snippet: r.snippet,
+                const live = await fetchLatestIdentityNews(
+                    {
+                        project,
+                        voice: voiceProfile?.profile,
+                        topic: isAutonomousNews ? undefined : rawInput.replace(/\s+/g, ' ').trim().slice(0, 140),
+                        days: 14,
+                        maxResults: 6,
+                    },
+                    worker,
+                );
+                webResults = live.newsItems.map((n) => ({
+                    title: n.title,
+                    url: n.url,
+                    snippet: n.snippet,
                 }));
             } catch {
                 // Continue gracefully with input text if search worker is unavailable
             }
         }
 
+        const effectiveInput = isAutonomousNews
+            ? `Research and propose timely, high-value content ideas from the latest industry news and Brand Identity for ${project?.name || 'this brand'}.`
+            : rawInput;
+
         const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
         const result = await runDiscoverIdeasAgent({
             llm,
-            input,
+            input: effectiveInput,
             webResults,
             brandContext: brand.promptContext,
             meter,

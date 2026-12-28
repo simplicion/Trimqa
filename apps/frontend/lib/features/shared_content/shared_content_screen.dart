@@ -16,6 +16,7 @@ import '../../core/services/install_referrer_service.dart';
 import '../../core/share/share_intake_service.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../projects/project_provider.dart';
@@ -293,45 +294,55 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                       ),
                       child: Row(
                         children: [
-                          TextButton(
-                            key: const Key('shared.selectAllBtn'),
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            ),
-                            onPressed: _deleting
-                                ? null
-                                : () => setState(() {
-                                      if (allSelected) {
-                                        _selectedIds.removeAll(selectableIds);
-                                      } else {
-                                        _selectedIds.addAll(selectableIds);
-                                      }
-                                    }),
-                            child: Text(
-                              allSelected ? 'Deselect' : 'All (${selectableIds.length})',
-                              maxLines: 1,
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          Expanded(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  TextButton(
+                                    key: const Key('shared.selectAllBtn'),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                    ),
+                                    onPressed: _deleting
+                                        ? null
+                                        : () => setState(() {
+                                              if (allSelected) {
+                                                _selectedIds.removeAll(selectableIds);
+                                              } else {
+                                                _selectedIds.addAll(selectableIds);
+                                              }
+                                            }),
+                                    child: Text(
+                                      allSelected ? 'Deselect' : 'All (${selectableIds.length})',
+                                      maxLines: 1,
+                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                    ),
+                                    onPressed: _deleting
+                                        ? null
+                                        : () => setState(() {
+                                              _selectMode = false;
+                                              _selectedIds.clear();
+                                            }),
+                                    child: const Text('Cancel', style: TextStyle(fontSize: 12.5)),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            ),
-                            onPressed: _deleting
-                                ? null
-                                : () => setState(() {
-                                      _selectMode = false;
-                                      _selectedIds.clear();
-                                    }),
-                            child: const Text('Cancel', style: TextStyle(fontSize: 12.5)),
-                          ),
-                          const Spacer(),
+                          const SizedBox(width: 6),
                           FilledButton.icon(
                             key: const Key('shared.bulkDeleteBtn'),
                             onPressed: (_selectedIds.isEmpty || _deleting)
@@ -577,6 +588,16 @@ class _SharedItemCard extends StatelessWidget {
                         _Tag(label: statusLabel, color: statusColor),
                       ],
                     ),
+                    AuditMicroLine(
+                      padding: const EdgeInsets.only(top: 5),
+                      fontSize: 9.5,
+                      text: buildAuditSummary(
+                        createdAt: item.createdAt,
+                        updatedAt: item.updatedAt,
+                        createdVerb: 'Saved',
+                        updatedVerb: 'Updated',
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -797,8 +818,24 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
               Row(
                 children: [
                   Expanded(
-                    child: Text(out.title ?? 'Repurposed Script',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(out.title ?? 'Repurposed Script',
+                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                        AuditMicroLine(
+                          showIcon: false,
+                          padding: const EdgeInsets.only(top: 2),
+                          fontSize: 10,
+                          text: buildAuditSummary(
+                            createdAt: out.createdAt ?? out.updatedAt,
+                            updatedAt: out.updatedAt,
+                            createdVerb: 'Generated',
+                            updatedVerb: 'Updated',
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   AiCommandEditBar(
                     projectId: _item.projectId,
@@ -1102,6 +1139,16 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                 const SizedBox(height: 4),
                 Text('${slides.length} slides · 1080×1350 (4:5 JPEG)',
                     style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                AuditMicroLine(
+                  padding: const EdgeInsets.only(top: 3),
+                  fontSize: 10,
+                  text: buildAuditSummary(
+                    createdAt: out.createdAt ?? out.updatedAt,
+                    updatedAt: out.updatedAt,
+                    createdVerb: 'Generated',
+                    updatedVerb: 'Updated',
+                  ),
+                ),
                 const SizedBox(height: 12),
 
                 if (previewCount > 0) ...[
@@ -1364,6 +1411,16 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                 const SizedBox(height: 4),
                 Text('${tpl.name} · ${cards.length} choreographed scenes',
                     style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                AuditMicroLine(
+                  padding: const EdgeInsets.only(top: 3),
+                  fontSize: 10,
+                  text: buildAuditSummary(
+                    createdAt: out.createdAt ?? out.updatedAt,
+                    updatedAt: out.updatedAt,
+                    createdVerb: 'Generated',
+                    updatedVerb: 'Updated',
+                  ),
+                ),
                 const SizedBox(height: 10),
                 // 20 Pro Template horizontal picker
                 SizedBox(
@@ -1643,6 +1700,16 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
             Text(
               _item.title ?? 'Shared Content',
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+            ),
+            AuditMicroLine(
+              padding: const EdgeInsets.only(top: 4),
+              fontSize: 10,
+              text: buildAuditSummary(
+                createdAt: _item.createdAt,
+                updatedAt: _item.updatedAt,
+                createdVerb: 'Saved',
+                updatedVerb: 'Updated',
+              ),
             ),
             const SizedBox(height: 12),
 

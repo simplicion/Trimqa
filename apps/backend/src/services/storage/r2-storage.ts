@@ -5,12 +5,16 @@
  */
 import crypto from 'crypto';
 import fs from 'fs';
+import path from 'path';
+import { spawn } from 'child_process';
 import {
     AbortMultipartUploadCommand,
     CompleteMultipartUploadCommand,
     CreateMultipartUploadCommand,
     DeleteObjectCommand,
+    DeleteObjectsCommand,
     GetObjectCommand,
+    ListObjectsV2Command,
     PutObjectCommand,
     S3Client,
 } from '@aws-sdk/client-s3';
@@ -323,4 +327,217 @@ export async function getR2ObjectStream(key: string, rangeHeader?: string) {
             ...(rangeHeader ? { Range: rangeHeader } : {}),
         })
     );
+}
+
+export function mimeTypeForMediaFilename(filePathOrName: string): string {
+    const lower = path.basename(filePathOrName).toLowerCase();
+    if (lower.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl';
+    if (lower.endsWith('.m4s')) return 'video/iso.segment';
+    if (lower.endsWith('.mp4')) return 'video/mp4';
+    if (lower.endsWith('.ts')) return 'video/mp2t';
+    if (lower.endsWith('.m4a')) return 'audio/mp4';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    return 'application/octet-stream';
+}
+
+export async function listR2KeysByPrefix(
+    prefix: string,
+    opts?: { olderThanMs?: number }
+): Promise<Array<{ key: string; size: number; lastModified?: Date }>> {
+    const { client, bucket } = getR2Client();
+    const normalized = cleanKey(prefix);
+    if (!normalized) return [];
+    const results: Array<{ key: string; size: number; lastModified?: Date }> = [];
+    let continuationToken: string | undefined;
+    const cutoff = opts?.olderThanMs ? Date.now() - opts.olderThanMs : null;
+
+    do {
+        const res = await client.send(
+            new ListObjectsV2Command({
+                Bucket: bucket,
+                Prefix: normalized,
+                ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+            })
+        );
+        for (const obj of res.Contents || []) {
+            if (!obj.Key) continue;
+            if (cutoff !== null && obj.LastModified && obj.LastModified.getTime() > cutoff) continue;
+            results.push({
+                key: obj.Key,
+                size: Number(obj.Size || 0),
+                lastModified: obj.LastModified,
+            });
+        }
+        continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    return results;
+}
+
+export async function deletePrefixFromR2(prefix: string): Promise<number> {
+    const { client, bucket } = getR2Client();
+    const objects = await listR2KeysByPrefix(prefix);
+    if (!objects.length) return 0;
+
+    let deleted = 0;
+    for (let i = 0; i < objects.length; i += 1000) {
+        const batch = objects.slice(i, i + 1000).map((o) => ({ Key: o.key }));
+        await client.send(
+            new DeleteObjectsCommand({
+                Bucket: bucket,
+                Delete: { Objects: batch, Quiet: true },
+            })
+        );
+        deleted += batch.length;
+    }
+    return deleted;
+}
+
+export async function downloadR2ObjectToFile(key: string, destPath: string): Promise<void> {
+    const res = await getR2ObjectStream(key);
+    if (!res.Body) throw new Error(`Empty R2 body for key ${key}`);
+    await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+    const out = fs.createWriteStream(destPath);
+    await new Promise<void>((resolve, reject) => {
+        (res.Body as NodeJS.ReadableStream).pipe(out).on('finish', resolve).on('error', reject);
+    });
+}
+
+async function walkFilesRecursively(dir: string): Promise<string[]> {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    const files: string[] = [];
+    for (const ent of entries) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) files.push(...(await walkFilesRecursively(full)));
+        else if (ent.isFile()) files.push(full);
+    }
+    return files;
+}
+
+export async function uploadDirectoryToR2Prefix(
+    localDir: string,
+    r2Prefix: string,
+    concurrency = 8
+): Promise<{ uploadedCount: number; totalBytes: number; uploadedKeys: string[] }> {
+    const { client, bucket } = getR2Client();
+    const cleanPrefix = cleanKey(r2Prefix).replace(/\/+$/, '');
+    const files = await walkFilesRecursively(localDir);
+    const uploadedKeys: string[] = [];
+    let totalBytes = 0;
+    let cursor = 0;
+
+    const workers = Array.from({ length: Math.max(1, Math.min(concurrency, files.length)) }, async () => {
+        while (cursor < files.length) {
+            const idx = cursor++;
+            const file = files[idx];
+            const rel = path.relative(localDir, file).split(path.sep).join('/');
+            const key = `${cleanPrefix}/${rel}`;
+            const stat = await fs.promises.stat(file);
+            const contentType = mimeTypeForMediaFilename(file);
+            const cacheControl = file.endsWith('.m3u8')
+                ? 'public, max-age=300'
+                : 'public, max-age=31536000, immutable';
+
+            await client.send(
+                new PutObjectCommand({
+                    Bucket: bucket,
+                    Key: key,
+                    Body: await fs.promises.readFile(file),
+                    ContentType: contentType,
+                    CacheControl: cacheControl,
+                })
+            );
+            totalBytes += stat.size;
+            uploadedKeys.push(key);
+        }
+    });
+
+    await Promise.all(workers);
+    return { uploadedCount: uploadedKeys.length, totalBytes, uploadedKeys };
+}
+
+/**
+ * Downloads fMP4 HLS segments (`init.mp4` + `seg_*.m4s`) concurrently for a variant (e.g. `1080p`,
+ * falling back to `360p`) and remuxes via `ffmpeg -c copy -movflags +faststart` into one MP4.
+ */
+export async function materializeHlsToMp4(
+    hlsMasterKeyOrUrl: string,
+    destMp4Path: string,
+    preferredVariants: string[] = ['1080p', '360p']
+): Promise<string> {
+    let key = String(hlsMasterKeyOrUrl || '').trim();
+    const base = publicBaseUrl();
+    if (base && key.startsWith(`${base}/`)) key = key.slice(base.length + 1);
+    key = cleanKey(key);
+    const basePrefix = key.endsWith('/master.m3u8')
+        ? key.slice(0, -'/master.m3u8'.length)
+        : path.posix.dirname(key);
+
+    let chosenObjects: Array<{ key: string }> = [];
+    for (const variant of preferredVariants) {
+        const objs = await listR2KeysByPrefix(`${basePrefix}/${variant}/`);
+        const segs = objs.filter((o) => o.key.endsWith('.m4s') || o.key.endsWith('init.mp4'));
+        if (segs.length > 0) {
+            chosenObjects = segs;
+            break;
+        }
+    }
+    if (!chosenObjects.length) {
+        throw new Error(`No HLS fMP4 segments found under ${basePrefix}`);
+    }
+
+    const workDir = `${destMp4Path}.hls_tmp_${Date.now()}`;
+    await fs.promises.mkdir(workDir, { recursive: true });
+    try {
+        const sorted = [...chosenObjects].sort((a, b) => {
+            const aInit = a.key.endsWith('init.mp4') ? 0 : 1;
+            const bInit = b.key.endsWith('init.mp4') ? 0 : 1;
+            if (aInit !== bInit) return aInit - bInit;
+            return a.key.localeCompare(b.key);
+        });
+
+        const localParts: string[] = new Array(sorted.length);
+        let cursor = 0;
+        await Promise.all(
+            Array.from({ length: Math.min(8, sorted.length) }, async () => {
+                while (cursor < sorted.length) {
+                    const idx = cursor++;
+                    const obj = sorted[idx];
+                    const localPart = path.join(workDir, `${String(idx).padStart(5, '0')}_${path.basename(obj.key)}`);
+                    await downloadR2ObjectToFile(obj.key, localPart);
+                    localParts[idx] = localPart;
+                }
+            })
+        );
+
+        const concatPath = path.join(workDir, 'combined.mp4');
+        const ws = fs.createWriteStream(concatPath);
+        for (const p of localParts) {
+            const buf = await fs.promises.readFile(p);
+            ws.write(buf);
+        }
+        await new Promise<void>((resolve, reject) => {
+            ws.on('finish', resolve).on('error', reject);
+            ws.end();
+        });
+
+        await fs.promises.mkdir(path.dirname(destMp4Path), { recursive: true });
+        await new Promise<void>((resolve, reject) => {
+            const proc = spawn('ffmpeg', ['-y', '-i', concatPath, '-c', 'copy', '-movflags', '+faststart', destMp4Path], {
+                stdio: ['ignore', 'ignore', 'pipe'],
+            });
+            let stderr = '';
+            proc.stderr?.on('data', (d) => (stderr = (stderr + d.toString()).slice(-800)));
+            proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg remux failed: ${stderr}`))));
+            proc.on('error', reject);
+        });
+
+        return destMp4Path;
+    } finally {
+        await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
 }

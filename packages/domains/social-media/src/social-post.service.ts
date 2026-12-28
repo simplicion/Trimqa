@@ -8,6 +8,7 @@ import { SmartTimezoneScheduler, ScheduleCollisionCheckResult } from './smart-ti
 import { PlatformMediaGuard, MediaValidationResult } from './media-platform-guard';
 import { getProjectBrandConsciousness } from './brand-consciousness';
 import { findDuplicateCaptions, hasSubstantiveChange, parseScheduledFor, sanitizePostUpdate } from './post-guards';
+import { StudioLibraryService } from './studio-library.service';
 
 export interface PostVariantInput {
     platform: 'instagram' | 'facebook' | 'linkedin' | 'youtube' | string;
@@ -45,6 +46,13 @@ export class SocialPostService {
         if (data.projectId) {
             await assertProjectActiveForBilling(prisma, userId, data.projectId);
         }
+        const attachedRefs: Array<string | null | undefined> = [
+            data.finalVideoUrl,
+            ...(data.mediaUrls || []),
+            ...(data.rawMediaUrls || []),
+            ...((data.variants || []).flatMap((v) => v.customMediaUrls || [])),
+        ];
+        await StudioLibraryService.assertLibraryAssetsReady(userId, attachedRefs);
         const scheduledFor = parseScheduledFor(data.scheduledFor);
 
         const post = await (prisma as any).socialPost.create({
@@ -181,6 +189,12 @@ export class SocialPostService {
 
         const existingVariants: any[] = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
         const incomingVariants = Array.isArray(data.variants) ? data.variants : undefined;
+        await StudioLibraryService.assertLibraryAssetsReady(userId, [
+            updatePayload.finalVideoUrl,
+            ...((updatePayload.mediaUrls as string[] | undefined) || []),
+            ...((updatePayload.rawMediaUrls as string[] | undefined) || []),
+            ...((incomingVariants || []).flatMap((v) => v.customMediaUrls || [])),
+        ]);
 
         let versionBumped = false;
         let newVersion = existing.versionNumber || 1;
@@ -379,6 +393,16 @@ export class SocialPostService {
 
         if (post.mediaType === 'video' && !post.finalVideoUrl && (!post.mediaUrls || post.mediaUrls.length === 0)) {
             issues.push('Video posts require a rendered deliverable URL.');
+        }
+
+        try {
+            await StudioLibraryService.assertLibraryAssetsReady(post.userId, [
+                post.finalVideoUrl,
+                ...(Array.isArray(post.mediaUrls) ? post.mediaUrls : []),
+                ...((post.variants || []).flatMap((v: any) => (Array.isArray(v.customMediaUrls) ? v.customMediaUrls : []))),
+            ]);
+        } catch (err: any) {
+            issues.push(err?.message || 'Attached media is still processing in Library.');
         }
 
         if (!post.socialAccountId && (!post.variants || post.variants.length === 0)) {

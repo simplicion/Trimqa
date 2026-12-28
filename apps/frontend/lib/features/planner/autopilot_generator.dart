@@ -727,15 +727,15 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
           children: [
             FilledButton.tonalIcon(
               onPressed: () {
-                context.go('/planner');
-                showInfo(context, 'Calendar generation is running in the background. Check Calendar or Live Tasks for progress.');
+                context.go('/home');
+                showInfo(context, 'Calendar generation is running in the background. Check Home Content Calendar or Live Tasks for progress.');
               },
               icon: const Icon(Icons.arrow_downward_rounded, size: 16),
               label: const Text('Run in background'),
             ),
             TextButton(
-              onPressed: () => context.go('/planner'),
-              child: const Text('Back to Calendar'),
+              onPressed: () => context.go('/home'),
+              child: const Text('Back to Home'),
             ),
           ],
         ),

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
@@ -175,7 +176,9 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
       return it.folderId == _currentFolderId || (_currentFolderId == null && q.isEmpty && it.folderId == null);
     }).toList();
 
-    final selectedItems = allItems.where((i) => _selectedIds.contains(i.id)).toList();
+    final selectedItems = allItems
+        .where((i) => _selectedIds.contains(i.id) && i.isProcessedReady)
+        .toList();
 
     return Material(
       color: bg,
@@ -372,55 +375,100 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                       for (final item in visibleItems)
                         Builder(
                           builder: (_) {
-                            final checked = _selectedIds.contains(item.id);
+                            final isReady = item.isProcessedReady;
+                            final checked = isReady && _selectedIds.contains(item.id);
                             final statusText = item.isUploading
                                 ? 'Uploading…'
                                 : item.isCompressing
-                                    ? 'Optimizing…'
-                                    : item.isCloudReady
-                                        ? 'Cloud Ready'
-                                        : 'On Device';
+                                    ? 'Processing…'
+                                    : item.isFailed
+                                        ? 'Failed'
+                                        : item.isCloudReady
+                                            ? 'Processed · ${item.formatBadgeLabel}'
+                                            : 'On Device';
                             return ListTile(
                               key: ValueKey('lib_pick_${item.id}'),
+                              enabled: isReady,
                               leading: Container(
                                 width: 38,
                                 height: 38,
                                 decoration: BoxDecoration(
                                   color: surface,
                                   borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: checked ? AppTheme.primary : border),
+                                  border: Border.all(
+                                    color: checked
+                                        ? AppTheme.primary
+                                        : (item.isCompressing ? AppTheme.warning.withValues(alpha: 0.5) : border),
+                                  ),
                                 ),
-                                child: Icon(_iconFor(item), color: checked ? AppTheme.primary : textSecondary, size: 19),
+                                child: item.isCompressing
+                                    ? const Padding(
+                                        padding: EdgeInsets.all(10),
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : Icon(
+                                        _iconFor(item),
+                                        color: isReady ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45),
+                                        size: 19,
+                                      ),
                               ),
                               title: Text(
                                 item.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: textPrimary),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.5,
+                                  color: isReady ? textPrimary : textSecondary,
+                                ),
                               ),
                               subtitle: Text(
                                 '${item.formattedSizeWithSavings.isNotEmpty ? item.formattedSizeWithSavings : "Note"} · $statusText',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11.5, color: textSecondary),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: item.isFailed
+                                      ? AppTheme.error
+                                      : item.isCompressing
+                                          ? AppTheme.warning
+                                          : textSecondary,
+                                ),
                               ),
-                              trailing: Icon(
-                                checked
-                                    ? (widget.multiSelect ? Icons.check_box_rounded : Icons.radio_button_checked)
-                                    : (widget.multiSelect ? Icons.check_box_outline_blank_rounded : Icons.radio_button_off),
-                                color: checked ? AppTheme.primary : textSecondary,
-                              ),
-                              onTap: () => setState(() {
-                                if (!widget.multiSelect) {
-                                  _selectedIds
-                                    ..clear()
-                                    ..add(item.id);
-                                } else if (checked) {
-                                  _selectedIds.remove(item.id);
-                                } else {
-                                  _selectedIds.add(item.id);
+                              trailing: !isReady
+                                  ? Icon(
+                                      item.isFailed ? Icons.error_outline_rounded : Icons.lock_clock_rounded,
+                                      size: 18,
+                                      color: item.isFailed ? AppTheme.error : AppTheme.warning,
+                                    )
+                                  : Icon(
+                                      checked
+                                          ? (widget.multiSelect ? Icons.check_box_rounded : Icons.radio_button_checked)
+                                          : (widget.multiSelect ? Icons.check_box_outline_blank_rounded : Icons.radio_button_off),
+                                      color: checked ? AppTheme.primary : textSecondary,
+                                    ),
+                              onTap: () {
+                                if (!isReady) {
+                                  showInfo(
+                                    context,
+                                    item.isFailed
+                                        ? (item.compressionError ?? 'This file failed processing and cannot be used.')
+                                        : 'Processing media… Please wait until processing finishes.',
+                                  );
+                                  return;
                                 }
-                              }),
+                                setState(() {
+                                  if (!widget.multiSelect) {
+                                    _selectedIds
+                                      ..clear()
+                                      ..add(item.id);
+                                  } else if (checked) {
+                                    _selectedIds.remove(item.id);
+                                  } else {
+                                    _selectedIds.add(item.id);
+                                  }
+                                });
+                              },
                             );
                           },
                         ),

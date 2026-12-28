@@ -66,6 +66,7 @@ const FILLER_TAGS = new Set([
 ]);
 
 const GREETING_RE = /^(hey|hi|hello|guys|welcome|so,?\s|happy \w+|good (morning|evening)|i'?m (excited|thrilled|happy) to)/i;
+const ENGAGEMENT_BAIT_RE = /\b(like if you agree|double tap if|tag someone who|comment below if|thoughts\s*\?|agree\s*\?)\s*$/i;
 
 /** X counts every URL as 23 characters regardless of length. */
 export function weightedLength(text: string, platform: CraftPlatform): number {
@@ -192,10 +193,18 @@ export class PlatformCopyLinter {
             else checks.push({ check: 'SEARCH_KEYWORDS', status: 'PASS', detail: 'Search keywords are inside the fold.' });
         }
 
-        // 8. Stock AI phrasing
+        // 8. Stock AI phrasing & empty engagement bait
+        const hasBait = ENGAGEMENT_BAIT_RE.test(stripped);
         checks.push(stockPhrases.length
             ? { check: 'STOCK_PHRASES', status: 'WARN', detail: `Reads machine-written: ${stockPhrases.slice(0, 5).map((p) => `"${p}"`).join(', ')}.` }
-            : { check: 'STOCK_PHRASES', status: 'PASS', detail: 'No stock AI phrasing.' });
+            : hasBait
+                ? { check: 'STOCK_PHRASES', status: 'WARN', detail: 'Ends on generic engagement bait ("Agree?" / "Thoughts?"). Ask one concrete question tied to your post.' }
+                : { check: 'STOCK_PHRASES', status: 'PASS', detail: 'No stock AI phrasing or generic bait.' });
+
+        // 9. LinkedIn readability & semantic spacing check (discourages dense walls of text)
+        if (platform === 'linkedin' && words.length > 60 && stripped.split(/\n{2,}/).length < 2) {
+            checks.push({ check: 'DWELL_READABILITY', status: 'WARN', detail: 'Break dense text into short 1-2 line paragraphs with blank lines to lift dwell time.' });
+        }
 
         let score = 100;
         for (const c of checks) score -= c.status === 'FAIL' ? 25 : c.status === 'WARN' ? 8 : 0;

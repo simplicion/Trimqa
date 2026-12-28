@@ -83,7 +83,7 @@ class TrendLabSheet extends StatelessWidget {
           _BigCard(
             icon: Icons.badge_outlined,
             color: AppTheme.primary,
-            title: 'Generate from Brand Identity',
+            title: 'Generate from Identity',
             topicId: 'brand_identity',
             onTap: () {
               final hostCtx = Navigator.of(context, rootNavigator: true).context;

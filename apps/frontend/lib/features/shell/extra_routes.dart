@@ -15,7 +15,6 @@ import '../info/more_info_screen.dart';
 import '../library/library_screen.dart';
 import '../planner/calendar_detail_screen.dart';
 import '../planner/calendar_generator_screen.dart';
-import '../planner/planner_screen.dart';
 import '../posts/post_composer_screen.dart';
 import '../posts/post_detail_screen.dart';
 import '../projects/create_project_screen.dart';
@@ -43,9 +42,8 @@ String? _q(GoRouterState s, String k) {
 
 Json _extra(GoRouterState s) => s.extra is Map ? (s.extra as Map).cast<String, dynamic>() : {};
 
-/// Bottom-nav branches after Home, in [AppShell] order: Planner, Engage, Library, Studio.
+/// Bottom-nav branches after Home, in [AppShell] order: Engage, Library, Studio.
 List<StatefulShellBranch> shellBranches() => [
-      StatefulShellBranch(routes: [GoRoute(path: '/planner', builder: (_, _) => PlannerScreen())]),
       StatefulShellBranch(routes: [
         GoRoute(
           path: '/engagement',
@@ -181,6 +179,7 @@ List<RouteBase> extraRoutes() => [
       ),
       GoRoute(path: '/posts/:id', builder: (_, s) => PostDetailScreen(postId: s.pathParameters['id']!)),
       GoRoute(path: '/posts/:id/edit', builder: (_, s) => PostComposerScreen(postId: s.pathParameters['id']!)),
+      GoRoute(path: '/planner', redirect: (_, _) => '/home'),
       GoRoute(
         path: '/planner/new',
         builder: (_, s) => CalendarGeneratorScreen(extendFrom: s.extra is ContentCalendar ? s.extra as ContentCalendar : null),
@@ -228,7 +227,13 @@ List<RouteBase> extraRoutes() => [
           return const Scaffold(body: Center(child: Text('Script piece not found')));
         },
       ),
-      GoRoute(path: '/planner/:id', builder: (_, s) => CalendarDetailScreen(calendarId: s.pathParameters['id']!)),
+      GoRoute(
+        path: '/planner/:id',
+        builder: (_, s) => CalendarDetailScreen(
+          calendarId: s.pathParameters['id']!,
+          initialPieceId: _q(s, 'pieceId'),
+        ),
+      ),
       GoRoute(path: '/inbox/:id', builder: (_, s) => ConversationScreen(conversationId: s.pathParameters['id']!)),
       GoRoute(
         path: '/camera',

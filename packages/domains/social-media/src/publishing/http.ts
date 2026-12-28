@@ -173,6 +173,7 @@ export async function downloadMedia(platform: string, url: string, maxBytes?: nu
 
 export function guessMime(url: string): string {
     const u = url.toLowerCase().split('?')[0];
+    if (u.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl';
     if (u.endsWith('.mp4') || u.endsWith('.m4v')) return 'video/mp4';
     if (u.endsWith('.mov')) return 'video/quicktime';
     if (u.endsWith('.webm')) return 'video/webm';
@@ -183,7 +184,7 @@ export function guessMime(url: string): string {
     return 'image/jpeg';
 }
 
-export const isVideoUrl = (url: string) => /\.(mp4|m4v|mov|webm)(\?|$)/i.test(url);
+export const isVideoUrl = (url: string) => /\.(mp4|m4v|mov|webm|m3u8)(\?|$)/i.test(url);
 export const isPdfUrl = (url: string) => /\.pdf(\?|$)/i.test(url);
 
 /** Poll `fn` until it returns a non-undefined value, sleeping `intervalMs` between attempts. */

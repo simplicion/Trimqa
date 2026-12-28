@@ -95,6 +95,41 @@ module.exports = {
           },
         }]
       : []),
+    // Dedicated always-on media processor & dual-tier HLS worker (Redis-triggered < 200ms).
+    ...(fs.existsSync(path.join(__dirname, 'apps/backend/src/workers/media-worker.ts'))
+      ? [{
+          name: '180socialstudio-media-worker',
+          script: 'node_modules/.bin/tsx',
+          args: 'apps/backend/src/workers/media-worker.ts',
+          cwd: __dirname,
+          exec_mode: 'fork',
+          instances: 1,
+          autorestart: true,
+          watch: false,
+          max_memory_restart: '900M',
+          env: {
+            NODE_ENV: 'production',
+            MEDIA_WORKER_CONCURRENCY: be.MEDIA_WORKER_CONCURRENCY || '1',
+            ...pick(
+              'DATABASE_URL',
+              'REDIS_URL',
+              'STORAGE_PROVIDER',
+              'FFMPEG_PATH',
+              'R2_ENDPOINT',
+              'R2_BUCKET_NAME',
+              'R2_ACCESS_KEY',
+              'R2_SECRET_KEY',
+              'R2_PUBLIC_URL',
+              'REELS_CDN_URL',
+              'CLOUDFLARE_R2_ENDPOINT',
+              'CLOUDFLARE_R2_BUCKET_NAME',
+              'CLOUDFLARE_R2_ACCESS_KEY_ID',
+              'CLOUDFLARE_R2_SECRET_ACCESS_KEY',
+              'CLOUDFLARE_R2_PUBLIC_URL',
+            ),
+          },
+        }]
+      : []),
     // Isolated 2D animation video render worker (enabled when VIDEO_AGENT_VAULT_KEY is set on the host).
     ...(be.VIDEO_AGENT_VAULT_KEY && fs.existsSync(path.join(__dirname, 'services/render-worker/src/index.ts'))
       ? [{

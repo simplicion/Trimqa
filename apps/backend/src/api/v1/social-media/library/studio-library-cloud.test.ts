@@ -4,12 +4,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { setPublishingDb } from '../../../../../../../packages/domains/social-media/src/publishing/http';
 import {
     LIBRARY_QUOTA_BYTES,
+    MAX_SINGLE_LIBRARY_FILE_BYTES,
     StudioLibraryService,
 } from '../../../../../../../packages/domains/social-media/src/studio-library.service';
+import { processMediaForLibrary, probeMediaFile, runMediaCmd } from '../../../../../../../packages/domains/social-media/src/media-pipeline';
 import { validateJobInstructionsAndAssets } from '../../video-agent/video-agent-guard';
 import { processNextLibraryCompressionJob } from '../../../../../../../services/render-worker/src/library-compressor';
 import { resolveLibraryKeyForRender } from '../../../../../../../services/render-worker/src/sandbox-runner';
@@ -90,63 +93,84 @@ function createFakeLibraryDb() {
     return { db, assets, folders };
 }
 
-test('Library cloud storage enforces strict 2 GB per-account quota and frees space on delete', async () => {
+test('Library cloud storage enforces 300 MB single-file, 5-min duration & 2 GB quota caps and frees space on delete', async () => {
     const { db, assets } = createFakeLibraryDb();
     setPublishingDb(db);
     try {
         assert.equal(LIBRARY_QUOTA_BYTES, 2 * 1024 * 1024 * 1024);
+        assert.equal(MAX_SINGLE_LIBRARY_FILE_BYTES, 300 * 1024 * 1024);
 
-        // First reserve two 900 MB files -> 1.8 GB total (succeeds)
-        const r1 = await StudioLibraryService.reserveCloudUpload('u_alice', {
-            assetId: 'clip_1',
-            projectId: 'proj_1',
-            filename: 'clip_1.mp4',
-            mimeType: 'video/mp4',
-            sizeBytes: 900 * 1024 * 1024,
-        });
-        assert.equal(r1.asset.compressionStatus, 'uploading');
-
-        await StudioLibraryService.markCloudUploadComplete('u_alice', {
-            assetId: 'clip_1',
-            rawKey: r1.rawR2Key,
-            publicUrl: `https://r2.example/${r1.rawR2Key}`,
-        });
-
-        await StudioLibraryService.reserveCloudUpload('u_alice', {
-            assetId: 'clip_2',
-            projectId: 'proj_1',
-            filename: 'clip_2.mp4',
-            mimeType: 'video/mp4',
-            sizeBytes: 900 * 1024 * 1024,
-        });
-
-        // Third 500 MB upload exceeds 2 GB limit -> 413 STORAGE_QUOTA_EXCEEDED
+        // Over 300 MB -> 413 FILE_TOO_LARGE
         await assert.rejects(
             StudioLibraryService.reserveCloudUpload('u_alice', {
-                assetId: 'clip_3',
+                assetId: 'clip_oversize',
                 projectId: 'proj_1',
-                filename: 'clip_3.mp4',
+                filename: 'oversize.mp4',
                 mimeType: 'video/mp4',
-                sizeBytes: 500 * 1024 * 1024,
+                sizeBytes: 301 * 1024 * 1024,
+            }),
+            (e: any) => e.code === 'FILE_TOO_LARGE' && e.statusCode === 413,
+        );
+
+        // Over 5 minutes -> 413 MEDIA_TOO_LONG
+        await assert.rejects(
+            StudioLibraryService.reserveCloudUpload('u_alice', {
+                assetId: 'clip_toolong',
+                projectId: 'proj_1',
+                filename: 'toolong.mp4',
+                mimeType: 'video/mp4',
+                sizeBytes: 50 * 1024 * 1024,
+                durationMs: 320 * 1000,
+            }),
+            (e: any) => e.code === 'MEDIA_TOO_LONG' && e.statusCode === 413,
+        );
+
+        // Reserve seven 280 MB clips -> first 7 = 1.96 GB fits; 8th exceeds 2 GB quota
+        for (let i = 1; i <= 7; i++) {
+            const res = await StudioLibraryService.reserveCloudUpload('u_alice', {
+                assetId: `clip_${i}`,
+                projectId: 'proj_1',
+                filename: `clip_${i}.mp4`,
+                mimeType: 'video/mp4',
+                sizeBytes: 280 * 1024 * 1024,
+                durationMs: 120 * 1000,
+            });
+            if (i === 1) {
+                assert.equal(res.asset.compressionStatus, 'uploading');
+                await StudioLibraryService.markCloudUploadComplete('u_alice', {
+                    assetId: 'clip_1',
+                    rawKey: res.rawR2Key,
+                    publicUrl: `https://r2.example/${res.rawR2Key}`,
+                });
+            }
+        }
+
+        await assert.rejects(
+            StudioLibraryService.reserveCloudUpload('u_alice', {
+                assetId: 'clip_8',
+                projectId: 'proj_1',
+                filename: 'clip_8.mp4',
+                mimeType: 'video/mp4',
+                sizeBytes: 200 * 1024 * 1024,
             }),
             (e: any) => e.code === 'STORAGE_QUOTA_EXCEEDED' && e.statusCode === 413,
         );
 
-        // Soft-deleting clip_1 reclaims 900 MB and returns its R2 key for purge
+        // Soft-deleting clip_1 reclaims 280 MB and returns both raw key & HLS prefix for purge
         const del = await StudioLibraryService.softDeleteAsset('u_alice', 'clip_1');
-        assert.ok(del.r2KeysToDelete.includes(r1.rawR2Key));
-        assert.equal(del.usage.usedBytes, 900 * 1024 * 1024);
+        assert.ok(del.r2PrefixesToDelete.includes('library-media/u_alice/clip_1/'));
+        assert.equal(del.usage.usedBytes, 6 * 280 * 1024 * 1024);
         assert.ok(assets.find((a) => a.id === 'clip_1')?.deletedAt != null);
 
-        // Third upload now fits comfortably under 2 GB
-        const r3 = await StudioLibraryService.reserveCloudUpload('u_alice', {
-            assetId: 'clip_3',
+        // 8th upload now fits cleanly
+        const r8 = await StudioLibraryService.reserveCloudUpload('u_alice', {
+            assetId: 'clip_8',
             projectId: 'proj_1',
-            filename: 'clip_3.mp4',
+            filename: 'clip_8.mp4',
             mimeType: 'video/mp4',
-            sizeBytes: 500 * 1024 * 1024,
+            sizeBytes: 200 * 1024 * 1024,
         });
-        assert.equal(r3.asset.id, 'clip_3');
+        assert.equal(r8.asset.id, 'clip_8');
     } finally {
         setPublishingDb(null);
     }
@@ -421,6 +445,134 @@ test('LibraryUrlImportService downloads multi-slide carousel + audio, compresses
             (err: any) => err?.code === 'STORAGE_QUOTA_EXCEEDED' && err?.statusCode === 413,
         );
     } finally {
+        setPublishingDb(null);
+    }
+});
+
+test('Real FFmpeg pipeline generates dual-tier fMP4 HLS (360p + 1080p), deletes raw R2 key, & workspace gate blocks unprocessed assets', async () => {
+    const { db, assets } = createFakeLibraryDb();
+    setPublishingDb(db);
+    const workTmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trimqa-hls-sim-'));
+    try {
+        const res = await StudioLibraryService.reserveCloudUpload('u_alice', {
+            assetId: 'lib_hls_sim',
+            projectId: 'proj_1',
+            filename: 'vertical_phone.mp4',
+            mimeType: 'video/mp4',
+            sizeBytes: 12 * 1024 * 1024,
+        });
+        await StudioLibraryService.markCloudUploadComplete('u_alice', {
+            assetId: 'lib_hls_sim',
+            rawKey: res.rawR2Key,
+            publicUrl: `https://r2.example/${res.rawR2Key}`,
+        });
+
+        // Strict readiness gate blocks 'queued' and 'library-raw/' references (409 MEDIA_STILL_PROCESSING)
+        await assert.rejects(
+            () => StudioLibraryService.assertLibraryAssetsReady('u_alice', ['lib_hls_sim']),
+            (e: any) => e.code === 'MEDIA_STILL_PROCESSING' && e.statusCode === 409,
+        );
+        await assert.rejects(
+            () => StudioLibraryService.assertLibraryAssetsReady('u_alice', [`https://r2.example/${res.rawR2Key}`]),
+            (e: any) => e.code === 'MEDIA_STILL_PROCESSING' && e.statusCode === 409,
+        );
+
+        // Synthesize high-bitrate 1080p test video via real ffmpeg
+        const syntheticRaw = path.join(workTmp, 'synthetic_raw.mp4');
+        const gen = await runMediaCmd('ffmpeg', [
+            '-y',
+            '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30:duration=4',
+            '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '10',
+            '-c:a', 'aac', '-b:a', '192k',
+            syntheticRaw,
+        ]);
+        assert.equal(gen.code, 0, `ffmpeg synthetic input generation failed: ${gen.stderr}`);
+        const rawStat = await fs.promises.stat(syntheticRaw);
+
+        const deletedKeys: string[] = [];
+        const uploadedFiles: string[] = [];
+        const didWork = await processNextLibraryCompressionJob({
+            db,
+            download: async (_key, destPath) => {
+                await fs.promises.copyFile(syntheticRaw, destPath);
+            },
+            uploadDir: async (localDir, prefix) => {
+                const collect = async (dir: string): Promise<number> => {
+                    let sum = 0;
+                    for (const ent of await fs.promises.readdir(dir, { withFileTypes: true })) {
+                        const full = path.join(dir, ent.name);
+                        if (ent.isDirectory()) sum += await collect(full);
+                        else {
+                            const rel = path.relative(localDir, full).split(path.sep).join('/');
+                            uploadedFiles.push(`${prefix}/${rel}`);
+                            sum += (await fs.promises.stat(full)).size;
+                        }
+                    }
+                    return sum;
+                };
+                const totalBytes = await collect(localDir);
+                assert.ok(fs.existsSync(path.join(localDir, 'master.m3u8')));
+                assert.ok(fs.existsSync(path.join(localDir, '1080p', 'playlist.m3u8')));
+                assert.ok(fs.existsSync(path.join(localDir, '1080p', 'init.mp4')));
+                assert.ok(fs.existsSync(path.join(localDir, '360p', 'playlist.m3u8')));
+                assert.ok(fs.existsSync(path.join(localDir, '360p', 'init.mp4')));
+                assert.ok(fs.existsSync(path.join(localDir, 'thumb.jpg')));
+                const masterText = await fs.promises.readFile(path.join(localDir, 'master.m3u8'), 'utf8');
+                assert.match(masterText, /1080p\/playlist\.m3u8/);
+                assert.match(masterText, /360p\/playlist\.m3u8/);
+
+                // Verify local 1080p fMP4 concat yields a valid playable 1080p MP4
+                const p1080Dir = path.join(localDir, '1080p');
+                const segs = (await fs.promises.readdir(p1080Dir)).filter((f) => f.endsWith('.m4s')).sort();
+                assert.ok(segs.length >= 1);
+                const joined = path.join(workTmp, 'joined_1080.mp4');
+                const parts = [path.join(p1080Dir, 'init.mp4'), ...segs.map((s) => path.join(p1080Dir, s))];
+                await fs.promises.writeFile(joined, Buffer.concat(await Promise.all(parts.map((p) => fs.promises.readFile(p)))));
+                const remuxed = path.join(workTmp, 'remuxed_1080.mp4');
+                const rmRes = await runMediaCmd('ffmpeg', ['-y', '-i', joined, '-c', 'copy', '-movflags', '+faststart', remuxed]);
+                assert.equal(rmRes.code, 0);
+                const probed = await probeMediaFile(remuxed);
+                assert.equal(probed.width, 1080);
+                assert.equal(probed.height, 1920);
+                assert.ok(probed.durationSec >= 3.5);
+
+                return {
+                    uploadedCount: uploadedFiles.length,
+                    totalBytes,
+                    uploadedKeys: uploadedFiles,
+                    baseUrl: `https://r2.example/${prefix}`,
+                };
+            },
+            del: async (key) => {
+                deletedKeys.push(key);
+            },
+        });
+
+        assert.equal(didWork, true);
+        assert.deepEqual(deletedKeys, [res.rawR2Key]);
+
+        const asset = assets.find((a) => a.id === 'lib_hls_sim');
+        assert.equal(asset.compressionStatus, 'ready');
+        assert.equal(asset.rawR2Key, null);
+        assert.equal(asset.hlsMasterKey, 'library-media/u_alice/lib_hls_sim/hls/master.m3u8');
+        assert.equal(asset.hlsMasterUrl, 'https://r2.example/library-media/u_alice/lib_hls_sim/hls/master.m3u8');
+        assert.equal(asset.thumbnailUrl, 'https://r2.example/library-media/u_alice/lib_hls_sim/hls/thumb.jpg');
+        assert.ok(Number(asset.compressedSizeBytes) < rawStat.size, `Expected HLS (${asset.compressedSizeBytes}) < raw (${rawStat.size})`);
+
+        // Once ready, workspace gate passes cleanly
+        await StudioLibraryService.assertLibraryAssetsReady('u_alice', ['lib_hls_sim', asset.hlsMasterUrl]);
+
+        // Cross-user gate blocks Bob from Alice's processed HLS asset
+        await assert.rejects(
+            () => StudioLibraryService.assertLibraryAssetsReady('u_bob', [asset.hlsMasterUrl]),
+            (e: any) => e.code === 'FORBIDDEN' && e.statusCode === 403,
+        );
+
+        // Sanity check unused import reference cleanly
+        assert.equal(typeof processMediaForLibrary, 'function');
+    } finally {
+        await fs.promises.rm(workTmp, { recursive: true, force: true }).catch(() => {});
         setPublishingDb(null);
     }
 });

@@ -1,5 +1,18 @@
 import { prisma } from '@workspace/db';
 import { AICompanyConfigService, aiProviderService } from '@workspace/ai';
+import {
+    AutopilotLLM,
+    IDENTITY_OUTPUT_TYPES,
+    IdentityOutputType,
+    UsageMeter,
+    buildBrandContext,
+    createCompanyAutopilotLLM,
+    runIdentityCalendarAgent,
+    runPlatformDraftAgent,
+} from '@workspace/ai/content/autopilot';
+import { CraftPlatform, PLATFORM_CRAFT, toCraftPlatform } from '@workspace/ai/content/craft';
+import type { TrendWorkerClient } from '@workspace/ai/research';
+import { fetchLatestIdentityNews } from './research/identity-news';
 
 /**
  * Project analytics and brand-voice content ideas for the Social Studio (web + mobile).
@@ -245,7 +258,7 @@ function parseIdeas(raw: string, count: number, forbidden: string[]): ContentIde
  */
 export async function generateContentIdeas(
     params: { projectId: string; userId: string; count?: number },
-    deps: { db?: InsightsDb; ai?: (userId: string) => Promise<IdeasAi | null> } = {}
+    deps: { db?: InsightsDb; ai?: (userId: string) => Promise<IdeasAi | null>; worker?: TrendWorkerClient | null } = {}
 ): Promise<ContentIdea[]> {
     const db = deps.db || defaultDb();
     const count = Math.min(MAX_IDEAS, Math.max(1, Math.floor(Number(params.count) || 3)));
@@ -272,9 +285,14 @@ export async function generateContentIdeas(
         .then((rows) => Array.from(new Set(rows.map((r: any) => r.socialAccount?.platform).filter(Boolean))) as string[])
         .catch(() => [] as string[]);
 
+    const liveNews = await fetchLatestIdentityNews({ project, voice, maxResults: 5 }, deps.worker);
+    const newsSection = liveNews.promptBlock
+        ? `\n\nTIMELY LIVE INDUSTRY NEWS (reflect today's trends when relevant):\n${liveNews.promptBlock}`
+        : '';
+
     let raw: string;
     try {
-        raw = await ai.generate(buildIdeasPrompt(project, voice, count, platforms), { max_tokens: 3000 });
+        raw = await ai.generate(`${buildIdeasPrompt(project, voice, count, platforms)}${newsSection}`, { max_tokens: 3000 });
     } catch (err: any) {
         console.error('[SocialInsights] AI provider call failed:', err?.message);
         throw new SocialInsightsError(502, 'AI_PROVIDER_ERROR', 'The AI provider could not generate ideas. Check the workspace AI settings and try again.');
@@ -284,6 +302,153 @@ export async function generateContentIdeas(
         throw new SocialInsightsError(502, 'AI_BAD_RESPONSE', 'The AI provider returned no usable ideas. Please try again.');
     }
     return ideas;
+}
+
+/**
+ * Guided "Generate from Identity": creates an explicit deliverable tailored to the saved Brand Identity
+ * and live industry/world news: a single Video Script (short or long), Carousel, Text Post, or a multi-day
+ * Calendar Plan (7 / 14 / 30 days) ready for empty-date assignment.
+ */
+export async function generateFromIdentity(
+    params: { projectId: string; userId: string; body: any },
+    deps: {
+        db?: InsightsDb;
+        createLLM?: (userId: string) => Promise<AutopilotLLM>;
+        worker?: TrendWorkerClient | null;
+    } = {},
+) {
+    const db = deps.db || defaultDb();
+    const project = await findSocialProject(db, params.projectId, params.userId);
+    const voice = await db.brandVoiceProfile.findFirst({ where: { userId: params.userId, projectId: params.projectId } });
+    if (!voice) {
+        throw new SocialInsightsError(409, 'BRAND_VOICE_NOT_CONFIGURED', 'Save a brand voice / identity for this project first.');
+    }
+
+    const b = params.body || {};
+    const outputType: IdentityOutputType = (IDENTITY_OUTPUT_TYPES as readonly string[]).includes(b.outputType)
+        ? (b.outputType as IdentityOutputType)
+        : 'short_video';
+    const autonomous = b.autonomous !== false;
+    const topic = typeof b.topic === 'string' ? b.topic.trim().slice(0, 500) : '';
+    if (!autonomous && topic.length < 4 && outputType !== 'calendar_plan') {
+        throw new SocialInsightsError(400, 'INVALID_INPUT', 'Enter a topic or switch to Autonomous (Latest Niche News).');
+    }
+
+    const rawPlatforms: string[] = Array.isArray(b.platforms) ? b.platforms.map((p: unknown) => String(p)) : [];
+    const requestedPlats = rawPlatforms
+        .map((p) => toCraftPlatform(p))
+        .filter((p): p is CraftPlatform => p !== null);
+    const platforms: CraftPlatform[] = requestedPlats.length ? requestedPlats : ['instagram'];
+
+    let llm: AutopilotLLM;
+    try {
+        llm = await (deps.createLLM || createCompanyAutopilotLLM)(params.userId);
+    } catch (err: any) {
+        throw new SocialInsightsError(err?.statusCode || 503, err?.code || 'AI_NOT_CONFIGURED', err?.message || 'AI provider not configured.');
+    }
+
+    const brand = buildBrandContext(voice, {
+        brandName: project.name,
+        industry: voice?.metadata?.brand?.industry || project.description || undefined,
+    });
+    const liveNews =
+        autonomous || topic
+            ? await fetchLatestIdentityNews({ project, voice, topic: topic || undefined, days: 14, maxResults: 6 }, deps.worker)
+            : { queriesUsed: [], newsItems: [], promptBlock: '', researchedAt: new Date().toISOString() };
+
+    const enrichedContext = [
+        brand.promptContext,
+        liveNews.promptBlock ? `\nLIVE INDUSTRY NEWS & TIMELY UPDATES:\n${liveNews.promptBlock}` : '',
+    ]
+        .filter(Boolean)
+        .join('\n\n');
+
+    const meter = new UsageMeter();
+
+    if (outputType === 'calendar_plan') {
+        const days = Math.min(31, Math.max(1, Math.round(Number(b.days) || 30)));
+        const mix = b.contentMix && typeof b.contentMix === 'object' ? b.contentMix : undefined;
+        const plan = await runIdentityCalendarAgent({
+            llm,
+            brandContext: brand.promptContext,
+            days,
+            platforms,
+            topic: topic || undefined,
+            autonomous,
+            newsBlock: liveNews.promptBlock,
+            contentMix: mix,
+            forbiddenWords: brand.forbiddenWords,
+            meter,
+        });
+        return {
+            outputType,
+            autonomous,
+            topic: topic || null,
+            days,
+            platforms,
+            pieces: plan.pieces,
+            newsSources: liveNews.newsItems,
+            queriesUsed: liveNews.queriesUsed,
+            usage: meter.totals(),
+        };
+    }
+
+    // Single deliverable: short_video | long_video | carousel | text
+    const draftFormat = outputType === 'carousel' ? 'carousel' : outputType === 'text' ? 'text' : 'video';
+    const compatiblePlatforms = platforms.filter((p) => !(draftFormat === 'carousel' && !PLATFORM_CRAFT[p]?.carousel));
+    if (!compatiblePlatforms.length) {
+        throw new SocialInsightsError(400, 'INVALID_INPUT', 'Selected platform does not support Carousels. Pick Instagram, LinkedIn, or Facebook.');
+    }
+    const targetPlatform = compatiblePlatforms[0];
+    const videoForm = outputType === 'long_video' ? 'long' : 'short';
+    const rawSec = Number(b.durationSec);
+    const targetSeconds =
+        draftFormat === 'video'
+            ? Number.isFinite(rawSec) && rawSec >= 15
+                ? Math.min(600, Math.round(rawSec))
+                : videoForm === 'long'
+                  ? 180
+                  : 45
+            : undefined;
+    const slideCount =
+        draftFormat === 'carousel' && Number.isFinite(Number(b.slideCount))
+            ? Math.min(15, Math.max(3, Math.round(Number(b.slideCount))))
+            : undefined;
+
+    const ideaPrompt = topic
+        ? topic
+        : liveNews.newsItems.length
+          ? `Turn the freshest update from this industry news into a signature ${project.name} post: "${liveNews.newsItems[0].title}" (${liveNews.newsItems[0].snippet})`
+          : `Create an authoritative, high-retention ${outputType.replace('_', ' ')} aligned with ${project.name}'s Brand Identity and audience pain points.`;
+
+    const draft = await runPlatformDraftAgent({
+        llm,
+        platform: targetPlatform,
+        format: draftFormat,
+        idea: ideaPrompt,
+        brandContext: enrichedContext,
+        forbiddenWords: brand.forbiddenWords,
+        videoForm: draftFormat === 'video' ? videoForm : undefined,
+        targetSeconds,
+        slideCount,
+        maxTextChars: Number(b.maxTextChars) || undefined,
+        maxParagraphs: Number(b.maxParagraphs) || undefined,
+        maxLines: Number(b.maxLines) || undefined,
+        keywords: Array.isArray(b.keywords) ? b.keywords.filter((k: unknown) => typeof k === 'string').slice(0, 6) : undefined,
+        language: brand.contentLanguages?.[draftFormat === 'carousel' ? 'carousel' : draftFormat === 'text' ? 'textPost' : 'video'],
+        meter,
+    });
+
+    return {
+        outputType,
+        autonomous,
+        topic: topic || null,
+        platform: targetPlatform,
+        draft,
+        newsSources: liveNews.newsItems,
+        queriesUsed: liveNews.queriesUsed,
+        usage: meter.totals(),
+    };
 }
 
 export type MetricsSource = 'live' | 'stored' | 'unavailable';

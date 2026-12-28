@@ -40,4 +40,43 @@ void main() {
       expect(find.byType(Scaffold), findsWidgets, reason: r);
     }
   });
+
+  appTest('busy split calendar day with 5 scheduled posts, 5 pieces, and AI badge fits 320dp without overflow', (tester) async {
+    final now = DateTime.now();
+    final busyDay = DateTime(now.year, now.month, 15, 10, 0).toUtc().toIso8601String();
+    final busyPosts = [
+      for (var i = 0; i < 5; i++)
+        {
+          ...postJson(id: 'bp$i', title: 'Busy Post $i', status: 'scheduled', scheduledFor: busyDay),
+          'mediaType': i == 0 ? 'video' : (i == 1 ? 'carousel' : 'text'),
+        },
+    ];
+    final busyPieces = [
+      for (var i = 0; i < 5; i++)
+        {
+          ...pieceJson(),
+          'id': 'pc$i',
+          'contentType': i == 0 ? 'Reel' : (i == 1 ? 'Carousel' : 'Text Post'),
+          'dateScheduled': busyDay,
+        },
+    ];
+    final b = seededBackend()
+      ..json('GET', '$sm/posts', {'success': true, 'posts': busyPosts})
+      ..json('GET', '$sm/content-calendar', {'calendars': [calendarJson()]})
+      ..json('GET', '$sm/content-calendar/:id', {'calendar': calendarJson(), 'pieces': busyPieces})
+      ..json('GET', '/api/v1/video-agent/calendars/:id/automations', {
+        'automations': [
+          {'id': 'auto_1', 'calendarPieceId': 'pc0', 'enabled': true, 'status': 'SCHEDULED', 'targetPlatforms': ['instagram']},
+        ],
+      });
+
+    await pumpApp(tester, b, location: '/home', size: const Size(320, 640));
+    await settle(tester);
+    expect(find.byKey(const Key('calendarDay.15')), findsOneWidget);
+    await tapVisible(tester, find.byKey(const Key('homeCalendar.selectDatesBtn')));
+    await settle(tester);
+    await tapVisible(tester, find.byKey(const Key('calendarDay.15')));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
 }

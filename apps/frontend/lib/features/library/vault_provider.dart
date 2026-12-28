@@ -220,6 +220,14 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     }
     final current = state.valueOrNull ?? baseline;
     final merged = await _sync.mergeItems(current, server.items);
+    final tasksNotifier = ref.read(activeTasksProvider.notifier);
+    for (final it in merged) {
+      if (it.isProcessedReady) {
+        tasksNotifier.dismiss('lib_process:${it.id}');
+      } else if (it.isFailed) {
+        tasksNotifier.fail('lib_process:${it.id}', it.compressionError ?? 'Processing failed');
+      }
+    }
     await _storage.saveItems(merged, userId: _userId, projectId: _projectId);
     state = AsyncData(merged);
   }
@@ -460,6 +468,24 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
         final settled = rawAsset is Map
             ? VaultItem.fromJson({...Map<String, dynamic>.from(rawAsset), 'localPath': localPath})
             : uploadingItem.copyWith(compressionStatus: 'queued');
+        if (settled.isCompressing) {
+          ref.read(activeTasksProvider.notifier).upsert(
+                ActiveTaskItem(
+                  id: 'lib_process:$assetId',
+                  kind: 'library_upload',
+                  projectId: _projectId,
+                  title: 'Library: ${filename.trim()}',
+                  stage: 'Processing & optimizing (HLS)...',
+                  progress: 85,
+                  status: ActiveTaskStatus.running,
+                  updatedAt: DateTime.now(),
+                  route: '/library',
+                ),
+                notify: false,
+              );
+        } else {
+          ref.read(activeTasksProvider.notifier).dismiss('lib_process:$assetId');
+        }
         if (completeRes?['storage'] is Map) {
           ref.read(serverLibraryStorageProvider.notifier).state =
               LibraryStorageUsage.fromJson(Map<String, dynamic>.from(completeRes!['storage'] as Map));

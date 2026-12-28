@@ -534,3 +534,531 @@ test('producePendingCalendarItems attaches Decider toolPlan, inputMode, and auto
     assert.ok(ins.toolPlan.selectedTools.includes('shortcraft'));
     assert.ok(Array.isArray(ins.selectedSkills) && ins.selectedSkills.length > 0);
 });
+
+test('completed calendar video syncs pieceUpdatedAt + sourceDigest so subsequent scheduler ticks NEVER rebuild 4-5 times', async () => {
+    const {
+        producePendingCalendarItems,
+        handleCalendarVideoOutcome,
+    } = await import('./video-agent-calendar.service');
+
+    let now = new Date('2026-12-28T09:00:00.000Z');
+    const futurePostAt = new Date('2026-12-30T18:00:00.000Z');
+    const piece: any = {
+        id: 'piece_no_loop',
+        userId: 'u_loop',
+        contentType: 'Video',
+        headline: '180 Traffic Director Daily Automation',
+        adCopyFull: 'Stop wasting time editing manually.',
+        videoScriptOrHooks: JSON.stringify({ spokenHook: 'One video per piece only!' }),
+        rawMediaUrls: [],
+        finalVideoUrl: null,
+        status: 'planned',
+        updatedAt: new Date('2026-12-28T08:00:00.000Z'),
+    };
+    const row: any = {
+        id: 'auto_no_loop',
+        userId: 'u_loop',
+        projectId: 'proj_traffic',
+        calendarId: 'cal_traffic',
+        calendarPieceId: piece.id,
+        enabled: true,
+        contentType: 'video',
+        priorityOrder: 3,
+        provider: 'ANTIGRAVITY',
+        socialAccountIds: { instagram: 'sa_ig' },
+        targetPlatforms: ['instagram'],
+        scheduledPostAt: futurePostAt,
+        triggerAt: new Date('2026-12-28T08:30:00.000Z'),
+        status: 'SCHEDULED',
+        delayedPolicy: 'notify_hold',
+        pieceUpdatedAt: piece.updatedAt,
+        assetsPayload: {},
+        calendarPiece: piece,
+    };
+
+    const jobs: any[] = [];
+    const fakeDb: any = {
+        videoCalendarAutomation: {
+            findMany: async ({ where }: any) => {
+                if (where?.status === 'PAUSED_QUOTA') return row.status === 'PAUSED_QUOTA' ? [row] : [];
+                if (where?.status?.in) return where.status.in.includes(row.status) ? [row] : [];
+                if (where?.status === 'SCHEDULED') return row.status === 'SCHEDULED' ? [row] : [];
+                return [];
+            },
+            findFirst: async ({ where }: any) => (where.calendarPieceId === piece.id ? row : null),
+            updateMany: async ({ where, data }: any) => {
+                if (where.id === row.id && row.status === where.status) {
+                    Object.assign(row, data);
+                    return { count: 1 };
+                }
+                return { count: 0 };
+            },
+            update: async ({ where, data }: any) => {
+                if (where.id === row.id) Object.assign(row, data);
+                return row;
+            },
+        },
+        calendarContentPiece: {
+            update: async ({ data }: any) => {
+                Object.assign(piece, data, { updatedAt: new Date(now.getTime() + 5000) });
+                return piece;
+            },
+        },
+        socialPost: {
+            findFirst: async () => null,
+            create: async ({ data }: any) => ({ id: 'sp_no_loop', ...data }),
+            update: async ({ where, data }: any) => ({ id: where.id, ...data }),
+        },
+        socialPostVariant: {
+            deleteMany: async () => ({ count: 0 }),
+            create: async ({ data }: any) => data,
+        },
+        socialAccount: {
+            findMany: async () => [{ id: 'sa_ig', platform: 'instagram', isActive: true, reauthRequired: false }],
+        },
+        userVideoAgentAccount: {
+            findFirst: async () => ({
+                id: 'acc_agy',
+                provider: 'ANTIGRAVITY',
+                status: 'CONNECTED',
+                quotaExhaustedAt: null,
+                quotaResetAt: null,
+            }),
+        },
+        videoRenderJob: {
+            count: async () => jobs.filter((j) => j.status === 'QUEUED' || j.status === 'RENDERING').length,
+            findFirst: async ({ where }: any) => {
+                const match = jobs.find(
+                    (j) =>
+                        j.userId === where.userId &&
+                        j.calendarPieceId === where.calendarPieceId &&
+                        (!where.status?.in || where.status.in.includes(j.status))
+                );
+                return match || null;
+            },
+        },
+        notification: { create: async () => ({}) },
+    };
+
+    const p1 = await producePendingCalendarItems({
+        db: fakeDb,
+        now: () => now,
+        checkBillingFn: async () => ({ canAccess: true }),
+        createRenderJobFn: async (params: any) => {
+            const created = { id: `job_${jobs.length + 1}`, status: 'QUEUED', ...params };
+            jobs.push(created);
+            return created as any;
+        },
+    });
+    assert.equal(p1.queuedVideo, 1);
+    assert.equal(jobs.length, 1);
+
+    // Worker completes the video and updates calendarPiece.finalVideoUrl (+ bumps updatedAt!)
+    now = new Date('2026-12-28T09:05:00.000Z');
+    jobs[0].status = 'COMPLETED';
+    jobs[0].outputVideoUrl = 'https://cdn.trimqa.test/video1.mp4';
+    await handleCalendarVideoOutcome(
+        {
+            id: jobs[0].id,
+            userId: 'u_loop',
+            projectId: 'proj_traffic',
+            calendarPieceId: piece.id,
+            status: 'COMPLETED',
+            outputVideoUrl: jobs[0].outputVideoUrl,
+        },
+        { db: fakeDb, now: () => now, pushFn: async () => ({ sent: 1 } as any) }
+    );
+    assert.equal(row.status, 'READY_TO_POST');
+    assert.equal(new Date(row.pieceUpdatedAt).getTime(), piece.updatedAt.getTime());
+
+    // Simulate 5 subsequent 30-second scheduler ticks — MUST NOT reset or queue duplicate renders!
+    for (let tick = 1; tick <= 5; tick++) {
+        now = new Date(now.getTime() + 30_000);
+        const res = await producePendingCalendarItems({
+            db: fakeDb,
+            now: () => now,
+            checkBillingFn: async () => ({ canAccess: true }),
+            createRenderJobFn: async (params: any) => {
+                const created = { id: `job_${jobs.length + 1}`, status: 'QUEUED', ...params };
+                jobs.push(created);
+                return created as any;
+            },
+        });
+        assert.equal(res.reconciledEdits, 0);
+        assert.equal(res.queuedVideo, 0);
+        assert.equal(jobs.length, 1, `tick ${tick} must never build a duplicate video`);
+        assert.equal(row.status, 'READY_TO_POST');
+    }
+});
+
+test('30-day automation retries failed Day 2 three times, skips cleanly without blocking Day 3, notifies user, and supports Retry', async () => {
+    const {
+        producePendingCalendarItems,
+        handleCalendarVideoOutcome,
+        retryCalendarAutomation,
+    } = await import('./video-agent-calendar.service');
+
+    let now = new Date('2026-12-28T10:00:00.000Z');
+    const pieces = new Map<string, any>([
+        ['piece_day2', { id: 'piece_day2', contentType: 'Video', headline: 'Day 2 Video', status: 'planned', updatedAt: now }],
+        ['piece_day3', { id: 'piece_day3', contentType: 'Video', headline: 'Day 3 Video', status: 'planned', updatedAt: now }],
+    ]);
+    const automations = new Map<string, any>([
+        [
+            'auto_day2',
+            {
+                id: 'auto_day2',
+                userId: 'u_30d',
+                projectId: 'proj_1',
+                calendarId: 'cal_30d',
+                calendarPieceId: 'piece_day2',
+                enabled: true,
+                contentType: 'video',
+                priorityOrder: 3,
+                provider: 'ANTIGRAVITY',
+                socialAccountIds: { instagram: 'sa_ig' },
+                targetPlatforms: ['instagram'],
+                scheduledPostAt: new Date('2026-12-29T18:00:00.000Z'),
+                triggerAt: new Date('2026-12-28T10:00:00.000Z'),
+                status: 'SCHEDULED',
+                generationRetryCount: 0,
+                calendarPiece: pieces.get('piece_day2'),
+            },
+        ],
+        [
+            'auto_day3',
+            {
+                id: 'auto_day3',
+                userId: 'u_30d',
+                projectId: 'proj_1',
+                calendarId: 'cal_30d',
+                calendarPieceId: 'piece_day3',
+                enabled: true,
+                contentType: 'video',
+                priorityOrder: 3,
+                provider: 'ANTIGRAVITY',
+                socialAccountIds: { instagram: 'sa_ig' },
+                targetPlatforms: ['instagram'],
+                scheduledPostAt: new Date('2026-12-30T18:00:00.000Z'),
+                triggerAt: new Date('2026-12-28T10:00:00.000Z'),
+                status: 'SCHEDULED',
+                generationRetryCount: 0,
+                calendarPiece: pieces.get('piece_day3'),
+            },
+        ],
+    ]);
+    const notifications: any[] = [];
+    const jobs: any[] = [];
+
+    const fakeDb: any = {
+        videoCalendarAutomation: {
+            findMany: async ({ where }: any) => {
+                if (where?.status === 'PAUSED_QUOTA') return [...automations.values()].filter((r) => r.status === 'PAUSED_QUOTA');
+                if (where?.status === 'SCHEDULED') return [...automations.values()].filter((r) => r.status === 'SCHEDULED');
+                return [];
+            },
+            findFirst: async ({ where }: any) => {
+                if (where.id) return automations.get(where.id) || null;
+                if (where.calendarPieceId) return [...automations.values()].find((r) => r.calendarPieceId === where.calendarPieceId) || null;
+                return null;
+            },
+            updateMany: async ({ where, data }: any) => {
+                const r = automations.get(where.id);
+                if (r && r.status === where.status) {
+                    Object.assign(r, data);
+                    return { count: 1 };
+                }
+                return { count: 0 };
+            },
+            update: async ({ where, data }: any) => {
+                const r = automations.get(where.id);
+                if (r) Object.assign(r, data);
+                return r;
+            },
+        },
+        calendarContentPiece: {
+            update: async ({ where, data }: any) => {
+                const p = pieces.get(where.id);
+                if (p) Object.assign(p, data);
+                return p;
+            },
+        },
+        socialPost: {
+            findFirst: async () => null,
+            create: async ({ data }: any) => ({ id: 'sp_day3', ...data }),
+            update: async ({ where, data }: any) => ({ id: where.id, ...data }),
+        },
+        socialPostVariant: {
+            deleteMany: async () => ({ count: 0 }),
+            create: async ({ data }: any) => data,
+        },
+        socialAccount: {
+            findMany: async () => [{ id: 'sa_ig', platform: 'instagram', isActive: true, reauthRequired: false }],
+        },
+        userVideoAgentAccount: {
+            findFirst: async () => ({
+                id: 'acc_agy',
+                provider: 'ANTIGRAVITY',
+                status: 'CONNECTED',
+                quotaExhaustedAt: null,
+                quotaResetAt: null,
+            }),
+        },
+        videoRenderJob: {
+            count: async () => 0,
+            findFirst: async () => null,
+        },
+        notification: {
+            create: async ({ data }: any) => {
+                notifications.push(data);
+                return data;
+            },
+        },
+    };
+
+    const createJob = async (params: any) => {
+        const j = { id: `job_${params.calendarPieceId}_${jobs.length + 1}`, status: 'QUEUED', ...params };
+        jobs.push(j);
+        return j as any;
+    };
+
+    // Initial tick queues both Day 2 and Day 3
+    const t1 = await producePendingCalendarItems({ db: fakeDb, now: () => now, checkBillingFn: async () => ({ canAccess: true }), createRenderJobFn: createJob, pushFn: async () => ({ sent: 1 } as any) });
+    assert.equal(t1.queuedVideo, 2);
+    assert.equal(automations.get('auto_day2').status, 'RENDERING');
+    assert.equal(automations.get('auto_day3').status, 'RENDERING');
+
+    // Day 3 succeeds! Day 2 fails attempt 1 -> schedules retry 1/3
+    await handleCalendarVideoOutcome({ id: 'job_d3', userId: 'u_30d', calendarPieceId: 'piece_day3', status: 'COMPLETED', outputVideoUrl: 'https://cdn.trimqa.test/d3.mp4' }, { db: fakeDb, now: () => now, pushFn: async () => ({ sent: 1 } as any) });
+    await handleCalendarVideoOutcome({ id: 'job_d2_1', userId: 'u_30d', calendarPieceId: 'piece_day2', status: 'FAILED', errorMessage: 'Transient network reset' }, { db: fakeDb, now: () => now, pushFn: async () => ({ sent: 1 } as any) });
+    assert.equal(automations.get('auto_day3').status, 'READY_TO_POST');
+    assert.equal(automations.get('auto_day2').status, 'SCHEDULED');
+    assert.equal(automations.get('auto_day2').generationRetryCount, 1);
+
+    // Fails attempt 2 (after 1m backoff) -> schedules retry 2/3
+    now = new Date(now.getTime() + 2 * 60_000);
+    await handleCalendarVideoOutcome({ id: 'job_d2_2', userId: 'u_30d', calendarPieceId: 'piece_day2', status: 'FAILED', errorMessage: 'Credit limit exceeded' }, { db: fakeDb, now: () => now, pushFn: async () => ({ sent: 1 } as any) });
+    assert.equal(automations.get('auto_day2').status, 'SCHEDULED');
+    assert.equal(automations.get('auto_day2').generationRetryCount, 2);
+
+    // Fails attempt 3 -> SKIPPED, Day 2 marked failed, user notified with Retry link
+    await handleCalendarVideoOutcome({ id: 'job_d2_3', userId: 'u_30d', calendarPieceId: 'piece_day2', status: 'FAILED', errorCode: 'AGENT_QUOTA_REACHED', errorMessage: 'Credit limit exceeded' }, { db: fakeDb, now: () => now, pushFn: async () => ({ sent: 1 } as any) });
+    assert.equal(automations.get('auto_day2').status, 'SKIPPED');
+    assert.equal(automations.get('auto_day2').generationRetryCount, 3);
+    assert.equal(pieces.get('piece_day2').status, 'failed');
+    const skipNotif = notifications.find((n) => n.type === 'automation_item_skipped');
+    assert.ok(skipNotif, 'must emit notification with retry link when item skipped after 3 tries');
+    assert.match(skipNotif.link, /retryAutomationId=auto_day2/);
+
+    // Subsequent tick ignores SKIPPED row cleanly
+    const tSkip = await producePendingCalendarItems({ db: fakeDb, now: () => now, checkBillingFn: async () => ({ canAccess: true }), createRenderJobFn: createJob, pushFn: async () => ({ sent: 1 } as any) });
+    assert.equal(tSkip.queuedVideo, 0);
+
+    // User clicks Retry -> resets generationRetryCount to 0 and restarts cleanly
+    const retryOut = await retryCalendarAutomation({ userId: 'u_30d', automationId: 'auto_day2' }, { db: fakeDb, now: () => now, createRenderJobFn: createJob, pushFn: async () => ({ sent: 1 } as any) });
+    assert.equal(retryOut.queued, true);
+    assert.equal(automations.get('auto_day2').generationRetryCount, 0);
+    assert.equal(automations.get('auto_day2').status, 'RENDERING');
+});
+
+test('createRenderJob enforces strict create-once validation (blocks duplicate active/completed, allows edit or delete->recreate)', async () => {
+    const { prisma } = await import('@workspace/db');
+    const origJob = (prisma as any).videoRenderJob;
+    const origAcc = (prisma as any).userVideoAgentAccount;
+    const origUser = (prisma as any).user;
+    const origProj = (prisma as any).project;
+    const origMedia = (prisma as any).studioMediaAsset;
+    const origStyle = (prisma as any).videoAgentStyle;
+    const origPiece = (prisma as any).calendarContentPiece;
+    const origAuto = (prisma as any).videoCalendarAutomation;
+
+    const storedJobs: any[] = [];
+    (prisma as any).videoRenderJob = {
+        count: async () => 0,
+        findFirst: async ({ where }: any) => {
+            return (
+                storedJobs.find((j) => {
+                    if (where.id && j.id !== where.id) return false;
+                    if (where.userId && j.userId !== where.userId) return false;
+                    if (where.calendarPieceId && j.calendarPieceId !== where.calendarPieceId) return false;
+                    if (where.parentJobId !== undefined && j.parentJobId !== where.parentJobId) return false;
+                    if (where.status?.in && !where.status.in.includes(j.status)) return false;
+                    return true;
+                }) || null
+            );
+        },
+        findMany: async ({ where }: any) =>
+            storedJobs.filter((j) => (!where.status?.in || where.status.in.includes(j.status)) && j.userId === where.userId),
+        create: async ({ data }: any) => {
+            const job = { id: `vrj_${storedJobs.length + 1}`, ...data, createdAt: new Date() };
+            storedJobs.push(job);
+            return job;
+        },
+        delete: async ({ where }: any) => {
+            const idx = storedJobs.findIndex((j) => j.id === where.id);
+            if (idx >= 0) storedJobs.splice(idx, 1);
+            return {};
+        },
+    };
+    (prisma as any).userVideoAgentAccount = {
+        findMany: async () => [{ id: 'acc_1', provider: 'ANTIGRAVITY', status: 'CONNECTED', isDefault: true, priorityOrder: 1 }],
+        findFirst: async () => ({ id: 'acc_1', provider: 'ANTIGRAVITY', status: 'CONNECTED', isDefault: true }),
+    };
+    (prisma as any).user = { findUnique: async () => null };
+    (prisma as any).project = { findMany: async () => [] };
+    (prisma as any).studioMediaAsset = { findMany: async () => [] };
+    (prisma as any).videoAgentStyle = { findFirst: async () => null };
+    (prisma as any).calendarContentPiece = { updateMany: async () => ({ count: 0 }) };
+    (prisma as any).videoCalendarAutomation = { updateMany: async () => ({ count: 0 }) };
+
+    try {
+        const { createRenderJob, deleteUserRenderJob, VideoAgentError } = await import('./video-agent.service');
+        // 1. First create succeeds
+        const first = await createRenderJob({
+            userId: 'u_once',
+            provider: 'ANTIGRAVITY',
+            prompt: 'Animate clean product launch showcase for mobile',
+            calendarPieceId: 'cp_unique_1',
+        });
+        assert.equal(first.calendarPieceId, 'cp_unique_1');
+
+        // 2. Duplicate create for same calendarPieceId is rejected with 409 VIDEO_ALREADY_EXISTS
+        await assert.rejects(
+            () =>
+                createRenderJob({
+                    userId: 'u_once',
+                    provider: 'ANTIGRAVITY',
+                    prompt: 'Animate clean product launch showcase for mobile',
+                    calendarPieceId: 'cp_unique_1',
+                }),
+            (err: any) => err instanceof VideoAgentError && err.statusCode === 409 && err.code === 'VIDEO_ALREADY_EXISTS'
+        );
+
+        // 3. Duplicate manual prompt (without calendarPieceId) is also rejected
+        await createRenderJob({
+            userId: 'u_once',
+            provider: 'ANTIGRAVITY',
+            prompt: 'Create a 2D motion explainer for tax saving tips',
+        });
+        await assert.rejects(
+            () =>
+                createRenderJob({
+                    userId: 'u_once',
+                    provider: 'ANTIGRAVITY',
+                    prompt: 'Create a 2D motion explainer for tax saving tips',
+                }),
+            (err: any) => err instanceof VideoAgentError && err.statusCode === 409 && err.code === 'VIDEO_ALREADY_EXISTS'
+        );
+
+        // 4. Editing via parentJobId is allowed even when COMPLETED
+        storedJobs[0].status = 'COMPLETED';
+        const rev = await createRenderJob({
+            userId: 'u_once',
+            provider: 'ANTIGRAVITY',
+            prompt: 'Change hook text to gold and speed up intro captions',
+            calendarPieceId: 'cp_unique_1',
+            parentJobId: first.id,
+        });
+        assert.equal(rev.parentJobId, first.id);
+
+        // 5. After deleting jobs for cp_unique_1, recreating same video succeeds cleanly
+        const remainingManual = storedJobs.filter((j) => j.calendarPieceId !== 'cp_unique_1');
+        storedJobs.splice(0, storedJobs.length, { ...storedJobs[0], id: first.id, userId: 'u_once', status: 'COMPLETED' }, ...remainingManual);
+        await deleteUserRenderJob({ userId: 'u_once', jobId: first.id });
+        const recreated = await createRenderJob({
+            userId: 'u_once',
+            provider: 'ANTIGRAVITY',
+            prompt: 'Animate clean product launch showcase for mobile',
+            calendarPieceId: 'cp_unique_1',
+        });
+        assert.equal(recreated.calendarPieceId, 'cp_unique_1');
+    } finally {
+        (prisma as any).videoRenderJob = origJob;
+        (prisma as any).userVideoAgentAccount = origAcc;
+        (prisma as any).user = origUser;
+        (prisma as any).project = origProj;
+        (prisma as any).studioMediaAsset = origMedia;
+        (prisma as any).videoAgentStyle = origStyle;
+        (prisma as any).calendarContentPiece = origPiece;
+        (prisma as any).videoCalendarAutomation = origAuto;
+    }
+});
+
+test('ContentAutomationRunner retries failing slot 3 times, then skips without blocking subsequent slots and notifies', async () => {
+    const { ContentAutomationRunner } = await import('@workspace/social-media');
+    let now = new Date('2026-12-28T09:00:00.000Z');
+    const createdPosts: any[] = [];
+    const notifications: any[] = [];
+    const profile: any = {
+        id: 'bv_1',
+        userId: 'u_ca',
+        projectId: 'proj_ca',
+        project: { id: 'proj_ca', deletedAt: null, socialSettings: { defaultTimezone: 'UTC' }, createdById: 'u_ca' },
+        metadata: {
+            contentAutomation: {
+                enabled: true,
+                timezone: 'UTC',
+                daysOfWeek: [1, 2, 3, 4, 5, 6, 0],
+                maxAutoPostsPerDay: 5,
+                sourceMode: 'calendar_or_generate',
+                carousel: { enabled: false, times: [], platforms: [] },
+                textPost: { enabled: true, times: ['09:00', '09:05'], platforms: ['linkedin'], accountIds: {} },
+            },
+        },
+    };
+    const fakeDb: any = {
+        brandVoiceProfile: {
+            findMany: async () => [profile],
+            update: async ({ data }: any) => {
+                profile.metadata = data.metadata;
+                return profile;
+            },
+        },
+        socialPost: {
+            findMany: async () => createdPosts,
+        },
+        calendarContentPiece: {
+            findMany: async () => [],
+        },
+        notification: {
+            create: async ({ data }: any) => {
+                notifications.push(data);
+                return data;
+            },
+        },
+    };
+
+    const runner = new ContentAutomationRunner({ db: fakeDb, now: () => now });
+    let execCallsFor0900 = 0;
+    (runner as any).executeSlot = async (params: any) => {
+        if (params.slotTime === '09:00') {
+            execCallsFor0900++;
+            throw new Error('Provider rate limit');
+        }
+        const post = { id: `sp_${params.slotTime}`, status: 'scheduled', metadata: { source: 'content_automation', automationSlotKey: params.slotKey }, createdAt: now };
+        createdPosts.push(post);
+        return { post, mediaUrls: [], pieceId: null };
+    };
+
+    // Attempt 1 (09:00 fails -> sets retry 1; 09:05 STILL runs cleanly!)
+    const s1 = await runner.tick();
+    assert.equal(execCallsFor0900, 1);
+    assert.equal(s1.generated.length, 1);
+    assert.equal(s1.generated[0].postId, 'sp_09:05');
+
+    // Advance 2m -> Attempt 2 fails
+    now = new Date(now.getTime() + 2 * 60_000);
+    await runner.tick();
+    assert.equal(execCallsFor0900, 2);
+
+    // Advance 6m -> Attempt 3 fails -> marks skippedSlots + notifies
+    now = new Date(now.getTime() + 6 * 60_000);
+    await runner.tick();
+    assert.equal(execCallsFor0900, 3);
+    assert.ok(notifications.some((n) => String(n.title).includes('skipped after 3 retries')));
+
+    // Future tick does not retry skipped slot
+    now = new Date(now.getTime() + 10 * 60_000);
+    await runner.tick();
+    assert.equal(execCallsFor0900, 3);
+});

@@ -44,14 +44,20 @@ export interface NormalizeImageOptions {
 
 export type PublishMediaUploader = (key: string, body: Buffer, contentType: string) => Promise<string>;
 export type PublishMediaReader = (url: string) => Promise<{ bytes: Buffer; contentType: string } | null>;
+export type PublishHlsVideoMaterializer = (hlsUrl: string, postId: string) => Promise<{ url: string; mimeType: 'video/mp4'; sizeBytes?: number } | null>;
 
 let mediaUploader: PublishMediaUploader | null = null;
 let mediaReader: PublishMediaReader | null = null;
+let hlsVideoMaterializer: PublishHlsVideoMaterializer | null = null;
 
 /** Registers the storage uploader (R2 or EC2 /uploads fallback) used when auto-normalizing social images. */
 export function setPublishMediaUploader(fn: PublishMediaUploader | null) {
     mediaUploader = fn;
     normalizedUrlCache.clear();
+}
+
+export function setPublishHlsVideoMaterializer(fn: PublishHlsVideoMaterializer | null) {
+    hlsVideoMaterializer = fn;
 }
 
 export function hasPublishMediaUploader(): boolean {
@@ -295,6 +301,23 @@ async function fetchSourceBytes(platform: string, url: string): Promise<{ bytes:
  * files for Facebook / LinkedIn as well.
  */
 export async function normalizePublishInputMedia(input: PublishInput): Promise<{ input: PublishInput; normalizedCount: number }> {
+    if (input.format === 'video' && hlsVideoMaterializer) {
+        const idx = input.media.findIndex((m) => m.kind === 'video' && /\.m3u8(\?|$)/i.test(m.url));
+        if (idx >= 0) {
+            const target = input.media[idx];
+            const remuxed = await hlsVideoMaterializer(target.url, input.postId);
+            if (remuxed) {
+                const nextMedia = [...input.media];
+                nextMedia[idx] = {
+                    ...target,
+                    url: remuxed.url,
+                    mimeType: remuxed.mimeType,
+                    ...(remuxed.sizeBytes ? { sizeBytes: remuxed.sizeBytes } : {}),
+                };
+                return { input: { ...input, media: nextMedia }, normalizedCount: 1 };
+            }
+        }
+    }
     if (input.format !== 'image' && input.format !== 'carousel') {
         return { input, normalizedCount: 0 };
     }

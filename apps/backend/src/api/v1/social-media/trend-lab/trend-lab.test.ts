@@ -146,10 +146,11 @@ test('create script: validates, runs the calendar agents, saves in the Trend Lab
     await env.drain();
     await assert.rejects(env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'nope', format: 'video', platforms: ['instagram'] } }), (e: any) => e.code === 'INVALID_INPUT');
     await assert.rejects(env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'gif', platforms: ['instagram'] } }), (e: any) => e.code === 'INVALID_INPUT');
-    await assert.rejects(env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'video', platforms: ['instagram'], durationSec: 600 } }), (e: any) => e.code === 'INVALID_INPUT');
+    await assert.rejects(env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'video', platforms: ['instagram'], durationSec: 10 } }), (e: any) => e.code === 'INVALID_INPUT');
+    await assert.rejects(env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'video', platforms: ['instagram'], durationSec: 601 } }), (e: any) => e.code === 'INVALID_INPUT');
     await assert.rejects(env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'video', platforms: ['instagram'], mood: 'angry' } }), (e: any) => e.code === 'INVALID_INPUT');
 
-    const job = await env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', angleId: 'c1-a1', format: 'video', platforms: ['instagram'], durationSec: 45, mood: 'storytelling', notes: 'mention my 12-week plan' } });
+    const job = await env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', angleId: 'c1-a1', format: 'video', platforms: ['instagram'], durationSec: 600, mood: 'storytelling', notes: 'mention my 12-week plan' } });
     assert.equal((await env.svc.getScript({ ...ctx, pieceId: job.pieceId })).status, 'generating');
     await env.drain();
     const s = await env.svc.getScript({ ...ctx, pieceId: job.pieceId });
@@ -160,7 +161,8 @@ test('create script: validates, runs the calendar agents, saves in the Trend Lab
     assert.equal(piece.mood, 'storytelling');
     assert.deepEqual(piece.sources, ['https://www.reddit.com/r/x/1']);
     assert.ok(piece.spokenHook && piece.script);
-    // One Trend Lab calendar per project, reused across scripts.
+    // One Trend Lab calendar per project, reused across scripts (carousel + text formats work cleanly too).
+    await env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'carousel', platforms: ['instagram'] } });
     await env.svc.createScript({ ...ctx, reportId, body: { clusterId: 'c1', format: 'text', platforms: ['linkedin'] } });
     await env.drain();
     assert.equal(env.db.tables.contentCalendar.filter((c) => c.name === 'Trend Lab').length, 1);
