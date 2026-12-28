@@ -1931,32 +1931,126 @@ export async function resumeRenderJob(params: {
             ? { ...(prev.instructions as Record<string, unknown>) }
             : {};
 
-    const createdJob = await createRenderJob({
+    const RUNNING_STATUSES = ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
+    const [runningCount, queuedCount, projectRunningCount, projectQueuedCount] = await Promise.all([
+        db.videoRenderJob.count({
+            where: { userId: params.userId, status: { in: RUNNING_STATUSES } },
+        }),
+        db.videoRenderJob.count({
+            where: { userId: params.userId, status: 'QUEUED' },
+        }),
+        scopedProjectId
+            ? db.videoRenderJob.count({
+                  where: { userId: params.userId, projectId: scopedProjectId, status: { in: RUNNING_STATUSES } },
+              })
+            : Promise.resolve(0),
+        scopedProjectId
+            ? db.videoRenderJob.count({
+                  where: { userId: params.userId, projectId: scopedProjectId, status: 'QUEUED' },
+              })
+            : Promise.resolve(0),
+    ]);
+    const totalInFlight = Number(runningCount || 0) + Number(queuedCount || 0);
+    if (totalInFlight >= MAX_PENDING_QUEUE_PER_USER) {
+        throw new VideoAgentError(
+            429,
+            'TOO_MANY_PENDING_JOBS',
+            `You already have ${totalInFlight} videos queued. Wait for some pending renders to finish first.`
+        );
+    }
+
+    const effectiveProjectId = normalizeProjectId(prev.projectId) ?? scopedProjectId;
+    const { account, switchedFrom } = await selectBestProjectAgentAccount(db, {
         userId: params.userId,
-        provider: params.provider, // Defaults to user's currently active/default connected account
-        parentJobId: prev.id,
-        styleId: prev.styleId || null,
-        projectId: prev.projectId || null,
-        calendarPieceId: prev.calendarPieceId || null,
-        prompt: params.prompt && params.prompt.trim().length >= 8 ? params.prompt : String(prev.prompt || ''),
-        instructions: {
-            ...prevInstructions,
-            resumeCheckpoint: Boolean(prev.sourceBundleKey),
-            resumedFromJobId: prev.id,
-        },
-        sourceAssetUrls: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls : [],
+        projectId: effectiveProjectId,
+        preferredProvider: params.provider,
     });
+
+    const projectBusy = Number(projectRunningCount || 0) > 0 || Number(projectQueuedCount || 0) > 0;
+    const queuePosition = effectiveProjectId
+        ? Number(projectQueuedCount || 0) + 1
+        : Number(queuedCount || 0) + 1;
+    const switchNote = switchedFrom
+        ? ` (auto-switched from ${getProviderDisplayName(switchedFrom)} to ${getProviderDisplayName(account.provider as VideoAgentProvider)})`
+        : '';
+    const hasCheckpoint = Boolean(prev.sourceBundleKey);
+    const initialProgressMessage = projectBusy
+        ? `Pending (#${queuePosition})${switchNote} — waiting for current video in this project...`
+        : hasCheckpoint
+            ? `Resuming from saved checkpoint${switchNote}...`
+            : `Queued to resume${switchNote}...`;
+
+    const nextInstructions: Record<string, unknown> = {
+        ...prevInstructions,
+        resumeCheckpoint: hasCheckpoint,
+        resumedFromJobId: prev.id,
+    };
+    if (switchedFrom) {
+        nextInstructions.autoSelectedFallback = {
+            requestedProvider: switchedFrom,
+            selectedProvider: account.provider,
+            at: new Date().toISOString(),
+        };
+    }
+
+    const nextPrompt =
+        params.prompt && params.prompt.trim().length >= 8
+            ? params.prompt.trim()
+            : String(prev.prompt || '');
+
+    // Update the failed/paused job row IN PLACE so the UI reuses and updates the exact same card
+    // instead of leaving an orphaned Failed card behind alongside a second new card.
+    const updatedJob =
+        typeof db.videoRenderJob?.update === 'function'
+            ? await db.videoRenderJob.update({
+                  where: { id: prev.id },
+                  data: {
+                      agentAccountId: account.id,
+                      provider: account.provider,
+                      prompt: nextPrompt,
+                      instructions: nextInstructions,
+                      status: 'QUEUED',
+                      progressPercent: 0,
+                      progressMessage: initialProgressMessage,
+                      attemptCount: 0,
+                      errorCode: null,
+                      errorMessage: null,
+                      logsSnippet: null,
+                      outputVideoKey: null,
+                      outputVideoUrl: null,
+                      outputThumbnailKey: null,
+                      outputThumbnailUrl: null,
+                      startedAt: null,
+                      completedAt: null,
+                      queuedAt: new Date(),
+                  },
+              })
+            : await createRenderJob({
+                  userId: params.userId,
+                  provider: params.provider,
+                  parentJobId: prev.id,
+                  styleId: prev.styleId || null,
+                  projectId: prev.projectId || null,
+                  calendarPieceId: prev.calendarPieceId || null,
+                  prompt: nextPrompt,
+                  instructions: nextInstructions,
+                  sourceAssetUrls: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls : [],
+              });
 
     if (prev.calendarPieceId) {
         await db.videoCalendarAutomation
             .updateMany({
                 where: { calendarPieceId: prev.calendarPieceId, userId: params.userId },
-                data: { renderJobId: createdJob.id, status: 'RENDERING', lastError: null },
+                data: { renderJobId: updatedJob.id, status: 'RENDERING', lastError: null },
             })
             .catch(() => {});
     }
 
-    return createdJob;
+    if (typeof db.videoRenderJob?.update === 'function') {
+        await enqueueRenderJobId(updatedJob.id);
+    }
+
+    return toPublicJob(updatedJob);
 }
 
 export type RevisionTier = 'surgical_edit' | 'layer_update' | 'style_or_canvas_overhaul';

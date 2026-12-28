@@ -82,6 +82,11 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
             jobs.push(created);
             return created;
         },
+        update: async ({ where, data }: any) => {
+            const row = jobs.find((j) => j.id === where.id);
+            Object.assign(row, data, { updatedAt: new Date() });
+            return row;
+        },
     };
 
     db.videoAgentStyle = {
@@ -187,6 +192,36 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
             resumeRenderJob({ userId, jobId: jobA.id, projectId: projB }),
             (err: any) => err?.code === 'JOB_NOT_FOUND'
         );
+
+        // 3b. Resuming a failed/paused job with saved checkpoint updates the EXACT SAME card in place
+        const rawJobA = jobs.find((j) => j.id === jobA.id);
+        rawJobA.status = 'FAILED';
+        rawJobA.errorCode = 'AGENT_AUTH_EXPIRED';
+        rawJobA.errorMessage = 'Your linked AI account session expired.';
+        rawJobA.sourceBundleKey = 'video-agent/checkpoints/projA/job_1.tar.gz';
+        rawJobA.completedAt = new Date();
+        rawJobA.progressPercent = 48;
+
+        await connectAgentApiKey({
+            userId,
+            projectId: projA,
+            provider: 'CLINE_CLI',
+            apiKey: 'sk-openrouter-test-key-123456',
+            gatewayId: 'openrouter_free',
+        });
+
+        const resumedA = await resumeRenderJob({
+            userId,
+            jobId: jobA.id,
+            projectId: projA,
+            provider: 'CLINE_CLI',
+        });
+        assert.equal(resumedA.id, jobA.id, 'Continue Video must reuse the exact same job card ID');
+        assert.equal(jobs.filter((j) => j.projectId === projA).length, 1, 'No duplicate card row created on resume');
+        assert.equal(resumedA.status, 'QUEUED');
+        assert.equal(resumedA.provider, 'CLINE_CLI');
+        assert.equal(resumedA.errorMessage, null);
+        assert.equal(resumedA.hasSourceBundle, true, 'Saved checkpoint bundle stays intact across resume');
 
         // 4. Editing styles and custom skills stay strictly isolated between Project A and Project B
         await createUserEditingStyle({

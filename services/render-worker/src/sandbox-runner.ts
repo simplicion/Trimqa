@@ -580,7 +580,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
               }>)
             : [];
         const cachedAssets =
-            Boolean(job.parentJobId) &&
+            (Boolean(job.parentJobId) || instructionsObj.resumeCheckpoint === true) &&
             checkpointRestored &&
             revisionPlan?.preservePreEnhancedAssets === true
                 ? await tryReuseCachedPreEnhancedAssets({ assetsDir, projectDir, rawSourceAssets })
