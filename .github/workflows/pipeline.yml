@@ -425,16 +425,20 @@ jobs:
             fi
             pm2 save
 
+            HEALTH_OK=0
             for i in $(seq 1 20); do
               if curl -fsS http://127.0.0.1:4005/health; then
-                exit 0
+                HEALTH_OK=1
+                break
               fi
               sleep 2
             done
-            pm2 logs 180socialstudio-backend --lines 30 --nostream || true
-            exit 1
+            if [ "$HEALTH_OK" != "1" ]; then
+              pm2 logs 180socialstudio-backend --lines 30 --nostream || true
+              exit 1
+            fi
           EOF
-          } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i ~/.ssh/deploy_key "$USER@$HOST" "bash -l -s"
+          } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i ~/.ssh/deploy_key "$USER@$HOST" "bash -s"
 
   # ---------------------------------------------------------------------------
   # 5. Deploy 2D Render Worker & Rebuild Docker Sandbox (production)
