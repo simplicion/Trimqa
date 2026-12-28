@@ -284,7 +284,7 @@ class CarouselRenderSessionV2 {
 
 /// Offline-safe built-in copy of the 10 flagship Carousel Engine v2 archetypes (each with 5-6 sample slides).
 List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
-  List<CarouselSampleSlideV2> _deck(String eyebrow, List<(String h, String b, List<String> bul, String? cta)> rows) {
+  List<CarouselSampleSlideV2> buildDeck(String eyebrow, List<(String h, String b, List<String> bul, String? cta)> rows) {
     return [
       for (int i = 0; i < rows.length; i++)
         CarouselSampleSlideV2(
@@ -325,7 +325,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Color-Block Cutout',
       ),
-      sampleSlides: _deck('@yourbrand', [
+      sampleSlides: buildDeck('@yourbrand', [
         ('Do You Know Your Market Value?', 'Positioning clearly is step one to scaling inbound leads.', [], 'Swipe ->'),
         ('Why Market Value Matters', 'Your positioning equals your strongest commercial moat.', ['Sets you apart from noise', 'Supports premium pricing', 'Attracts loyal buyers'], null),
         ('What Happens When You Ignore It?', 'Unclear positioning forces endless price discounts.', ['Confusing brand message', 'Weak retention'], null),
@@ -358,7 +358,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Panoramic Collage',
       ),
-      sampleSlides: _deck('FIELD NOTES', [
+      sampleSlides: buildDeck('FIELD NOTES', [
         ('Why You Should Start Journaling', 'Clear Mind. Better Decisions.', [], 'Turn Page ->'),
         ('It Keeps You Focused On Goals', 'Write down every morning:', ['Daily priority target', 'Monthly milestone', 'One friction removed'], null),
         ('Spot Patterns Before Burnout', 'Ten quiet minutes reveals what drives your week.', [], null),
@@ -391,7 +391,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Editorial Serif',
       ),
-      sampleSlides: _deck('EDITORIAL', [
+      sampleSlides: buildDeck('EDITORIAL', [
         ('Why Simple Systems Outlast Hype', 'Five rules behind memorable creator brands.', [], 'Read ->'),
         ('Clarity Beats Volume', 'One sharp insight outperforms seven vague reminders.', [], null),
         ('Teach From Real Proof', 'Show concrete examples and honest trade-offs.', [], null),
@@ -424,7 +424,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Social Thread Card',
       ),
-      sampleSlides: _deck('THREAD', [
+      sampleSlides: buildDeck('THREAD', [
         ('A mindset shift that changed how we publish:', 'Design slides like fast conversations, not flyers.', [], '1 / 6 ->'),
         ('Lead right inside the friction', 'Skip the warm-up sentence on Slide 1.', [], null),
         ('Keep one thought per card', 'Never cram two competing takeaways together.', [], null),
@@ -457,7 +457,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Split Comparison',
       ),
-      sampleSlides: _deck('BEFORE VS AFTER', [
+      sampleSlides: buildDeck('BEFORE VS AFTER', [
         ('Random Posting vs Systemized Carousels', 'Side-by-side breakdown of what earns saves.', [], 'Compare ->'),
         ('Vague Hook vs Specific Promise', 'Lead with who and what changes.', ['Before: "Growth tips"', 'After: "5 Hook Fixes"'], null),
         ('Wall Of Text vs 25 Words', 'Short copy raises completion rates.', ['Before: 120 dense words', 'After: crisp scannable card'], null),
@@ -490,7 +490,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Data & Proof',
       ),
-      sampleSlides: _deck('DATA BRIEF', [
+      sampleSlides: buildDeck('DATA BRIEF', [
         ('3.2x More Saves In 6 Focused Slides', 'Why tighter decks outperform 15-slide dumps.', [], 'See Data ->'),
         ('0.8s Mobile Thumb Decision', 'Display size decides whether readers stop.', [], null),
         ('64px Safe Canvas Margins', 'Keep numbers clear of app chrome.', [], null),
@@ -523,7 +523,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Tech Studio Dark',
       ),
-      sampleSlides: _deck('AI WORKFLOW', [
+      sampleSlides: buildDeck('AI WORKFLOW', [
         ('Ship Studio Carousels In 90 Seconds', 'Grounded assets + automated layout QA.', [], 'Explore ->'),
         ('Hook-First Structure', 'Every frame handles one clear message.', [], null),
         ('Real Commercial Stock', 'Automatic Pexels, Pixabay, and Library matching.', [], null),
@@ -556,7 +556,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Minimal Quote',
       ),
-      sampleSlides: _deck('PRINCIPLE', [
+      sampleSlides: buildDeck('PRINCIPLE', [
         ('"Systems beat bursts of willpower every single week."', 'Swipe for four corollaries.', [], 'Swipe ->'),
         ('"Make high-leverage creation the default habit."', 'Remove friction before willpower fades.', [], null),
         ('"Clarity makes simple visuals memorable."', 'Lead with one truth.', [], null),
@@ -588,7 +588,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Tactical Checklist',
       ),
-      sampleSlides: _deck('CHECKLIST', [
+      sampleSlides: buildDeck('CHECKLIST', [
         ('Pre-Publish Carousel Audit', '6 checks in under 60 seconds.', [], 'Start ->'),
         ('Step 1: Cover Hook', 'Readable in 0.8 seconds.', ['Under 10 words', 'One highlighted focus', 'Swipe indicator visible'], null),
         ('Step 2: Safe Margins', 'Clear of pagination overlays.', ['64px perimeter buffer', 'Zero clipped captions'], null),
@@ -621,7 +621,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
         bodyFont: 'Inter',
         styleTag: 'Product Showcase',
       ),
-      sampleSlides: _deck('PRODUCT TOUR', [
+      sampleSlides: buildDeck('PRODUCT TOUR', [
         ('One Focused Studio For Teams', 'Move straight from idea to finished slides.', [], 'Tour ->'),
         ('Zero Tab Switching', 'Draft, design, and schedule in one workflow.', [], null),
         ('Project Isolation', 'Brand voice, colors, and assets stay cleanly separated.', [], null),
@@ -719,8 +719,8 @@ class CarouselV2Api {
         'prompt': prompt,
         'referenceUrls': referenceUrls,
         'aspectRatio': aspectRatio,
-        if (provider != null) 'provider': provider,
-        if (agentAccountId != null) 'agentAccountId': agentAccountId,
+        'provider': ?provider,
+        'agentAccountId': ?agentAccountId,
       },
     );
     return CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(res['session'] as Map));
@@ -755,14 +755,14 @@ class CarouselV2Api {
       body: {
         'topicOrPrompt': topicOrPrompt,
         'mode': mode,
-        if (templateId != null) 'templateId': templateId,
+        'templateId': ?templateId,
         'format': format,
         'slideCount': slideCount,
         'useStockPhotos': useStockPhotos,
         'useCutouts': useCutouts,
         'usePanoramic': usePanoramic,
-        if (pieceId != null) 'pieceId': pieceId,
-        if (postId != null) 'postId': postId,
+        'pieceId': ?pieceId,
+        'postId': ?postId,
       },
     );
     return CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(res['session'] as Map));

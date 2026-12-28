@@ -213,13 +213,28 @@ export class CarouselLearningService {
             }
         }
 
+        let promoted = false;
+        if (diagnosis === 'strong' && db.carouselPerformanceRecord?.findMany) {
+            const recentSame = await db.carouselPerformanceRecord
+                .findMany({
+                    where: { userId, projectId, archetypeKey },
+                    orderBy: { publishedAt: 'desc' },
+                    take: 3,
+                })
+                .catch(() => []);
+            if (Array.isArray(recentSame) && recentSame.length >= 3 && recentSame.every((r: any) => r?.diagnosis === 'strong')) {
+                promoted = true;
+            }
+        }
+
         if (db.agentMemory?.create && (diagnosis === 'strong' || diagnosis === 'weak_hook' || diagnosis === 'weak_cta')) {
-            const lessonText =
-                diagnosis === 'strong'
-                    ? `Carousel style "${archetypeKey}" drove strong saves/shares (${weightedScore} pts) in this project.`
-                    : diagnosis === 'weak_hook'
-                    ? `Slide 1 hooks for "${archetypeKey}" saw low views; sharpen curiosity/contrast on next run.`
-                    : `Final CTA for "${archetypeKey}" earned impressions but low saves/comments; use a single stronger save/comment CTA.`;
+            const lessonText = promoted
+                ? `PROVEN WINNER (3 consecutive hits): Carousel style "${archetypeKey}" consistently drives top saves/shares (${weightedScore} pts) in this project.`
+                : diagnosis === 'strong'
+                ? `Carousel style "${archetypeKey}" drove strong saves/shares (${weightedScore} pts) in this project.`
+                : diagnosis === 'weak_hook'
+                ? `Slide 1 hooks for "${archetypeKey}" saw low views; sharpen curiosity/contrast on next run.`
+                : `Final CTA for "${archetypeKey}" earned impressions but low saves/comments; use a single stronger save/comment CTA.`;
 
             await db.agentMemory
                 .create({
@@ -228,16 +243,48 @@ export class CarouselLearningService {
                         projectId,
                         kind: 'performance',
                         scope: 'creative',
-                        key: `carousel:outcome:${archetypeKey}`,
+                        key: promoted ? `carousel:winner:${archetypeKey}` : `carousel:outcome:${archetypeKey}`,
                         text: lessonText,
-                        payload: { archetypeKey, weightedScore, diagnosis, metrics: input.metrics },
-                        weight: diagnosis === 'strong' ? 1.5 : 1.0,
+                        payload: { archetypeKey, weightedScore, diagnosis, promoted, metrics: input.metrics },
+                        weight: promoted ? 2.0 : diagnosis === 'strong' ? 1.5 : 1.0,
                     },
                 })
                 .catch(() => {});
         }
 
-        return { record: row, weightedScore, diagnosis };
+        return { record: row, weightedScore, diagnosis, promoted };
+    }
+
+    static async recordEditorFeedback(
+        db: any,
+        input: {
+            userId: string;
+            projectId: string;
+            accepted: boolean;
+            templateId?: string | null;
+            archetypeKey?: string | null;
+            note?: string | null;
+        }
+    ) {
+        const userId = String(input.userId || '').trim();
+        const projectId = String(input.projectId || '').trim();
+        if (!userId || !projectId) throw new Error('userId and projectId are required');
+        const archetypeKey = String(input.archetypeKey || findFlagshipTemplate(String(input.templateId || ''))?.archetypeKey || 'editorial_bold');
+        const cleanNote = String(input.note || '').trim().slice(0, 300);
+
+        const row = await db.agentMemory?.create?.({
+            data: {
+                userId,
+                projectId,
+                kind: input.accepted ? 'proposal_accepted' : 'proposal_rejected',
+                scope: 'creative',
+                key: `carousel:feedback:${archetypeKey}`,
+                text: cleanNote || (input.accepted ? `Accepted carousel style ${archetypeKey}` : `Requested revision for ${archetypeKey}`),
+                payload: { templateId: input.templateId || null, archetypeKey, note: cleanNote || null },
+                weight: input.accepted ? 1.35 : 1.0,
+            },
+        });
+        return { feedback: row };
     }
 
     static async getProjectRecommendations(db: any, userId: string, projectId: string) {

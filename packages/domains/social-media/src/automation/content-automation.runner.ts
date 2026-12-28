@@ -409,6 +409,21 @@ export class ContentAutomationRunner {
 
     private async notify(userId: string | null | undefined, data: { projectId?: string | null; type: string; title: string; message: string; link?: string }) {
         if (!userId) return;
+        if (this.deps.db?.notification?.create) {
+            await this.deps.db.notification
+                .create({
+                    data: {
+                        userId,
+                        projectId: data.projectId ?? null,
+                        type: data.type,
+                        title: data.title.slice(0, 180),
+                        message: data.message.slice(0, 1000),
+                        link: data.link ?? undefined,
+                    },
+                })
+                .catch(() => null);
+            return;
+        }
         await dispatchSocialNotification({
             userId,
             projectId: data.projectId ?? null,

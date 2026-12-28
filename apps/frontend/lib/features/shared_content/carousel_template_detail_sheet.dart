@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/common.dart';
 import 'carousel_v2_models.dart';
 
 enum CarouselDetailActionType { useTemplate, editWithCli, deleteTemplate }

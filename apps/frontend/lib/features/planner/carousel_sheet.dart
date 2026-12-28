@@ -336,6 +336,26 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
           value: _usePanoramic,
           onChanged: (v) => setState(() => _usePanoramic = v),
         ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppTheme.borderSubtle),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.photo_library_outlined, size: 16, color: AppTheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Photos: Pexels, Pixabay, Openverse & Your Library (No AI image gen)',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                ),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 16),
         ElevatedButton.icon(
           key: const Key('carouselSheet.generateBtn'),

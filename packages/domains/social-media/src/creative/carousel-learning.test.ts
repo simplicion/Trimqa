@@ -108,3 +108,47 @@ test('CarouselLearningService.recordOutcome persists project-isolated record + c
     assert.equal(createdMem[0].scope, 'creative');
     assert.equal(updatedTpl.length, 1);
 });
+
+test('3 consecutive strong wins promote archetype to proven winner memory + editor feedback persists', async () => {
+    const perfRows: any[] = [
+        { archetypeKey: 'business_colorblock_cutout', diagnosis: 'strong' },
+        { archetypeKey: 'business_colorblock_cutout', diagnosis: 'strong' },
+    ];
+    const memRows: any[] = [];
+    const db = {
+        carouselPerformanceRecord: {
+            create: async ({ data }: any) => {
+                const row = { id: `p_${perfRows.length + 1}`, ...data };
+                perfRows.unshift(row);
+                return row;
+            },
+            findMany: async () => perfRows,
+        },
+        agentMemory: {
+            create: async ({ data }: any) => {
+                memRows.push(data);
+                return { id: `m_${memRows.length}`, ...data };
+            },
+        },
+    };
+
+    const thirdWin = await CarouselLearningService.recordOutcome(db, {
+        userId: 'u_1',
+        projectId: 'p_1',
+        archetypeKey: 'business_colorblock_cutout',
+        metrics: { views: 1500, likes: 60, comments: 12, shares: 15, saves: 30 },
+    });
+    assert.equal(thirdWin.promoted, true);
+    assert.equal(memRows[0].key, 'carousel:winner:business_colorblock_cutout');
+    assert.equal(memRows[0].weight, 2.0);
+
+    const fb = await CarouselLearningService.recordEditorFeedback(db, {
+        userId: 'u_1',
+        projectId: 'p_1',
+        accepted: false,
+        archetypeKey: 'business_colorblock_cutout',
+        note: 'Slide 3 copy too dense',
+    });
+    assert.equal(fb.feedback.kind, 'proposal_rejected');
+    assert.equal(fb.feedback.scope, 'creative');
+});

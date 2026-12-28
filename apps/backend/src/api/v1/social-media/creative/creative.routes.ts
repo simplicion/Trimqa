@@ -411,6 +411,36 @@ export function createCreativeRouter(getService: () => CreativeService = default
         res.status(202).json({ success: true, session });
     }));
 
+    router.patch('/templates/:templateId', guard(async (req, res, ctx) => {
+        const db = dbOf();
+        await requireOwnedProject(db, ctx.userId, ctx.projectId);
+        const existing = await db.carouselTemplate?.findFirst?.({
+            where: { id: String(req.params.templateId), userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
+            select: { id: true },
+        });
+        if (!existing) {
+            return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Custom template not found.' });
+        }
+        const patch: Record<string, any> = {};
+        if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
+            patch.name = req.body.name.trim().slice(0, 80);
+        }
+        if (typeof req.body?.description === 'string') {
+            patch.description = req.body.description.trim().slice(0, 400);
+        }
+        if (typeof req.body?.category === 'string' && req.body.category.trim().length > 0) {
+            patch.category = req.body.category.trim().slice(0, 40);
+        }
+        if (req.body?.isFavorite !== undefined) {
+            patch.isFavorite = Boolean(req.body.isFavorite);
+        }
+        await db.carouselTemplate.updateMany({
+            where: { id: existing.id, userId: ctx.userId, projectId: ctx.projectId },
+            data: patch,
+        });
+        res.json({ success: true, templateId: existing.id, updated: patch });
+    }));
+
     router.delete('/templates/:templateId', guard(async (req, res, ctx) => {
         const db = dbOf();
         await requireOwnedProject(db, ctx.userId, ctx.projectId);
@@ -600,6 +630,23 @@ export function createCreativeRouter(getService: () => CreativeService = default
             ctaType: req.body?.ctaType || null,
             slideCount: req.body?.slideCount,
             metrics: req.body?.metrics || req.body || {},
+        });
+        res.status(201).json({ success: true, ...out });
+    }));
+
+    router.post('/feedback', guard(async (req, res, ctx) => {
+        const db = dbOf();
+        await requireOwnedProject(db, ctx.userId, ctx.projectId);
+        if (typeof req.body?.accepted !== 'boolean') {
+            return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'accepted boolean is required.' });
+        }
+        const out = await CarouselLearningService.recordEditorFeedback(db, {
+            userId: ctx.userId,
+            projectId: ctx.projectId,
+            accepted: req.body.accepted,
+            templateId: req.body?.templateId || null,
+            archetypeKey: req.body?.archetypeKey || null,
+            note: req.body?.note || null,
         });
         res.status(201).json({ success: true, ...out });
     }));

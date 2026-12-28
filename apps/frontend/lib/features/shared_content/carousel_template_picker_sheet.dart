@@ -5,12 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../library/library_asset_picker_sheet.dart';
 import '../projects/project_provider.dart';
+import '../video_agent/models/video_agent_models.dart';
+import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/cli_agents_sheet.dart';
 import 'carousel_slide_renderer.dart';
 import 'carousel_template_detail_sheet.dart';
 import 'carousel_v2_models.dart';
@@ -130,6 +131,7 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
   final _nameCtl = TextEditingController();
   final _promptCtl = TextEditingController();
   String _customFormat = '4:5';
+  VideoAgentProvider? _selectedProvider;
   final List<_AttachedReference> _references = [];
   bool _submittingCustom = false;
   CarouselRenderSessionV2? _buildSession;
@@ -230,6 +232,7 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
         prompt: prompt.isNotEmpty ? prompt : 'Replicate visual grammar of attached reference screenshots',
         referenceUrls: uploadedUrls,
         aspectRatio: _customFormat,
+        provider: _selectedProvider?.apiValue,
       );
 
       if (!mounted) return;
@@ -304,6 +307,13 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
         _creatingCustom = true;
         _nameCtl.text = '${tpl.name} v2';
         _promptCtl.text = tpl.description;
+        _references
+          ..clear()
+          ..addAll(
+            tpl.referenceImageUrls.take(4).toList().asMap().entries.map(
+                  (e) => _AttachedReference(label: 'Ref ${e.key + 1}', remoteUrl: e.value),
+                ),
+          );
       });
     }
   }
@@ -542,6 +552,54 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
             ],
             selected: {_customFormat},
             onSelectionChanged: (s) => setState(() => _customFormat = s.first),
+          ),
+          const SizedBox(height: 10),
+          Builder(
+            builder: (ctx) {
+              final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+              final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+              final hasConn = accountsSnap?.hasConnectedAgent ?? false;
+              final activeProv = _selectedProvider ??
+                  accountsSnap?.bestAvailableProvider ??
+                  VideoAgentProvider.antigravity;
+              return InkWell(
+                key: const Key('carouselCustom.cliSelectorBtn'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: _submittingCustom
+                    ? null
+                    : () async {
+                        final picked = await CliAgentsManagerSheet.showSelector(
+                          ctx,
+                          projectId: projectId,
+                          selectedProvider: activeProv,
+                        );
+                        if (picked != null && mounted) {
+                          setState(() => _selectedProvider = picked);
+                        }
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.borderSubtle),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(activeProv.icon, size: 17, color: activeProv.accentColor),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'CLI Agent: ${activeProv.shortLabel}${!hasConn ? ' (or Trimqa Fallback)' : ''}',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      const Icon(Icons.swap_horiz_rounded, size: 17),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
           if (_buildSession != null) ...[
             const SizedBox(height: 12),

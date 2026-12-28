@@ -109,6 +109,7 @@ void main() {
     expect(find.text('Create Custom Template From References'), findsOneWidget);
     expect(find.byKey(const Key('carouselCustom.galleryBtn')), findsOneWidget);
     expect(find.byKey(const Key('carouselCustom.libraryBtn')), findsOneWidget);
+    expect(find.byKey(const Key('carouselCustom.cliSelectorBtn')), findsOneWidget);
 
     // Clear spec verification
     final spec = CarouselDesignSpec.presets.first;

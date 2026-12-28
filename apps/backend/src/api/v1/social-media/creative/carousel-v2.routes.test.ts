@@ -186,6 +186,20 @@ test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite 
         assert.equal(perfRes.status, 201);
         const perfJson: any = await perfRes.json();
         assert.equal(perfJson.diagnosis, 'strong');
+
+        // 7. Editor feedback persists & foreign project patch/feedback returns 404
+        const fbRes = await fetch(`${base}/projects/proj_alpha/creative/feedback`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ accepted: true, templateId: 'sys_business_colorblock_cutout', note: 'Great color contrast' }),
+        });
+        assert.equal(fbRes.status, 201);
+        const foreignFb = await fetch(`${base}/projects/proj_foreign/creative/feedback`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ accepted: true }),
+        });
+        assert.equal(foreignFb.status, 404);
     } finally {
         server.closeAllConnections?.();
         await new Promise<void>((resolve) => server.close(() => resolve()));
