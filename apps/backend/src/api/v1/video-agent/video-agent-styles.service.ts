@@ -1,6 +1,6 @@
 import { prisma } from '@workspace/db';
 import { StudioLibraryService } from '@workspace/social-media';
-import { deleteObjectFromR2 } from '../../../../services/storage/r2-storage';
+import { deleteObjectFromR2 } from '../../../services/storage/r2-storage';
 import { VideoAgentError, normalizeProjectId } from './video-agent.service';
 import {
     ValidatedAttachment,
