@@ -100,6 +100,7 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
       context,
       allowedTypes: const {VaultItemType.image},
       multiSelect: true,
+      maxSelection: remaining,
       title: 'Select Reference Photos (up to $_maxRefs)',
     );
     if (items == null || items.isEmpty || !mounted) return;

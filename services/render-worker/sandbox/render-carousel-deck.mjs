@@ -202,8 +202,9 @@ async function main() {
             const slideItem = slidesHtml[idx];
             const bodyHtml = typeof slideItem === 'string' ? slideItem : String(slideItem.html || '');
             const slideCss = typeof slideItem === 'object' && slideItem?.css ? String(slideItem.css) : '';
+            const isRtl = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/.test(bodyHtml.replace(/<[^>]+>/g, ''));
             const fullDoc = `<!DOCTYPE html>
-<html>
+<html${isRtl ? ' dir="rtl"' : ''}>
 <head>
 <meta charset="utf-8" />
 <style>
@@ -292,7 +293,9 @@ async function main() {
 
         // Render unflattened multi-page vector-text LinkedIn PDF in single continuous print document
         const pdfPage = await browser.newPage();
-        const combinedPdfDoc = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>
+        const combinedPlain = renderedSlideDocs.map((d) => d.bodyHtml.replace(/<[^>]+>/g, '')).join(' ');
+        const pdfRtl = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/.test(combinedPlain);
+        const combinedPdfDoc = `<!DOCTYPE html><html${pdfRtl ? ' dir="rtl"' : ''}><head><meta charset="utf-8" /><style>
           @page { size: ${width}px ${height}px; margin: 0; }
           @font-face { font-family: 'Inter'; src: local('Inter'), url('file:///opt/carousel-fonts/Inter-Variable.ttf') format('truetype'); font-weight: 100 900; }
           @font-face { font-family: 'Playfair Display'; src: local('Playfair Display'), url('file:///opt/carousel-fonts/PlayfairDisplay-Variable.ttf') format('truetype'); font-weight: 400 900; }

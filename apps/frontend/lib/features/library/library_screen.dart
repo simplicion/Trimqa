@@ -1618,8 +1618,8 @@ class _FolderCard extends StatelessWidget {
                     const SizedBox(width: 10),
                   ],
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: 48,
+                    height: 48,
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: AppTheme.primary.withValues(alpha: 0.12),
@@ -1627,19 +1627,36 @@ class _FolderCard extends StatelessWidget {
                       border: Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
                     ),
                     child: (folder.coverImageUrl != null && folder.coverImageUrl!.isNotEmpty)
-                        ? Image.network(
-                            folder.coverImageUrl!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Icon(
-                              folder.isProtected ? Icons.lock_rounded : Icons.folder_rounded,
-                              color: activeBlue,
-                              size: 20,
-                            ),
+                        ? Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.network(
+                                folder.coverImageUrl!,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Icon(
+                                  folder.isProtected ? Icons.lock_rounded : Icons.folder_rounded,
+                                  color: activeBlue,
+                                  size: 22,
+                                ),
+                              ),
+                              Positioned(
+                                right: 2,
+                                bottom: 2,
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.65),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Icon(Icons.folder_rounded, size: 11, color: Colors.white),
+                                ),
+                              ),
+                            ],
                           )
                         : Icon(
                             folder.isProtected ? Icons.lock_rounded : Icons.folder_rounded,
                             color: activeBlue,
-                            size: 20,
+                            size: 22,
                           ),
                   ),
                   const SizedBox(width: 12),
@@ -1669,7 +1686,9 @@ class _FolderCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Updated $updated',
+                          folder.isProtected
+                              ? 'Protected references used by templates & styles'
+                              : 'Updated $updated',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),

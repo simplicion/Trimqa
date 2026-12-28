@@ -24,11 +24,13 @@ class LibraryAssetPickerSheet extends ConsumerStatefulWidget {
       VaultItemType.note,
     },
     this.multiSelect = true,
+    this.maxSelection,
     this.title = 'Select from Library',
   });
 
   final Set<VaultItemType> allowedTypes;
   final bool multiSelect;
+  final int? maxSelection;
   final String title;
 
   static Future<List<VaultItem>?> show(
@@ -39,6 +41,7 @@ class LibraryAssetPickerSheet extends ConsumerStatefulWidget {
       VaultItemType.audio,
     },
     bool multiSelect = true,
+    int? maxSelection,
     String title = 'Select from Library',
   }) {
     return showModalBottomSheet<List<VaultItem>>(
@@ -51,6 +54,7 @@ class LibraryAssetPickerSheet extends ConsumerStatefulWidget {
       builder: (_) => LibraryAssetPickerSheet(
         allowedTypes: allowedTypes,
         multiSelect: multiSelect,
+        maxSelection: maxSelection,
         title: title,
       ),
     );
@@ -419,7 +423,7 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                     ..add(item.id);
                                 } else if (checked) {
                                   _selectedIds.remove(item.id);
-                                } else {
+                                } else if (widget.maxSelection == null || _selectedIds.length < widget.maxSelection!) {
                                   _selectedIds.add(item.id);
                                 }
                               }),
@@ -430,21 +434,28 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                   ),
           ),
           const SizedBox(height: 10),
-          ElevatedButton(
-            key: const Key('libraryPicker.confirmAddBtn'),
-            onPressed: selectedItems.isEmpty ? null : () => Navigator.of(context).pop(selectedItems),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            child: Text(
-              selectedItems.isEmpty
-                  ? 'Select Files to Add'
-                  : 'Add ${selectedItems.length} File${selectedItems.length > 1 ? 's' : ''}',
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-            ),
+          Builder(
+            builder: (_) {
+              final hasInFlight = selectedItems.any((i) => i.isUploading || i.isCompressing);
+              return ElevatedButton(
+                key: const Key('libraryPicker.confirmAddBtn'),
+                onPressed: (selectedItems.isEmpty || hasInFlight) ? null : () => Navigator.of(context).pop(selectedItems),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                child: Text(
+                  hasInFlight
+                      ? 'Waiting for Processing…'
+                      : selectedItems.isEmpty
+                          ? 'Select Files to Add'
+                          : 'Add ${selectedItems.length} File${selectedItems.length > 1 ? 's' : ''}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+              );
+            },
           ),
         ],
       ),
