@@ -16,6 +16,8 @@ import {
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 import { assertProjectActiveForBilling, resolveProjectEntitlements } from '@workspace/social-media';
+import { decideToolsForVideoJob } from './video-agent-tool-decider';
+import { resolveSkillsForJob } from './video-agent-skills.service';
 
 export type VideoAgentProvider =
     | 'ANTIGRAVITY'
@@ -1812,6 +1814,51 @@ export async function reviseRenderJob(params: {
             : revisionPlan.changedFields.length > 0
               ? `Revise this 2D video (${revisionPlan.changedFields.join(', ')})`
               : rawPrompt;
+
+    const toolPlan = await decideToolsForVideoJob({
+        prompt: `${String(prev.prompt || '')}\nRevision instruction: ${effectiveRevisionPrompt}`.trim(),
+        inputMode: typeof mergedInstructions.inputMode === 'string' ? mergedInstructions.inputMode : 'script',
+        stylePreset: typeof mergedInstructions.style === 'string' ? mergedInstructions.style : undefined,
+        clipCount: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls.length : 0,
+        useStockImages: mergedInstructions.useStockImages === true,
+        useBackgroundMusic: mergedInstructions.useBackgroundMusic === true,
+        useSoundEffects: mergedInstructions.useSoundEffects === true,
+        useVideoEffects: mergedInstructions.useVideoEffects === true,
+        enhanceMedia: mergedInstructions.enhanceMedia !== false,
+        voiceMode: typeof mergedInstructions.voiceMode === 'string' ? mergedInstructions.voiceMode : undefined,
+        hasSpeakingCharacter: Boolean(mergedInstructions.speakingCharacterId),
+    });
+    mergedInstructions.toolPlan = toolPlan;
+    const explicitSkillIds = Array.isArray((params.instructions as any)?.skillIds)
+        ? (params.instructions as any).skillIds.map(String).filter(Boolean)
+        : null;
+    const prevSkillIds =
+        explicitSkillIds ??
+        (Array.isArray(mergedInstructions.selectedSkills)
+            ? (mergedInstructions.selectedSkills as any[])
+                  .map((s) =>
+                      s?.isCustom && s?.id
+                          ? String(s.id)
+                          : s?.slug
+                            ? `builtin:${String(s.slug)}`
+                            : ''
+                  )
+                  .filter(Boolean)
+            : []);
+    mergedInstructions.selectedSkills = await resolveSkillsForJob({
+        userId: params.userId,
+        projectId: prev.projectId || null,
+        skillIds: prevSkillIds,
+        prompt: `${String(prev.prompt || '')}\n${effectiveRevisionPrompt}`.trim(),
+        stylePreset: typeof mergedInstructions.style === 'string' ? mergedInstructions.style : undefined,
+        enhanceMedia: mergedInstructions.enhanceMedia !== false,
+        useStockImages: mergedInstructions.useStockImages === true,
+        useSoundEffects: mergedInstructions.useSoundEffects === true,
+        useVideoEffects: mergedInstructions.useVideoEffects === true,
+        hasSpeakingCharacter: Boolean(mergedInstructions.speakingCharacterId),
+        inputMode: typeof mergedInstructions.inputMode === 'string' ? mergedInstructions.inputMode : 'script',
+        extraSkillSlugs: toolPlan.skillSlugs,
+    });
 
     return createRenderJob({
         userId: params.userId,

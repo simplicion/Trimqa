@@ -335,6 +335,22 @@ test('Sandbox simulation: sfx-synth generates real 48kHz stereo WAV & HyperFrame
         assert.equal(wavBuf.subarray(8, 12).toString('ascii'), 'WAVE');
         assert.ok(wavBuf.length > 100_000, 'Expected 48kHz stereo PCM WAV payload');
 
+        // 1b. Live GSAP out-of-order frame evaluation parity check (mirrors gsapTimeline.ts)
+        const gsapMod: any = await import('gsap');
+        const gsap = gsapMod.default || gsapMod.gsap || gsapMod;
+        const evalFrame = (frame: number, fps = 30) => {
+            const state = { x: 100, scale: 0.5, opacity: 0 };
+            const tl = gsap.timeline({ paused: true });
+            tl.to(state, { x: 0, scale: 1, opacity: 1, duration: 0.5, ease: 'power3.out' }, 0);
+            tl.totalTime(frame / fps, false);
+            tl.kill();
+            return { x: state.x, scale: state.scale, opacity: state.opacity };
+        };
+        assert.equal(evalFrame(0).opacity, 0);
+        assert.deepEqual(evalFrame(15), { x: 0, scale: 1, opacity: 1 });
+        assert.deepEqual(evalFrame(7), evalFrame(7));
+        assert.ok(evalFrame(7).x > 0 && evalFrame(7).x < 100);
+
         // 2. Real HyperFrames PNG + FFmpeg overlay composition (runs when ffmpeg binary exists in PATH)
         const hfOut = await execFileAsync('node', [
             hfCli,
@@ -389,4 +405,40 @@ test('Sandbox simulation: sfx-synth generates real 48kHz stereo WAV & HyperFrame
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+});
+
+test('End-to-end tool routing: selectedTools -> toolPlan.skillSlugs -> resolved skills -> sandbox-runner materialization', async () => {
+    const { resolveBuiltInSkillsForJob } = await import('./video-agent-skills-catalog');
+    const plan = await decideToolsForVideoJob({
+        prompt: 'Explain AI growth metrics with Hormozi counters, silence cuts, and viral countdown hook',
+        inputMode: 'video',
+        clipCount: 1,
+        useStockImages: true,
+        useBackgroundMusic: true,
+        useSoundEffects: true,
+        useVideoEffects: true,
+    });
+    assert.ok(plan.skillSlugs.length > 0);
+    const { resolved } = resolveBuiltInSkillsForJob({
+        prompt: `${plan.archetype}`,
+        inputMode: 'video',
+        useStockImages: true,
+        useSoundEffects: true,
+        useVideoEffects: true,
+        extraSkillSlugs: plan.skillSlugs,
+    });
+    const resolvedSlugs = new Set(resolved.map((s) => s.slug));
+    for (const slug of plan.skillSlugs) {
+        assert.ok(resolvedSlugs.has(slug), `Decider skill slug ${slug} failed to resolve`);
+    }
+    for (const skill of resolved) {
+        assert.ok(skill.slug && skill.name && skill.category);
+        assert.ok(skill.instructionsMd.trim().length > 20, `Skill ${skill.slug} missing markdown instructions`);
+    }
+
+    const repoRoot = findRepoRoot();
+    const runnerSrc = fs.readFileSync(path.join(repoRoot, 'services', 'render-worker', 'src', 'sandbox-runner.ts'), 'utf8');
+    assert.match(runnerSrc, /skillsDir = path\.join\(workspaceDir, 'skills'\)/);
+    assert.match(runnerSrc, /toolPlan: instructionsObj\.toolPlan \|\| null/);
+    assert.match(runnerSrc, /skillsIndex: '\/workspace\/skills\/INDEX\.md'/);
 });

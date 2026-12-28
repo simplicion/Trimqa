@@ -355,7 +355,7 @@ async function runStrategist(input: AutopilotRunInput, research: ResearchOutcome
         }
         const still = missingDays(value.slots);
         if (still.length) {
-            if (value.slots.length > 0) {
+            if (canBackfill) {
                 const backfilled = fillMissingStrategyDays(value, still, {
                     platforms,
                     plan,

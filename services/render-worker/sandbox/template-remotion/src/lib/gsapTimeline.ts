@@ -20,7 +20,11 @@ export function evalGsapState<T extends Record<string, number>>(
   const timeSec = Math.max(0, frame / safeFps);
   tl.totalTime(timeSec, false);
   tl.kill();
-  return state;
+  const clean = { ...initialState };
+  for (const key of Object.keys(initialState) as Array<keyof T>) {
+    clean[key] = state[key];
+  }
+  return clean;
 }
 
 /**
@@ -55,5 +59,11 @@ export function evalGsapTrack<T extends Record<string, number>>(
   const safeFps = fps > 0 ? fps : 30;
   tl.totalTime(Math.max(0, frame / safeFps), false);
   tl.kill();
-  return states;
+  return states.map((s) => {
+    const clean = { ...initialPerItem };
+    for (const key of Object.keys(initialPerItem) as Array<keyof T>) {
+      clean[key] = s[key];
+    }
+    return clean;
+  });
 }
