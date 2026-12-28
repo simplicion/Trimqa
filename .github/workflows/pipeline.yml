@@ -232,7 +232,8 @@ jobs:
             apps/backend/src/api/v1/social-media/engagement/engagement-e2e-sim.test.ts \
             apps/backend/src/api/v1/social-media/engagement/engagement-matcher-sim.test.ts \
             apps/backend/src/api/v1/social-media/billing/social-billing.test.ts \
-            apps/backend/src/api/v1/social-media/share/share-link.test.ts \
+            packages/domains/social-media/test/social-post-list.test.ts \
+            packages/domains/social-media/test/required-assets-lock.test.ts \
             apps/backend/src/services/notifications/notification-service.test.ts \
             apps/backend/src/api/v1/video-agent/video-agent-edge-cases.test.ts \
             apps/backend/src/api/v1/video-agent/video-agent-decider-and-tools.test.ts \

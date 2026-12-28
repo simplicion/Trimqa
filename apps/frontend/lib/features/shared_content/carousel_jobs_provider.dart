@@ -6,6 +6,7 @@ import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/widgets/common.dart';
 import '../library/vault_provider.dart';
+import '../workspace/content_feed_provider.dart';
 import 'carousel_v2_models.dart';
 
 class TrackedCarouselJob {
@@ -104,6 +105,7 @@ class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>
 
       if (updated.isFinished) {
         _timers.remove(sessionId)?.cancel();
+        Future.microtask(() => _ref.invalidate(projectCarouselSessionsProvider(projectId)));
         if (updated.isCompleted) {
           if (updated.kind == 'build_template') {
             _ref.invalidate(carouselTemplatesV2Provider);
