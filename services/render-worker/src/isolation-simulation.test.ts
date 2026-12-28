@@ -707,3 +707,13 @@ test('parseWorkerQuotaError catches OpenCode/Kilo/BYOK 429 & Free usage limit er
     assert.equal(qIso.isQuotaError, true);
     assert.equal(qIso.humanWaitLabel, '2h 30m');
 });
+
+test('formatAuthStartFailureMessage masks raw docker pull/login errors cleanly', async () => {
+    const { formatAuthStartFailureMessage } = await import('./auth-sessions');
+    const msg = formatAuthStartFailureMessage(
+        'Google Antigravity',
+        "Unable to find image 'trimqa/render-sandbox:latest' locally\ndocker: pull access denied, may require 'docker login'"
+    );
+    assert.equal(msg.toLowerCase().includes('docker login'), false);
+    assert.ok(msg.toLowerCase().includes('updating') || msg.toLowerCase().includes('try again'));
+});

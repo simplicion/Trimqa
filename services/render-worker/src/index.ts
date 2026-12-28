@@ -25,6 +25,24 @@ const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 
 let activeJobs = 0;
 const activeJobIds = new Set<string>();
 let shuttingDown = false;
+let sandboxReadyCache: { ok: boolean; checkedAtMs: number } = { ok: false, checkedAtMs: 0 };
+let lastSandboxNotReadyLogMs = 0;
+
+async function isSandboxReadyForClaim(): Promise<boolean> {
+    const now = Date.now();
+    const ttlMs = sandboxReadyCache.ok ? 60_000 : 15_000;
+    if (sandboxReadyCache.checkedAtMs > 0 && now - sandboxReadyCache.checkedAtMs < ttlMs) {
+        return sandboxReadyCache.ok;
+    }
+    const imageName = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
+    const ok = await new Promise<boolean>((resolve) => {
+        execFile('docker', ['image', 'inspect', imageName, '--format', '{{.Id}}'], { timeout: 4000 }, (err) => {
+            resolve(!err);
+        });
+    });
+    sandboxReadyCache = { ok, checkedAtMs: now };
+    return ok;
+}
 
 /** Safe update that silently returns { count: 0 } if the job/project was deleted mid-render (avoids P2025 crash). */
 async function safeUpdateJob(jobId: string, data: Record<string, any>): Promise<boolean> {
@@ -307,6 +325,14 @@ export async function claimNextEligibleJob(
 }
 
 async function claimNextJob(): Promise<any | null> {
+    if (!(await isSandboxReadyForClaim())) {
+        const now = Date.now();
+        if (now - lastSandboxNotReadyLogMs > 60_000) {
+            lastSandboxNotReadyLogMs = now;
+            console.warn('[render-worker] Deferring queue claim: sandbox image is not built/ready yet.');
+        }
+        return null;
+    }
     return claimNextEligibleJob(prisma);
 }
 
@@ -473,7 +499,17 @@ async function processJob(job: any): Promise<void> {
         let progressMessage = 'Paused. Tap Continue to resume.';
         let userErrorMessage = 'Could not finish creating your video. Tap Continue to resume.';
 
-        if (quotaInfo.isQuotaError) {
+        const isDockerInfraErr =
+            lower.includes('unable to find image') ||
+            lower.includes('pull access denied') ||
+            lower.includes('cannot connect to the docker daemon') ||
+            lower.includes('is the docker daemon running');
+
+        if (isDockerInfraErr) {
+            errorCode = 'SANDBOX_IMAGE_MISSING';
+            progressMessage = 'Render worker environment is updating. Tap Continue in a couple of minutes.';
+            userErrorMessage = progressMessage;
+        } else if (quotaInfo.isQuotaError) {
             errorCode = 'AGENT_QUOTA_REACHED';
             const waitLabel = quotaInfo.humanWaitLabel ? ` Resets in ${quotaInfo.humanWaitLabel}.` : '';
             progressMessage = `AI credits exhausted.${waitLabel} Connect another account to continue from saved progress.`;

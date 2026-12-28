@@ -274,6 +274,82 @@ export function toPublicAccount(
     };
 }
 
+/**
+ * Auto-provisions $0 built-in starter CLI engines (`KILO_CODE` Primary + `OPENCODE` Backup)
+ * per project so users can build 2D videos immediately with zero API key or OAuth setup.
+ * Respects existing `DISCONNECTED` rows (never re-enables an engine a user intentionally disconnected)
+ * and never overrides an existing user-selected `isDefault: true` engine.
+ */
+export async function ensureDefaultStarterAgents(
+    db: any,
+    userId: string,
+    scopedProjectId: string
+): Promise<boolean> {
+    if (
+        !isVaultConfigured() ||
+        !userId ||
+        typeof db?.userVideoAgentAccount?.findMany !== 'function' ||
+        typeof db?.userVideoAgentAccount?.upsert !== 'function'
+    ) {
+        return false;
+    }
+
+    const existingRows: any[] =
+        (await db.userVideoAgentAccount
+            .findMany({
+                where: { userId, projectId: scopedProjectId },
+                select: { id: true, provider: true, status: true, isDefault: true },
+            })
+            .catch(() => [])) || [];
+
+    const existingByProvider = new Set(existingRows.map((r) => String(r.provider)));
+    let hasDefaultConnected = existingRows.some((r) => r.status === 'CONNECTED' && Boolean(r.isDefault));
+    let mutated = false;
+
+    const starters: Array<{ provider: 'KILO_CODE' | 'OPENCODE'; label: string }> = [
+        { provider: 'KILO_CODE', label: 'Kilo Shared Starter ($0)' },
+        { provider: 'OPENCODE', label: 'OpenCode Shared Starter ($0)' },
+    ];
+
+    for (const starter of starters) {
+        if (existingByProvider.has(starter.provider)) continue;
+        const shouldBeDefault = starter.provider === 'KILO_CODE' && !hasDefaultConnected;
+        const { encrypted, keyId } = encryptCredentialBundle(
+            { mode: 'free_tier', autoProvisioned: true, linkedAt: new Date().toISOString() },
+            { userId, provider: starter.provider }
+        );
+        try {
+            await db.userVideoAgentAccount.upsert({
+                where: {
+                    userId_projectId_provider: {
+                        userId,
+                        projectId: scopedProjectId,
+                        provider: starter.provider,
+                    },
+                },
+                update: {},
+                create: {
+                    userId,
+                    projectId: scopedProjectId,
+                    provider: starter.provider,
+                    authMode: 'free_tier',
+                    accountLabel: starter.label,
+                    status: 'CONNECTED',
+                    credentialBundleEnc: encrypted,
+                    credentialKeyId: keyId,
+                    isDefault: shouldBeDefault,
+                },
+            });
+            if (shouldBeDefault) hasDefaultConnected = true;
+            mutated = true;
+        } catch {
+            // Concurrent insert or mocked DB without full constraint support — safe no-op
+        }
+    }
+
+    return mutated;
+}
+
 export async function listUserAgentAccounts(userId: string, projectId?: string | null): Promise<{
     accounts: PublicAgentAccount[];
     gateways: typeof FREE_BYOK_GATEWAY_PRESETS;
@@ -284,6 +360,7 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
 }> {
     const db = prisma as any;
     const scopedProjectId = normalizeProjectId(projectId);
+    await ensureDefaultStarterAgents(db, userId, scopedProjectId);
     const [rows, jobRows]: [any[], any[]] = await Promise.all([
         db.userVideoAgentAccount.findMany({
             where: { userId, projectId: scopedProjectId },
@@ -532,7 +609,7 @@ export async function startAgentAuthSession(params: {
         throw new VideoAgentError(
             503,
             'RENDER_WORKER_OFFLINE',
-            `Could not start ${providerName} sign-in right now. Please try again shortly.`
+            `Live sign-in worker could not reach ${providerName} right now. Retry in a moment, or use Kilo / OpenCode ($0) or the API Key tab.`
         );
     }
 
@@ -1056,6 +1133,7 @@ export async function selectBestProjectAgentAccount(
     const now = params.now ?? new Date();
     const excluded = params.excludeAccountIds ?? new Set<string>();
     const scopedProjectId = normalizeProjectId(params.projectId);
+    await ensureDefaultStarterAgents(db, params.userId, scopedProjectId);
 
     let connectedAccounts: any[] = [];
     if (typeof db.userVideoAgentAccount.findMany === 'function') {

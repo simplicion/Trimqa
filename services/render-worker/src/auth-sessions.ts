@@ -8,6 +8,52 @@ import { getProviderDisplayName } from './adapters/types';
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 
+let cachedImageReady: { ok: boolean; checkedAtMs: number } = { ok: false, checkedAtMs: 0 };
+
+async function hasSandboxImage(forceRefresh = false): Promise<boolean> {
+    const now = Date.now();
+    const ttlMs = cachedImageReady.ok ? 60_000 : 8_000;
+    if (!forceRefresh && cachedImageReady.checkedAtMs > 0 && now - cachedImageReady.checkedAtMs < ttlMs) {
+        return cachedImageReady.ok;
+    }
+    const ok = await new Promise<boolean>((resolve) => {
+        const p = spawn('docker', ['image', 'inspect', SANDBOX_IMAGE, '--format', '{{.Id}}'], { stdio: 'ignore' });
+        const timer = setTimeout(() => {
+            try {
+                p.kill('SIGKILL');
+            } catch {
+                // ignore
+            }
+            resolve(false);
+        }, 4000);
+        p.on('close', (code) => {
+            clearTimeout(timer);
+            resolve(code === 0);
+        });
+        p.on('error', () => {
+            clearTimeout(timer);
+            resolve(false);
+        });
+    });
+    cachedImageReady = { ok, checkedAtMs: now };
+    return ok;
+}
+
+export function formatAuthStartFailureMessage(providerName: string, rawStderr: string): string {
+    const clean = String(rawStderr || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim();
+    if (/unable to find image|pull access denied|cannot connect to the docker daemon|is the docker daemon running/i.test(clean)) {
+        return 'Render worker is updating its container environment right now. Please try again in a minute, or use Kilo / OpenCode / API Key.';
+    }
+    const lastLine = clean
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(-2)
+        .join(' ')
+        .slice(0, 220);
+    return lastLine ? `Could not start ${providerName} sign-in: ${lastLine}` : `Could not start ${providerName} sign-in right now.`;
+}
+
 type InteractiveProvider =
     | 'ANTIGRAVITY'
     | 'CLAUDE_CODE'
@@ -171,6 +217,21 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
     const provider: InteractiveProvider = INTERACTIVE_PROVIDERS.includes(rawProvider as InteractiveProvider)
         ? (rawProvider as InteractiveProvider)
         : 'ANTIGRAVITY';
+
+    if (!(await hasSandboxImage(true))) {
+        await prisma.userVideoAgentAuthSession
+            .updateMany({
+                where: { id: session.id, status: 'starting' },
+                data: {
+                    status: 'failed',
+                    authCodeEnc: null,
+                    error: formatAuthStartFailureMessage(getProviderDisplayName(provider), 'unable to find image'),
+                },
+            })
+            .catch(() => {});
+        return;
+    }
+
     const isDeviceCode = DEVICE_CODE_PROVIDERS.has(provider);
     const homeDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `trimqa-auth-${session.id.slice(0, 8)}-`));
     const containerName = `trimqa-auth-${session.id.slice(0, 12)}`;
@@ -279,6 +340,18 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
         handle.exitCode = code ?? 1;
         if (isDeviceCode && !handle.completing) {
             void finalizeDeviceCodeSession(prisma, handle, false);
+            return;
+        }
+        if (!urlPublished && !handle.completing) {
+            const label = getProviderDisplayName(provider);
+            const msg = formatAuthStartFailureMessage(label, handle.logs);
+            void prisma.userVideoAgentAuthSession
+                .updateMany({
+                    where: { id: session.id, status: { in: ['pending', 'starting'] } },
+                    data: { status: 'failed', authCodeEnc: null, error: msg },
+                })
+                .catch(() => {});
+            void cleanupHandle(session.id);
         }
     });
 
@@ -458,7 +531,7 @@ async function finalizeDeviceCodeSession(
                 data: {
                     status: 'failed',
                     authCodeEnc: null,
-                    error: `Device sign-in exited (${handle.exitCode}): ${cleanLogs.slice(-300)}`,
+                    error: formatAuthStartFailureMessage(getProviderDisplayName(handle.provider), cleanLogs),
                 },
             });
             return;

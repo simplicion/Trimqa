@@ -4,6 +4,7 @@ import { prisma } from '@workspace/db';
 import {
     connectAgentApiKey,
     createRenderJob,
+    disconnectAgentProvider,
     getUserRenderJob,
     listUserAgentAccounts,
     listUserRenderJobs,
@@ -140,9 +141,22 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
         const snapA = await listUserAgentAccounts(userId, projA);
         const snapB = await listUserAgentAccounts(userId, projB);
         assert.equal(snapA.hasConnectedAgent, true);
-        assert.equal(snapB.hasConnectedAgent, false, 'Project B must remain disconnected when Project A links an agent');
+        // Project B auto-activates KILO_CODE (Primary) + OPENCODE ($0 free starters),
+        // while Project A's ANTIGRAVITY credential remains strictly isolated from Project B.
+        assert.equal(snapB.defaultProvider, 'KILO_CODE');
+        assert.equal(snapB.accounts.find((a) => a.provider === 'KILO_CODE')?.connected, true);
+        assert.equal(snapB.accounts.find((a) => a.provider === 'OPENCODE')?.connected, true);
+        assert.equal(snapB.accounts.find((a) => a.provider === 'ANTIGRAVITY')?.connected, false,
+            'Project A ANTIGRAVITY credentials must never leak into Project B');
 
-        // 2. Creating a job in Project B without connecting Project B rejects cleanly
+        // 2. Disconnecting Project B's free starters keeps them DISCONNECTED and rejects createRenderJob
+        // even while Project A still has ANTIGRAVITY + starters connected.
+        await disconnectAgentProvider({ userId, projectId: projB, provider: 'KILO_CODE' });
+        await disconnectAgentProvider({ userId, projectId: projB, provider: 'OPENCODE' });
+        const snapBAfterDisconnect = await listUserAgentAccounts(userId, projB);
+        assert.equal(snapBAfterDisconnect.hasConnectedAgent, false,
+            'Explicitly disconnected starter agents stay disconnected on subsequent listUserAgentAccounts');
+
         await assert.rejects(
             createRenderJob({
                 userId,

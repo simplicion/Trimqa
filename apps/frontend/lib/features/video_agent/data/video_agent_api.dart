@@ -67,6 +67,7 @@ class VideoAgentApi {
     final json = await _client.post(
       '$_base/accounts/${provider.apiValue}/auth/start',
       body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+      timeout: const Duration(seconds: 45),
     );
     return VideoAgentAuthSession.fromJson(json);
   }
@@ -86,6 +87,7 @@ class VideoAgentApi {
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (accountLabel != null && accountLabel.trim().isNotEmpty) 'accountLabel': accountLabel.trim(),
       },
+      timeout: const Duration(seconds: 45),
     );
     return VideoAgentAccount.fromJson(Map<String, dynamic>.from(json['account'] as Map));
   }
