@@ -15,6 +15,7 @@ import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../auth/auth_provider.dart';
 import '../projects/project_provider.dart';
+import 'device_url_media_extractor.dart';
 import 'library_sync.dart';
 import 'vault_storage_service.dart';
 
@@ -708,6 +709,7 @@ class LibraryUrlDownloadTask {
     required this.status,
     required this.progress,
     required this.stage,
+    this.folderId,
     this.extractAudio = false,
     this.error,
   });
@@ -717,6 +719,7 @@ class LibraryUrlDownloadTask {
   final String status; // queued | downloading | processing | completed | failed
   final int progress;
   final String stage;
+  final String? folderId;
   final bool extractAudio;
   final String? error;
 
@@ -734,6 +737,7 @@ class LibraryUrlDownloadTask {
         status: status ?? this.status,
         progress: progress ?? this.progress,
         stage: stage ?? this.stage,
+        folderId: folderId,
         extractAudio: extractAudio,
         error: error ?? this.error,
       );
@@ -770,6 +774,7 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
       status: rawJob['status']?.toString() ?? 'queued',
       progress: (rawJob['progress'] as num?)?.toInt() ?? 10,
       stage: rawJob['stage']?.toString() ?? 'Downloading from URL...',
+      folderId: folderId,
       extractAudio: extractAudio,
     );
     state = [initialTask, ...state.where((t) => t.jobId != jobId)].take(8).toList();
@@ -829,12 +834,36 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
           return;
         }
         if (status == 'failed') {
-          _ref.read(activeTasksProvider.notifier).fail(
-                'lib_url:$jobId',
-                err ?? 'URL download failed',
-              );
-          showGlobalError(err ?? 'Could not import media from URL');
-          await Future<void>.delayed(const Duration(seconds: 5));
+          final errCode = rawJob['errorCode']?.toString() ?? '';
+          final currentTask = state.where((t) => t.jobId == jobId).firstOrNull;
+          final shouldRecoverOnDevice = !kIsWeb &&
+              currentTask != null &&
+              (errCode == 'DATACENTER_BOT_BLOCK' ||
+                  (err ?? '').contains('Server IP') ||
+                  (err ?? '').contains('not a bot') ||
+                  (err ?? '').contains('Could not download media from this'));
+
+          if (shouldRecoverOnDevice) {
+            final recovered = await _recoverOnDeviceAndUploadToCloud(
+              jobId: jobId,
+              url: currentTask.url,
+              folderId: currentTask.folderId,
+              extractAudio: currentTask.extractAudio,
+            );
+            if (recovered) {
+              return;
+            }
+          }
+
+          final finalErr = err ?? 'Could not download media from this link (it may be private or require sign-in).';
+          state = state
+              .map((t) => t.jobId == jobId
+                  ? t.copyWith(status: 'failed', progress: 0, stage: 'Download failed', error: finalErr)
+                  : t)
+              .toList();
+          _ref.read(activeTasksProvider.notifier).fail('lib_url:$jobId', finalErr);
+          showGlobalError(finalErr);
+          await Future<void>.delayed(const Duration(seconds: 6));
           if (mounted) {
             state = state.where((t) => t.jobId != jobId).toList();
           }
@@ -860,6 +889,90 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
       _ref.read(activeTasksProvider.notifier).fail('lib_url:$jobId', e.toString());
     } finally {
       _polling.remove(jobId);
+    }
+  }
+
+  Future<bool> _recoverOnDeviceAndUploadToCloud({
+    required String jobId,
+    required String url,
+    required String? folderId,
+    required bool extractAudio,
+  }) async {
+    DeviceExtractionResult? extracted;
+    void setProgress(int pct, String stage) {
+      if (!mounted) return;
+      state = state
+          .map((t) => t.jobId == jobId
+              ? t.copyWith(status: 'downloading', progress: pct.clamp(15, 98), stage: stage, error: null)
+              : t)
+          .toList();
+      _ref.read(activeTasksProvider.notifier).upsert(
+            ActiveTaskItem(
+              id: 'lib_url:$jobId',
+              kind: 'library_upload',
+              projectId: _ref.read(activeProjectProvider).valueOrNull?.id,
+              title: extractAudio ? 'URL Audio Import' : 'URL 1080p Import',
+              stage: stage,
+              progress: pct.clamp(15, 98),
+              status: ActiveTaskStatus.running,
+              updatedAt: DateTime.now(),
+              route: '/library',
+            ),
+            notify: false,
+          );
+    }
+
+    try {
+      setProgress(20, 'Switching to direct device download...');
+      extracted = await DeviceUrlMediaExtractor.extractAndDownload(
+        url: url,
+        extractAudio: extractAudio,
+        onProgress: setProgress,
+      );
+      if (extracted == null || extracted.files.isEmpty) {
+        return false;
+      }
+
+      final total = extracted.files.length;
+      for (var i = 0; i < total; i++) {
+        final f = extracted.files[i];
+        setProgress(80 + ((i + 1) * 18 ~/ total), 'Saving ${i + 1}/$total to Cloud Library...');
+        await _ref.read(vaultItemsProvider.notifier).addAndUploadCloudFile(
+              folderId: folderId,
+              filename: f.filename,
+              type: f.type,
+              localPath: f.localPath,
+              sizeBytes: f.sizeBytes,
+              mimeType: f.mimeType,
+              durationMs: f.durationMs,
+              tags: const ['url-import', '1080p', 'cloud-library'],
+            );
+      }
+
+      if (!mounted) return true;
+      state = state
+          .map((t) => t.jobId == jobId
+              ? t.copyWith(status: 'completed', progress: 100, stage: 'Saved to Library', error: null)
+              : t)
+          .toList();
+      _ref.read(activeTasksProvider.notifier).complete(
+            'lib_url:$jobId',
+            stage: 'Downloaded & optimized 1080p media',
+            route: '/library',
+          );
+      await _ref.read(vaultItemsProvider.notifier).refreshFromServer();
+      showGlobalSuccess('Downloaded & optimized media to Library');
+      await Future<void>.delayed(const Duration(seconds: 4));
+      if (mounted) {
+        state = state.where((t) => t.jobId != jobId).toList();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (extracted != null) {
+        await Directory(extracted.workDir).delete(recursive: true).catchError((_) => Directory(extracted!.workDir));
+      }
     }
   }
 }

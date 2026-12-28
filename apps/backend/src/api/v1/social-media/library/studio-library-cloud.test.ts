@@ -362,6 +362,37 @@ test('LibraryUrlImportService downloads multi-slide carousel + audio, compresses
         assert.equal(failNotifications.length, 1);
         assert.match(failNotifications[0].title, /failed/i);
 
+        // 4b) DATACENTER_BOT_BLOCK errorCode propagates and suppresses premature failure notification for device handoff
+        const botBlockNotifications: any[] = [];
+        const botJob = await LibraryUrlImportService.startImport(
+            { userId: 'u_alice', projectId: 'proj_1', url: 'https://youtube.com/shorts/HMs_b25bDbg' },
+            {
+                ...deps,
+                resolveDownload: async () => {
+                    const err: any = new Error('Server IP requires YouTube verification — retrying directly via device connection.');
+                    err.errorCode = 'DATACENTER_BOT_BLOCK';
+                    throw err;
+                },
+                notify: async (n: any) => {
+                    botBlockNotifications.push(n);
+                },
+            },
+        );
+        const botDone = await LibraryUrlImportService.processJob(botJob.id, {
+            ...deps,
+            resolveDownload: async () => {
+                const err: any = new Error('Server IP requires YouTube verification — retrying directly via device connection.');
+                err.errorCode = 'DATACENTER_BOT_BLOCK';
+                throw err;
+            },
+            notify: async (n: any) => {
+                botBlockNotifications.push(n);
+            },
+        });
+        assert.equal(botDone.status, 'failed');
+        assert.equal(botDone.errorCode, 'DATACENTER_BOT_BLOCK');
+        assert.equal(botBlockNotifications.length, 0);
+
         // 5) Cross-user getJob isolation
         await assert.rejects(
             () => LibraryUrlImportService.getJob('u_bob', queued.id),

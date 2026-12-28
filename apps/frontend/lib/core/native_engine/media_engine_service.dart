@@ -244,6 +244,23 @@ class MediaEngineService {
     return r;
   }
 
+  /// Losslessly muxes a video-only file and audio-only file into a single container at full quality.
+  static Future<String> muxAudioAndVideo({
+    required String videoPath,
+    required String audioPath,
+    required String destPath,
+    bool useWebm = false,
+  }) async {
+    final r = await _invoke<String>('muxAudioAndVideo', {
+      'videoPath': videoPath,
+      'audioPath': audioPath,
+      'destPath': destPath,
+      'useWebm': useWebm,
+    });
+    if (r == null) throw MediaEngineException('NATIVE_ERROR', 'muxAudioAndVideo returned no path');
+    return r;
+  }
+
   /// Extracts the audio track as 16 kHz mono for speech-to-text (`/media-editor/transcribe`).
   /// The format comes from [format], or else from the extension of [destPath] (`.wav` gives WAV,
   /// anything else gives AAC in M4A).

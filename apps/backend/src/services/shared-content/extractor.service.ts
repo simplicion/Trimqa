@@ -8,6 +8,7 @@ import {
   assertSafePublicUrl,
   detectFormatHint,
   detectPlatform,
+  extractByPlatformFallback,
   extractFirstUrl,
   extractYouTubeVideoId,
   fetchOpenGraphMeta,
@@ -274,6 +275,30 @@ export async function extractSharedContent(params: {
               }
             }
           }
+        }
+
+        // Fallback to direct embed/public extractors (Instagram embed, Facebook HD, LinkedIn data-sources, TikTok)
+        if (!localVideoPath && localImagePaths.length === 0) {
+          try {
+            const fb = await extractByPlatformFallback(canonicalUrl);
+            const firstVideo = fb?.candidates?.find((c) => c.type === "video");
+            if (firstVideo) {
+              await assertSafePublicUrl(firstVideo.url);
+              const resp = await fetch(firstVideo.url, {
+                headers: firstVideo.headers || {},
+                signal: AbortSignal.timeout(25_000),
+              });
+              if (resp.ok) {
+                const dst = path.join(tempDir, `embed_media${firstVideo.ext || ".mp4"}`);
+                const buf = Buffer.from(await resp.arrayBuffer());
+                if (buf.length > 1024 && buf.length <= 120 * 1024 * 1024) {
+                  fs.writeFileSync(dst, buf);
+                  localVideoPath = dst;
+                  notes.push(`Downloaded media via ${fb?.platform} embed extractor`);
+                }
+              }
+            }
+          } catch {}
         }
       }
     }

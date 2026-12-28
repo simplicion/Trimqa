@@ -338,6 +338,13 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     RenderForegroundService.notifyTaskComplete(context, title, text, isError)
                     result.success(null)
                 }
+                "muxAudioAndVideo" -> {
+                    val videoPath = call.req<String>("videoPath")
+                    val audioPath = call.req<String>("audioPath")
+                    val destPath = call.req<String>("destPath")
+                    val useWebm = call.argument<Boolean>("useWebm") ?: false
+                    background(result) { MediaTools.muxAudioAndVideo(videoPath, audioPath, destPath, useWebm) }
+                }
                 else -> result.notImplemented()
             }
         } catch (e: MediaEngineError) {

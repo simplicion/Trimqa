@@ -948,4 +948,115 @@ object MediaTools {
             extractor.release()
         }
     }
+
+    /**
+     * Losslessly muxes a video-only file (e.g. 1080p avc1/vp9) and an audio-only file (e.g. m4a/opus)
+     * into a single container at full quality without transcoding.
+     */
+    fun muxAudioAndVideo(videoPath: String, audioPath: String, destPath: String, useWebm: Boolean = false): String {
+        requireFile(videoPath)
+        requireFile(audioPath)
+        File(destPath).parentFile?.mkdirs()
+
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        val formatFlag = if (useWebm && android.os.Build.VERSION.SDK_INT >= 21) {
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_FORMAT_WEBM
+        } else {
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_FORMAT_MPEG_4
+        }
+        val muxer = MediaMuxer(destPath, formatFlag)
+
+        try {
+            videoExtractor.setDataSource(videoPath)
+            var srcVideoTrack = -1
+            var outVideoTrack = -1
+            for (i in 0 until videoExtractor.trackCount) {
+                val fmt = videoExtractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("video/")) {
+                    srcVideoTrack = i
+                    videoExtractor.selectTrack(i)
+                    outVideoTrack = muxer.addTrack(fmt)
+                    break
+                }
+            }
+            if (srcVideoTrack < 0 || outVideoTrack < 0) {
+                throw MediaEngineError("UNSUPPORTED_MEDIA", "No video track found in $videoPath")
+            }
+
+            audioExtractor.setDataSource(audioPath)
+            var srcAudioTrack = -1
+            var outAudioTrack = -1
+            for (i in 0 until audioExtractor.trackCount) {
+                val fmt = audioExtractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("audio/")) {
+                    srcAudioTrack = i
+                    audioExtractor.selectTrack(i)
+                    outAudioTrack = muxer.addTrack(fmt)
+                    break
+                }
+            }
+            if (srcAudioTrack < 0 || outAudioTrack < 0) {
+                throw MediaEngineError("UNSUPPORTED_MEDIA", "No audio track found in $audioPath")
+            }
+
+            if (!useWebm) {
+                val rotation = (getVideoInfo(videoPath)["rotation"] as? Int) ?: 0
+                if (rotation != 0) muxer.setOrientationHint(rotation)
+            }
+
+            muxer.start()
+            val buffer = ByteBuffer.allocateDirect(2 * 1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+
+            var lastVideoPts = -1L
+            while (true) {
+                val track = videoExtractor.sampleTrackIndex
+                if (track < 0) break
+                val size = videoExtractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val pts = videoExtractor.sampleTime
+                val safePts = if (pts <= lastVideoPts) lastVideoPts + 1L else pts
+                lastVideoPts = safePts
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = safePts
+                info.flags = videoExtractor.sampleFlags
+                muxer.writeSampleData(outVideoTrack, buffer, info)
+                videoExtractor.advance()
+            }
+
+            var lastAudioPts = -1L
+            while (true) {
+                val track = audioExtractor.sampleTrackIndex
+                if (track < 0) break
+                val size = audioExtractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val pts = audioExtractor.sampleTime
+                val safePts = if (pts <= lastAudioPts) lastAudioPts + 1L else pts
+                lastAudioPts = safePts
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = safePts
+                info.flags = audioExtractor.sampleFlags
+                muxer.writeSampleData(outAudioTrack, buffer, info)
+                audioExtractor.advance()
+            }
+
+            muxer.stop()
+            return destPath
+        } catch (e: MediaEngineError) {
+            File(destPath).delete()
+            throw e
+        } catch (e: Exception) {
+            File(destPath).delete()
+            throw MediaEngineError("MUX_FAILED", e.message ?: e.toString())
+        } finally {
+            try { muxer.release() } catch (_: Exception) {}
+            try { videoExtractor.release() } catch (_: Exception) {}
+            try { audioExtractor.release() } catch (_: Exception) {}
+        }
+    }
 }

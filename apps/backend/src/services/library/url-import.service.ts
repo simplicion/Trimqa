@@ -1,8 +1,9 @@
 import crypto from 'crypto';
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { promisify } from 'util';
 import { prisma } from '@workspace/db';
 import {
     LIBRARY_QUOTA_BYTES,
@@ -13,10 +14,14 @@ import {
 import {
     YtDlpService,
     assertSafePublicUrl,
+    classifyYtDlpError,
     detectPlatform,
+    extractByPlatformFallback,
     fetchOpenGraphMeta,
     resolveSocialUrl,
 } from '@workspace/video-engine-runtime';
+
+const execFileAsync = promisify(execFile);
 import { deleteObjectFromR2, isR2Configured, streamFileToR2 } from '../storage/r2-storage';
 import { NotificationService } from '../notifications/notification.service';
 import { redis } from '../../config/redis';
@@ -37,6 +42,7 @@ export interface UrlImportJob {
     importedAssetIds: string[];
     importedAssets: any[];
     error: string | null;
+    errorCode?: string | null;
     createdAt: string;
     updatedAt: string;
 }
@@ -429,57 +435,117 @@ export async function defaultResolveAndDownloadUrl(params: {
         return cobaltRes;
     }
 
-    // 3) yt-dlp (works across YouTube, IG Reels, TikTok, X, Facebook, Reddit, Vimeo, etc.)
-    const youtubedl = require('yt-dlp-exec');
+    // 3) Multi-tier yt-dlp (Deno/Node EJS + proxy/cookies + multi-client YouTube cascade + platform extractors)
     let title = 'Imported Media';
-    const cookies = YtDlpService.getCookiesPath();
-    const ffmpeg = YtDlpService.getFfmpegPath();
+    let lastExtractionErrorCode: 'DATACENTER_BOT_BLOCK' | 'AUTH_REQUIRED' | 'EXTRACTION_FAILED' | null = null;
+    const ffmpeg = YtDlpService.getFfmpegPath() || process.env.FFMPEG_PATH || 'ffmpeg';
+    const outDirFilesBefore = new Set(await fs.promises.readdir(params.workDir).catch(() => []));
+    const hasNewDownloadedFiles = async () => {
+        const cur = await fs.promises.readdir(params.workDir).catch(() => []);
+        return cur.some((f) => !outDirFilesBefore.has(f) && !f.endsWith('.part') && !f.endsWith('.ytdl'));
+    };
 
     try {
         params.onProgress?.(35, params.extractAudio ? 'Downloading audio...' : 'Downloading video...');
-        const flags: Record<string, any> = {
-            noWarnings: true,
-            preferFreeFormats: true,
+        await YtDlpService.downloadAnyPublicMedia({
+            url: resolvedUrl,
+            outputTemplate: path.join(params.workDir, '%(autonumber)s_%(id)s.%(ext)s'),
+            extractAudio: params.extractAudio,
             maxFilesize: '500M',
-            output: path.join(params.workDir, '%(autonumber)s_%(id)s.%(ext)s'),
-            ...(cookies ? { cookies } : {}),
-            ...(ffmpeg ? { ffmpegLocation: ffmpeg } : {}),
-        };
-        if (params.extractAudio) {
-            flags.extractAudio = true;
-            flags.audioFormat = 'm4a';
-        } else {
-            flags.format = 'bestvideo[height<=1080]+bestaudio/best[height<=1080]/best';
-            flags.mergeOutputFormat = 'mp4';
-        }
-        await youtubedl(resolvedUrl, flags);
+        });
+    } catch (dlpErr: any) {
+        lastExtractionErrorCode = classifyYtDlpError(dlpErr?.stderr || dlpErr?.message || dlpErr);
+        console.warn(`[LibraryUrlImportService] yt-dlp attempt failed (${lastExtractionErrorCode}):`, String(dlpErr?.message || dlpErr).slice(0, 200));
+    }
 
-        const files = fs
-            .readdirSync(params.workDir)
-            .filter((f) => !f.startsWith('comp_') && /\.(mp4|mov|webm|mkv|m4a|mp3|wav|ogg|jpg|jpeg|png|webp)$/i.test(f))
-            .sort();
+    // 4) Fast native/embed platform extractors (X FxTwitter, IG /embed/captioned/, FB HD, LinkedIn data-sources, TikTok rehydration, YouTube InnerTube)
+    if (!(await hasNewDownloadedFiles())) {
+        try {
+            const fallback = await extractByPlatformFallback(resolvedUrl);
+            if (fallback?.requiresAuth && fallback.candidates.length === 0) {
+                lastExtractionErrorCode = 'AUTH_REQUIRED';
+            } else if (fallback && fallback.candidates.length > 0) {
+                if (fallback.title) title = fallback.title;
+                const wantedCandidates = params.extractAudio
+                    ? fallback.candidates.filter((c) => c.type === 'audio' || c.type === 'video').slice(0, 1)
+                    : fallback.candidates;
 
-        if (files.length > 0) {
-            try {
-                const og = await fetchOpenGraphMeta(resolvedUrl);
-                if (og.title) title = og.title.slice(0, 120);
-            } catch {}
-            const items: DownloadedCandidate[] = files.slice(0, 20).map((f, idx) => {
-                const ext = path.extname(f).toLowerCase();
-                const isImg = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext);
-                const isAud = params.extractAudio || ['.m4a', '.mp3', '.wav', '.ogg'].includes(ext);
-                const kind: 'video' | 'audio' | 'image' = isImg ? 'image' : isAud ? 'audio' : 'video';
-                return {
-                    localPath: path.join(params.workDir, f),
-                    filename: f,
-                    type: kind,
-                    title: files.length > 1 ? `${title} (${idx + 1})` : title,
-                };
-            });
-            return { title, items };
-        }
-    } catch {
-        // Fall through to OpenGraph image/video fallback (great for photo posts & carousels)
+                const dlPaths: Array<{ path: string; type: 'video' | 'audio' | 'image'; title?: string }> = [];
+                for (let idx = 0; idx < wantedCandidates.length; idx++) {
+                    const c = wantedCandidates[idx];
+                    try {
+                        await assertSafePublicUrl(c.url);
+                        const resp = await fetch(c.url, {
+                            headers: {
+                                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
+                                ...(c.headers || {}),
+                            },
+                            signal: AbortSignal.timeout(45_000),
+                        });
+                        if (!resp.ok) continue;
+                        const buf = Buffer.from(await resp.arrayBuffer());
+                        if (buf.length < 1024 || buf.length > 500 * 1024 * 1024) continue;
+                        const dst = path.join(params.workDir, `${String(idx + 1).padStart(2, '0')}_fallback${c.ext || '.mp4'}`);
+                        await fs.promises.writeFile(dst, buf);
+                        dlPaths.push({ path: dst, type: c.type, title: c.title });
+                    } catch {}
+                }
+
+                // If YouTube InnerTube returned separate 1080p video-only + m4a audio-only, mux cleanly into single MP4.
+                const vidOnly = dlPaths.find((d) => d.type === 'video');
+                const audOnly = dlPaths.find((d) => d.type === 'audio');
+                if (!params.extractAudio && vidOnly && audOnly) {
+                    const muxedDst = path.join(params.workDir, '00_muxed_1080p.mp4');
+                    try {
+                        await execFileAsync(ffmpeg, ['-y', '-i', vidOnly.path, '-i', audOnly.path, '-c:v', 'copy', '-c:a', 'aac', muxedDst], {
+                            timeout: 60_000,
+                        });
+                        if (fs.existsSync(muxedDst) && fs.statSync(muxedDst).size > 4096) {
+                            await fs.promises.rm(vidOnly.path, { force: true }).catch(() => {});
+                            await fs.promises.rm(audOnly.path, { force: true }).catch(() => {});
+                        }
+                    } catch {}
+                }
+            }
+        } catch {}
+    }
+
+    const files = fs
+        .readdirSync(params.workDir)
+        .filter((f) => !f.startsWith('comp_') && /\.(mp4|mov|webm|mkv|m4a|mp3|wav|ogg|jpg|jpeg|png|webp)$/i.test(f))
+        .sort();
+
+    if (files.length > 0) {
+        try {
+            const og = await fetchOpenGraphMeta(resolvedUrl);
+            if (og.title) title = og.title.slice(0, 120);
+        } catch {}
+        const items: DownloadedCandidate[] = files.slice(0, 20).map((f, idx) => {
+            const ext = path.extname(f).toLowerCase();
+            const isImg = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext);
+            const isAud = params.extractAudio || ['.m4a', '.mp3', '.wav', '.ogg'].includes(ext);
+            const kind: 'video' | 'audio' | 'image' = isImg ? 'image' : isAud ? 'audio' : 'video';
+            return {
+                localPath: path.join(params.workDir, f),
+                filename: f,
+                type: kind,
+                title: files.length > 1 ? `${title} (${idx + 1})` : title,
+            };
+        });
+        return { title, items };
+    }
+
+    if (lastExtractionErrorCode === 'DATACENTER_BOT_BLOCK' || lastExtractionErrorCode === 'AUTH_REQUIRED') {
+        const plat = detectPlatform(resolvedUrl);
+        const err: any = new Error(
+            lastExtractionErrorCode === 'DATACENTER_BOT_BLOCK'
+                ? (plat === 'youtube'
+                    ? 'Server IP requires YouTube verification — retrying directly via device connection.'
+                    : `Server IP was rate-limited by ${plat} — retrying directly via device connection.`)
+                : `This ${plat === 'unknown' ? 'media' : plat} post appears private or requires sign-in.`,
+        );
+        err.errorCode = lastExtractionErrorCode;
+        throw err;
     }
 
     // 4) OpenGraph / HTML image & video fallback (supports single photos and multi-image carousels)
@@ -643,6 +709,7 @@ export class LibraryUrlImportService {
             importedAssetIds: [],
             importedAssets: [],
             error: null,
+            errorCode: null,
             createdAt: nowIso,
             updatedAt: nowIso,
         };
@@ -861,19 +928,23 @@ export class LibraryUrlImportService {
             return { ...job };
         } catch (err: any) {
             const msg = String(err?.message || 'URL download failed').slice(0, 260);
+            const errorCode = typeof err?.errorCode === 'string' ? err.errorCode : null;
             update({
                 status: 'failed',
                 progress: 100,
                 stage: 'Download failed',
                 error: msg,
+                errorCode,
             });
-            await notifyFn({
-                userId: job.userId,
-                projectId: job.projectId,
-                title: 'Library URL import failed',
-                body: msg,
-                data: { jobId: job.id },
-            });
+            if (errorCode !== 'DATACENTER_BOT_BLOCK') {
+                await notifyFn({
+                    userId: job.userId,
+                    projectId: job.projectId,
+                    title: 'Library URL import failed',
+                    body: msg,
+                    data: { jobId: job.id },
+                });
+            }
             return { ...job };
         } finally {
             await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});

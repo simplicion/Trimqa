@@ -45,6 +45,33 @@ const ALLOWED_HOSTS = [
 
 const PRIVATE_IP_REGEX = /^(127\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|192\.168\.|169\.254\.|::1|localhost)/i;
 
+export type YtDlpErrorKind = "DATACENTER_BOT_BLOCK" | "AUTH_REQUIRED" | "EXTRACTION_FAILED";
+
+export function classifyYtDlpError(raw: unknown): YtDlpErrorKind {
+  const msg = String(raw || "").toLowerCase();
+  if (
+    msg.includes("not a bot") ||
+    msg.includes("sign in to confirm") ||
+    msg.includes("bot detection") ||
+    msg.includes("http error 429") ||
+    msg.includes("too many requests") ||
+    msg.includes("http error 403")
+  ) {
+    return "DATACENTER_BOT_BLOCK";
+  }
+  if (
+    msg.includes("login required") ||
+    msg.includes("requires authentication") ||
+    msg.includes("private video") ||
+    msg.includes("members-only") ||
+    msg.includes("cookie") ||
+    msg.includes("age-restricted")
+  ) {
+    return "AUTH_REQUIRED";
+  }
+  return "EXTRACTION_FAILED";
+}
+
 export class YtDlpService {
   /**
    * Resolves the local or bundled ffmpeg executable path.
@@ -60,7 +87,38 @@ export class YtDlpService {
     if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
       return process.env.FFMPEG_PATH;
     }
+    if (fs.existsSync("/usr/bin/ffmpeg")) {
+      return "/usr/bin/ffmpeg";
+    }
     return undefined;
+  }
+
+  /**
+   * Resolves an installed JS runtime (`deno` preferred for yt-dlp EJS, falling back to Node.js).
+   */
+  public static getJsRuntimesFlag(): string | undefined {
+    const denoCandidates = [
+      process.env.DENO_BIN_PATH,
+      "/usr/local/bin/deno",
+      path.join(os.homedir(), ".deno", "bin", "deno"),
+      path.join(os.homedir(), ".local", "bin", "deno"),
+    ].filter((p): p is string => Boolean(p));
+
+    for (const p of denoCandidates) {
+      if (fs.existsSync(p)) return `deno:${p}`;
+    }
+    if (process.execPath && fs.existsSync(process.execPath)) {
+      return `node:${process.execPath}`;
+    }
+    return undefined;
+  }
+
+  /**
+   * Resolves optional outbound HTTP/SOCKS proxy configured on the server for yt-dlp.
+   */
+  public static getProxyUrl(): string | undefined {
+    const raw = (process.env.MEDIA_DOWNLOAD_PROXY_URL || process.env.YT_DLP_PROXY || "").trim();
+    return raw || undefined;
   }
 
   /**
@@ -135,11 +193,12 @@ export class YtDlpService {
   /**
    * Builds production-hardened flags for yt-dlp execution.
    */
-  private static buildBaseFlags(options: { isYouTube?: boolean } = {}): any {
+  public static buildBaseFlags(options: { isYouTube?: boolean } = {}): any {
     const flags: any = {
       noWarnings: true,
-      
       preferFreeFormats: true,
+      socketTimeout: 25,
+      retries: 2,
     };
 
     const ffmpegPath = this.getFfmpegPath();
@@ -152,18 +211,18 @@ export class YtDlpService {
       flags.cookies = cookies;
     }
 
-    const denoPath = fs.existsSync("/usr/local/bin/deno")
-      ? "/usr/local/bin/deno"
-      : fs.existsSync(path.join(os.homedir(), ".deno", "bin", "deno"))
-      ? path.join(os.homedir(), ".deno", "bin", "deno")
-      : undefined;
-    if (denoPath) {
-      flags.jsRuntimes = `deno:${denoPath}`;
+    const proxyUrl = this.getProxyUrl();
+    if (proxyUrl) {
+      flags.proxy = proxyUrl;
+    }
+
+    const jsRuntime = this.getJsRuntimesFlag();
+    if (jsRuntime) {
+      flags.jsRuntimes = jsRuntime;
     }
 
     if (options.isYouTube) {
-      // Primary YouTube bot-protection bypass via visionos/web client APIs
-      flags.extractorArgs = "youtube:player_client=visionos,web";
+      flags.extractorArgs = "youtube:player_client=tv,android_vr,web";
     }
 
     return flags;
@@ -172,13 +231,16 @@ export class YtDlpService {
   /**
    * Executes yt-dlp with multi-client fallback for cloud IP rate-limiting & bot protection.
    */
-  private static async executeWithFallback(url: string, baseFlags: any, isYouTube: boolean): Promise<any> {
+  public static async executeWithFallback(url: string, baseFlags: any, isYouTube: boolean): Promise<any> {
     const clients = isYouTube
       ? [
+          "youtube:player_client=tv",
+          "youtube:player_client=android_vr",
+          "youtube:player_client=web_safari",
+          "youtube:player_client=mweb",
+          "youtube:player_client=ios",
           "youtube:player_client=visionos,web",
-          "youtube:player_client=web,tv",
-          "youtube:player_client=android,web",
-          "youtube:player_client=mweb,web",
+          "youtube:player_client=web_embedded",
           undefined,
         ]
       : [undefined];
@@ -191,11 +253,20 @@ export class YtDlpService {
         return await youtubedl(url, flags);
       } catch (err: any) {
         lastError = err;
-        const msg = String(err?.message || err || "");
-        if (msg.includes("not a bot") || msg.includes("Sign in to confirm") || msg.includes("Requested format is not available") || msg.includes("Skipping unsupported client")) {
-          console.warn(`[YtDlpService] Retrying yt-dlp with alternative client after bot notice...`);
+        const msg = String(err?.stderr || err?.message || err || "");
+        if (
+          msg.includes("not a bot") ||
+          msg.includes("Sign in to confirm") ||
+          msg.includes("Requested format is not available") ||
+          msg.includes("Skipping unsupported client") ||
+          msg.includes("HTTP Error 403") ||
+          msg.includes("HTTP Error 429") ||
+          msg.includes("timed out")
+        ) {
+          console.warn(`[YtDlpService] Retrying yt-dlp with alternative client (${client || "default"})...`);
           continue;
         }
+        throw err;
       }
     }
     throw lastError;
@@ -212,7 +283,7 @@ export class YtDlpService {
       const data: any = await res.json();
 
       let videoId = `yt_${Date.now()}`;
-      const idMatch = videoUrl.match(/(?:youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*)/);
+      const idMatch = videoUrl.match(/(?:youtu\.be\/|shorts\/|live\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*)/);
       if (idMatch && idMatch[1] && idMatch[1].length === 11) {
         videoId = idMatch[1];
       }
@@ -221,7 +292,7 @@ export class YtDlpService {
         id: videoId,
         title: data.title || "YouTube Video",
         description: "",
-        durationSeconds: 120, // Baseline duration when bot check blocks duration scraping
+        durationSeconds: 120,
         thumbnail: data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         uploader: data.author_name || "YouTube Creator",
         viewCount: 0,
@@ -232,6 +303,40 @@ export class YtDlpService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Downloads any public URL (YouTube landscape & vertical Shorts <=1080p, Instagram, TikTok, X, FB, LinkedIn)
+   * using hardened JS runtime + proxy + cookies + multi-client YouTube cascade.
+   */
+  public static async downloadAnyPublicMedia(params: {
+    url: string;
+    outputTemplate: string;
+    extractAudio?: boolean;
+    maxFilesize?: string;
+  }): Promise<void> {
+    const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(params.url);
+    const flags: any = {
+      ...this.buildBaseFlags({ isYouTube }),
+      maxFilesize: params.maxFilesize || "500M",
+      output: params.outputTemplate,
+    };
+
+    if (params.extractAudio) {
+      flags.extractAudio = true;
+      flags.audioFormat = "m4a";
+    } else {
+      // Handle both landscape (1920x1080) and vertical Shorts/Reels (1080x1920) cleanly.
+      flags.format =
+        "bestvideo[height<=1080][width<=1920][ext=mp4]+bestaudio[ext=m4a]/" +
+        "bestvideo[height<=1920][width<=1080][ext=mp4]+bestaudio[ext=m4a]/" +
+        "bestvideo[height<=1080]+bestaudio/" +
+        "bestvideo[width<=1080]+bestaudio/" +
+        "best[height<=1080]/best";
+      flags.mergeOutputFormat = "mp4";
+    }
+
+    await this.executeWithFallback(params.url, flags, isYouTube);
   }
 
   /**

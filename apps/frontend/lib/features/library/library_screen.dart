@@ -1430,8 +1430,12 @@ class _LibraryBackgroundActivityBanner extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        '${job.progress}%',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                        job.status == 'failed' ? 'Failed' : '${job.progress}%',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: job.status == 'failed' ? AppTheme.error : AppTheme.textSecondary,
+                        ),
                       ),
                     ],
                   ),
