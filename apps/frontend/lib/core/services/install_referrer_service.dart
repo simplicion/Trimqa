@@ -9,9 +9,9 @@ import 'package:share_plus/share_plus.dart';
 import '../providers.dart';
 import '../widgets/common.dart';
 
-/// Play Store fallback constants used for Trimqa viral share landing links and invites.
+/// Play Store fallback constants used for Trimqa viral share App Links and invites.
 const String kTrimqaPackageId = 'com.workspace180.social_studio_mobile';
-const String kTrimqaPublicShareHost = 'https://api.180workspace.com';
+const String kTrimqaPublicShareHost = 'https://180workspace.com';
 
 /// Reads and consumes any Play Store Install Referrer (`trimqa_share=<code>`) once after first install.
 class InstallReferrerService {
@@ -54,9 +54,24 @@ class InstallReferrerService {
   }
 }
 
-/// Mints opt-in viral smart links (`https://api.180workspace.com/s/<code>`) that open directly
-/// in Trimqa when installed or redirect cleanly to Play Store with deferred deep linking.
+/// Mints opt-in viral App Links (`https://180workspace.com/s/<code>`) that open directly
+/// in Trimqa when installed or redirect straight to Play Store with deferred deep linking.
 class ShareLinkHelper {
+  static String _sanitizeTitle(String raw) {
+    final trimmed = raw.trim();
+    final lower = trimmed.toLowerCase();
+    if (trimmed.isEmpty ||
+        lower.startsWith('enhance my attached') ||
+        lower.startsWith('create a 2d animated') ||
+        lower.startsWith('create a 2d animation') ||
+        lower.startsWith('make a 2d animated') ||
+        lower.startsWith('render this 2d') ||
+        lower.contains('dynamic hook framing, animated visual callout cards')) {
+      return '2D Animation made with Trimqa';
+    }
+    return trimmed;
+  }
+
   static Future<void> shareTarget({
     required BuildContext context,
     required WidgetRef ref,
@@ -70,6 +85,7 @@ class ShareLinkHelper {
     String? fallbackShareText,
     String? sharePrefix,
   }) async {
+    final cleanTitle = _sanitizeTitle(title);
     String? shareUrl;
     String? serverShareText;
     try {
@@ -77,7 +93,7 @@ class ShareLinkHelper {
             targetType: targetType,
             targetId: targetId,
             projectId: projectId,
-            title: title,
+            title: cleanTitle,
             subtitle: subtitle,
             previewImageUrl: previewImageUrl,
             mediaUrl: mediaUrl,
@@ -97,7 +113,7 @@ class ShareLinkHelper {
     final resolvedUrl = shareUrl ?? '$kTrimqaPublicShareHost/s/$targetId';
     final prefix = (sharePrefix != null && sharePrefix.trim().isNotEmpty)
         ? sharePrefix.trim()
-        : (title.trim().isNotEmpty ? '${title.trim()} — Made with Trimqa' : 'Watch on Trimqa');
+        : '$cleanTitle — Watch on Trimqa:';
     final body = serverShareText ??
         (shareUrl != null
             ? '$prefix\n$resolvedUrl'
@@ -106,11 +122,11 @@ class ShareLinkHelper {
     await SharePlus.instance.share(
       ShareParams(
         text: body,
-        subject: title.trim().isNotEmpty ? title.trim() : 'Shared from Trimqa',
+        subject: cleanTitle,
       ),
     );
     if (context.mounted && shareUrl != null) {
-      showSuccess(context, 'Smart link ready to share');
+      showSuccess(context, 'App link ready to share');
     }
   }
 }

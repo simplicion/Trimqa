@@ -33,11 +33,33 @@ function generateShortCode(len = 8): string {
 }
 
 export function getPublicShareOrigin(): string {
-    const raw =
-        process.env.SHARE_PUBLIC_BASE_URL ||
-        process.env.API_BASE_URL ||
-        'https://api.180workspace.com';
+    const raw = (process.env.SHARE_PUBLIC_BASE_URL || 'https://180workspace.com').trim();
     return raw.replace(/\/+$/, '');
+}
+
+const CRAWLER_UA_RE =
+    /(WhatsApp|facebookexternalhit|Facebot|TelegramBot|Twitterbot|Slackbot|Discordbot|LinkedInBot|vkShare|Pinterest|Googlebot|bingbot|Applebot)/i;
+
+export function isPreviewCrawlerUserAgent(ua?: string | string[] | null): boolean {
+    const raw = Array.isArray(ua) ? ua.join(' ') : String(ua || '');
+    return CRAWLER_UA_RE.test(raw);
+}
+
+function sanitizeShareVideoTitle(rawTitle: string | null | undefined, firstName: string): string {
+    const trimmed = String(rawTitle || '').trim();
+    if (!trimmed) return `AI 2D Video by ${firstName}`;
+    const lower = trimmed.toLowerCase();
+    const isInternalDirective =
+        lower.startsWith('enhance my attached') ||
+        lower.startsWith('create a 2d animated') ||
+        lower.startsWith('create a 2d animation') ||
+        lower.startsWith('make a 2d animated') ||
+        lower.startsWith('render this 2d') ||
+        lower.includes('dynamic hook framing, animated visual callout cards');
+    if (isInternalDirective) {
+        return `AI 2D Video by ${firstName}`;
+    }
+    return trimmed.slice(0, 120);
 }
 
 export function buildSmartShareUrl(code: string): string {
@@ -139,9 +161,9 @@ export class ShareLinkService {
             projectId = job.projectId || projectId;
             const inst = job.instructions && typeof job.instructions === 'object' ? (job.instructions as Record<string, any>) : {};
             const socialTitle = typeof inst.socialTitle === 'string' && inst.socialTitle.trim() ? inst.socialTitle.trim() : '';
-            title = (socialTitle || String(job.prompt || '').trim() || 'AI 2D Video by ' + firstName).slice(0, 120);
+            title = sanitizeShareVideoTitle(socialTitle || String(job.prompt || '').trim(), firstName);
             const rawCaption = typeof inst.socialCaption === 'string' ? inst.socialCaption.trim() : '';
-            subtitle = (rawCaption || `${firstName} created this video in Trimqa AI 2D Studio.`).slice(0, 260);
+            subtitle = (rawCaption || `${firstName} shared a Trimqa AI 2D video.`).slice(0, 260);
             previewImageUrl = job.outputThumbnailUrl || null;
             mediaUrl = job.outputVideoUrl || null;
             extraMeta = {
@@ -342,26 +364,18 @@ export class ShareLinkService {
 
     static renderSmartLandingHtml(payload: PublicSharePayload | null, errorMessage?: string): string {
         if (!payload) {
-            const safeMsg = escapeHtml(errorMessage || 'This link is unavailable or has been revoked.');
+            const safeMsg = escapeHtml(errorMessage || 'Opening Trimqa on Google Play.');
+            const safeStore = escapeHtml(PLAY_STORE_BASE_URL);
             return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta http-equiv="refresh" content="0;url=${safeStore}" />
   <title>Trimqa — AI Video & Social Studio</title>
-  <style>
-    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#09090b;color:#fafafa;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
-    .card{max-width:420px;width:100%;background:#141418;border:1px solid #27272a;border-radius:18px;padding:24px;text-align:center}
-    h1{font-size:19px;margin:0 0 8px}p{font-size:14px;color:#a1a1aa;margin:0 0 18px;line-height:1.5}
-    a.btn{display:inline-block;background:#6366f1;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 20px;border-radius:12px}
-  </style>
+  <meta name="description" content="${safeMsg}" />
 </head>
 <body>
-  <div class="card">
-    <h1>Link Unavailable</h1>
-    <p>${safeMsg}</p>
-    <a class="btn" href="${escapeHtml(PLAY_STORE_BASE_URL)}">Get Trimqa on Google Play</a>
-  </div>
+  <script>window.location.replace(${JSON.stringify(PLAY_STORE_BASE_URL)});</script>
 </body>
 </html>`;
         }
@@ -370,11 +384,12 @@ export class ShareLinkService {
         const safeSub = escapeHtml(payload.subtitle || 'Watch & remix on Trimqa for Android.');
         const safeShareUrl = escapeHtml(payload.shareUrl);
         const safeAppUri = escapeHtml(payload.appUri);
-        const safeInstallUrl = escapeHtml(payload.installRedirectUrl);
-        const safeImage = escapeHtml(payload.previewImageUrl || 'https://trimqa.com/og-image.png');
+        const safeInstallUrl = escapeHtml(payload.playStoreUrl || payload.installRedirectUrl);
+        const safeImage = escapeHtml(payload.previewImageUrl || 'https://180workspace.com/og-image.png');
         const safeMedia = payload.mediaUrl ? escapeHtml(payload.mediaUrl) : '';
-        const safeCreator = escapeHtml(payload.creatorName);
 
+        // Minimal OpenGraph metadata for messaging link previews + instant Play Store redirect
+        // (zero web player / browser landing screens when app is not installed).
         return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -391,57 +406,14 @@ export class ShareLinkService {
   <meta property="al:android:url" content="${safeAppUri}" />
   <meta property="al:android:package" content="${PLAY_STORE_PACKAGE_ID}" />
   <meta property="al:android:app_name" content="Trimqa" />
-  <meta name="twitter:card" content="${safeMedia ? 'player' : 'summary_large_image'}" />
+  <meta name="twitter:card" content="${safeImage ? 'summary_large_image' : 'summary'}" />
   <meta name="twitter:title" content="${safeTitle}" />
   <meta name="twitter:description" content="${safeSub}" />
   <meta name="twitter:image" content="${safeImage}" />
-  <style>
-    *{box-sizing:border-box}
-    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#09090b;color:#fafafa;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:18px}
-    .card{max-width:440px;width:100%;background:#141418;border:1px solid #27272a;border-radius:20px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.55)}
-    .media{background:#000;width:100%;aspect-ratio:9/14;max-height:58vh;display:flex;align-items:center;justify-content:center}
-    video,img.thumb{width:100%;height:100%;object-fit:contain;display:block}
-    .body{padding:18px}
-    .pill{display:inline-block;background:rgba(99,102,241,.16);color:#a5b4fc;font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;margin-bottom:8px}
-    h1{font-size:18px;font-weight:700;margin:0 0 6px;line-height:1.3}
-    p{font-size:13px;color:#a1a1aa;margin:0 0 16px;line-height:1.45}
-    .actions{display:flex;flex-direction:column;gap:9px}
-    a.primary{display:block;text-align:center;background:#6366f1;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 16px;border-radius:12px}
-    a.secondary{display:block;text-align:center;background:#1f1f26;border:1px solid #3f3f46;color:#fafafa;text-decoration:none;font-weight:600;font-size:13px;padding:11px 16px;border-radius:12px}
-  </style>
+  <meta http-equiv="refresh" content="0;url=${safeInstallUrl}" />
 </head>
 <body>
-  <div class="card">
-    ${
-        safeMedia
-            ? `<div class="media"><video controls autoplay muted loop playsinline poster="${safeImage}" src="${safeMedia}"></video></div>`
-            : payload.previewImageUrl
-              ? `<div class="media" style="aspect-ratio:16/10"><img class="thumb" src="${safeImage}" alt="${safeTitle}" /></div>`
-              : ''
-    }
-    <div class="body">
-      <div class="pill">Shared by ${safeCreator} · Trimqa</div>
-      <h1>${safeTitle}</h1>
-      <p>${safeSub}</p>
-      <div class="actions">
-        <a id="open-app" class="primary" href="${safeAppUri}">Watch &amp; Remix in Trimqa</a>
-        <a class="secondary" href="${safeInstallUrl}">Get Trimqa on Google Play</a>
-      </div>
-    </div>
-  </div>
-  <script>
-    (function(){
-      var appUrl = ${JSON.stringify(payload.appUri)};
-      var storeUrl = ${JSON.stringify(payload.installRedirectUrl)};
-      var opened = false;
-      document.addEventListener('visibilitychange', function(){ if (document.hidden) opened = true; });
-      window.addEventListener('pagehide', function(){ opened = true; });
-      if (/Android/i.test(navigator.userAgent)) {
-        setTimeout(function(){ window.location.href = appUrl; }, 120);
-        setTimeout(function(){ if (!opened && !document.hidden) { window.location.href = storeUrl; } }, 1650);
-      }
-    })();
-  </script>
+  <script>window.location.replace(${JSON.stringify(payload.playStoreUrl || payload.installRedirectUrl)});</script>
 </body>
 </html>`;
     }

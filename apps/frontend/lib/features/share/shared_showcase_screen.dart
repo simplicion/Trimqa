@@ -14,8 +14,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../features/auth/auth_provider.dart';
 
-/// Public / In-App Showcase screen opened from Viral Smart Links (`trimqa://watch/<code>`,
-/// `https://api.180workspace.com/s/<code>`, or deferred Play Store installs).
+/// Public / In-App Showcase screen opened from Viral App Links (`workspace180://s/<code>`,
+/// `https://180workspace.com/s/<code>`, or deferred Play Store installs).
 class SharedShowcaseViewerScreen extends ConsumerStatefulWidget {
   const SharedShowcaseViewerScreen({super.key, required this.code});
 

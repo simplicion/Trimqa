@@ -143,6 +143,8 @@ test('ShareLinkService creates opt-in links, reuses active links, blocks non-own
         });
         assert.equal(videoShare.creatorName, 'Riya');
         assert.equal(videoShare.title, 'SIP Compounding Explained');
+        assert.ok(videoShare.shareUrl.startsWith('https://180workspace.com/s/'), `Expected clean 180workspace.com domain, got ${videoShare.shareUrl}`);
+        assert.equal(videoShare.shareUrl.includes('api.180workspace.com'), false);
         assert.equal(videoShare.mediaUrl, 'https://cdn.example.com/renders/sip.mp4');
         assert.equal(videoShare.shortUrl, videoShare.shareUrl);
         assert.ok(videoShare.playStoreUrl.includes(`id=${PLAY_STORE_PACKAGE_ID}`));
@@ -156,6 +158,41 @@ test('ShareLinkService creates opt-in links, reuses active links, blocks non-own
         });
         assert.equal(second.code, videoShare.code);
         assert.equal(fake.links.length, 1);
+
+        // Internal system directive prompts must never leak into shared video titles
+        fake.links.push({
+            id: 'sl_dir',
+            code: 'Dir12345',
+            userId: 'u1',
+            projectId: 'p1',
+            targetType: 'video_render',
+            targetId: 'job_directive',
+            title: 'Old text',
+            revokedAt: null,
+            expiresAt: null,
+            createdAt: new Date(),
+        });
+        const prevJobFind = fake.db.videoRenderJob.findFirst;
+        fake.db.videoRenderJob.findFirst = async ({ where }: any) =>
+            where.id === 'job_directive'
+                ? {
+                      id: 'job_directive',
+                      userId: 'u1',
+                      projectId: 'p1',
+                      status: 'COMPLETED',
+                      prompt: 'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards',
+                      outputVideoUrl: 'https://cdn.example.com/renders/dir.mp4',
+                      outputThumbnailUrl: 'https://cdn.example.com/renders/dir.jpg',
+                      instructions: {},
+                  }
+                : prevJobFind({ where });
+        const dirShare = await ShareLinkService.createOrGetShareLink({
+            userId: 'u1',
+            targetType: 'video_render',
+            targetId: 'job_directive',
+        });
+        assert.equal(dirShare.title, 'AI 2D Video by Riya');
+        assert.ok(dirShare.shareUrl.startsWith('https://180workspace.com/s/Dir12345'));
 
         // Blocks non-owner minting
         await assert.rejects(
@@ -224,10 +261,12 @@ test('ShareLinkService creates opt-in links, reuses active links, blocks non-own
     }
 });
 
-test('ShareLinkService escapes HTML/XSS in smart landing page and serves assetlinks.json + HTTP routes', async () => {
+test('ShareLinkService escapes HTML/XSS in crawler OG metadata, strips api. prefix, and redirects human clicks directly to Play Store without browser UI', async () => {
     const fake = createFakeShareDb();
     setShareLinkDb(fake.db);
     const prevCert = process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+    const prevShareBase = process.env.SHARE_PUBLIC_BASE_URL;
+    delete process.env.SHARE_PUBLIC_BASE_URL;
     process.env.ANDROID_APP_SHA256_FINGERPRINTS = 'AA:BB:CC:11';
     try {
         const html = ShareLinkService.renderSmartLandingHtml({
@@ -242,16 +281,17 @@ test('ShareLinkService escapes HTML/XSS in smart landing page and serves assetli
             creatorName: 'Riya',
             canRemix: true,
             viewCount: 5,
-            shareUrl: 'https://api.180workspace.com/s/AbCd1234',
+            shareUrl: 'https://180workspace.com/s/AbCd1234',
             appUri: 'workspace180://s/AbCd1234',
             playStoreUrl: `${PLAY_STORE_BASE_URL}&referrer=trimqa_share%3DAbCd1234`,
-            installRedirectUrl: 'https://api.180workspace.com/s/AbCd1234/install',
+            installRedirectUrl: 'https://180workspace.com/s/AbCd1234/install',
             metadata: {},
             createdAt: new Date().toISOString(),
         });
         assert.ok(!html.includes('<script>alert(1)</script>'), 'raw script tag must be escaped');
         assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
         assert.ok(html.includes(`content="${PLAY_STORE_PACKAGE_ID}"`));
+        assert.ok(!html.includes('<video '), 'must not render a web video player browser screen');
 
         const assetLinks = ShareLinkService.buildAssetLinksJson();
         assert.equal((assetLinks[0].target as any).package_name, PLAY_STORE_PACKAGE_ID);
@@ -278,15 +318,28 @@ test('ShareLinkService escapes HTML/XSS in smart landing page and serves assetli
             assert.equal(mintedRes.status, 200);
             const mintedJson: any = await mintedRes.json();
             const code = mintedJson.share.code;
+            assert.ok(String(mintedJson.share.shareUrl).startsWith('https://180workspace.com/s/'));
 
             const pubApi = await fetch(`http://127.0.0.1:${port}/api/v1/share/${code}`);
             assert.equal(pubApi.status, 200);
             const pubJson: any = await pubApi.json();
             assert.equal(pubJson.share.code, code);
 
-            const htmlRes = await fetch(`http://127.0.0.1:${port}/s/${code}`);
-            assert.equal(htmlRes.status, 200);
-            assert.ok((await htmlRes.text()).includes(code));
+            // Standard browser user hitting /s/:code redirects 302 directly to Play Store (zero browser screen)
+            const browserRes = await fetch(`http://127.0.0.1:${port}/s/${code}`, {
+                redirect: 'manual',
+                headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/120.0 Mobile Safari/537.36' },
+            });
+            assert.equal(browserRes.status, 302);
+            assert.ok((browserRes.headers.get('location') || '').includes(PLAY_STORE_PACKAGE_ID));
+
+            // Link preview crawler (e.g. WhatsApp) receives minimal OG meta HTML
+            const botRes = await fetch(`http://127.0.0.1:${port}/s/${code}`, {
+                headers: { 'User-Agent': 'WhatsApp/2.24.1 N' },
+            });
+            assert.equal(botRes.status, 200);
+            const botHtml = await botRes.text();
+            assert.ok(botHtml.includes('og:title') && botHtml.includes(code));
 
             const installRes = await fetch(`http://127.0.0.1:${port}/s/${code}/install`, { redirect: 'manual' });
             assert.equal(installRes.status, 302);
@@ -302,6 +355,7 @@ test('ShareLinkService escapes HTML/XSS in smart landing page and serves assetli
         }
     } finally {
         process.env.ANDROID_APP_SHA256_FINGERPRINTS = prevCert;
+        if (prevShareBase !== undefined) process.env.SHARE_PUBLIC_BASE_URL = prevShareBase;
         setShareLinkDb(null);
     }
 });

@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "trimqa-marketing",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-12-27",
   "observability": {
     "enabled": true,
@@ -10,6 +11,12 @@
   },
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/s/*",
+      "/watch/*",
+      "/.well-known/assetlinks.json"
+    ],
     "not_found_handling": "404-page",
     "html_handling": "auto-trailing-slash"
   }

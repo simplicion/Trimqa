@@ -434,7 +434,38 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
         assert.equal(clineOr.env.OPENAI_BASE_URL, 'https://openrouter.ai/api/v1');
         assert.equal(clineOr.env.OPENROUTER_API_KEY, 'sk-or-v1-test123456');
         assert.equal(clineOr.env.TRIMQA_AGENT_MODEL, 'openrouter/free');
+        assert.equal(clineOr.env.CLINE_DATA_DIR, '/home/renderuser/.cline/data');
         assert.ok(fs.existsSync(path.join(clineHome, '.cline', 'config.json')));
+        const clineProvidersPath = path.join(clineHome, '.cline', 'data', 'settings', 'providers.json');
+        assert.ok(fs.existsSync(clineProvidersPath));
+        const clineProviders = JSON.parse(fs.readFileSync(clineProvidersPath, 'utf8'));
+        assert.equal(clineProviders['openai-compatible'].settings.baseUrl, 'https://openrouter.ai/api/v1');
+        assert.equal(clineProviders['openai-compatible'].settings.modelId, 'openrouter/free');
+
+        const opencodeCustomHome = path.join(tmpRoot, 'opencode_custom_home');
+        const opencodeCustomOr = await opencodeAdapter.prepareCredentials(
+            opencodeCustomHome,
+            {
+                apiKey: 'sk-or-v1-test123456',
+                gatewayId: 'openrouter_free',
+                baseUrl: 'https://openrouter.ai/api/v1',
+                model: 'openrouter/free',
+            },
+            'api_key'
+        );
+        assert.equal(opencodeCustomOr.env.TRIMQA_AGENT_MODEL, 'custom/openrouter/free');
+        const opencodeCfg = JSON.parse(
+            fs.readFileSync(path.join(opencodeCustomHome, '.config', 'opencode', 'opencode.json'), 'utf8')
+        );
+        assert.equal(opencodeCfg.provider.custom.options.apiKey, '{env:OPENAI_API_KEY}');
+
+        const runAgentCliSrc = fs.readFileSync(
+            path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../sandbox/run-agent-cli.sh'),
+            'utf8'
+        );
+        assert.ok(runAgentCliSrc.includes('kiro-cli chat --no-interactive --trust-all-tools'));
+        assert.ok(runAgentCliSrc.includes('kilo run --standalone --auto'));
+        assert.ok(runAgentCliSrc.includes('opencode run --standalone --auto'));
 
         const gooseHome = path.join(tmpRoot, 'goose_home');
         const gooseNim = await gooseCliAdapter.prepareCredentials(

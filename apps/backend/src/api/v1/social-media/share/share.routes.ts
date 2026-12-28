@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import {
+    isPreviewCrawlerUserAgent,
     SHARE_TARGET_TYPES,
     ShareLinkError,
     ShareLinkService,
@@ -53,8 +54,14 @@ publicShareRouter.get(['/s/:code/install', '/watch/:code/install'], publicShareL
 });
 
 publicShareRouter.get(['/s/:code', '/watch/:code'], publicShareLimiter, async (req: Request, res: Response) => {
+    const code = String(req.params.code || '').trim();
+    if (!isPreviewCrawlerUserAgent(req.headers['user-agent'])) {
+        // App not installed -> navigate directly to Google Play Store without any browser screen
+        const storeUrl = await ShareLinkService.recordInstallClickAndBuildUrl(code);
+        return res.redirect(302, storeUrl);
+    }
     try {
-        const payload = await ShareLinkService.getPublicSharePayload(String(req.params.code), { countView: false });
+        const payload = await ShareLinkService.getPublicSharePayload(code, { countView: false });
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'public, max-age=60');
         return res.status(200).send(ShareLinkService.renderSmartLandingHtml(payload));

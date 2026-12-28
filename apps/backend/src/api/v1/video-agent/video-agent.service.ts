@@ -16,6 +16,7 @@ import {
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 import { assertProjectActiveForBilling, resolveProjectEntitlements } from '@workspace/social-media';
+import { assertSafePublicUrl } from '@workspace/video-engine-runtime';
 import { decideToolsForVideoJob } from './video-agent-tool-decider';
 import { resolveSkillsForJob } from './video-agent-skills.service';
 import { FREE_BYOK_GATEWAY_PRESETS, resolveGatewayConfig } from './video-agent-gateways';
@@ -860,6 +861,15 @@ export async function connectAgentApiKey(params: {
         }
         if (parsedUrl.protocol !== 'https:') {
             throw new VideoAgentError(400, 'INVALID_GATEWAY_URL', 'Gateway Base URL must start with https://.');
+        }
+        try {
+            await assertSafePublicUrl(gateway.baseUrl);
+        } catch (ssrfErr: any) {
+            throw new VideoAgentError(
+                400,
+                'INVALID_GATEWAY_URL',
+                ssrfErr?.message || 'Gateway Base URL points to a restricted or private network address.'
+            );
         }
     }
     const cleanEmail = String(params.email || '').trim();

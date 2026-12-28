@@ -706,18 +706,22 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
                     decoration: fieldDeco('https://your-endpoint.openai.azure.com/openai/v1'),
                   ),
                   const SizedBox(height: 12),
-                  Text(
-                    'Model ID (optional)',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: _modelController,
-                    style: TextStyle(color: textPrimary, fontSize: 14),
-                    decoration: fieldDeco('e.g. gpt-4o or qwen3-32b'),
-                  ),
-                  const SizedBox(height: 12),
                 ],
+                Text(
+                  'Model Override (optional)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _modelController,
+                  style: TextStyle(color: textPrimary, fontSize: 14),
+                  decoration: fieldDeco(
+                    _selectedGateway.defaultModel.isNotEmpty
+                        ? 'Default: ${_selectedGateway.defaultModel}'
+                        : 'e.g. gpt-4o or qwen3-32b',
+                  ),
+                ),
+                const SizedBox(height: 12),
               ] else if (provider == VideoAgentProvider.rovoDev) ...[
                 Container(
                   width: double.infinity,

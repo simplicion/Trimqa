@@ -665,6 +665,30 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
                 }),
             (err: any) => err?.code === 'INVALID_GATEWAY_URL'
         );
+
+        await assert.rejects(
+            () =>
+                connectAgentApiKey({
+                    userId: 'u_failover',
+                    provider: 'GOOSE_CLI',
+                    apiKey: 'sk-custom-1234567890',
+                    gatewayId: 'custom_openai',
+                    baseUrl: 'https://169.254.169.254/v1',
+                }),
+            (err: any) => err?.code === 'INVALID_GATEWAY_URL'
+        );
+
+        await assert.rejects(
+            () =>
+                connectAgentApiKey({
+                    userId: 'u_failover',
+                    provider: 'GOOSE_CLI',
+                    apiKey: 'sk-custom-1234567890',
+                    gatewayId: 'custom_openai',
+                    baseUrl: 'https://127.0.0.1:8443/v1',
+                }),
+            (err: any) => err?.code === 'INVALID_GATEWAY_URL'
+        );
     } finally {
         db.videoRenderJob = origJob;
         db.userVideoAgentAccount = origAcc;

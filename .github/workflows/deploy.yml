@@ -109,7 +109,7 @@ jobs:
             mkdir -p apps/backend
             if [ ! -f "apps/backend/.env" ]; then
               echo "Creating initial .env template..."
-              printf "PORT=4005\nSOCIAL_STUDIO_PORT=4005\nNODE_ENV=production\nAPI_BASE_URL=https://api.180workspace.com\nSOCIAL_OAUTH_CALLBACK_BASE_URL=https://api.180workspace.com\nCLIENT_URL=https://api.180workspace.com,https://180workspace.com,https://social.180workspace.com,http://localhost:3000,http://localhost:3002\nSTORAGE_PROVIDER=r2\nAWS_REGION=us-east-1\n" > apps/backend/.env
+              printf "PORT=4005\nSOCIAL_STUDIO_PORT=4005\nNODE_ENV=production\nAPI_BASE_URL=https://api.180workspace.com\nSHARE_PUBLIC_BASE_URL=https://180workspace.com\nSOCIAL_OAUTH_CALLBACK_BASE_URL=https://api.180workspace.com\nCLIENT_URL=https://api.180workspace.com,https://180workspace.com,https://social.180workspace.com,http://localhost:3000,http://localhost:3002\nSTORAGE_PROVIDER=r2\nAWS_REGION=us-east-1\n" > apps/backend/.env
             else
               echo "Existing .env found on server, preserving production configuration."
             fi
@@ -131,6 +131,9 @@ jobs:
             fi
             if ! grep -q '^ANDROID_APP_SHA256_FINGERPRINTS=' apps/backend/.env 2>/dev/null; then
               echo "ANDROID_APP_SHA256_FINGERPRINTS=33:79:2E:54:8A:5D:29:03:9E:59:14:6F:16:2D:26:D8:6B:44:D9:8B:94:48:27:B2:75:3C:7E:DE:8D:A3:E8:EE" >> apps/backend/.env
+            fi
+            if ! grep -q '^SHARE_PUBLIC_BASE_URL=' apps/backend/.env 2>/dev/null; then
+              echo "SHARE_PUBLIC_BASE_URL=https://180workspace.com" >> apps/backend/.env
             fi
             unset OPENAI_B64 GEMINI_B64 GOOGLE_ID_B64 GOOGLE_SEC_B64 YT_ID_B64 YT_SEC_B64 VAULT_B64 WORKER_SEC_B64
             chmod 600 apps/backend/.env

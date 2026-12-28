@@ -10,7 +10,7 @@ import 'video_agent_settings_screen.dart';
 
 enum _CliFilter { all, connected, freeTier }
 
-/// Searchable sheet to connect, prioritize, switch, and manage all 9 autonomous CLI video engines.
+/// Searchable sheet to connect, prioritize, switch, and manage all 15 autonomous CLI video engines.
 /// Used both from Profile -> Configure CLI Agents and from AI 2D Studio's searchable engine selector.
 class CliAgentsManagerSheet extends ConsumerStatefulWidget {
   const CliAgentsManagerSheet({

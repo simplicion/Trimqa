@@ -493,10 +493,9 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                     title: widget.job.socialTitle ??
                                         widget.job.socialCaption ??
                                         '2D Animation made with Trimqa',
-                                    subtitle: widget.job.socialCaption ?? widget.job.prompt,
+                                    subtitle: widget.job.socialCaption,
                                     previewImageUrl: widget.job.outputThumbnailUrl,
                                     mediaUrl: widget.job.outputVideoUrl,
-                                    fallbackShareText: widget.job.outputVideoUrl,
                                   ),
                                 ),
                               IconButton(

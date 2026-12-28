@@ -2210,6 +2210,7 @@ void main() {
       expect(find.text('OpenRouter'), findsOneWidget);
       expect(find.text('NVIDIA NIM'), findsOneWidget);
       expect(find.text('Cloudflare AI'), findsOneWidget);
+      expect(find.text('Model Override (optional)'), findsOneWidget);
     });
   });
 }

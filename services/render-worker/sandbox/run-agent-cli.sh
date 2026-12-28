@@ -58,7 +58,7 @@ case "$PROVIDER" in
     ;;
   KIRO_CLI)
     if command -v kiro-cli >/dev/null 2>&1; then
-      kiro-cli chat --no-interactive "$PROMPT_TEXT" </dev/null
+      kiro-cli chat --no-interactive --trust-all-tools "$PROMPT_TEXT" </dev/null
       exit $?
     fi
     echo "ERROR: kiro-cli is not installed in sandbox image." >&2; exit 127

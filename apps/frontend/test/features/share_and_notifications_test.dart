@@ -27,10 +27,13 @@ void main() {
     expect(InstallReferrerService.parseRouteFromReferrer(''), isNull);
   });
 
-  test('DeepLinkService maps App Links, trimqa.com, and custom schemes consistently', () {
+  test('DeepLinkService maps 180workspace.com App Links, trimqa.com, and custom schemes consistently', () {
     final dl = DeepLinkService();
+    expect(kTrimqaPublicShareHost, 'https://180workspace.com');
+    expect(dl.routeFor(Uri.parse('https://180workspace.com/s/Ab12Cd34')), '/watch/Ab12Cd34');
+    expect(dl.routeFor(Uri.parse('https://180workspace.com/watch/Ab12Cd34')), '/watch/Ab12Cd34');
+    expect(dl.routeFor(Uri.parse('https://www.180workspace.com/s/Ab12Cd34')), '/watch/Ab12Cd34');
     expect(dl.routeFor(Uri.parse('https://api.180workspace.com/s/Ab12Cd34')), '/watch/Ab12Cd34');
-    expect(dl.routeFor(Uri.parse('https://api.180workspace.com/watch/Ab12Cd34')), '/watch/Ab12Cd34');
     expect(dl.routeFor(Uri.parse('https://trimqa.com/s/Xy98Zt12')), '/watch/Xy98Zt12');
     expect(dl.routeFor(Uri.parse('workspace180://s/Xy98Zt12')), '/watch/Xy98Zt12');
     expect(dl.routeFor(Uri.parse('workspace180://trend-lab/rep1')), '/trend-lab/reports/rep1');

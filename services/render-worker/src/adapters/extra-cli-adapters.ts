@@ -172,17 +172,39 @@ export const clineCliAdapter = createCliAdapter({
     provider: 'CLINE_CLI',
     tarPrefix: 'cline',
     apiKeyEnvNames: ['OPENAI_API_KEY', 'CLINE_API_KEY'],
+    staticEnv: { CLINE_DATA_DIR: '/home/renderuser/.cline/data' },
     captureTarOnHomeAuth: true,
     seedHomeFiles: (homeDir, bundle) => {
         const apiKey = typeof bundle.apiKey === 'string' ? bundle.apiKey.trim() : '';
         if (!apiKey) return;
         const clineDir = path.join(homeDir, '.cline');
-        fs.mkdirSync(clineDir, { recursive: true });
+        const settingsDir = path.join(clineDir, 'data', 'settings');
+        fs.mkdirSync(settingsDir, { recursive: true });
         const model = typeof bundle.model === 'string' && bundle.model.trim() ? bundle.model.trim() : 'gemini-2.5-flash';
         const baseUrl = typeof bundle.baseUrl === 'string' ? bundle.baseUrl.trim() : '';
         fs.writeFileSync(
             path.join(clineDir, 'config.json'),
             JSON.stringify({ apiProvider: 'openai', openAiBaseUrl: baseUrl || undefined, openAiModelId: model }, null, 2),
+            { mode: 0o600 }
+        );
+        fs.writeFileSync(
+            path.join(settingsDir, 'providers.json'),
+            JSON.stringify(
+                {
+                    'openai-compatible': {
+                        settings: {
+                            provider: 'openai-compatible',
+                            baseUrl: baseUrl || 'https://api.openai.com/v1',
+                            apiKey,
+                            modelId: model,
+                        },
+                        updatedAt: new Date().toISOString(),
+                        tokenSource: 'manual',
+                    },
+                },
+                null,
+                2
+            ),
             { mode: 0o600 }
         );
     },
@@ -261,6 +283,14 @@ export const opencodeAdapter = createCliAdapter({
     staticEnv: { OPENCODE_DISABLE_AUTOUPDATE: '1' },
     allowFreeTierWithoutSecret: true,
     captureTarOnHomeAuth: true,
+    resolveExtraEnv: (_apiKey, bundle): Record<string, string> => {
+        const model = typeof bundle.model === 'string' ? bundle.model.trim() : '';
+        const baseUrl = typeof bundle.baseUrl === 'string' ? bundle.baseUrl.trim() : '';
+        if (baseUrl && model) {
+            return { TRIMQA_AGENT_MODEL: model.startsWith('custom/') ? model : `custom/${model}` };
+        }
+        return {};
+    },
     seedHomeFiles: (homeDir, bundle, authMode) => {
         const model = typeof bundle.model === 'string' ? bundle.model.trim() : '';
         const baseUrl = typeof bundle.baseUrl === 'string' ? bundle.baseUrl.trim() : '';
@@ -274,11 +304,11 @@ export const opencodeAdapter = createCliAdapter({
                     provider: {
                         custom: {
                             npm: '@ai-sdk/openai-compatible',
-                            options: { baseURL: baseUrl },
+                            options: { baseURL: baseUrl, apiKey: '{env:OPENAI_API_KEY}' },
                             models: { [model]: { name: model } },
                         },
                     },
-                    model: `custom/${model}`,
+                    model: model.startsWith('custom/') ? model : `custom/${model}`,
                 }, null, 2),
                 { mode: 0o600 }
             );
