@@ -310,12 +310,14 @@ class _ManagerCopilotSheetState extends ConsumerState<ManagerCopilotSheet> {
     if (act.type == 'open_posts') {
       final router = GoRouter.maybeOf(context);
       final postId = act.payload['postId'] as String?;
+      final filter = act.payload['filter'] as String?;
       final pId = (act.payload['projectId'] as String?) ?? _effectiveProjectId;
       Navigator.of(context).pop();
       if (postId != null && postId.isNotEmpty) {
         navigateToAppRoute(context, '/posts/$postId', router: router);
       } else if (pId != null && pId.isNotEmpty) {
-        navigateToAppRoute(context, '/projects/$pId/publishing', router: router);
+        final tab = filter == 'scheduled' ? 'publishing' : 'content';
+        navigateToAppRoute(context, '/projects/$pId/$tab', router: router);
       }
       return;
     }

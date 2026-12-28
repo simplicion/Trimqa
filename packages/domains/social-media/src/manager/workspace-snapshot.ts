@@ -1,6 +1,6 @@
 /**
  * Loads a compact, project-isolated snapshot across every Trimqa platform subsystem
- * so Trimqa Manager sees all posts (pending/scheduled/draft/failed/published), calendars,
+ * using verified Prisma schema fields so Trimqa Manager sees all posts, calendars,
  * AI 2D renders, CLI agents, carousels, library assets, automations, leads, shared content,
  * trend reports, and unread notifications without ever hiding or inventing data.
  */
@@ -79,6 +79,7 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
                         title: true,
                         status: true,
                         mediaType: true,
+                        errorMessage: true,
                         scheduledFor: true,
                         publishedAt: true,
                         createdAt: true,
@@ -95,11 +96,11 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
                     take: 6,
                     select: {
                         id: true,
-                        brandName: true,
+                        name: true,
                         status: true,
                         startDate: true,
                         endDate: true,
-                        durationDays: true,
+                        totalPieces: true,
                     },
                 }),
             [] as any[],
@@ -145,7 +146,13 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
             () =>
                 db.userVideoAgentAccount?.findMany?.({
                     where: { userId, projectId },
-                    select: { provider: true, status: true, isDefault: true, quotaExhaustedUntil: true },
+                    select: {
+                        provider: true,
+                        status: true,
+                        isDefault: true,
+                        quotaExhaustedAt: true,
+                        quotaResetAt: true,
+                    },
                 }),
             [] as any[],
         ),
@@ -183,7 +190,7 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
         safeQuery(
             () =>
                 db.studioMediaFolder?.findMany?.({
-                    where: { userId, projectId },
+                    where: { userId, projectId, deletedAt: null },
                     orderBy: { updatedAt: 'desc' },
                     take: 25,
                     select: { id: true, name: true, kind: true, isProtected: true },
@@ -193,10 +200,10 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
         safeQuery(
             () =>
                 db.studioMediaAsset?.findMany?.({
-                    where: { userId, projectId },
+                    where: { userId, projectId, deletedAt: null },
                     orderBy: { createdAt: 'desc' },
                     take: 100,
-                    select: { id: true, name: true, fileType: true, fileSizeBytes: true, folderId: true },
+                    select: { id: true, name: true, type: true, fileSizeBytes: true, folderId: true },
                 }),
             [] as any[],
         ),
@@ -206,28 +213,39 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
                     where: { userId, projectId },
                     orderBy: { updatedAt: 'desc' },
                     take: 20,
-                    select: { id: true, name: true, platform: true, triggerType: true, isActive: true, requireFollow: true },
+                    select: {
+                        id: true,
+                        name: true,
+                        status: true,
+                        triggerType: true,
+                        requireFollow: true,
+                        statsDmsSentCount: true,
+                        socialAccount: { select: { platform: true } },
+                    },
                 }),
             [] as any[],
         ),
         safeQuery(
             () =>
                 db.lead?.findMany?.({
-                    where: { userId, projectId },
+                    where: { userId, projectId, deletedAt: null },
                     orderBy: { createdAt: 'desc' },
                     take: 15,
-                    select: { id: true, name: true, handle: true, email: true, platform: true, status: true, createdAt: true },
+                    select: { id: true, name: true, email: true, source: true, status: true, createdAt: true },
                 }),
             [] as any[],
         ),
-        safeQuery(() => db.socialInteractionLog?.count?.({ where: { userId, projectId } }), 0),
+        safeQuery(
+            () => db.socialInteractionLog?.count?.({ where: { userId, rule: { projectId } } }),
+            0,
+        ),
         safeQuery(
             () =>
                 db.sharedContentItem?.findMany?.({
                     where: { userId, projectId },
                     orderBy: { createdAt: 'desc' },
                     take: 10,
-                    select: { id: true, title: true, platform: true, status: true, createdAt: true },
+                    select: { id: true, title: true, sourcePlatform: true, status: true, createdAt: true },
                 }),
             [] as any[],
         ),
@@ -267,6 +285,7 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
             status: p.status,
             platform: p.socialAccount?.platform || null,
             scheduled: isoDay(p.scheduledFor),
+            ...(p.errorMessage ? { err: String(p.errorMessage).slice(0, 90) } : {}),
         }));
 
     const pieceCounts: Record<string, number> = {};
@@ -278,7 +297,7 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
     const totalLibraryBytes = libraryAssets.reduce((acc: number, a: any) => acc + (Number(a.fileSizeBytes) || 0), 0);
     const assetTypeCounts: Record<string, number> = {};
     for (const a of libraryAssets) {
-        const t = String(a.fileType || 'other');
+        const t = String(a.type || 'other');
         assetTypeCounts[t] = (assetTypeCounts[t] || 0) + 1;
     }
 
@@ -292,11 +311,11 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
         calendars: {
             calendars: calendars.map((c: any) => ({
                 id: c.id,
-                name: c.brandName,
+                name: c.name,
                 status: c.status,
                 start: isoDay(c.startDate),
                 end: isoDay(c.endDate),
-                days: c.durationDays,
+                totalPieces: c.totalPieces,
             })),
             pieceStatusCounts: pieceCounts,
             upcomingPieces: pieces.slice(0, 10).map((pc: any) => ({
@@ -322,7 +341,8 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
                 .map((a: any) => ({
                     provider: a.provider,
                     primary: Boolean(a.isDefault),
-                    quotaExhaustedUntil: isoDay(a.quotaExhaustedUntil),
+                    quotaExhaustedAt: isoDay(a.quotaExhaustedAt),
+                    quotaResetAt: isoDay(a.quotaResetAt),
                 })),
             customStyles: styles,
             customSkills: skills,
@@ -347,22 +367,23 @@ export async function loadFullWorkspaceSnapshot(db: any, userId: string, project
         engagement: {
             rules: engagementRules.map((r: any) => ({
                 name: r.name,
-                platform: r.platform,
+                platform: r.socialAccount?.platform || null,
                 trigger: r.triggerType,
-                active: Boolean(r.isActive),
+                status: r.status,
                 followGate: Boolean(r.requireFollow),
+                dmsSent: r.statsDmsSentCount ?? 0,
             })),
             totalInteractions: interactionsTotal,
             leadsCount: leads.length,
             recentLeads: leads.slice(0, 6).map((l: any) => ({
-                name: l.name || l.handle || l.email,
-                platform: l.platform,
+                name: l.name || l.email,
+                source: l.source,
                 status: l.status,
             })),
         },
         sharedContent: sharedContent.slice(0, 6).map((s: any) => ({
             title: String(s.title || '').slice(0, 60),
-            platform: s.platform,
+            platform: s.sourcePlatform,
             status: s.status,
         })),
         trendReports: trendReports.slice(0, 5).map((t: any) => ({

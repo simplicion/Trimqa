@@ -538,7 +538,7 @@ void main() {
 
     await tester.tap(find.text('Pending Posts'));
     await tester.pumpAndSettle();
-    expect(find.text('PROJECT_TAB:publishing'), findsOneWidget);
-    expect(log, contains('proj_1:publishing'));
+    expect(find.text('PROJECT_TAB:content'), findsOneWidget);
+    expect(log, contains('proj_1:content'));
   });
 }

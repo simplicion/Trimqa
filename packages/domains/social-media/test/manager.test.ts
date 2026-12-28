@@ -357,8 +357,8 @@ test('PLATFORM_STATE surfaces pending posts, calendars, 2D renders, CLI agents, 
     await (db as any).milestone.create({ data: { userId: 'A', projectId: 'pA', title: 'Ship 30 Reels', description: '{"targetCount":30,"unit":"reels"}', completed: false } });
     await (db as any).milestone.create({ data: { userId: 'A', projectId: 'pA', title: 'First 5 Videos', description: '{"targetCount":5,"unit":"videos"}', completed: true } });
     await (db as any).videoRenderJob.create({ data: { userId: 'A', projectId: 'pA', prompt: 'Hero 2D Cut', provider: 'ANTIGRAVITY', status: 'RENDERING', progressPercent: 65, queuedAt: new Date() } });
-    await (db as any).studioMediaAsset.create({ data: { userId: 'A', projectId: 'pA', name: 'clip1.mp4', fileType: 'video', fileSizeBytes: 5 * 1024 * 1024 } });
-    await (db as any).lead.create({ data: { userId: 'A', projectId: 'pA', name: 'Ava Founder', platform: 'instagram', status: 'new' } });
+    await (db as any).studioMediaAsset.create({ data: { userId: 'A', projectId: 'pA', name: 'clip1.mp4', type: 'video', fileSizeBytes: 5 * 1024 * 1024, deletedAt: null } });
+    await (db as any).lead.create({ data: { userId: 'A', projectId: 'pA', name: 'Ava Founder', source: 'instagram_dm', status: 'new', deletedAt: null } });
 
     prompts.length = 0;
     await ManagerOrchestratorService.handleUserChat('A', { projectId: 'pA', message: 'What is pending and I want to hit 50 shorts this quarter' });
