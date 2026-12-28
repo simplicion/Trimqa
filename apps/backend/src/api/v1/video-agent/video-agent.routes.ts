@@ -65,6 +65,7 @@ import {
     resolveCharacterForJob,
 } from './video-agent-characters.service';
 import { curateMediaForRenderJob } from './video-agent-stock-curator';
+import { decideToolsForVideoJob } from './video-agent-tool-decider';
 import {
     createUserEditingStyle,
     deleteUserEditingStyle,
@@ -735,6 +736,160 @@ router.post('/uploads', upload.single('file'), async (req: AuthenticatedRequest,
     }
 });
 
+async function enrichRenderInstructions(params: {
+    userId: string;
+    projectId?: string;
+    prompt: string;
+    rawInstructions?: Record<string, any>;
+    sourceAssets?: unknown[];
+    sourceAssetUrls?: unknown[];
+    styleId?: string | null;
+    skillIds?: unknown[];
+    speakingCharacterId?: string | null;
+}): Promise<{ styleId: string | null; instructions: Record<string, any> }> {
+    const rawIns =
+        params.rawInstructions && typeof params.rawInstructions === 'object'
+            ? { ...params.rawInstructions }
+            : {};
+
+    let editingStyle: Awaited<ReturnType<typeof resolveEditingStyleForJob>> | null = null;
+    if (params.styleId) {
+        editingStyle = await resolveEditingStyleForJob({
+            userId: params.userId,
+            styleId: String(params.styleId),
+            projectId: params.projectId,
+        });
+    }
+
+    const effectiveAssets = Array.isArray(params.sourceAssets)
+        ? params.sourceAssets
+        : Array.isArray(rawIns.sourceAssets)
+          ? rawIns.sourceAssets
+          : undefined;
+
+    const effectiveInputMode =
+        String(rawIns.inputMode || '').toLowerCase().trim() ||
+        (Array.isArray(effectiveAssets) &&
+        effectiveAssets.some((a: any) => String(a?.category || '').toLowerCase() === 'video')
+            ? 'video'
+            : 'script');
+
+    const requestedCharacterId =
+        effectiveInputMode !== 'video'
+            ? String(
+                  params.speakingCharacterId !== undefined
+                      ? params.speakingCharacterId || ''
+                      : rawIns.speakingCharacterId || ''
+              ).trim()
+            : '';
+
+    const speakingCharacter = requestedCharacterId
+        ? await resolveCharacterForJob({
+              userId: params.userId,
+              projectId: params.projectId,
+              characterId: requestedCharacterId,
+          })
+        : null;
+
+    const useStockImages = rawIns.useStockImages === true;
+    const useBackgroundMusic = rawIns.useBackgroundMusic === true;
+    const useSoundEffects = rawIns.useSoundEffects === true;
+    const useVideoEffects = rawIns.useVideoEffects === true;
+
+    const toolPlan = await decideToolsForVideoJob({
+        prompt: params.prompt,
+        inputMode: effectiveInputMode,
+        stylePreset: editingStyle ? editingStyle.name : (typeof rawIns.style === 'string' ? String(rawIns.style) : undefined),
+        clipCount: Array.isArray(effectiveAssets)
+            ? effectiveAssets.length
+            : Array.isArray(params.sourceAssetUrls)
+              ? params.sourceAssetUrls.length
+              : 0,
+        useStockImages,
+        useBackgroundMusic,
+        useSoundEffects,
+        useVideoEffects,
+        enhanceMedia: rawIns.enhanceMedia !== false,
+        voiceMode: typeof rawIns.voiceMode === 'string' ? String(rawIns.voiceMode) : undefined,
+        hasSpeakingCharacter: Boolean(speakingCharacter),
+    });
+
+    const shouldFetchOpenverse =
+        useStockImages ||
+        (rawIns.useStockImages !== false && toolPlan.selectedTools.includes('openverse'));
+
+    const curatedStockAssets = await curateMediaForRenderJob({
+        prompt: params.prompt,
+        aspectRatio: typeof rawIns.aspectRatio === 'string' ? rawIns.aspectRatio : '9:16',
+        durationSec: Number(rawIns.durationSec || 60),
+        useStockImages: shouldFetchOpenverse,
+        useBackgroundMusic,
+        useSoundEffects,
+        useVideoEffects,
+    });
+
+    const effectiveSkillIds =
+        Array.isArray(params.skillIds)
+            ? params.skillIds.map(String)
+            : Array.isArray(rawIns.skillIds)
+              ? rawIns.skillIds.map(String)
+              : (editingStyle?.defaultSkillIds || []);
+
+    const resolvedSkills = await resolveSkillsForJob({
+        userId: params.userId,
+        projectId: params.projectId,
+        skillIds: effectiveSkillIds,
+        prompt: params.prompt,
+        stylePreset: editingStyle ? editingStyle.name : (typeof rawIns.style === 'string' ? String(rawIns.style) : undefined),
+        enhanceMedia: rawIns.enhanceMedia !== false,
+        useStockImages: shouldFetchOpenverse,
+        useSoundEffects,
+        useVideoEffects,
+        hasSpeakingCharacter: Boolean(speakingCharacter),
+        inputMode: effectiveInputMode,
+        extraSkillSlugs: toolPlan.skillSlugs,
+    });
+
+    const mergedInstructions: Record<string, any> = {
+        ...rawIns,
+        inputMode: effectiveInputMode,
+        skillIds: effectiveSkillIds,
+        useStockImages: shouldFetchOpenverse,
+        useBackgroundMusic,
+        useSoundEffects,
+        useVideoEffects,
+        toolPlan,
+        selectedSkills: resolvedSkills,
+        ...(Array.isArray(effectiveAssets) ? { sourceAssets: effectiveAssets } : {}),
+    };
+
+    if (speakingCharacter) {
+        mergedInstructions.speakingCharacterId = speakingCharacter.id;
+        mergedInstructions.speakingCharacter = speakingCharacter;
+    } else {
+        delete mergedInstructions.speakingCharacterId;
+        delete mergedInstructions.speakingCharacter;
+    }
+
+    if (curatedStockAssets) {
+        mergedInstructions.curatedStockAssets = curatedStockAssets;
+    } else {
+        delete mergedInstructions.curatedStockAssets;
+    }
+
+    if (editingStyle) {
+        mergedInstructions.editingStyle = editingStyle;
+        mergedInstructions.style = editingStyle.name;
+    } else if (params.styleId === null || params.styleId === '') {
+        delete mergedInstructions.editingStyle;
+    }
+
+    return {
+        styleId: editingStyle ? editingStyle.id : (params.styleId === '' ? null : params.styleId ?? null),
+        instructions: mergedInstructions,
+    };
+}
+
 // ─── Render Jobs (Strictly scoped to req.user.id) ─────────────────────────────
 
 router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
@@ -742,87 +897,27 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
         const userId = requireUser(req);
         const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds, styleId, speakingCharacterId } = req.body || {};
 
-        let editingStyle: Awaited<ReturnType<typeof resolveEditingStyleForJob>> | null = null;
-        if (styleId) {
-            editingStyle = await resolveEditingStyleForJob({
-                userId,
-                styleId: String(styleId),
-                projectId: projectId ? String(projectId) : undefined,
-            });
-        }
-
-        const rawIns = instructions && typeof instructions === 'object' ? (instructions as Record<string, any>) : {};
-        const effectiveInputMode = String(rawIns.inputMode || '').toLowerCase().trim() ||
-            (Array.isArray(sourceAssets) && sourceAssets.some((a: any) => String(a?.category || '').toLowerCase() === 'video')
-                ? 'video'
-                : 'script');
-
-        const requestedCharacterId =
-            effectiveInputMode !== 'video'
-                ? String(speakingCharacterId || rawIns.speakingCharacterId || '').trim()
-                : '';
-
-        const speakingCharacter = requestedCharacterId
-            ? await resolveCharacterForJob({
-                  userId,
-                  projectId: projectId ? String(projectId) : undefined,
-                  characterId: requestedCharacterId,
-              })
-            : null;
-
-        const useStockImages = rawIns.useStockImages === true;
-        const useBackgroundMusic = rawIns.useBackgroundMusic === true;
-        const useSoundEffects = rawIns.useSoundEffects === true;
-        const useVideoEffects = rawIns.useVideoEffects === true;
-
-        const curatedStockAssets = await curateMediaForRenderJob({
-            prompt: String(prompt || ''),
-            aspectRatio: typeof rawIns.aspectRatio === 'string' ? rawIns.aspectRatio : '9:16',
-            durationSec: Number(rawIns.durationSec || 60),
-            useStockImages,
-            useBackgroundMusic,
-            useSoundEffects,
-            useVideoEffects,
-        });
-
-        const effectiveSkillIds =
-            Array.isArray(skillIds) && skillIds.length > 0
-                ? skillIds.map(String)
-                : (editingStyle?.defaultSkillIds || []);
-
-        const resolvedSkills = await resolveSkillsForJob({
+        const enriched = await enrichRenderInstructions({
             userId,
             projectId: projectId ? String(projectId) : undefined,
-            skillIds: effectiveSkillIds,
             prompt: String(prompt || ''),
-            stylePreset: typeof rawIns.style === 'string' ? String(rawIns.style) : undefined,
-            enhanceMedia: rawIns.enhanceMedia !== false,
-            useStockImages,
-            useSoundEffects,
-            hasSpeakingCharacter: Boolean(speakingCharacter),
+            rawInstructions: instructions,
+            sourceAssets,
+            sourceAssetUrls,
+            styleId: styleId ? String(styleId) : null,
+            skillIds,
+            speakingCharacterId: speakingCharacterId ? String(speakingCharacterId) : undefined,
         });
-        const mergedInstructions = {
-            ...rawIns,
-            inputMode: effectiveInputMode,
-            useStockImages,
-            useBackgroundMusic,
-            useSoundEffects,
-            useVideoEffects,
-            ...(speakingCharacter ? { speakingCharacterId: speakingCharacter.id, speakingCharacter } : {}),
-            ...(curatedStockAssets ? { curatedStockAssets } : {}),
-            selectedSkills: resolvedSkills,
-            ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
-            ...(Array.isArray(sourceAssets) ? { sourceAssets } : {}),
-        };
+
         const job = await createRenderJob({
             userId,
             provider: provider ? normalizeProvider(String(provider)) : undefined,
             prompt: String(prompt || ''),
-            instructions: mergedInstructions,
+            instructions: enriched.instructions,
             sourceAssetUrls: Array.isArray(sourceAssetUrls) ? sourceAssetUrls.map(String) : [],
             projectId: projectId ? String(projectId) : null,
             calendarPieceId: calendarPieceId ? String(calendarPieceId) : null,
-            styleId: editingStyle ? editingStyle.id : null,
+            styleId: enriched.styleId,
         });
         return res.status(201).json({ success: true, job });
     } catch (err) {
@@ -833,14 +928,46 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
 router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const { prompt, instructions, provider, projectId } = req.body || {};
+        const { prompt, instructions, provider, projectId, styleId, skillIds, speakingCharacterId, sourceAssets } = req.body || {};
+        const prev = await getUserRenderJob({
+            userId,
+            jobId: String(req.params.id),
+            projectId: projectId ? String(projectId) : undefined,
+        });
+
+        const prevIns = prev.instructions && typeof prev.instructions === 'object' ? (prev.instructions as Record<string, any>) : {};
+        const nextRawIns = instructions && typeof instructions === 'object'
+            ? { ...prevIns, ...instructions }
+            : { ...prevIns };
+
+        const effectiveStyleId =
+            styleId !== undefined
+                ? (styleId ? String(styleId) : null)
+                : (prev.styleId ? String(prev.styleId) : null);
+
+        const enriched = await enrichRenderInstructions({
+            userId,
+            projectId: prev.projectId || (projectId ? String(projectId) : undefined),
+            prompt: String(prompt || prev.prompt || ''),
+            rawInstructions: nextRawIns,
+            sourceAssets,
+            sourceAssetUrls: Array.isArray(prevIns.sourceAssets) ? prevIns.sourceAssets.map((a: any) => a?.url).filter(Boolean) : undefined,
+            styleId: effectiveStyleId,
+            skillIds,
+            speakingCharacterId:
+                speakingCharacterId !== undefined
+                    ? (speakingCharacterId ? String(speakingCharacterId) : null)
+                    : undefined,
+        });
+
         const job = await reviseRenderJob({
             userId,
             jobId: String(req.params.id),
             projectId: projectId ? String(projectId) : undefined,
             provider: provider ? normalizeProvider(String(provider)) : undefined,
             prompt: String(prompt || ''),
-            instructions: instructions && typeof instructions === 'object' ? instructions : undefined,
+            styleId: enriched.styleId,
+            instructions: enriched.instructions,
         });
         return res.status(201).json({ success: true, job });
     } catch (err) {

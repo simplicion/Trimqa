@@ -90,7 +90,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xz-utils \
     && python3 -m venv /opt/motion-venv \
     && /opt/motion-venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/motion-venv/bin/pip install --no-cache-dir manim "moviepy>=2.0" numpy Pillow \
+    && /opt/motion-venv/bin/pip install --no-cache-dir manim "moviepy>=2.0" auto-editor numpy Pillow \
     && apt-get purge -y --auto-remove build-essential python3-dev \
     && rm -rf /var/lib/apt/lists/* \
     && chmod -R a+rX /opt/motion-venv
@@ -127,6 +127,8 @@ COPY tts-generate.sh /usr/local/bin/tts-generate
 COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
 COPY enhance-media.py /usr/local/bin/enhance-media
 COPY sfx-synth.mjs /usr/local/bin/sfx-synth
+COPY hyperframes-cli.mjs /usr/local/bin/hyperframe-render
+COPY openverse-fetch.mjs /usr/local/bin/openverse-fetch
 COPY render-final.mjs /usr/local/bin/render-final
 COPY carousel-cutout.py /usr/local/bin/carousel-cutout
 COPY render-carousel-deck.mjs /usr/local/bin/render-carousel-deck
@@ -155,10 +157,11 @@ RUN mkdir -p /opt/carousel-tools /opt/carousel-fonts /opt/carousel-u2net \
 
 RUN mkdir -p /opt/video-tools \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh \
+    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
+    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/auto-editor "$@"\n' > /usr/local/bin/auto-editor \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
     && chmod -R a+rX /opt/video-skills /opt/video-tools
 
 USER renderuser

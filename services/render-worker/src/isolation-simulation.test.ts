@@ -25,7 +25,7 @@ import {
 } from './adapters/extra-cli-adapters';
 import { parseWorkerQuotaError } from './quota-parser';
 import { detectSavedDeviceCredential } from './auth-sessions';
-import { parseStageFromLogs, runIsolatedRenderJob } from './sandbox-runner';
+import { parseStageFromLogs, runIsolatedRenderJob, tryReuseCachedPreEnhancedAssets } from './sandbox-runner';
 import {
     claimNextEligibleJob,
     recoverOrphanedJobsWithDeps,
@@ -524,4 +524,63 @@ test('pickCharacterFallbackAccount skips exhausted accounts and honors provider 
     // Excluding Claude -> falls back to Devin
     const second = pickCharacterFallbackAccount(accounts, new Set(['acc_claude']), now);
     assert.equal(second?.id, 'acc_devin');
+});
+
+test('tryReuseCachedPreEnhancedAssets reuses restored checkpoint cache and invalidates on missing/mismatched files', async () => {
+    const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'sim-rev-cache-'));
+    try {
+        const assetsDir = path.join(tmp, 'assets');
+        const projectDir = path.join(tmp, 'project');
+        const cacheDir = path.join(projectDir, '.trimqa_cache');
+        const pubDir = path.join(projectDir, 'public');
+        await fs.promises.mkdir(assetsDir, { recursive: true });
+        await fs.promises.mkdir(cacheDir, { recursive: true });
+        await fs.promises.mkdir(pubDir, { recursive: true });
+
+        await fs.promises.writeFile(path.join(pubDir, 'enhanced_01_intro.mp4'), Buffer.alloc(4096, 1));
+        await fs.promises.writeFile(
+            path.join(cacheDir, 'MANIFEST.json'),
+            JSON.stringify([
+                {
+                    path: '/workspace/assets/01_intro.mp4',
+                    category: 'video',
+                    filename: 'intro.mp4',
+                    mimeType: 'video/mp4',
+                    sizeBytes: 2048,
+                    publicFile: 'enhanced_01_intro.mp4',
+                },
+            ])
+        );
+        await fs.promises.writeFile(path.join(cacheDir, 'ENHANCEMENT_REPORT.json'), JSON.stringify({ enabled: true }));
+        await fs.promises.writeFile(path.join(cacheDir, 'CLIPS_ANALYSIS.json'), JSON.stringify({ clipCount: 1 }));
+
+        const ok = await tryReuseCachedPreEnhancedAssets({
+            assetsDir,
+            projectDir,
+            rawSourceAssets: [{ filename: 'intro.mp4', category: 'video', sizeBytes: 2048 }],
+        });
+        assert.equal(ok?.reused, true);
+        assert.equal(ok?.entries.length, 1);
+        assert.equal(fs.existsSync(path.join(assetsDir, 'ENHANCEMENT_REPORT.json')), true);
+        assert.equal(fs.existsSync(path.join(assetsDir, 'CLIPS_ANALYSIS.json')), true);
+
+        // Size mismatch invalidates cache cleanly
+        const sizeMiss = await tryReuseCachedPreEnhancedAssets({
+            assetsDir,
+            projectDir,
+            rawSourceAssets: [{ filename: 'intro.mp4', category: 'video', sizeBytes: 9999 }],
+        });
+        assert.equal(sizeMiss, null);
+
+        // Missing enhanced file invalidates cache cleanly
+        await fs.promises.rm(path.join(pubDir, 'enhanced_01_intro.mp4'));
+        const fileMiss = await tryReuseCachedPreEnhancedAssets({
+            assetsDir,
+            projectDir,
+            rawSourceAssets: [{ filename: 'intro.mp4', category: 'video', sizeBytes: 2048 }],
+        });
+        assert.equal(fileMiss, null);
+    } finally {
+        await fs.promises.rm(tmp, { recursive: true, force: true });
+    }
 });

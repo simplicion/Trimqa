@@ -97,16 +97,36 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         tags: ['base', 'router', 'auto-skills', 'tools', 'discovery'],
         instructionsMd: [
             '# Autonomous Skill & Tool Discovery (BASE)',
-            '- Before planning scenes, inspect `/opt/video-tools/CAPABILITIES.json` and `/opt/video-skills/INDEX.md` so you know every binary and library installed on this server.',
+            '- Before planning scenes, inspect `/opt/video-tools/CAPABILITIES.json`, `/opt/video-skills/INDEX.md`, and `REQUEST.json.toolPlan` so you know every binary and library installed on this server.',
             '- Never rely ONLY on the user having checked UI skill boxes: match the user prompt against `/opt/video-skills/*.md` and `cat` EVERY matching skill before writing code:',
             '  - Photoreal 3D world / cabin / desert / vehicle / water / fire / trees -> read `3d-pbr-cinematic-engine.md`, `3d-world-realism-shaders.md`, `r3f-postprocessing-pipeline.md`.',
             '  - Rigid-body drops, collisions, gravity, dominoes, vehicles -> read `rapier-physics-simulation.md`.',
             '  - Mathematical proofs, equations, vectors, 3Blue1Brown diagrams -> read `manim-math-and-geometry.md`.',
+            '  - Dead-air / silence rough cuts on uploaded talking-head clips -> use `/usr/local/bin/auto-editor` (`reel-silence-trim.md`).',
+            '  - Frame-locked SVG stagger & timeline easing -> read `gsap-deterministic-timelines.md` and use `./lib/gsapTimeline.ts`.',
+            '  - Instant metric/vox/comparison vector callout cards -> read `hyperframes-callout-cards.md` and `/usr/local/bin/hyperframe-render`.',
+            '  - High-energy camera punch-ins, whip-pans & spring slates -> read `motionmaxxing-kinetic-polish.md` and `./lib/motionPrimitives.tsx`.',
+            '  - CC0/CC-BY Openverse B-roll photos & music -> read `stock-broll-card-compositor.md` (`/workspace/assets/stock/STOCK_MANIFEST.json` or `/usr/local/bin/openverse-fetch`).',
             '  - Crisp vector micro-animations / UI badges -> read `lottie-and-framer-motion.md`.',
             '  - Procedural SFX, risers, booms, fire crackle, desert drone, wind/water ambience -> read `tonejs-and-procedural-sfx.md`.',
             '  - Python multi-clip FX / masks / B-roll assembly -> read `moviepy-python-compositor.md`.',
             '  - Custom procedural `.glb` meshes or Cycles hero stills -> read `blender-headless-cgi.md`.',
             '- Honor any explicit user simplicity override ("keep it simple", "no bloom", "flat 2D", "minimal") without forcing clutter.',
+        ].join('\n'),
+    },
+    {
+        slug: 'base-shortcraft-retention',
+        name: 'Shortcraft Viral Retention & Pattern Interrupts',
+        category: 'base',
+        source: 'core_base',
+        isBase: true,
+        description: 'Scroll-stopping 0-3s hooks, 2.5s visual pattern interrupts, countdown rings, and strike-through reframes using ./lib/shortcraftPrimitives.tsx.',
+        tags: ['base', 'shortcraft', 'retention', 'hooks', 'countdown', 'reframe'],
+        instructionsMd: [
+            '# Shortcraft Viral Retention & Visual Packaging (BASE)',
+            '- First 2.5s MUST deliver a bold curiosity headline (`SlidePillHeader`), visual conflict, or `<CountdownRing />` before explaining context.',
+            '- Never leave a static frame untouched for more than ~75 frames (2.5s): alternate layout beats, kinetic callouts, or `<StrikeReframeCard />` transitions.',
+            '- Reusable primitives live in `/workspace/project/src/lib/shortcraftPrimitives.tsx` (`SlidePillHeader`, `CountdownRing`, `StrikeReframeCard`).',
         ].join('\n'),
     },
 
@@ -342,16 +362,17 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
     },
     {
         slug: 'reel-silence-trim',
-        name: 'Silence Trim & Jump-Cut Manifest',
+        name: 'Auto-Editor Silence Trim & Jump-Cut Manifest',
         category: 'reel_engine',
         source: 'rahul_vidat',
         isBase: false,
-        description: 'Tighten pauses (-35dB, >0.45s) into a crisp cut manifest for high-retention Reels.',
-        tags: ['silence', 'jump-cut', 'retention'],
+        description: 'Tighten pauses cleanly using /usr/local/bin/auto-editor (plus FFmpeg fallback) for high-retention Reels.',
+        tags: ['auto-editor', 'silence', 'jump-cut', 'retention', 'ffmpeg'],
         instructionsMd: [
-            '# Silence Trim & Jump-Cut Manifest',
-            '- Remove dead air pauses longer than 0.45s (below -35dB) while keeping natural 80-120ms breathing edges.',
-            '- Align visual beat transitions tightly with each new spoken phrase.',
+            '# Auto-Editor Silence Trim & Jump-Cut Manifest',
+            '- On uploaded talking-head clips or screen recordings with pauses, run `/usr/local/bin/auto-editor <input.mp4> --margin 0.1s --edit audio:threshold=4% -o /workspace/project/public/trimmed_cut.mp4` before transcription/rendering.',
+            '- Fallback cleanly to FFmpeg `silencedetect` (`-35dB, >0.45s`) with 80-120ms breathing edges if a stream has custom multi-track constraints.',
+            '- Align visual beat transitions tightly with each cut point.',
         ].join('\n'),
     },
     {
@@ -652,17 +673,62 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
     },
     {
         slug: 'stock-broll-card-compositor',
-        name: 'Editorial Stock Photo & B-Roll Cards',
+        name: 'Editorial Stock Photo & Openverse B-Roll Cards',
         category: 'visuals_seo',
         source: 'core_base',
         isBase: false,
-        description: 'Embed curated Pexels/Pixabay photography inside structured rounded UI proof cards & dual-panel comparisons.',
-        tags: ['stock', 'pixabay', 'pexels', 'b-roll', 'cards', 'editorial'],
+        description: 'Use Openverse CC0/CC-BY, Pexels & Pixabay photography + audio cleanly inside structured rounded UI proof cards.',
+        tags: ['stock', 'openverse', 'pixabay', 'pexels', 'b-roll', 'cards', 'editorial'],
         instructionsMd: [
-            '# Editorial Stock Photo & B-Roll Cards',
-            '- Inspect `/workspace/assets/stock/STOCK_MANIFEST.json` and `/workspace/assets/stock/images/`.',
-            '- NEVER dump full-screen raw stock slideships without design structure: frame selected stock images inside crisp rounded `20px` cards (`objectFit: "cover"`), tinted top label pills (`EMERGENCY`, `STEP 01`), or subtle Ken Burns `scale(1.0 -> 1.07)` motion.',
-            '- Only pull assets explicitly provided in `STOCK_MANIFEST.json`; include required attribution text unobtrusively when `creditRequired: true`.',
+            '# Editorial Stock Photo & Openverse B-Roll Cards',
+            '- First inspect `/workspace/assets/stock/STOCK_MANIFEST.json` and `/workspace/assets/stock/images/` pre-curated from Openverse, Pexels, and Pixabay.',
+            '- If more CC0/CC-BY imagery or ambient audio is needed mid-edit, run `/usr/local/bin/openverse-fetch --query "<topic>" --kind image --limit 3 --out-dir /workspace/project/public/stock`.',
+            '- NEVER dump full-screen raw stock slides without design structure: frame selected stock images inside crisp rounded `20px` cards (`objectFit: "cover"`), tinted top label pills (`STEP 01`), or subtle Ken Burns `scale(1.0 -> 1.07)` motion.',
+            '- Respect attribution metadata in `openverse_manifest.json` / `STOCK_MANIFEST.json` when `creditRequired: true`.',
+        ].join('\n'),
+    },
+    {
+        slug: 'gsap-deterministic-timelines',
+        name: 'GSAP Deterministic Frame-Locked Timelines',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'Drive GSAP stagger, power3/back/expo easing and SVG morph motion deterministically per Remotion frame via ./lib/gsapTimeline.ts.',
+        tags: ['gsap', 'timeline', 'stagger', 'svg', 'easing', '2d'],
+        instructionsMd: [
+            '# GSAP Deterministic Frame-Locked Timelines',
+            '- `gsap` is pre-installed in `/workspace/project/node_modules`. NEVER run wall-clock `gsap.to(el, ...)` inside `useEffect` (stills and headless Chromium frames will desync or stay blank).',
+            '- Always use `evalGsapState` or `evalGsapTrack` from `./lib/gsapTimeline` targeting numeric transform/opacity/dashOffset objects synced to `useCurrentFrame()` and `fps` (`tl.pause(0); tl.totalTime(frame / fps)`).',
+            '- Ideal for crisp staggered UI dashboards, kinetic SVG line draws (`strokeDashoffset`), and asymmetric multi-step ease choreography.',
+        ].join('\n'),
+    },
+    {
+        slug: 'motionmaxxing-kinetic-polish',
+        name: 'Motionmaxxing Camera & Kinetic Spring Polish',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'High-impact overshoot springs, punch-in camera rigs, whip-pan transitions, and rubber stamp slams via ./lib/motionPrimitives.tsx.',
+        tags: ['motionmaxxing', 'camera', 'spring', 'zoom', 'whip-pan', 'stamp', 'kinetic'],
+        instructionsMd: [
+            '# Motionmaxxing Camera & Kinetic Spring Polish',
+            '- Elevate static flat layouts using `/workspace/project/src/lib/motionPrimitives.tsx` (`MotionCameraRig`, `SpringReveal`, `RubberStampSlam`).',
+            '- Pair key reveals with `MotionCameraRig` punch-in scales (`1.0 -> 1.045`), staggered `SpringReveal` offsets (`10–15` frames apart), and `RubberStampSlam` emphasis seals on proof numbers.',
+            '- Keep all motion pure `transform: translate3d/scale/rotate` and `opacity` — zero CSS `filter: blur(...)` or `backdropFilter`.',
+        ].join('\n'),
+    },
+    {
+        slug: 'hyperframes-callout-cards',
+        name: 'HyperFrames Kinetic SVG Callout Cards',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'Instant metric counters, Vox explainers, SaaS checkmarks & split-comparison SVG cards via /usr/local/bin/hyperframe-render.',
+        tags: ['hyperframes', 'callout', 'svg', 'hormozi', 'vox', 'cards'],
+        instructionsMd: [
+            '# HyperFrames Kinetic SVG Callout Cards',
+            '- Run `/usr/local/bin/hyperframe-render --template <hormozi-counter|vox-explainer|saas-callout|quote-reveal|split-comparison|explainer-card> --title "..." --metric-value "10X" --out-dir /workspace/project/public/cards --start 2.0 --duration 3.5`.',
+            '- Use the generated SVG path via `<Img src={staticFile("cards/...")} />` in Remotion OR apply the returned `filterComplexString` inside direct FFmpeg overlay pipelines for fast B-roll / talking-head callout passes.',
         ].join('\n'),
     },
     {
@@ -688,6 +754,11 @@ const AUTO_LOTTIE_HINT_RE = /\b(lottie|framer motion|micro[- ]?animation|animate
 const AUTO_AUDIO_HINT_RE = /\b(tone\.?js|sfx|sound effects?|riser|sub[- ]?bass|foley|ambience|fire crackle|wind sound|water sound|synth)\b/i;
 const AUTO_MOVIEPY_HINT_RE = /\b(moviepy|python compositor|numpy mask)\b/i;
 const AUTO_BLENDER_HINT_RE = /\b(blender|cycles|eevee|\.glb|gltf)\b/i;
+const AUTO_GSAP_HINT_RE = /\b(gsap|timeline stagger|svg draw|svg morph|kinetic dashboard|bento|saas|ui mockup)\b/i;
+const AUTO_MOTIONMAXXING_HINT_RE = /\b(motionmaxxing|whip[- ]?pan|zoom punch|dynamic camera|rubber stamp|kinetic polish|high[- ]energy motion|viral motion)\b/i;
+const AUTO_HYPERFRAMES_HINT_RE = /\b(hyperframes?|callout card|metric card|hormozi|vox explainer|stat card|comparison card|quote card)\b/i;
+const AUTO_AUTO_EDITOR_HINT_RE = /\b(auto[- ]?editor|trim silence|dead air|jump[- ]?cut|talking head|podcast clip|screencast)\b/i;
+const AUTO_OPENVERSE_HINT_RE = /\b(openverse|b[- ]?roll|editorial photo|stock photo|documentary|archival|history|creative commons)\b/i;
 const SIMPLICITY_OVERRIDE_RE = /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i;
 
 export interface ToolCapabilityEntry {
@@ -707,6 +778,62 @@ export const SANDBOX_TOOL_CAPABILITIES: ToolCapabilityEntry[] = [
         whenToUse: 'Master 30fps deterministic H.264/AAC timeline assembly, captions, SVG diagrams, and multi-layer scenes.',
         guardrail: 'All animations MUST derive from useCurrentFrame()/fps. Always use <OffthreadVideo> for video clips.',
         recommendedSkills: ['remotion-video-creation', 'base-deterministic-frames', 'reel-caption-sync-engine'],
+    },
+    {
+        id: 'ffmpeg',
+        name: 'FFmpeg + FFprobe Media Pipeline',
+        commandOrPackage: '/usr/bin/ffmpeg + /usr/bin/ffprobe + /usr/local/bin/render-final',
+        whenToUse: 'Transcoding, pitch-preserving atempo pacing, EBU R128 loudness mastering, filtergraphs, and faststart H.264/AAC encoding.',
+        guardrail: 'Always finalize via /usr/local/bin/render-final or -pix_fmt yuv420p -movflags +faststart.',
+        recommendedSkills: ['base-audio-mastering', 'base-render-qa-loop', 'reel-ig-pacing-125x'],
+    },
+    {
+        id: 'auto_editor',
+        name: 'Auto-Editor Smart Silence & Motion Cutter',
+        commandOrPackage: '/usr/local/bin/auto-editor (/opt/motion-venv)',
+        whenToUse: 'Automatic dead-air removal and tight jump-cuts on talking-head videos, podcasts, or screen recordings.',
+        guardrail: 'Keep 0.08s-0.12s breathing margin (--margin 0.1s) so speech consonants are never clipped.',
+        recommendedSkills: ['reel-silence-trim'],
+    },
+    {
+        id: 'gsap',
+        name: 'GSAP Deterministic Frame-Locked Choreography',
+        commandOrPackage: 'gsap + /workspace/project/src/lib/gsapTimeline.ts',
+        whenToUse: 'Staggered UI bento reveals, SVG stroke draws, number tickers, and custom easing timelines inside Remotion.',
+        guardrail: 'NEVER use wall-clock gsap.to() in effects; always evaluate via evalGsapState/evalGsapTrack synced to useCurrentFrame().',
+        recommendedSkills: ['gsap-deterministic-timelines', 'bento-ui-saas-explainer'],
+    },
+    {
+        id: 'hyperframes',
+        name: 'HyperFrames Kinetic Vector Callout Generator',
+        commandOrPackage: '/usr/local/bin/hyperframe-render',
+        whenToUse: 'Instant high-contrast metric counters, Vox explainers, SaaS checkmarks, quote cards & comparison SVGs with FFmpeg overlay filters.',
+        guardrail: 'Output SVG assets into public/cards/ for staticFile() or combine returned filterComplexString cleanly in FFmpeg cuts.',
+        recommendedSkills: ['hyperframes-callout-cards'],
+    },
+    {
+        id: 'openverse',
+        name: 'Openverse CC0/CC-BY Stock & Audio Finder',
+        commandOrPackage: '/usr/local/bin/openverse-fetch + /workspace/assets/stock/STOCK_MANIFEST.json',
+        whenToUse: 'Zero-key Creative Commons photography, archival illustrations, and ambient music/SFX framed inside editorial B-roll cards.',
+        guardrail: 'Strictly CC0/CC-BY commercial-safe licenses only; respect creditRequired attribution metadata and minimal/no-stock overrides.',
+        recommendedSkills: ['stock-broll-card-compositor'],
+    },
+    {
+        id: 'shortcraft',
+        name: 'Shortcraft Viral Retention Engine',
+        commandOrPackage: '/workspace/project/src/lib/shortcraftPrimitives.tsx + /opt/video-skills/base-shortcraft-retention.md',
+        whenToUse: 'High-retention Reels/Shorts: 0-3s hook pills, 3-2-1 countdown rings, strike-through reframes, and 2.5s visual pattern interrupts.',
+        guardrail: 'Respect 9:16 mobile safe zones (top 140px, bottom 280px); never overcrowd frames with paragraphs.',
+        recommendedSkills: ['base-shortcraft-retention', 'kinetic-carousel-reels'],
+    },
+    {
+        id: 'motionmaxxing',
+        name: 'Motionmaxxing Camera & Kinetic Spring Rig',
+        commandOrPackage: '/workspace/project/src/lib/motionPrimitives.tsx + /opt/video-skills/motionmaxxing-kinetic-polish.md',
+        whenToUse: 'Zoom punch-ins, overshoot springs, kinetic staggers, and rubber stamp emphasis slams on SaaS, story, and explainer videos.',
+        guardrail: 'Pure transform/opacity compositing only (zero CSS filter: blur or backdropFilter) for 20-40x headless CPU speed.',
+        recommendedSkills: ['motionmaxxing-kinetic-polish', 'base-deterministic-frames'],
     },
     {
         id: 'threejs_r3f_postprocessing',
@@ -803,7 +930,10 @@ export function resolveBuiltInSkillsForJob(params: {
     enhanceMedia?: boolean;
     useStockImages?: boolean;
     useSoundEffects?: boolean;
+    useVideoEffects?: boolean;
     hasSpeakingCharacter?: boolean;
+    inputMode?: string;
+    extraSkillSlugs?: string[];
 }): { resolved: ResolvedSkillPayload[]; customIds: string[] } {
     const resolved: ResolvedSkillPayload[] = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase).map((s) => ({
         slug: s.slug,
@@ -844,8 +974,23 @@ export function resolveBuiltInSkillsForJob(params: {
             ensureSkill('sound-sfx-choreography');
         }
     }
-    if (params.useStockImages === true) {
+    if (params.useStockImages === true || AUTO_OPENVERSE_HINT_RE.test(promptText)) {
         ensureSkill('stock-broll-card-compositor');
+    }
+    if (params.useVideoEffects === true || AUTO_MOTIONMAXXING_HINT_RE.test(promptText)) {
+        ensureSkill('motionmaxxing-kinetic-polish');
+    }
+    if (AUTO_GSAP_HINT_RE.test(promptText)) {
+        ensureSkill('gsap-deterministic-timelines');
+    }
+    if (AUTO_HYPERFRAMES_HINT_RE.test(promptText)) {
+        ensureSkill('hyperframes-callout-cards');
+    }
+    if (params.inputMode === 'video' || AUTO_AUTO_EDITOR_HINT_RE.test(promptText)) {
+        ensureSkill('reel-silence-trim');
+    }
+    for (const slug of params.extraSkillSlugs || []) {
+        if (slug) ensureSkill(slug);
     }
     if (params.hasSpeakingCharacter === true) {
         ensureSkill('split-screen-character-presenter');

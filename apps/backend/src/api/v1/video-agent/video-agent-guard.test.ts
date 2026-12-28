@@ -8,6 +8,7 @@ import {
     validateJobInstructionsAndAssets,
     validateStyleReferenceAssets,
 } from './video-agent-guard';
+import { computeRevisionPlan } from './video-agent.service';
 import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
 import { createR2PresignedPartUrl, createR2PresignedPutUrl } from '../../../services/storage/r2-storage';
 
@@ -397,4 +398,69 @@ test('SigV4 presigned multipart chunk URL matches official AWS SignatureV4 byte-
         }
     );
     assert.equal(parsed.searchParams.get('X-Amz-Signature'), signed.query!['X-Amz-Signature']);
+});
+
+test('computeRevisionPlan classifies surgical_edit, layer_update, and style_or_canvas_overhaul accurately', () => {
+    const baseIns = {
+        inputMode: 'script',
+        aspectRatio: '9:16',
+        style: 'clean_white_orange',
+        voiceMode: 'ai_voice',
+        voiceId: 'ryan',
+        upscaleQuality: 'hd_1080',
+        skillIds: ['builtin:2d-animation', 'builtin:reel-caption-sync-engine'],
+        sourceAssets: [{ filename: 'intro.mp4', sizeBytes: 10240 }],
+    };
+
+    // Tier 1: visual prompt tweak only -> preserves voiceover, captions & pre-enhanced assets
+    const surgical = computeRevisionPlan({
+        parentJobId: 'job_p1',
+        hasSourceCheckpoint: true,
+        prompt: 'Make title 25% larger and brighter orange',
+        prevStyleId: null,
+        nextStyleId: null,
+        prevInstructions: baseIns,
+        nextInstructions: { ...baseIns },
+    });
+    assert.equal(surgical.tier, 'surgical_edit');
+    assert.deepEqual(surgical.changedFields, []);
+    assert.equal(surgical.preserveVoiceAndCaptions, true);
+    assert.equal(surgical.preservePreEnhancedAssets, true);
+    assert.equal(surgical.keepAspectGeometry, true);
+
+    // Tier 2: BGM toggle + Voice Actor change -> layer_update, invalidates voice preservation
+    const layer = computeRevisionPlan({
+        parentJobId: 'job_p1',
+        hasSourceCheckpoint: true,
+        prompt: 'Switch to warm narrator and add music',
+        prevStyleId: null,
+        nextStyleId: null,
+        prevInstructions: baseIns,
+        nextInstructions: { ...baseIns, voiceId: 'gemini_kore', useBackgroundMusic: true },
+    });
+    assert.equal(layer.tier, 'layer_update');
+    assert.deepEqual(layer.changedFields, ['voice', 'useBackgroundMusic']);
+    assert.equal(layer.preserveVoiceAndCaptions, false);
+    assert.equal(layer.preservePreEnhancedAssets, true);
+
+    // Tier 3: Aspect Ratio + Style + 2K Upscale -> style_or_canvas_overhaul & invalidates pre-enhanced cache
+    const overhaul = computeRevisionPlan({
+        parentJobId: 'job_p1',
+        hasSourceCheckpoint: true,
+        prompt: 'Apply',
+        prevStyleId: null,
+        nextStyleId: 'style_3d_custom',
+        prevInstructions: baseIns,
+        nextInstructions: { ...baseIns, aspectRatio: '16:9', upscaleQuality: 'uhd_2k', style: '3D Cyber' },
+    });
+    assert.equal(overhaul.tier, 'style_or_canvas_overhaul');
+    assert.ok(overhaul.changedFields.includes('aspectRatio'));
+    assert.ok(overhaul.changedFields.includes('style'));
+    assert.ok(overhaul.changedFields.includes('mediaEnhancement'));
+    assert.equal(overhaul.preservePreEnhancedAssets, false);
+    assert.equal(overhaul.keepAspectGeometry, false);
+    assert.equal(
+        assertVideoOnlyPrompt('Apply', { isRevision: true, hasConfigChanges: true }),
+        'Apply'
+    );
 });

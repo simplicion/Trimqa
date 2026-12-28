@@ -1,10 +1,6 @@
----
-slug: r3f-postprocessing-pipeline
-name: React Three Fiber, Drei & Postprocessing (N8AO / Bloom)
-category: 3d_cgi
-isBase: false
-tags: r3f, drei, postprocessing, n8ao, ambient-occlusion, bloom, three-canvas
----
+# React Three Fiber, Drei & Postprocessing (N8AO / Bloom)
+
+Declarative @react-three/fiber v8, @react-three/drei v9, @remotion/three <ThreeCanvas>, N8AO ambient occlusion, Bloom & ToneMapping tuned for headless swangle CPU rendering.
 
 # React Three Fiber + Drei + Headless N8AO / Postprocessing
 - You may either use `<ThreeCanvas>` from `@remotion/three` + `@react-three/fiber` + `@react-three/drei` + `@react-three/postprocessing`, OR direct `createStudioStage` in `threeStage.ts`.

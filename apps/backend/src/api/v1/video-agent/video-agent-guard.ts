@@ -380,9 +380,13 @@ const VIDEO_INTENT_HINTS =
  * Validates that a user prompt (or revision instruction) is strictly about
  * creating/editing 2D videos and never attempts server tampering or package installs.
  */
-export function assertVideoOnlyPrompt(rawPrompt: string, opts?: { isRevision?: boolean }): string {
+export function assertVideoOnlyPrompt(
+    rawPrompt: string,
+    opts?: { isRevision?: boolean; hasConfigChanges?: boolean }
+): string {
     const prompt = String(rawPrompt || '').trim();
-    if (prompt.length < 5) {
+    const minLen = opts?.isRevision && opts?.hasConfigChanges ? 3 : 5;
+    if (prompt.length < minLen) {
         throw new VideoAgentGuardError(400, 'INVALID_PROMPT', 'Please describe the 2D animation video you want to create.');
     }
     if (prompt.length > 8000) {

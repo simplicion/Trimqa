@@ -21,10 +21,11 @@ test('built-in skills catalog has unique slugs and valid markdown instructions',
     }
 });
 
-test('includes 6 base building-block skills including autonomous router and all 19 3D realism concepts', () => {
+test('includes 7 base building-block skills including autonomous router, Shortcraft retention, and all 19 3D realism concepts', () => {
     const base = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase);
-    assert.equal(base.length, 6);
+    assert.equal(base.length, 7);
     assert.ok(base.some((s) => s.slug === 'base-autonomous-skill-router'));
+    assert.ok(base.some((s) => s.slug === 'base-shortcraft-retention'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.source === 'video_editing'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.source === 'rahul_vidat'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'reel-image2pipe-renderer'));
@@ -89,6 +90,22 @@ test('exported /opt/video-skills disk catalog and CAPABILITIES.json are 100% in 
     const cap = JSON.parse(fs.readFileSync(path.join(diskDir, 'CAPABILITIES.json'), 'utf8'));
     assert.equal(cap.totalSkills, BUILT_IN_VIDEO_SKILLS.length);
     assert.equal(cap.tools.length, SANDBOX_TOOL_CAPABILITIES.length);
+    for (const toolId of [
+        'remotion',
+        'ffmpeg',
+        'auto_editor',
+        'gsap',
+        'hyperframes',
+        'openverse',
+        'shortcraft',
+        'motionmaxxing',
+        'tts_whisper',
+    ]) {
+        assert.ok(
+            cap.tools.some((t: any) => t.id === toolId),
+            `CAPABILITIES.json missing tool ${toolId}`
+        );
+    }
     for (const s of BUILT_IN_VIDEO_SKILLS) {
         assert.ok(fs.existsSync(path.join(diskDir, `${s.slug}.md`)), `Missing skill file ${s.slug}.md`);
     }

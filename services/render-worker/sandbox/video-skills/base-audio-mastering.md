@@ -1,10 +1,6 @@
----
-slug: base-audio-mastering
-name: Audio-First & EBU R128 Mastering
-category: base
-isBase: true
-tags: base, audio, loudness, ffmpeg
----
+# Audio-First & EBU R128 Mastering
+
+Voice-first timing, EBU R128 loudness normalization, and ducked background music.
 
 # Audio-First & EBU R128 Mastering (BASE)
 - Generate or align voiceover BEFORE locking final scene durations.

@@ -398,6 +398,8 @@ class VideoRenderJob {
     required this.progressPercent,
     this.projectId,
     this.parentJobId,
+    this.styleId,
+    this.instructions = const {},
     this.progressMessage,
     this.errorCode,
     this.errorMessage,
@@ -423,6 +425,8 @@ class VideoRenderJob {
   final int progressPercent;
   final String? projectId;
   final String? parentJobId;
+  final String? styleId;
+  final Map<String, dynamic> instructions;
   final String? progressMessage;
   final String? errorCode;
   final String? errorMessage;
@@ -454,6 +458,8 @@ class VideoRenderJob {
     int? progressPercent,
     String? projectId,
     String? parentJobId,
+    String? styleId,
+    Map<String, dynamic>? instructions,
     String? progressMessage,
     bool clearProgressMessage = false,
     String? errorCode,
@@ -483,6 +489,8 @@ class VideoRenderJob {
       progressPercent: progressPercent ?? this.progressPercent,
       projectId: projectId ?? this.projectId,
       parentJobId: parentJobId ?? this.parentJobId,
+      styleId: styleId ?? this.styleId,
+      instructions: instructions ?? this.instructions,
       progressMessage: clearProgressMessage ? null : (progressMessage ?? this.progressMessage),
       errorCode: clearError ? null : (errorCode ?? this.errorCode),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
@@ -500,6 +508,71 @@ class VideoRenderJob {
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
       updatedAt: updatedAt ?? this.updatedAt,
     );
+  }
+
+  bool get isRevision => parentJobId != null && parentJobId!.isNotEmpty;
+
+  String get inputMode => (instructions['inputMode']?.toString().toLowerCase().trim() ?? 'script');
+
+  String get aspectRatio => (instructions['aspectRatio']?.toString().trim() ?? '9:16');
+
+  int? get durationSec =>
+      instructions['durationMode']?.toString() == 'auto' ? null : (instructions['durationSec'] as num?)?.toInt();
+
+  String get stylePreset => (instructions['style']?.toString().trim() ?? 'clean_white_orange');
+
+  String? get customStyleName {
+    final es = instructions['editingStyle'];
+    return es is Map ? es['name']?.toString() : null;
+  }
+
+  String get voiceMode => (instructions['voiceMode']?.toString().trim() ?? 'ai_voice');
+
+  String get voiceId => (instructions['voiceId']?.toString().trim() ?? 'ryan');
+
+  String get voiceStyle => (instructions['voiceStyle']?.toString().trim() ?? '');
+
+  bool get enhanceMedia => instructions['enhanceMedia'] != false;
+
+  String get upscaleQuality =>
+      instructions['upscaleQuality']?.toString().trim() == 'uhd_2k' ? 'uhd_2k' : 'hd_1080';
+
+  bool get stabilizeVolume => instructions['stabilizeVolume'] != false;
+
+  bool get useStockImages => instructions['useStockImages'] == true;
+
+  bool get useBackgroundMusic => instructions['useBackgroundMusic'] == true;
+
+  bool get useSoundEffects => instructions['useSoundEffects'] == true;
+
+  bool get useVideoEffects => instructions['useVideoEffects'] == true;
+
+  String? get speakingCharacterId => instructions['speakingCharacterId']?.toString();
+
+  VideoAgentCharacter? get speakingCharacter {
+    final raw = instructions['speakingCharacter'];
+    if (raw is Map) {
+      return VideoAgentCharacter.fromJson(Map<String, dynamic>.from(raw));
+    }
+    return null;
+  }
+
+  Set<String> get selectedSkillIds {
+    final rawIds = instructions['skillIds'];
+    if (rawIds is List) {
+      return rawIds.map((e) => e.toString()).where((s) => s.isNotEmpty).toSet();
+    }
+    final rawSkills = instructions['selectedSkills'];
+    if (rawSkills is List && rawSkills.isNotEmpty) {
+      return rawSkills
+          .whereType<Map>()
+          .map((m) => m['slug']?.toString())
+          .whereType<String>()
+          .where((slug) => slug.isNotEmpty)
+          .map((slug) => 'builtin:$slug')
+          .toSet();
+    }
+    return const {'builtin:reel-caption-sync-engine', 'builtin:2d-animation'};
   }
 
   String get stageLabel {
@@ -536,6 +609,10 @@ class VideoRenderJob {
       progressPercent: (json['progressPercent'] as num?)?.toInt() ?? 0,
       projectId: json['projectId']?.toString(),
       parentJobId: json['parentJobId']?.toString(),
+      styleId: json['styleId']?.toString(),
+      instructions: json['instructions'] is Map
+          ? Map<String, dynamic>.from(json['instructions'] as Map)
+          : const {},
       progressMessage: json['progressMessage']?.toString(),
       errorCode: json['errorCode']?.toString(),
       errorMessage: json['errorMessage']?.toString(),

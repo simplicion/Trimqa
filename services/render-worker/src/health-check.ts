@@ -32,6 +32,10 @@ export interface WorkerHealthSnapshot {
         lottie: boolean;
         r3fDrei: boolean;
         sfxSynth: boolean;
+        autoEditor: boolean;
+        gsap: boolean;
+        hyperframes: boolean;
+        openverseFetch: boolean;
         skillsLibrary: boolean;
     };
     resources: {
@@ -83,6 +87,10 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         lottie: false,
         r3fDrei: false,
         sfxSynth: false,
+        autoEditor: false,
+        gsap: false,
+        hyperframes: false,
+        openverseFetch: false,
         skillsLibrary: false,
     };
 
@@ -104,8 +112,12 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 'command -v manim >/dev/null && echo manim',
                 'command -v blender >/dev/null && echo blender',
                 'command -v sfx-synth >/dev/null && echo sfxSynth',
+                'command -v auto-editor >/dev/null && echo autoEditor',
+                'command -v hyperframe-render >/dev/null && echo hyperframes',
+                'command -v openverse-fetch >/dev/null && echo openverseFetch',
                 '/opt/motion-venv/bin/python -c "import moviepy" >/dev/null 2>&1 && echo moviepy',
                 '[ -d /opt/template-remotion/node_modules ] && echo remotion',
+                '[ -d /opt/template-remotion/node_modules/gsap ] && echo gsap',
                 '[ -d /opt/template-remotion/node_modules/three ] && echo threeJs',
                 '[ -d /opt/template-remotion/node_modules/@dimforge/rapier3d-compat ] && echo rapier3d',
                 '[ -d /opt/template-remotion/node_modules/postprocessing ] && echo postprocessing',
@@ -139,6 +151,10 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.lottie = lines.has('lottie');
             binaries.r3fDrei = lines.has('r3fDrei');
             binaries.sfxSynth = lines.has('sfxSynth');
+            binaries.autoEditor = lines.has('autoEditor');
+            binaries.gsap = lines.has('gsap');
+            binaries.hyperframes = lines.has('hyperframes');
+            binaries.openverseFetch = lines.has('openverseFetch');
             binaries.skillsLibrary = lines.has('skillsLibrary');
 
             if (!binaries.ffmpeg || !binaries.ffprobe) issues.push('ffmpeg/ffprobe missing inside sandbox');

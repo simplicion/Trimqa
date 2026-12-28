@@ -1,10 +1,6 @@
----
-slug: tonejs-and-procedural-sfx
-name: Tone.js & Procedural Foley / Risers / Ambient Beds
-category: audio_voice
-isBase: false
-tags: tonejs, sfx-synth, audio, riser, boom, foley, ambience, synth
----
+# Tone.js & Procedural Foley / Risers / Ambient Beds
+
+Synthesize broadcast-clean SFX, risers, sub-bass booms, arps, fire crackle, desert drones, and flowing water WAV beds deterministically with /usr/local/bin/sfx-synth & tone.
 
 # Procedural Audio Synthesis (`/usr/local/bin/sfx-synth` + `tone`)
 - Never fail audio design due to missing stock SFX files! Generate deterministic 48kHz stereo WAVs instantaneously using `/usr/local/bin/sfx-synth --preset <name> --out /workspace/project/public/<name>.wav --duration <sec>`:

@@ -1,10 +1,6 @@
----
-slug: youtube-seo-discovery
-name: Title, Hook & CTR Alignment
-category: visuals_seo
-isBase: false
-tags: seo, thumbnail, ctr, youtube
----
+# Title, Hook & CTR Alignment
+
+Ensure thumbnail poster frame, headline, and first 10 seconds deliver the exact promised payoff.
 
 # Title, Hook & CTR Alignment
 - Extract a thumb-stopping poster frame (`thumb.jpg`) with bold 2-4 word contrast hook.

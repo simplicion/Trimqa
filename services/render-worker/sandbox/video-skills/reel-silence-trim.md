@@ -1,11 +1,8 @@
----
-slug: reel-silence-trim
-name: Silence Trim & Jump-Cut Manifest
-category: reel_engine
-isBase: false
-tags: silence, jump-cut, retention
----
+# Auto-Editor Silence Trim & Jump-Cut Manifest
 
-# Silence Trim & Jump-Cut Manifest
-- Remove dead air pauses longer than 0.45s (below -35dB) while keeping natural 80-120ms breathing edges.
-- Align visual beat transitions tightly with each new spoken phrase.
+Tighten pauses cleanly using /usr/local/bin/auto-editor (plus FFmpeg fallback) for high-retention Reels.
+
+# Auto-Editor Silence Trim & Jump-Cut Manifest
+- On uploaded talking-head clips or screen recordings with pauses, run `/usr/local/bin/auto-editor <input.mp4> --margin 0.1s --edit audio:threshold=4% -o /workspace/project/public/trimmed_cut.mp4` before transcription/rendering.
+- Fallback cleanly to FFmpeg `silencedetect` (`-35dB, >0.45s`) with 80-120ms breathing edges if a stream has custom multi-track constraints.
+- Align visual beat transitions tightly with each cut point.

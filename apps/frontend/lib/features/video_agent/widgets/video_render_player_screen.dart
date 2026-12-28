@@ -12,6 +12,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'revise_video_sheet.dart';
 import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
 
@@ -234,104 +235,23 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
   }
 
   Future<void> _revise() async {
-    final ctrl = TextEditingController();
-    final isLight = AppTheme.isLightOf(context);
-    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
-    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
-    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
-    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
-    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
-
-    final instructions = await showModalBottomSheet<String>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: bg,
-      barrierColor: Colors.black.withValues(alpha: 0.72),
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        side: BorderSide(color: border),
-      ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 20,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).padding.bottom + 24,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Revise with AI',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Your previous draft is reused for faster edits.',
-              style: TextStyle(fontSize: 12.5, color: textSecondary),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              maxLines: 3,
-              autofocus: true,
-              style: TextStyle(color: textPrimary),
-              decoration: InputDecoration(
-                hintText: 'e.g. Make the title 25% larger and use warm orange highlight...',
-                hintStyle: TextStyle(color: textSecondary, fontSize: 13),
-                filled: true,
-                fillColor: surface,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
-              ),
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
-              child: ElevatedButton.icon(
-                onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-                icon: const Icon(Icons.auto_fix_high_rounded),
-                label: const Text('Queue Revision Render', style: TextStyle(fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  foregroundColor: Colors.white,
-                ),
-              ),
-            ),
-          ],
+    final created = await ReviseVideoSheet.show(
+      context,
+      job: widget.job,
+      projectId: widget.job.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
+    );
+    if (created == null || !mounted) return;
+    ref.invalidate(videoRenderJobsProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          widget.job.hasSourceBundle
+              ? 'Fast delta revision queued! You will be notified when ready.'
+              : 'Revision queued! You will be notified when ready.',
         ),
       ),
     );
-    ctrl.dispose();
-    if (instructions == null || instructions.length < 4 || !mounted) return;
-
-    setState(() => _busy = true);
-    try {
-      await ref.read(videoAgentApiProvider).reviseJob(
-            parentJobId: widget.job.id,
-            prompt: instructions,
-            projectId: widget.job.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
-          );
-      ref.invalidate(videoRenderJobsProvider);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Revision queued! You will be notified when it is ready.')),
-        );
-        Navigator.of(context).pop();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not start revision: ${errorText(e)}')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    Navigator.of(context).pop();
   }
 
   Future<void> _delete() async {

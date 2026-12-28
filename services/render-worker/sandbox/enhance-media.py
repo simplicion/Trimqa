@@ -42,6 +42,7 @@ def load_request_flags(request_path: Optional[str]) -> Dict[str, Any]:
         "stabilizeVolume": True,
         "upscaleQuality": "hd_1080",
         "aspectRatio": "9:16",
+        "reuseCachedMedia": False,
     }
     if not request_path or not Path(request_path).exists():
         return defaults
@@ -62,6 +63,7 @@ def load_request_flags(request_path: Optional[str]) -> Dict[str, Any]:
             "stabilizeVolume": stabilize_volume,
             "upscaleQuality": upscale_quality,
             "aspectRatio": aspect,
+            "reuseCachedMedia": bool(req.get("reuseCachedMedia")),
         }
     except Exception:
         return defaults
@@ -386,9 +388,26 @@ def build_video_filter_chain(
     return (",".join(filters), tw, th, did_upscale)
 
 
+def sync_pre_cache_to_project(assets_dir: Path, project_dir: Path) -> None:
+    cache_dir = project_dir / ".trimqa_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("MANIFEST.json", "ENHANCEMENT_REPORT.json", "CLIPS_ANALYSIS.json", "merged_transcript.json"):
+        src = assets_dir / name
+        if src.exists():
+            shutil.copyfile(src, cache_dir / name)
+
+
 def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]) -> Dict[str, Any]:
     manifest_path = assets_dir / "MANIFEST.json"
     report_path = assets_dir / "ENHANCEMENT_REPORT.json"
+    if flags.get("reuseCachedMedia") and manifest_path.exists() and report_path.exists():
+        try:
+            cached = json.loads(report_path.read_text(encoding="utf-8"))
+            print("[enhance-media] Reused pre-enhanced checkpoint media & transcripts (0s CPU).", flush=True)
+            return cached
+        except Exception:
+            pass
+
     report: Dict[str, Any] = {
         "enabled": flags["enhanceMedia"],
         "upscaleQuality": flags["upscaleQuality"],
@@ -586,6 +605,7 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
     if multi_report:
         report["multiClip"] = multi_report
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    sync_pre_cache_to_project(assets_dir, public_dir.parent)
     return report
 
 

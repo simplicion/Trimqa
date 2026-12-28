@@ -701,6 +701,12 @@ class VideoAgentApi {
   Future<VideoRenderJob> reviseJob({
     required String parentJobId,
     required String prompt,
+    VideoAgentProvider? provider,
+    String? styleId,
+    bool clearCustomStyle = false,
+    List<String>? skillIds,
+    String? speakingCharacterId,
+    bool clearSpeakingCharacter = false,
     Map<String, dynamic>? instructions,
     String? projectId,
   }) async {
@@ -709,6 +715,16 @@ class VideoAgentApi {
       body: {
         'prompt': prompt.trim(),
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        if (provider != null) 'provider': provider.apiValue,
+        if (clearCustomStyle)
+          'styleId': null
+        else if (styleId != null && styleId.isNotEmpty)
+          'styleId': styleId,
+        'skillIds': ?skillIds,
+        if (clearSpeakingCharacter)
+          'speakingCharacterId': null
+        else if (speakingCharacterId != null && speakingCharacterId.isNotEmpty)
+          'speakingCharacterId': speakingCharacterId,
         'instructions': ?instructions,
       },
     );

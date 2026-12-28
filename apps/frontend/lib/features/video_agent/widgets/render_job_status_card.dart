@@ -69,9 +69,31 @@ class RenderJobStatusCard extends ConsumerWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  job.stageLabel,
-                  style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 13),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        job.stageLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ),
+                    if (job.isRevision) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Revised',
+                          style: TextStyle(color: AppTheme.primary, fontSize: 10, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               if (job.isActive) ...[

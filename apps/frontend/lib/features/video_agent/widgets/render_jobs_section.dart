@@ -7,9 +7,9 @@ import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'render_job_status_card.dart';
+import 'revise_video_sheet.dart';
 import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
-import 'video_render_player_screen.dart';
 
 /// Shows live & recently completed AI 2D Studio render jobs on the Studio screen.
 /// CLI engine connections now live under Profile -> Configure CLI Agents & the AI 2D Studio search selector.
@@ -106,7 +106,7 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
                 ? () => setState(() => _dismissedFailedIds.add(job.id))
                 : null,
             onRevise: job.isCompleted
-                ? () => VideoRenderPlayerScreen.open(context, job)
+                ? () => ReviseVideoSheet.show(context, job: job, projectId: job.projectId)
                 : null,
           ),
           const SizedBox(height: 10),

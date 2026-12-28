@@ -8,8 +8,8 @@ import '../providers/video_agent_providers.dart';
 import 'agent_connect_flow_sheet.dart';
 import 'editing_style_sheet.dart';
 import 'render_job_status_card.dart';
+import 'revise_video_sheet.dart';
 import 'video_job_actions.dart';
-import 'video_render_player_screen.dart';
 
 /// AI 2D Studio detail screen:
 /// Displays real account & quota status, renderer usage metrics, Editing Style shortcut,
@@ -527,7 +527,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
                                     ? () => confirmAndCancelVideoJobOptimistically(context, ref, job)
                                     : null,
                                 onRevise: job.isCompleted
-                                    ? () => VideoRenderPlayerScreen.open(context, job)
+                                    ? () => ReviseVideoSheet.show(context, job: job, projectId: job.projectId)
                                     : null,
                                 onDeleteHistory: !job.isActive ? () => _deleteSingleJob(job) : null,
                                 onDeleteCheckpoint:

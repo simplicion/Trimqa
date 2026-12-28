@@ -94,6 +94,60 @@ export function getAdapter(provider: AgentProviderId): AgentProviderAdapter {
     return PROVIDER_ADAPTERS[provider] || antigravityAdapter;
 }
 
+export async function tryReuseCachedPreEnhancedAssets(params: {
+    assetsDir: string;
+    projectDir: string;
+    rawSourceAssets: Array<{ filename?: string; category?: string; sizeBytes?: number }>;
+}): Promise<{
+    reused: boolean;
+    entries: Array<{ path: string; category: string; filename: string; mimeType: string; sizeBytes: number }>;
+} | null> {
+    if (!params.rawSourceAssets.length) return null;
+    const cacheDir = path.join(params.projectDir, '.trimqa_cache');
+    const cachedManifestPath = path.join(cacheDir, 'MANIFEST.json');
+    const cachedReportPath = path.join(cacheDir, 'ENHANCEMENT_REPORT.json');
+    if (!fs.existsSync(cachedManifestPath) || !fs.existsSync(cachedReportPath)) return null;
+
+    try {
+        const parsed: any[] = JSON.parse(await fs.promises.readFile(cachedManifestPath, 'utf8'));
+        if (!Array.isArray(parsed) || parsed.length !== params.rawSourceAssets.length) return null;
+
+        for (let i = 0; i < params.rawSourceAssets.length; i++) {
+            const reqAsset = params.rawSourceAssets[i];
+            const cachedEntry = parsed[i];
+            if (!cachedEntry || typeof cachedEntry !== 'object') return null;
+            const reqSafeName = String(reqAsset.filename || `asset_${i}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+            if (String(cachedEntry.filename || '') !== reqSafeName) return null;
+            if (Number(reqAsset.sizeBytes || 0) > 0 && Number(cachedEntry.sizeBytes || 0) !== Number(reqAsset.sizeBytes || 0)) {
+                return null;
+            }
+            const pubFile = String(cachedEntry.publicFile || '').trim();
+            if (!pubFile) return null;
+            const pubPath = path.join(params.projectDir, 'public', pubFile);
+            if (!fs.existsSync(pubPath) || fs.statSync(pubPath).size <= 0) return null;
+        }
+
+        for (const f of ['MANIFEST.json', 'ENHANCEMENT_REPORT.json', 'CLIPS_ANALYSIS.json', 'merged_transcript.json']) {
+            const src = path.join(cacheDir, f);
+            if (fs.existsSync(src)) {
+                await fs.promises.copyFile(src, path.join(params.assetsDir, f));
+            }
+        }
+        return {
+            reused: true,
+            entries: parsed.map((e) => ({
+                path: String(e.path || ''),
+                category: String(e.category || 'unknown'),
+                filename: String(e.filename || ''),
+                mimeType: String(e.mimeType || ''),
+                sizeBytes: Number(e.sizeBytes || 0),
+            })),
+        };
+    } catch {
+        return null;
+    }
+}
+
 export interface RunRenderJobInput {
     job: {
         id: string;
@@ -463,6 +517,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
 
         // If resuming from saved checkpoint (revision or cross-provider failover), download source.tar.gz
         const bundleKeyToRestore = input.job.sourceBundleKey || input.parentSourceBundleKey || null;
+        let checkpointRestored = false;
         if (bundleKeyToRestore) {
             const prevArchive = path.join(workspaceDir, 'prev-source.tar.gz');
             await downloadArtifactFromR2(bundleKeyToRestore, prevArchive);
@@ -472,6 +527,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 untar.on('error', reject);
             });
             await fs.promises.rm(prevArchive, { force: true });
+            checkpointRestored = true;
         }
 
         // Materialize base + user-selected skills into /workspace/skills/ for the CLI agent
@@ -480,6 +536,10 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         const instructionsObj = (job.instructions && typeof job.instructions === 'object'
             ? (job.instructions as Record<string, unknown>)
             : {});
+        const revisionPlan =
+            instructionsObj.revisionPlan && typeof instructionsObj.revisionPlan === 'object'
+                ? (instructionsObj.revisionPlan as Record<string, unknown>)
+                : null;
         const selectedSkills = Array.isArray(instructionsObj.selectedSkills)
             ? (instructionsObj.selectedSkills as Array<{ slug?: string; name?: string; category?: string; instructionsMd?: string }>)
             : [];
@@ -494,6 +554,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         await fs.promises.writeFile(path.join(skillsDir, 'INDEX.md'), indexLines.join('\n') + '\n', 'utf8');
 
         // Download any user-attached videos, images, or audio files into /workspace/assets/
+        // OR reuse restored pre-enhanced media cache cleanly when revision settings keep enhancements identical.
         const assetsDir = path.join(workspaceDir, 'assets');
         await fs.promises.mkdir(assetsDir, { recursive: true, mode: 0o700 });
         const rawSourceAssets = Array.isArray(instructionsObj.sourceAssets)
@@ -505,38 +566,48 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                   sizeBytes?: number;
               }>)
             : [];
+        const cachedAssets =
+            Boolean(job.parentJobId) &&
+            checkpointRestored &&
+            revisionPlan?.preservePreEnhancedAssets === true
+                ? await tryReuseCachedPreEnhancedAssets({ assetsDir, projectDir, rawSourceAssets })
+                : null;
+        const reusedCachedMedia = Boolean(cachedAssets?.reused);
         const downloadedAssets: Array<{
             path: string;
             category: string;
             filename: string;
             mimeType: string;
             sizeBytes: number;
-        }> = [];
-        for (let idx = 0; idx < rawSourceAssets.length; idx++) {
-            const asset = rawSourceAssets[idx];
-            const requestedKey = String(asset.key || '').trim();
-            if (!isUserOwnedMediaKey(requestedKey, input.job.userId)) {
-                throw new Error('ATTACHMENT_OWNERSHIP_MISMATCH: Refusing to download asset outside user workspace.');
+        }> = cachedAssets?.entries || [];
+
+        if (!reusedCachedMedia) {
+            for (let idx = 0; idx < rawSourceAssets.length; idx++) {
+                const asset = rawSourceAssets[idx];
+                const requestedKey = String(asset.key || '').trim();
+                if (!isUserOwnedMediaKey(requestedKey, input.job.userId)) {
+                    throw new Error('ATTACHMENT_OWNERSHIP_MISMATCH: Refusing to download asset outside user workspace.');
+                }
+                const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
+                const safeName = String(asset.filename || `asset_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+                const localName = `${String(idx + 1).padStart(2, '0')}_${safeName}`;
+                const destPath = path.join(assetsDir, localName);
+                await downloadArtifactFromR2(resolvedKey, destPath);
+                downloadedAssets.push({
+                    path: `/workspace/assets/${localName}`,
+                    category: String(asset.category || 'unknown'),
+                    filename: safeName,
+                    mimeType: String(asset.mimeType || ''),
+                    sizeBytes: Number(asset.sizeBytes || 0),
+                });
             }
-            const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
-            const safeName = String(asset.filename || `asset_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
-            const localName = `${String(idx + 1).padStart(2, '0')}_${safeName}`;
-            const destPath = path.join(assetsDir, localName);
-            await downloadArtifactFromR2(resolvedKey, destPath);
-            downloadedAssets.push({
-                path: `/workspace/assets/${localName}`,
-                category: String(asset.category || 'unknown'),
-                filename: safeName,
-                mimeType: String(asset.mimeType || ''),
-                sizeBytes: Number(asset.sizeBytes || 0),
-            });
-        }
-        if (downloadedAssets.length > 0) {
-            await fs.promises.writeFile(
-                path.join(assetsDir, 'MANIFEST.json'),
-                JSON.stringify(downloadedAssets, null, 2),
-                'utf8'
-            );
+            if (downloadedAssets.length > 0) {
+                await fs.promises.writeFile(
+                    path.join(assetsDir, 'MANIFEST.json'),
+                    JSON.stringify(downloadedAssets, null, 2),
+                    'utf8'
+                );
+            }
         }
 
         // Materialize user's Personal Editing Style + Reference MP4 videos (or auto-learned memory) into /workspace/style/
@@ -762,6 +833,9 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     stockManifest: stockManifestPath,
                     skillsIndex: '/workspace/skills/INDEX.md',
                     styleGuide: styleGuidePath,
+                    toolPlan: instructionsObj.toolPlan || null,
+                    revisionPlan: revisionPlan || null,
+                    reuseCachedMedia: reusedCachedMedia,
                     isRevision: Boolean(job.parentJobId),
                     isResume: Boolean(instructionsObj.resumeCheckpoint),
                 },

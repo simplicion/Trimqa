@@ -1,10 +1,6 @@
----
-slug: teleprompter-polish
-name: Teleprompter Line Polish
-category: scripting
-isBase: false
-tags: voiceover, lines, cadence
----
+# Teleprompter Line Polish
+
+Natural read-aloud lines under 12 words per sentence for smooth narration cadence.
 
 # Teleprompter Line Polish
 - Keep spoken lines short (<12 words in English, <10 words in Hindi/Hinglish/regional languages).

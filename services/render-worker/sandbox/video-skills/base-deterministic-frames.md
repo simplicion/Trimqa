@@ -1,10 +1,6 @@
----
-slug: base-deterministic-frames
-name: Deterministic Frame Purity
-category: base
-isBase: true
-tags: base, determinism, rendering
----
+# Deterministic Frame Purity
+
+Pure frame(t) rendering with seeded randomness so every frame matches identically.
 
 # Deterministic Frame Purity (BASE)
 - Every visual element MUST be a pure function of time `t` (`window.renderAt(t)` or Remotion `useCurrentFrame()`).

@@ -1,10 +1,6 @@
----
-slug: manim-math-and-geometry
-name: ManimCE Equations, Vectors & Geometric Proofs
-category: 2d_animation
-isBase: false
-tags: manim, math, geometry, vectors, graphs, 3blue1brown, python
----
+# ManimCE Equations, Vectors & Geometric Proofs
+
+Render 3Blue1Brown-grade vector animations, coordinate axes, smooth morphing graphs, and mathematical scenes via headless /usr/local/bin/manim.
 
 # Manim Community Edition (`/usr/local/bin/manim`)
 - Use `manim` (with Cairo + Pango via `/usr/local/bin/manim`) for coordinate axes, calculus curves, network transformations, matrices, vector fields, and step-by-step proofs.

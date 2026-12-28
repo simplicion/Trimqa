@@ -1,10 +1,6 @@
----
-slug: base-safe-zones-type
-name: Typography, Safe Zones & Restrained Palette
-category: base
-isBase: true
-tags: base, typography, layout, safe-zone, palette, minimalism
----
+# Typography, Safe Zones & Restrained Palette
+
+Lock 9:16/16:9/1:1 canvas, 30fps, clean whitespace, and a strict 2-3 color anti-AI-slop design system.
 
 # Typography, Safe Zones & Restrained Color Discipline (BASE)
 - Lock canvas strictly: `1080x1920` (9:16 Reels/Shorts), `1920x1080` (16:9 YouTube), or `1080x1080` (1:1), 30fps.

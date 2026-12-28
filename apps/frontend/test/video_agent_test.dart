@@ -981,6 +981,92 @@ void main() {
       expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
     });
 
+    testWidgets('Revise AI opens ReviseVideoSheet pre-populated with parent settings and submits customized options',
+        (tester) async {
+      final api = _CapturingVideoAgentApi();
+      const job = VideoRenderJob(
+        id: 'job_parent_1',
+        projectId: 'proj_1',
+        provider: VideoAgentProvider.claudeCode,
+        prompt: 'Explain AI automations in 3 steps',
+        status: 'COMPLETED',
+        progressPercent: 100,
+        hasSourceBundle: true,
+        outputVideoUrl: 'https://cdn.example.com/final.mp4',
+        instructions: {
+          'inputMode': 'script',
+          'aspectRatio': '9:16',
+          'style': 'clean_white_orange',
+          'voiceMode': 'ai_voice',
+          'voiceId': 'ryan',
+          'upscaleQuality': 'hd_1080',
+          'skillIds': ['builtin:2d-animation', 'builtin:reel-caption-sync-engine'],
+        },
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(api),
+          ],
+          child: const MaterialApp(
+            home: VideoRenderPlayerScreen(job: job),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Revise AI'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.byKey(const Key('videoAgent.revise.checkpointBadge')), findsOneWidget);
+      expect(find.text('Checkpoint Ready'), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.revise.customizeButton')), findsOneWidget);
+      expect(find.textContaining('White & Orange (Default)'), findsOneWidget);
+      expect(find.textContaining('9:16'), findsWidgets);
+
+      // Open Customize Settings (shared AdvancedVideoSettingsSheet) and switch Aspect Ratio + Background Music
+      await tester.tap(find.byKey(const Key('videoAgent.revise.customizeButton')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.byKey(const Key('videoAgent.adv.aspectRatio')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('videoAgent.adv.aspectRatio')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('16:9 (YouTube)').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      final bgmFinder = find.byKey(const Key('videoAgent.adv.useBackgroundMusic'));
+      await tester.ensureVisible(bgmFinder);
+      await tester.tap(bgmFinder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('Edited'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('videoAgent.revise.promptField')),
+        'Switch layout to landscape widescreen with subtle music',
+      );
+      final submitBtn = find.byKey(const Key('videoAgent.revise.submitButton'));
+      await tester.ensureVisible(submitBtn);
+      await tester.tap(submitBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(api.lastRevisedParentJobId, 'job_parent_1');
+      expect(api.lastRevisedPrompt, 'Switch layout to landscape widescreen with subtle music');
+      expect(api.lastRevisedInstructions?['aspectRatio'], '16:9');
+      expect(api.lastRevisedInstructions?['useBackgroundMusic'], isTrue);
+    });
+
     testWidgets('VideoAgentSettingsScreen and CliAgentsManagerSheet show exact Logged in ID for Antigravity, Claude & Devin',
         (tester) async {
       final snap = VideoAgentAccountsSnapshot(
@@ -2140,6 +2226,9 @@ class _FailingOnceVideoAgentApi extends _CapturingVideoAgentApi {
 class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
   Map<String, dynamic>? lastInstructions;
   VideoAgentProvider? lastResumedProvider;
+  String? lastRevisedParentJobId;
+  String? lastRevisedPrompt;
+  Map<String, dynamic>? lastRevisedInstructions;
   final List<String> uploadedPaths = [];
 
   @override
@@ -2204,6 +2293,35 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
       status: 'QUEUED',
       progressPercent: 48,
       hasSourceBundle: true,
+    );
+  }
+
+  @override
+  Future<VideoRenderJob> reviseJob({
+    required String parentJobId,
+    required String prompt,
+    VideoAgentProvider? provider,
+    String? styleId,
+    bool clearCustomStyle = false,
+    List<String>? skillIds,
+    String? speakingCharacterId,
+    bool clearSpeakingCharacter = false,
+    Map<String, dynamic>? instructions,
+    String? projectId,
+  }) async {
+    lastRevisedParentJobId = parentJobId;
+    lastRevisedPrompt = prompt;
+    lastRevisedInstructions = instructions;
+    return VideoRenderJob(
+      id: 'job_revised_1',
+      parentJobId: parentJobId,
+      projectId: projectId,
+      provider: provider ?? VideoAgentProvider.claudeCode,
+      prompt: prompt,
+      status: 'QUEUED',
+      progressPercent: 0,
+      hasSourceBundle: true,
+      instructions: instructions ?? const {},
     );
   }
 

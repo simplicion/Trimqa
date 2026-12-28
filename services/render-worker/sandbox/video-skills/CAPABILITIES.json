@@ -1,13 +1,14 @@
 {
-  "generatedAt": "2026-12-27T15:50:00.000Z",
-  "totalSkills": 43,
+  "generatedAt": "2026-12-28T02:21:07.616Z",
+  "totalSkills": 47,
   "baseSkills": [
     "base-deterministic-frames",
     "base-beat-sheet",
     "base-safe-zones-type",
     "base-audio-mastering",
     "base-render-qa-loop",
-    "base-autonomous-skill-router"
+    "base-autonomous-skill-router",
+    "base-shortcraft-retention"
   ],
   "tools": [
     {
@@ -20,6 +21,81 @@
         "remotion-video-creation",
         "base-deterministic-frames",
         "reel-caption-sync-engine"
+      ]
+    },
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg + FFprobe Media Pipeline",
+      "commandOrPackage": "/usr/bin/ffmpeg + /usr/bin/ffprobe + /usr/local/bin/render-final",
+      "whenToUse": "Transcoding, pitch-preserving atempo pacing, EBU R128 loudness mastering, filtergraphs, and faststart H.264/AAC encoding.",
+      "guardrail": "Always finalize via /usr/local/bin/render-final or -pix_fmt yuv420p -movflags +faststart.",
+      "recommendedSkills": [
+        "base-audio-mastering",
+        "base-render-qa-loop",
+        "reel-ig-pacing-125x"
+      ]
+    },
+    {
+      "id": "auto_editor",
+      "name": "Auto-Editor Smart Silence & Motion Cutter",
+      "commandOrPackage": "/usr/local/bin/auto-editor (/opt/motion-venv)",
+      "whenToUse": "Automatic dead-air removal and tight jump-cuts on talking-head videos, podcasts, or screen recordings.",
+      "guardrail": "Keep 0.08s-0.12s breathing margin (--margin 0.1s) so speech consonants are never clipped.",
+      "recommendedSkills": [
+        "reel-silence-trim"
+      ]
+    },
+    {
+      "id": "gsap",
+      "name": "GSAP Deterministic Frame-Locked Choreography",
+      "commandOrPackage": "gsap + /workspace/project/src/lib/gsapTimeline.ts",
+      "whenToUse": "Staggered UI bento reveals, SVG stroke draws, number tickers, and custom easing timelines inside Remotion.",
+      "guardrail": "NEVER use wall-clock gsap.to() in effects; always evaluate via evalGsapState/evalGsapTrack synced to useCurrentFrame().",
+      "recommendedSkills": [
+        "gsap-deterministic-timelines",
+        "bento-ui-saas-explainer"
+      ]
+    },
+    {
+      "id": "hyperframes",
+      "name": "HyperFrames Kinetic Vector Callout Generator",
+      "commandOrPackage": "/usr/local/bin/hyperframe-render",
+      "whenToUse": "Instant high-contrast metric counters, Vox explainers, SaaS checkmarks, quote cards & comparison SVGs with FFmpeg overlay filters.",
+      "guardrail": "Output SVG assets into public/cards/ for staticFile() or combine returned filterComplexString cleanly in FFmpeg cuts.",
+      "recommendedSkills": [
+        "hyperframes-callout-cards"
+      ]
+    },
+    {
+      "id": "openverse",
+      "name": "Openverse CC0/CC-BY Stock & Audio Finder",
+      "commandOrPackage": "/usr/local/bin/openverse-fetch + /workspace/assets/stock/STOCK_MANIFEST.json",
+      "whenToUse": "Zero-key Creative Commons photography, archival illustrations, and ambient music/SFX framed inside editorial B-roll cards.",
+      "guardrail": "Strictly CC0/CC-BY commercial-safe licenses only; respect creditRequired attribution metadata and minimal/no-stock overrides.",
+      "recommendedSkills": [
+        "stock-broll-card-compositor"
+      ]
+    },
+    {
+      "id": "shortcraft",
+      "name": "Shortcraft Viral Retention Engine",
+      "commandOrPackage": "/workspace/project/src/lib/shortcraftPrimitives.tsx + /opt/video-skills/base-shortcraft-retention.md",
+      "whenToUse": "High-retention Reels/Shorts: 0-3s hook pills, 3-2-1 countdown rings, strike-through reframes, and 2.5s visual pattern interrupts.",
+      "guardrail": "Respect 9:16 mobile safe zones (top 140px, bottom 280px); never overcrowd frames with paragraphs.",
+      "recommendedSkills": [
+        "base-shortcraft-retention",
+        "kinetic-carousel-reels"
+      ]
+    },
+    {
+      "id": "motionmaxxing",
+      "name": "Motionmaxxing Camera & Kinetic Spring Rig",
+      "commandOrPackage": "/workspace/project/src/lib/motionPrimitives.tsx + /opt/video-skills/motionmaxxing-kinetic-polish.md",
+      "whenToUse": "Zoom punch-ins, overshoot springs, kinetic staggers, and rubber stamp emphasis slams on SaaS, story, and explainer videos.",
+      "guardrail": "Pure transform/opacity compositing only (zero CSS filter: blur or backdropFilter) for 20-40x headless CPU speed.",
+      "recommendedSkills": [
+        "motionmaxxing-kinetic-polish",
+        "base-deterministic-frames"
       ]
     },
     {

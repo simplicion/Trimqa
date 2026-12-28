@@ -1043,6 +1043,10 @@ export async function createRenderJob(params: {
 
     const prompt = assertVideoOnlyPrompt(effectivePrompt, {
         isRevision: Boolean(params.parentJobId),
+        hasConfigChanges:
+            Boolean(params.parentJobId) &&
+            Array.isArray((params.instructions as any)?.revisionPlan?.changedFields) &&
+            ((params.instructions as any).revisionPlan.changedFields as unknown[]).length > 0,
     });
 
     const { instructions: validatedInstructions, assets: validatedAssets } = validateJobInstructionsAndAssets({
@@ -1596,13 +1600,141 @@ export async function resumeRenderJob(params: {
     return createdJob;
 }
 
+export type RevisionTier = 'surgical_edit' | 'layer_update' | 'style_or_canvas_overhaul';
+
+export interface RevisionPlan {
+    parentJobId: string;
+    hasSourceCheckpoint: boolean;
+    tier: RevisionTier;
+    changedFields: string[];
+    preserveVoiceAndCaptions: boolean;
+    preservePreEnhancedAssets: boolean;
+    keepAspectGeometry: boolean;
+    summary: string;
+}
+
+const VOICE_SCRIPT_REWRITE_RE =
+    /\b(change|rewrite|new|replace|edit|update|fix|shorten|lengthen)\s+(the\s+)?(script|voiceover|narration|voice|dialogue|speech|audio\s*script)\b/i;
+
+function normalizeStringList(val: unknown): string[] {
+    return Array.isArray(val) ? val.map((x) => String(x || '').trim()).filter(Boolean).sort() : [];
+}
+
+/**
+ * Compares parent vs revised job instructions & styleId to classify whether the CLI sandbox
+ * can execute a fast surgical scene/prop edit, a layer-scoped rebuild (voice/character/BGM/SFX),
+ * or a full style/aspect-ratio layout overhaul — always preserving cleaned source media when unchanged.
+ */
+export function computeRevisionPlan(params: {
+    parentJobId: string;
+    hasSourceCheckpoint: boolean;
+    prompt: string;
+    prevStyleId?: string | null;
+    nextStyleId?: string | null;
+    prevInstructions?: Record<string, unknown> | null;
+    nextInstructions?: Record<string, unknown> | null;
+}): RevisionPlan {
+    const prev = params.prevInstructions && typeof params.prevInstructions === 'object' ? params.prevInstructions : {};
+    const next = params.nextInstructions && typeof params.nextInstructions === 'object' ? params.nextInstructions : {};
+    const changed: string[] = [];
+
+    const prevAspect = String(prev.aspectRatio || '9:16');
+    const nextAspect = String(next.aspectRatio || '9:16');
+    if (prevAspect !== nextAspect) changed.push('aspectRatio');
+
+    const prevMode = String(prev.inputMode || 'script');
+    const nextMode = String(next.inputMode || 'script');
+    if (prevMode !== nextMode) changed.push('inputMode');
+
+    const prevStyle = String(params.prevStyleId || prev.style || 'crisp_studio');
+    const nextStyle = String(params.nextStyleId || next.style || 'crisp_studio');
+    if (prevStyle !== nextStyle) changed.push('style');
+
+    const prevSkills = normalizeStringList(prev.skillIds);
+    const nextSkills = normalizeStringList(next.skillIds);
+    if (JSON.stringify(prevSkills) !== JSON.stringify(nextSkills)) changed.push('skills');
+
+    const prevChar = String(prev.speakingCharacterId || '');
+    const nextChar = String(next.speakingCharacterId || '');
+    if (prevChar !== nextChar) changed.push('speakingCharacter');
+
+    const prevVoiceMode = String(prev.voiceMode || 'ai_voice');
+    const nextVoiceMode = String(next.voiceMode || 'ai_voice');
+    const prevVoiceId = String(prev.voiceId || 'ryan');
+    const nextVoiceId = String(next.voiceId || 'ryan');
+    const prevVoiceStyle = String(prev.voiceStyle || '');
+    const nextVoiceStyle = String(next.voiceStyle || '');
+    const voiceChanged =
+        prevVoiceMode !== nextVoiceMode ||
+        prevVoiceId !== nextVoiceId ||
+        prevVoiceStyle !== nextVoiceStyle;
+    if (voiceChanged) changed.push('voice');
+
+    const prevDurMode = String(prev.durationMode || 'auto');
+    const nextDurMode = String(next.durationMode || 'auto');
+    const prevDurSec = prevDurMode === 'auto' ? null : Number(prev.durationSec || 0);
+    const nextDurSec = nextDurMode === 'auto' ? null : Number(next.durationSec || 0);
+    const durationChanged = prevDurMode !== nextDurMode || prevDurSec !== nextDurSec;
+    if (durationChanged) changed.push('duration');
+
+    const enhancementChanged =
+        (prev.enhanceMedia !== false) !== (next.enhanceMedia !== false) ||
+        (prev.denoiseVoice !== false) !== (next.denoiseVoice !== false) ||
+        (prev.enhanceBeauty !== false) !== (next.enhanceBeauty !== false) ||
+        (prev.stabilizeVolume !== false) !== (next.stabilizeVolume !== false) ||
+        String(prev.upscaleQuality || 'hd_1080') !== String(next.upscaleQuality || 'hd_1080');
+    if (enhancementChanged) changed.push('mediaEnhancement');
+
+    const prevAssets = JSON.stringify(prev.sourceAssets || []);
+    const nextAssets = JSON.stringify(next.sourceAssets || []);
+    const sourceAssetsChanged = prevAssets !== nextAssets;
+    if (sourceAssetsChanged) changed.push('sourceAssets');
+
+    for (const flag of ['useStockImages', 'useBackgroundMusic', 'useSoundEffects', 'useVideoEffects'] as const) {
+        if (Boolean(prev[flag]) !== Boolean(next[flag])) {
+            changed.push(flag);
+        }
+    }
+
+    const overhaulKeys = new Set(['aspectRatio', 'inputMode', 'style', 'skills', 'sourceAssets']);
+    const isOverhaul = changed.some((k) => overhaulKeys.has(k));
+    const tier: RevisionTier = isOverhaul
+        ? 'style_or_canvas_overhaul'
+        : changed.length > 0
+          ? 'layer_update'
+          : 'surgical_edit';
+
+    const scriptRewriteRequested = VOICE_SCRIPT_REWRITE_RE.test(String(params.prompt || ''));
+    const preserveVoiceAndCaptions = !voiceChanged && !durationChanged && !sourceAssetsChanged && !scriptRewriteRequested && nextMode === prevMode;
+    const preservePreEnhancedAssets = !enhancementChanged && !sourceAssetsChanged;
+    const keepAspectGeometry = prevAspect === nextAspect;
+
+    const summary =
+        changed.length === 0
+            ? 'Surgical edit keeping existing video layout, voiceover, and cleaned footage intact'
+            : `Updated settings: ${changed.join(', ')}`;
+
+    return {
+        parentJobId: params.parentJobId,
+        hasSourceCheckpoint: params.hasSourceCheckpoint,
+        tier,
+        changedFields: changed,
+        preserveVoiceAndCaptions,
+        preservePreEnhancedAssets,
+        keepAspectGeometry,
+        summary,
+    };
+}
+
 export async function reviseRenderJob(params: {
     userId: string;
     jobId: string;
     projectId?: string | null;
     provider?: VideoAgentProvider;
     prompt: string;
+    styleId?: string | null;
     instructions?: Record<string, unknown>;
+    sourceAssets?: unknown[];
 }) {
     const db = prisma as any;
     const scopedProjectId = normalizeProjectId(params.projectId);
@@ -1627,15 +1759,68 @@ export async function reviseRenderJob(params: {
     };
     delete mergedInstructions.resumeCheckpoint;
     delete mergedInstructions.resumedFromJobId;
+    delete mergedInstructions.generatedSocialCopy;
+    delete mergedInstructions.autoSelectedFallback;
+
+    const resolvedStyleId =
+        params.styleId !== undefined ? (params.styleId || null) : (prev.styleId || null);
+
+    // Clear stale custom editingStyle payload when switching back to a built-in style preset
+    if (params.styleId === null || params.styleId === '') {
+        delete mergedInstructions.editingStyle;
+    }
+
+    // Clear speaking character if disabled or switched into Video mode
+    if (
+        String(mergedInstructions.inputMode || '').toLowerCase() === 'video' ||
+        mergedInstructions.speakingCharacterId === null ||
+        mergedInstructions.speakingCharacterId === ''
+    ) {
+        delete mergedInstructions.speakingCharacterId;
+        delete mergedInstructions.speakingCharacter;
+    }
+
+    // Clear opt-in curated stock payload if all opt-in toggles are now OFF
+    if (
+        mergedInstructions.useStockImages !== true &&
+        mergedInstructions.useBackgroundMusic !== true &&
+        mergedInstructions.useSoundEffects !== true &&
+        mergedInstructions.useVideoEffects !== true
+    ) {
+        delete mergedInstructions.curatedStockAssets;
+    }
+
+    const revisionPlan = computeRevisionPlan({
+        parentJobId: prev.id,
+        hasSourceCheckpoint: Boolean(prev.sourceBundleKey),
+        prompt: params.prompt,
+        prevStyleId: prev.styleId || null,
+        nextStyleId: resolvedStyleId,
+        prevInstructions,
+        nextInstructions: mergedInstructions,
+    });
+    mergedInstructions.revisionPlan = revisionPlan;
+
+    if (!revisionPlan.preserveVoiceAndCaptions) {
+        delete mergedInstructions.transcriptText;
+    }
+
+    const rawPrompt = String(params.prompt || '').trim();
+    const effectiveRevisionPrompt =
+        rawPrompt.length >= 3
+            ? rawPrompt
+            : revisionPlan.changedFields.length > 0
+              ? `Revise this 2D video (${revisionPlan.changedFields.join(', ')})`
+              : rawPrompt;
 
     return createRenderJob({
         userId: params.userId,
         provider: params.provider,
         parentJobId: prev.id,
-        styleId: prev.styleId || null,
+        styleId: resolvedStyleId,
         projectId: prev.projectId || null,
         calendarPieceId: prev.calendarPieceId || null,
-        prompt: params.prompt,
+        prompt: effectiveRevisionPrompt,
         instructions: mergedInstructions,
         sourceAssetUrls: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls : [],
     });
