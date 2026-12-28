@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/project.dart';
+import '../auth/auth_provider.dart';
 import 'new_project_sheets.dart';
 import 'project_provider.dart';
 
@@ -34,7 +36,9 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
     final projects = ref.watch(projectListProvider(filter));
     final allProjects = ref.watch(allProjectsProvider).valueOrNull;
     final totalCount = allProjects?.length ?? projects.valueOrNull?.length ?? 0;
-    final atBaseLimit = totalCount >= kMaxProjectsPerUser;
+    final unclaimedSlots =
+        ref.watch(sessionProvider).valueOrNull?.entitlement.creatorBilling?.unclaimedExtraSlotsCount ?? 0;
+    final atBaseLimit = totalCount >= kMaxProjectsPerUser && unclaimedSlots == 0;
     final activeId = ref.watch(activeProjectProvider).valueOrNull?.id;
     return Scaffold(
       appBar: AppBar(
@@ -51,9 +55,39 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
         heroTag: 'projects.new',
         onPressed: () => ProjectCreationSheetFlow.show(context, ref),
         icon: const Icon(Icons.add_rounded),
-        label: Text(atBaseLimit ? 'Add Extra Project (₹$kExtraProjectPriceInr)' : 'New project'),
+        label: Text(
+          unclaimedSlots > 0
+              ? 'New project ($unclaimedSlots slot${unclaimedSlots == 1 ? '' : 's'} ready)'
+              : atBaseLimit
+                  ? 'Add Extra Project (₹$kExtraProjectPriceInr)'
+                  : 'New project',
+        ),
       ),
       body: Column(children: [
+        if (unclaimedSlots > 0)
+          Container(
+            key: const Key('projects.unclaimedSlotBanner'),
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.success.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.success.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: AppTheme.success, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '$unclaimedSlots paid extra project slot${unclaimedSlots == 1 ? '' : 's'} ready — create a new project anytime while valid without paying again.',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.success),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, 10),
           child: TextField(
@@ -138,7 +172,13 @@ class _ProjectCard extends ConsumerWidget {
                   ref.invalidate(projectListProvider);
                 }
               } else if (action == 'delete') {
-                final password = await _promptPasswordForProjectDelete(context, project.name);
+                final keepsPaidSlot = project.billingStatus?.slotKind == 'extra' &&
+                    project.billingStatus?.isActive == true;
+                final password = await _promptPasswordForProjectDelete(
+                  context,
+                  project.name,
+                  keepsPaidSlot: keepsPaidSlot,
+                );
                 if (password != null && context.mounted) {
                   await guarded(
                     context,
@@ -149,6 +189,7 @@ class _ProjectCard extends ConsumerWidget {
                   }
                   ref.invalidate(allProjectsProvider);
                   ref.invalidate(projectListProvider);
+                  await ref.read(sessionProvider.notifier).refreshEntitlement();
                 }
               }
             },
@@ -176,6 +217,16 @@ class _ProjectCard extends ConsumerWidget {
           _Count(Icons.event_rounded, m.scheduledPosts, 'scheduled'),
           _Count(Icons.check_circle_outline_rounded, m.publishedPosts, 'published'),
         ]),
+        AuditMicroLine(
+          padding: const EdgeInsets.only(top: 6),
+          fontSize: 10,
+          text: buildAuditSummary(
+            createdAt: project.createdAt,
+            updatedAt: project.updatedAt,
+            createdVerb: 'Created',
+            updatedVerb: 'Updated',
+          ),
+        ),
       ]),
     );
   }
@@ -201,7 +252,11 @@ class _Count extends StatelessWidget {
       );
 }
 
-Future<String?> _promptPasswordForProjectDelete(BuildContext context, String projectName) {
+Future<String?> _promptPasswordForProjectDelete(
+  BuildContext context,
+  String projectName, {
+  bool keepsPaidSlot = false,
+}) {
   final pwdCtl = TextEditingController();
   var obscure = true;
   String? localError;
@@ -220,6 +275,21 @@ Future<String?> _promptPasswordForProjectDelete(BuildContext context, String pro
               'This permanently deletes all videos, files, posts, calendars, automations, and disconnects every social account in "$projectName". Enter your password to confirm.',
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
+            if (keepsPaidSlot) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.success.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.success.withValues(alpha: 0.35)),
+                ),
+                child: Text(
+                  'Your active ₹$kExtraProjectPriceInr project slot remains unlocked until its expiry date so you can recreate a new project without paying again.',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.success),
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             TextField(
               key: const Key('projectDelete.passwordInput'),

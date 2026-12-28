@@ -734,29 +734,45 @@ model StudioMediaFolder {
   @@index([userId, projectId])
 }
 
-/// Studio library item: clip/photo/note metadata, piece link and take order.
+/// Studio library item: clip/photo/audio/document/note metadata & R2 compressed cloud storage (incl. dual-tier HLS).
 model StudioMediaAsset {
-  id            String    @id
-  userId        String
-  projectId     String?
-  folderId      String?
-  pieceId       String?
-  name          String
-  type          String
-  durationMs    Int       @default(0)
-  fileSizeBytes BigInt    @default(0)
-  takeIndex     Int?
-  tags          String[]  @default([])
-  noteContent   String?   @db.Text
-  noteCategory  String?
-  deviceId      String?
-  localPath     String?   @db.Text
-  deletedAt     DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id                  String    @id
+  userId              String
+  projectId           String?
+  folderId            String?
+  pieceId             String?
+  name                String
+  type                String
+  durationMs          Int       @default(0)
+  fileSizeBytes       BigInt    @default(0)
+  rawSizeBytes        BigInt    @default(0)
+  compressedSizeBytes BigInt    @default(0)
+  takeIndex           Int?
+  tags                String[]  @default([])
+  noteContent         String?   @db.Text
+  noteCategory        String?
+  mimeType            String?
+  r2Key               String?   @db.Text
+  r2Url               String?   @db.Text
+  rawR2Key            String?   @db.Text
+  hlsMasterKey        String?   @db.Text
+  hlsMasterUrl        String?   @db.Text
+  thumbnailKey        String?   @db.Text
+  thumbnailUrl        String?   @db.Text
+  mediaMetadata       Json?     @default("{}")
+  compressionStatus   String    @default("none")
+  compressionError    String?   @db.Text
+  checksumSha256      String?
+  deviceId            String?
+  localPath           String?   @db.Text
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   @@index([userId, projectId])
   @@index([userId, pieceId])
+  @@index([userId, deletedAt])
+  @@index([compressionStatus])
 }
 
 /// Trend Lab research report: one topic researched by the 4 research agents.

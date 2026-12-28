@@ -1,17 +1,24 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { Router, Request, Response } from 'express';
-import { StudioLibraryService, SocialDomainError } from '@workspace/social-media';
-import { requestContext } from '@workspace/db';
+import { LIBRARY_PROCESS_QUEUE_KEY, StudioLibraryService, SocialDomainError } from '@workspace/social-media';
+import { prisma, requestContext } from '@workspace/db';
 import { sendRouteError } from '../route-errors';
 import { LibraryUrlImportService } from '../../../../services/library/url-import.service';
+import { redis } from '../../../../config/redis';
 import {
     abortR2MultipartUpload,
     completeR2MultipartUpload,
     createR2PresignedPartUrl,
     createR2PresignedPutUrl,
     deleteObjectFromR2,
+    deletePrefixFromR2,
+    getR2ObjectStream,
     getR2PublicUrl,
     initR2MultipartUpload,
     isR2Configured,
+    materializeHlsToMp4,
 } from '../../../../services/storage/r2-storage';
 
 /**
@@ -26,9 +33,12 @@ function getUserId(req: Request): string {
     return String(id);
 }
 
-async function purgeR2Keys(keys: string[]) {
-    if (!keys.length || !isR2Configured()) return;
-    await Promise.all(keys.map((k) => deleteObjectFromR2(k).catch(() => {})));
+async function purgeR2KeysAndPrefixes(keys: string[], prefixes: string[] = []) {
+    if ((!keys.length && !prefixes.length) || !isR2Configured()) return;
+    await Promise.all([
+        ...keys.map((k) => deleteObjectFromR2(k).catch(() => {})),
+        ...prefixes.map((p) => deletePrefixFromR2(p).catch(() => {})),
+    ]);
 }
 
 router.get('/storage', async (req: Request, res: Response) => {
@@ -152,6 +162,9 @@ router.post('/uploads/multipart/complete', async (req: Request, res: Response) =
             publicUrl,
             sizeBytes: b.sizeBytes != null ? Number(b.sizeBytes) : undefined,
         });
+        if (done.asset?.compressionStatus === 'queued' && redis && redis.status === 'ready') {
+            await redis.lpush(LIBRARY_PROCESS_QUEUE_KEY, assetId).catch(() => {});
+        }
         res.json({ success: true, asset: done.asset, storage: done.usage });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
@@ -173,11 +186,70 @@ router.post('/uploads/multipart/abort', async (req: Request, res: Response) => {
         }
         const aborted = assetId
             ? await StudioLibraryService.abortCloudUpload(userId, assetId)
-            : { usage: await StudioLibraryService.getStorageUsage(userId), r2KeysToDelete: [] as string[] };
-        await purgeR2Keys(aborted.r2KeysToDelete);
+            : {
+                  usage: await StudioLibraryService.getStorageUsage(userId),
+                  r2KeysToDelete: [] as string[],
+                  r2PrefixesToDelete: [] as string[],
+              };
+        await purgeR2KeysAndPrefixes(aborted.r2KeysToDelete, aborted.r2PrefixesToDelete);
         res.json({ success: true, storage: aborted.usage });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
+    }
+});
+
+router.get('/assets/:id/download', async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        const assetId = String(req.params.id || '').trim();
+        const asset = await (prisma as any).studioMediaAsset.findFirst({
+            where: { id: assetId, userId, deletedAt: null },
+        });
+        if (!asset) {
+            throw new SocialDomainError('NOT_FOUND', 404, 'Library asset not found.');
+        }
+        if (asset.type !== 'note' && asset.compressionStatus !== 'ready') {
+            throw new SocialDomainError(
+                'MEDIA_STILL_PROCESSING',
+                409,
+                'Media is still processing. Please wait until processing finishes.'
+            );
+        }
+
+        const key = String(asset.hlsMasterKey || asset.r2Key || '').trim();
+        if (!key || !isR2Configured()) {
+            throw new SocialDomainError('NOT_FOUND', 404, 'Processed media file is unavailable.');
+        }
+
+        if (key.endsWith('.m3u8')) {
+            const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trimqa-dl-'));
+            const mp4Path = path.join(tmpDir, `${assetId}.mp4`);
+            try {
+                await materializeHlsToMp4(key, mp4Path, ['1080p', '360p']);
+                const stat = await fs.promises.stat(mp4Path);
+                const cleanName = `${String(asset.name || assetId).replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.[^.]+$/, '')}.mp4`;
+                res.setHeader('Content-Type', 'video/mp4');
+                res.setHeader('Content-Length', String(stat.size));
+                res.setHeader('Content-Disposition', `attachment; filename="${cleanName}"`);
+                await new Promise<void>((resolve, reject) => {
+                    const stream = fs.createReadStream(mp4Path);
+                    stream.pipe(res);
+                    res.on('finish', resolve);
+                    stream.on('error', reject);
+                });
+            } finally {
+                await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+            }
+            return;
+        }
+
+        const obj = await getR2ObjectStream(key);
+        if (!obj.Body) throw new SocialDomainError('NOT_FOUND', 404, 'Media stream empty.');
+        if (asset.mimeType) res.setHeader('Content-Type', String(asset.mimeType));
+        if (obj.ContentLength) res.setHeader('Content-Length', String(obj.ContentLength));
+        (obj.Body as NodeJS.ReadableStream).pipe(res);
+    } catch (error: any) {
+        if (!res.headersSent) sendRouteError(res, error, 'library.download');
     }
 });
 
@@ -185,7 +257,7 @@ router.delete('/assets/:id', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
         const out = await StudioLibraryService.softDeleteAsset(userId, String(req.params.id));
-        await purgeR2Keys(out.r2KeysToDelete);
+        await purgeR2KeysAndPrefixes(out.r2KeysToDelete, out.r2PrefixesToDelete);
         res.json({ success: true, deletedId: out.deletedId, storage: out.usage });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
@@ -205,7 +277,7 @@ router.get('/sync', async (req: Request, res: Response) => {
 router.put('/sync', async (req: Request, res: Response) => {
     try {
         const out = await StudioLibraryService.push(getUserId(req), req.body || {});
-        await purgeR2Keys(out.r2KeysToDelete || []);
+        await purgeR2KeysAndPrefixes(out.r2KeysToDelete || [], (out as any).r2PrefixesToDelete || []);
         res.json({
             success: true,
             folders: out.folders,

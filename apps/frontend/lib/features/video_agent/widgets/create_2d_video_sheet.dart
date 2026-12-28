@@ -42,6 +42,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
     this.calendarPieceId,
     this.initialPrompt,
     this.initialAttachmentPaths,
+    this.initialLibraryItems,
     this.initialVoiceMode,
     this.initialDurationSec,
     this.initialInputMode,
@@ -52,6 +53,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
   final String? calendarPieceId;
   final String? initialPrompt;
   final List<String>? initialAttachmentPaths;
+  final List<VaultItem>? initialLibraryItems;
   final String? initialVoiceMode;
   final int? initialDurationSec;
   final Create2dInputMode? initialInputMode;
@@ -66,6 +68,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
     String? calendarPieceId,
     String? initialPrompt,
     List<String>? initialAttachmentPaths,
+    List<VaultItem>? initialLibraryItems,
     String? initialVoiceMode,
     int? initialDurationSec,
     Create2dInputMode? initialInputMode,
@@ -83,6 +86,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
         calendarPieceId: calendarPieceId,
         initialPrompt: initialPrompt,
         initialAttachmentPaths: initialAttachmentPaths,
+        initialLibraryItems: initialLibraryItems,
         initialVoiceMode: initialVoiceMode,
         initialDurationSec: initialDurationSec,
         initialInputMode: initialInputMode,
@@ -122,6 +126,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   final List<_PendingAttachment> _pendingAttachments = [];
   final StreamController<double> _uploadProgressController = StreamController<double>.broadcast();
   bool _handedOffToBackground = false;
+  bool _submitting = false;
   String? _error;
   VideoRenderJob? _activeJob;
   Timer? _pollTimer;
@@ -225,9 +230,16 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     }
 
     final preAttachments = widget.initialAttachmentPaths;
-    if (preAttachments != null && preAttachments.isNotEmpty) {
+    final preLibrary = widget.initialLibraryItems;
+    if ((preAttachments != null && preAttachments.isNotEmpty) ||
+        (preLibrary != null && preLibrary.isNotEmpty)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _enqueueLocalPaths(preAttachments);
+        if (preLibrary != null && preLibrary.isNotEmpty) {
+          _attachLibraryItems(preLibrary);
+        }
+        if (preAttachments != null && preAttachments.isNotEmpty) {
+          _enqueueLocalPaths(preAttachments);
+        }
       });
     }
   }
@@ -736,6 +748,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     final localFallbackEntries = <({String filename, String ext, int sizeBytes, String? localPath, Uint8List? bytes})>[];
 
     for (final it in items) {
+      if (it.type != VaultItemType.note && !it.isProcessedReady) {
+        _refreshAttachmentsUi(() {
+          _error = '"${it.name}" is still processing. Wait until processing completes before using it in Studio.';
+        });
+        continue;
+      }
+
       if (it.type == VaultItemType.note) {
         final noteText = (it.noteContent ?? '').trim();
         if (noteText.isNotEmpty) {
@@ -928,6 +947,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   }
 
   void _submit() {
+    if (_submitting || _handedOffToBackground) return;
     final activeItems = _pendingAttachments.where((a) => !a.cancelled).toList();
     if (activeItems.any((a) => a.error != null)) {
       setState(() => _error = 'Remove failed attachment(s) before creating video.');
@@ -980,7 +1000,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       }
     }
 
+    _submitting = true;
     _handedOffToBackground = true;
+    setState(() {});
     final tempJob = submit2dVideoOptimisticallyInBackground(
       api: api,
       overlayNotifier: overlayNotifier,
@@ -1369,11 +1391,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               width: double.infinity,
               height: 50,
               child: ElevatedButton.icon(
-                onPressed: _submit,
+                onPressed: _submitting ? null : _submit,
                 icon: const Icon(Icons.cloud_upload_rounded),
-                label: const Text(
-                  'Create Video',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                label: Text(
+                  _submitting ? 'Starting...' : 'Create Video',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.primary,

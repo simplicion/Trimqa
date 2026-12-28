@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { BrandVoiceService, generateContentIdeas, SocialInsightsError } from '@workspace/social-media';
+import { BrandVoiceService, generateContentIdeas, generateFromIdentity, SocialInsightsError } from '@workspace/social-media';
 
 const router = Router();
 
@@ -35,6 +35,25 @@ router.post('/:projectId/ideas', async (req: Request, res: Response) => {
         }
         console.error('[BrandVoice] idea generation failed:', error?.message);
         res.status(500).json({ success: false, error: 'IDEAS_FAILED', message: 'Could not generate ideas.' });
+    }
+});
+
+// Guided "Generate from Identity": single deliverable (video script / carousel / text) or 7-30 day calendar plan
+router.post('/:projectId/generate', async (req: Request, res: Response) => {
+    try {
+        const userId = (req as any).user?.id;
+        const data = await generateFromIdentity({
+            projectId: String(req.params.projectId),
+            userId,
+            body: req.body || {},
+        });
+        res.json({ success: true, data });
+    } catch (error: any) {
+        if (error instanceof SocialInsightsError) {
+            return res.status(error.status).json({ success: false, code: error.code, error: error.code, message: error.message });
+        }
+        console.error('[BrandVoice] guided identity generate failed:', error?.message);
+        res.status(500).json({ success: false, code: 'GENERATE_FAILED', error: error?.message || 'Could not generate from identity.' });
     }
 });
 

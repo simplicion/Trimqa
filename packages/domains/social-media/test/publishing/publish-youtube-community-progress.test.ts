@@ -43,11 +43,13 @@ test('YouTube carousel/image posts map cleanly to Community mode instead of thro
     assert.equal(isYouTubeCommunityVariant(post, variants[1]), true);
     assert.equal(isYouTubeCommunityVariant(post, variants[1], 'short'), false);
 
+    const prevNodeEnv = process.env.NODE_ENV;
     const prevIgId = process.env.META_APP_ID;
     const prevIgSec = process.env.META_APP_SECRET;
     const prevYtId = process.env.GOOGLE_CLIENT_ID;
     const prevYtSec = process.env.GOOGLE_CLIENT_SECRET;
     const prevSim = process.env.SIMULATE_SOCIAL_PUBLISHING;
+    process.env.NODE_ENV = 'test';
     process.env.META_APP_ID = 'app_1';
     process.env.META_APP_SECRET = 'sec_1';
     process.env.GOOGLE_CLIENT_ID = 'gid_1';
@@ -105,6 +107,7 @@ test('YouTube carousel/image posts map cleanly to Community mode instead of thro
         assert.equal(progress!.overallPercent, 100);
         assert.equal(progress!.active, false);
     } finally {
+        process.env.NODE_ENV = prevNodeEnv;
         process.env.META_APP_ID = prevIgId;
         process.env.META_APP_SECRET = prevIgSec;
         process.env.GOOGLE_CLIENT_ID = prevYtId;

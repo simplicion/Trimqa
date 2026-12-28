@@ -281,7 +281,12 @@ class _ChannelAnalyticsSheetState extends ConsumerState<_ChannelAnalyticsSheet> 
         const SizedBox(height: 8),
         Row(
           children: [
-            Expanded(child: StatTile(label: 'Followers', value: followersCount > 0 ? fmtNum(followersCount) : '—')),
+            Expanded(
+              child: StatTile(
+                label: socialPlat == SocialPlatform.youtube ? 'Subscribers' : 'Followers',
+                value: followersCount > 0 ? fmtNum(followersCount) : '—',
+              ),
+            ),
             const SizedBox(width: 8),
             Expanded(child: StatTile(label: 'Eng. Rate', value: totalViews > 0 ? '${engRate.toStringAsFixed(1)}%' : '—', color: AppTheme.success)),
             const SizedBox(width: 8),

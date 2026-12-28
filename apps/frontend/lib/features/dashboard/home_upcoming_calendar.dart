@@ -4,15 +4,22 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/providers.dart';
+import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/content_calendar.dart';
 import '../../data/models/social_post.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
+import '../planner/calendar_detail_screen.dart';
 import '../planner/planner_providers.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
+import '../video_agent/models/video_agent_models.dart';
+import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/calendar_ai_automation_sheet.dart';
+import 'home_calendar_sheets.dart';
 import 'studio_dashboard_screen.dart' show PostTile;
 
 /// Posts closer together than this on one project compete for the same audience.
@@ -36,7 +43,8 @@ List<List<SocialPost>> findCannibalization(List<SocialPost> posts) {
   return groups;
 }
 
-/// Inline Home calendar (month grid only — no list view toggle) plus the latest upcoming 3 posts below it.
+/// Unified Home Content Calendar: merges scheduled drops + AI content calendars
+/// with enlarged split date boxes, smooth PageView swipe, and creative bottom sheets.
 class HomeUpcomingCalendar extends ConsumerStatefulWidget {
   const HomeUpcomingCalendar({
     super.key,
@@ -54,14 +62,56 @@ class HomeUpcomingCalendar extends ConsumerStatefulWidget {
 }
 
 class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
-  DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
-  DateTime? _selectedDay;
+  static const int _initialPage = 1200;
 
-  PostQuery get _query => PostQuery(
+  late final DateTime _anchorMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  late final PageController _pageController = PageController(initialPage: _initialPage);
+  int _currentPage = _initialPage;
+  DateTime? _selectedDay;
+  bool _selectDatesMode = false;
+  final Set<String> _selectedPieceIds = {};
+
+  DateTime _monthForPage(int page) => DateTime(_anchorMonth.year, _anchorMonth.month + (page - _initialPage));
+
+  DateTime get _month => _monthForPage(_currentPage);
+
+  PostQuery _queryFor(DateTime month) => PostQuery(
         projectId: widget.projectId,
-        from: _month,
-        to: DateTime(_month.year, _month.month + 1),
+        from: month,
+        to: DateTime(month.year, month.month + 1),
       );
+
+  @override
+  void didUpdateWidget(covariant HomeUpcomingCalendar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.projectId != widget.projectId) {
+      _selectedDay = null;
+      _selectDatesMode = false;
+      _selectedPieceIds.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _animateByDelta(int delta) {
+    final next = _currentPage + delta;
+    if (next < 0) return;
+    _pageController.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  ContentCalendar? _resolveActiveCalendar(List<ContentCalendar> all) {
+    final forProject = all.where((c) => c.projectId == widget.projectId).toList();
+    if (forProject.isEmpty) return null;
+    return forProject.where((c) => c.status == CalendarStatus.active).firstOrNull ?? forProject.first;
+  }
 
   List<SocialPost> _mergeUpcoming(List<SocialPost> monthPosts) {
     final now = DateTime.now();
@@ -99,11 +149,171 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     }
   }
 
+  Future<void> _deleteCalendar(ContentCalendar c) async {
+    final ok = await confirm(
+      context,
+      title: 'Delete calendar?',
+      message: 'All ${c.totalPieces} planned pieces in "${c.displayName}" will be removed.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'calendar:delete:${c.id}',
+      () async {
+        ref.read(optimisticDeletedCalendarIdsProvider.notifier).update((s) => {...s, c.id});
+        try {
+          await ref.read(socialApiProvider).deleteCalendar(c.id);
+          if (mounted) {
+            setState(() {
+              _selectDatesMode = false;
+              _selectedPieceIds.clear();
+            });
+            showSuccess(context, 'Content calendar deleted');
+          }
+          ref.invalidate(calendarsProvider);
+        } catch (e) {
+          ref.read(optimisticDeletedCalendarIdsProvider.notifier).update((s) => {...s}..remove(c.id));
+          showGlobalError('Could not delete calendar: ${errorText(e)}');
+        }
+      },
+    );
+  }
+
+  Future<void> _deleteSelectedPieces(ContentCalendar c, Set<String> chosenIds) async {
+    final ids = chosenIds.where((id) => c.pieces.any((p) => p.id == id)).toList();
+    if (ids.isEmpty) return;
+    final ok = await confirm(
+      context,
+      title: 'Delete ${ids.length} item${ids.length == 1 ? '' : 's'}?',
+      message: 'Selected calendar item(s) and any pending un-published automations for them will be deleted.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'calendar:bulk-delete:${c.id}',
+      () async {
+        try {
+          final res = await ref.read(socialApiProvider).bulkDeleteCalendarPieces(c.id, ids);
+          if (!mounted) return;
+          setState(() {
+            _selectDatesMode = false;
+            _selectedPieceIds.clear();
+          });
+          ref.invalidate(calendarDetailProvider(c.id));
+          ref.invalidate(calendarsProvider);
+          ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
+          if (c.projectId != null) {
+            ref.invalidate(masterCalendarProvider(c.projectId!));
+          }
+          showSuccess(
+            context,
+            'Deleted ${res.deletedCount} item${res.deletedCount == 1 ? '' : 's'}.',
+          );
+        } catch (e) {
+          if (mounted) showError(context, e);
+        }
+      },
+    );
+  }
+
+  Future<void> _openAiAutomationSheet(
+    ContentCalendar c,
+    CalendarAutomationOverview? overview,
+    Set<String> chosenIds,
+  ) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final autoByPiece = overview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
+    final selectedPieces = c.pieces.where((p) => chosenIds.contains(p.id)).toList();
+    final eligiblePieces = selectedPieces.where((p) {
+      if (p.dateScheduled != null) {
+        final d = DateTime(p.dateScheduled!.year, p.dateScheduled!.month, p.dateScheduled!.day);
+        if (d.isBefore(today)) return false;
+      }
+      final a = autoByPiece[p.id];
+      return a == null || !a.enabled || a.status == 'DISABLED';
+    }).toList();
+    if (eligiblePieces.isEmpty) {
+      showInfo(context, 'Selected dates are either in the past or already automated.');
+      return;
+    }
+    final saved = await CalendarAiAutomationSheet.show(
+      context,
+      calendarId: c.id,
+      pieces: eligiblePieces,
+      overview: overview,
+    );
+    if (saved == true && mounted) {
+      setState(() {
+        _selectDatesMode = false;
+        _selectedPieceIds.clear();
+      });
+      ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('AI Auto Post enabled for ${eligiblePieces.length} item(s).')),
+      );
+    }
+  }
+
+  Future<void> _openSelectionManagerSheet(
+    ContentCalendar fullCal,
+    CalendarAutomationOverview? overview,
+  ) async {
+    final result = await BulkCalendarSelectionSheet.show(
+      context,
+      calendar: fullCal,
+      initialSelectedIds: _selectedPieceIds,
+      automationByPieceId: overview?.byPieceId ?? const {},
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _selectedPieceIds
+        ..clear()
+        ..addAll(result.selectedIds);
+    });
+    if (result.action == BulkSelectionAction.automate) {
+      await _openAiAutomationSheet(fullCal, overview, result.selectedIds);
+    } else if (result.action == BulkSelectionAction.delete) {
+      await _deleteSelectedPieces(fullCal, result.selectedIds);
+    }
+  }
+
+  void _toggleDayPieces(List<CalendarPiece> piecesOnDay) {
+    final ids = piecesOnDay.where((p) => p.id.isNotEmpty).map((p) => p.id).toList();
+    if (ids.isEmpty) return;
+    setState(() {
+      final anySelected = ids.any(_selectedPieceIds.contains);
+      if (anySelected) {
+        _selectedPieceIds.removeAll(ids);
+      } else {
+        _selectedPieceIds.addAll(ids);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(vaultFoldersProvider);
     ref.watch(vaultItemsProvider);
-    final postsAsync = ref.watch(projectPostsProvider(_query));
+
+    final calendarsAsync = ref.watch(calendarsProvider);
+    final summaryCal = _resolveActiveCalendar(calendarsAsync.valueOrNull ?? const <ContentCalendar>[]);
+    final detailAsync = summaryCal != null ? ref.watch(calendarDetailProvider(summaryCal.id)) : null;
+    final activeCalendar = detailAsync?.valueOrNull ?? summaryCal;
+    final autoOverview = activeCalendar != null
+        ? ref.watch(optimisticCalendarAutomationsProvider(activeCalendar.id)).valueOrNull
+        : null;
+    final automationByPieceId = autoOverview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
+
+    final activeMonthQuery = _queryFor(_month);
+    final prevMonthQuery = _queryFor(_monthForPage(_currentPage - 1));
+    final nextMonthQuery = _queryFor(_monthForPage(_currentPage + 1));
+    // Pre-warm adjacent months silently so horizontal swipe never pauses or flashes a spinner.
+    ref.watch(projectPostsProvider(prevMonthQuery));
+    ref.watch(projectPostsProvider(nextMonthQuery));
+    final postsAsync = ref.watch(projectPostsProvider(activeMonthQuery));
     final loadedPosts = postsAsync.valueOrNull ?? const <SocialPost>[];
     final inMonth = loadedPosts
         .where((p) => p.scheduledFor != null && p.scheduledFor!.year == _month.year && p.scheduledFor!.month == _month.month)
@@ -112,114 +322,250 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     final clashes = findCannibalization(inMonth);
     final upcoming = _mergeUpcoming(loadedPosts);
 
+    final activeAutomations = (autoOverview?.automations ?? const <VideoCalendarAutomation>[])
+        .where((a) => a.enabled && a.status != 'DISABLED')
+        .toList();
+    final postedAutoCount = activeAutomations.where((a) => a.isPosted).length;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionCard(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // 1. Unified Header: Icon + Content Calendar + subtitle + 3-dot menu (NO + button)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      margin: const EdgeInsets.only(top: 1),
+                      decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
+                      child: Icon(Icons.calendar_month_rounded, color: AppTheme.primary, size: 19),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Content Calendar',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                  color: AppTheme.textPrimary,
+                                ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            'Upcoming & planned content',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                          ),
+                          if (activeCalendar != null) ...[
+                            AuditMicroLine(
+                              showIcon: false,
+                              padding: const EdgeInsets.only(top: 3),
+                              fontSize: 10,
+                              text: [
+                                if (activeCalendar.totalPieces > 0) '${activeCalendar.totalPieces} pieces',
+                                ?buildAuditSummary(
+                                  createdAt: activeCalendar.createdAt,
+                                  updatedAt: activeCalendar.updatedAt,
+                                  createdVerb: 'Created',
+                                  updatedVerb: 'Updated',
+                                ),
+                              ].join(' · '),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      key: const Key('homeCalendar.menu'),
+                      color: AppTheme.surfaceElevated,
+                      icon: Icon(Icons.more_vert_rounded, color: AppTheme.textSecondary, size: 20),
+                      tooltip: 'Calendar options',
+                      onSelected: (v) async {
+                        if (v == 'generate') {
+                          context.push('/planner/new');
+                        } else if (v == 'extend' && activeCalendar != null) {
+                          context.push('/planner/new', extra: activeCalendar);
+                        } else if (v == 'overview' && activeCalendar != null && autoOverview != null) {
+                          await showCalendarAutomationOverviewSheet(context, activeCalendar, autoOverview);
+                        } else if (v == 'delete' && activeCalendar != null) {
+                          await _deleteCalendar(activeCalendar);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(value: 'generate', child: Text('Generate new calendar')),
+                        if (activeCalendar != null)
+                          const PopupMenuItem(value: 'extend', child: Text('Extend for next period')),
+                        if (activeCalendar != null && autoOverview != null)
+                          const PopupMenuItem(value: 'overview', child: Text('Automation overview')),
+                        if (activeCalendar != null)
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete calendar', style: TextStyle(color: AppTheme.error)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // 2. Compact AI Auto Post / Selection Strip (Zero page expansion)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: _buildAiAutoPostStrip(
+                  context,
+                  activeCalendar: activeCalendar,
+                  autoOverview: autoOverview,
+                  activeAutomationsCount: activeAutomations.length,
+                  postedAutoCount: postedAutoCount,
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // 3. Smooth Swipe Month Header + PageView Grid
               Row(
                 children: [
                   IconButton(
                     tooltip: 'Previous month',
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.chevron_left_rounded),
-                    onPressed: () => setState(() {
-                      _month = DateTime(_month.year, _month.month - 1);
-                      _selectedDay = null;
-                    }),
+                    onPressed: () => _animateByDelta(-1),
                   ),
                   Expanded(
-                    child: Text(
-                      DateFormat('MMMM yyyy').format(_month),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: Text(
+                        DateFormat('MMMM yyyy').format(_month),
+                        key: ValueKey('${_month.year}-${_month.month}'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                      ),
                     ),
                   ),
                   IconButton(
                     tooltip: 'Next month',
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.chevron_right_rounded),
-                    onPressed: () => setState(() {
-                      _month = DateTime(_month.year, _month.month + 1);
-                      _selectedDay = null;
-                    }),
+                    onPressed: () => _animateByDelta(1),
                   ),
                 ],
               ),
               if (postsAsync.isLoading && postsAsync.valueOrNull == null)
                 const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
-                  child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
-                )
-              else if (postsAsync.hasError && postsAsync.valueOrNull == null)
+                  padding: EdgeInsets.only(bottom: 4),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.all(Radius.circular(99)),
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
+                ),
+              if (postsAsync.hasError && postsAsync.valueOrNull == null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.only(bottom: 6),
                   child: ErrorView(
                     error: postsAsync.error!,
                     compact: true,
-                    onRetry: () => ref.invalidate(projectPostsProvider(_query)),
-                  ),
-                )
-              else ...[
-                if (loadedPosts.length >= 200)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: StatusChip(
-                      label: 'Showing first 200 posts',
-                      color: AppTheme.warning,
-                      icon: Icons.warning_rounded,
-                    ),
-                  ),
-                GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onHorizontalDragEnd: (details) {
-                    final vx = details.primaryVelocity ?? 0;
-                    if (vx.abs() < 220) return;
-                    setState(() {
-                      _month = vx > 0
-                          ? DateTime(_month.year, _month.month - 1)
-                          : DateTime(_month.year, _month.month + 1);
-                      _selectedDay = null;
-                    });
-                  },
-                  child: _HomeMonthGrid(
-                    month: _month,
-                    posts: inMonth,
-                    selected: _selectedDay,
-                    onSelect: (d) {
-                      setState(() => _selectedDay = d);
-                      _showDayContentBottomSheet(context, d, inMonth);
-                    },
+                    onRetry: () => ref.invalidate(projectPostsProvider(activeMonthQuery)),
                   ),
                 ),
-                for (final g in clashes)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppTheme.warning.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppTheme.warning.withValues(alpha: 0.5)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.warning_amber_rounded, color: AppTheme.warning, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '${g.length} posts within 15 minutes on ${fmtDateTime(g.first.scheduledFor)}: they will compete for reach.',
-                              style: const TextStyle(fontSize: 12),
-                            ),
+              if (loadedPosts.length >= 200)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: StatusChip(
+                    label: 'Showing first 200 posts',
+                    color: AppTheme.warning,
+                    icon: Icons.warning_rounded,
+                  ),
+                ),
+              _SwipeableMonthPager(
+                controller: _pageController,
+                initialPage: _initialPage,
+                currentMonth: _month,
+                monthForPage: _monthForPage,
+                onPageChanged: (page) {
+                  setState(() {
+                    _currentPage = page;
+                    _selectedDay = null;
+                  });
+                },
+                pageBuilder: (pageMonth) {
+                  final mPosts = ref.watch(projectPostsProvider(_queryFor(pageMonth))).valueOrNull ??
+                      (pageMonth.year == _month.year && pageMonth.month == _month.month
+                          ? loadedPosts
+                          : const <SocialPost>[]);
+                  final filteredPosts = mPosts
+                      .where((p) =>
+                          p.scheduledFor != null &&
+                          p.scheduledFor!.year == pageMonth.year &&
+                          p.scheduledFor!.month == pageMonth.month)
+                      .toList();
+                  return _SplitHomeMonthGrid(
+                    month: pageMonth,
+                    posts: filteredPosts,
+                    calendarPieces: activeCalendar?.pieces ?? const <CalendarPiece>[],
+                    automationByPieceId: automationByPieceId,
+                    selectedDay: _selectedDay,
+                    selectDatesMode: _selectDatesMode,
+                    selectedPieceIds: _selectedPieceIds,
+                    onTapDay: (date, dayPieces) {
+                      if (_selectDatesMode) {
+                        if (dayPieces.isEmpty) {
+                          showInfo(context, 'No planned calendar items on ${fmtDate(date)}');
+                        } else {
+                          _toggleDayPieces(dayPieces);
+                        }
+                        return;
+                      }
+                      setState(() => _selectedDay = date);
+                      _openUnifiedDaySheet(
+                        context,
+                        day: date,
+                        inMonthPosts: filteredPosts,
+                        activeCalendar: activeCalendar,
+                      );
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              _buildLegendStrip(context),
+              for (final g in clashes)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warning.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppTheme.warning.withValues(alpha: 0.5)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: AppTheme.warning, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${g.length} posts within 15 minutes on ${fmtDateTime(g.first.scheduledFor)}: they will compete for reach.',
+                            style: const TextStyle(fontSize: 12),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
-              ],
+                ),
             ],
           ),
         ),
@@ -261,23 +607,265 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     );
   }
 
-  VaultItem? _findLinkedVaultItem(SocialPost post, List<VaultItem> vaultItems) {
-    if (post.calendarPieceId != null && post.calendarPieceId!.isNotEmpty) {
-      final byPiece = vaultItems.where((it) => it.pieceId == post.calendarPieceId).firstOrNull;
-      if (byPiece != null) return byPiece;
+  Widget _buildAiAutoPostStrip(
+    BuildContext context, {
+    required ContentCalendar? activeCalendar,
+    required CalendarAutomationOverview? autoOverview,
+    required int activeAutomationsCount,
+    required int postedAutoCount,
+  }) {
+    if (activeCalendar == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.auto_awesome_rounded, size: 17, color: kCalendarAiBlue),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Generate an AI Content Calendar to auto-plan scripts & posts.',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () => context.push('/planner/new'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+              ),
+              child: const Text('Generate', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      );
     }
-    final media = <String>[
-      if (post.finalVideoUrl != null) post.finalVideoUrl!,
-      ...post.rawMediaUrls,
-      ...post.mediaUrls,
-    ];
-    for (final raw in media) {
-      final seg = raw.split('/').last.split('?').first;
-      if (seg.isEmpty) continue;
-      final match = vaultItems.where((it) => (it.localPath?.endsWith(seg) ?? false) || it.name == seg).firstOrNull;
-      if (match != null) return match;
+
+    if (activeCalendar.pieces.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.auto_awesome_rounded, size: 17, color: kCalendarAiBlue),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'No planned items yet — tap any date to add.',
+                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+              ),
+            ),
+          ],
+        ),
+      );
     }
-    return null;
+
+    if (_selectDatesMode) {
+      final selectedCount = activeCalendar.pieces.where((p) => _selectedPieceIds.contains(p.id)).length;
+      return Container(
+        key: const Key('homeCalendar.selectionBar'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: kCalendarAiBlue.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: kCalendarAiBlue.withValues(alpha: 0.4)),
+        ),
+        child: Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              selectedCount == 0
+                  ? 'Tap dates on calendar'
+                  : '$selectedCount selected',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+            ),
+            TextButton(
+              key: const Key('homeCalendar.selectAllBtn'),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              ),
+              onPressed: () {
+                setState(() {
+                  _selectedPieceIds
+                    ..clear()
+                    ..addAll(activeCalendar.pieces.where((p) => p.id.isNotEmpty).map((p) => p.id));
+                });
+                _openSelectionManagerSheet(activeCalendar, autoOverview);
+              },
+              child: const Text('Select All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+            ),
+            if (selectedCount > 0)
+              FilledButton(
+                key: const Key('homeCalendar.manageSelectionBtn'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: kCalendarAiBlue,
+                  foregroundColor: Colors.white,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                onPressed: () => _openSelectionManagerSheet(activeCalendar, autoOverview),
+                child: Text('Actions ($selectedCount)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+              ),
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              ),
+              onPressed: () => setState(() {
+                _selectDatesMode = false;
+                _selectedPieceIds.clear();
+              }),
+              child: const Text('Done', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: kCalendarAiBlue.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.auto_awesome_rounded, color: kCalendarAiBlue, size: 15),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'AI Auto Post',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                    ),
+                    Text(
+                      activeAutomationsCount == 0
+                          ? 'Pick dates to automate creation & publishing'
+                          : '$activeAutomationsCount automated · $postedAutoCount posted',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (activeAutomationsCount > 0 && autoOverview != null)
+                OutlinedButton.icon(
+                  key: const Key('homeCalendar.overviewBtn'),
+                  onPressed: () => showCalendarAutomationOverviewSheet(context, activeCalendar, autoOverview),
+                  icon: const Icon(Icons.insights_rounded, size: 14),
+                  label: const Text('Overview', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                ),
+              ElevatedButton.icon(
+                key: const Key('homeCalendar.selectDatesBtn'),
+                onPressed: () => setState(() => _selectDatesMode = true),
+                icon: const Icon(Icons.date_range_rounded, size: 14),
+                label: const Text('Select Dates', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.white,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegendStrip(BuildContext context) {
+    final isLight = AppTheme.isLightOf(context);
+    Widget dotLegend(Color color, String label) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: color == kCalendarTextWhite && isLight
+                    ? Border.all(color: const Color(0xFF52525B), width: 0.8)
+                    : null,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
+          ],
+        );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          dotLegend(kCalendarTextWhite, 'Text'),
+          dotLegend(kCalendarCarouselGreen, 'Carousel'),
+          dotLegend(kCalendarVideoRed, 'Video'),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.auto_awesome_rounded, size: 11, color: kCalendarAiBlue),
+              const SizedBox(width: 3),
+              Text('AI Auto', style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
+            ],
+          ),
+          Text(
+            'Top lines: Scheduled · Bottom dots: Calendar',
+            style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+          ),
+        ],
+      ),
+    );
   }
 
   void _navigateToPostLocation(BuildContext context, String postId) {
@@ -296,12 +884,13 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     context.push('/planner/script?calendarId=$calendarId&pieceId=$pieceId');
   }
 
-  Future<void> _showDayContentBottomSheet(
-    BuildContext outerContext,
-    DateTime day,
-    List<SocialPost> inMonth,
-  ) async {
-    final dayPosts = inMonth.where((p) => DateUtils.isSameDay(p.scheduledFor, day)).toList()
+  Future<void> _openUnifiedDaySheet(
+    BuildContext outerContext, {
+    required DateTime day,
+    required List<SocialPost> inMonthPosts,
+    required ContentCalendar? activeCalendar,
+  }) async {
+    final dayPosts = inMonthPosts.where((p) => DateUtils.isSameDay(p.scheduledFor, day)).toList()
       ..sort((a, b) => (a.scheduledFor ?? day).compareTo(b.scheduledFor ?? day));
     final allFolders = ref.read(vaultFoldersProvider).valueOrNull ??
         await ref.read(vaultFoldersProvider.future).catchError((_) => <VaultFolder>[]);
@@ -320,181 +909,101 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
     }).toList();
 
     final loadedCalendars = ref.read(calendarsProvider).valueOrNull ?? const <ContentCalendar>[];
+    final seenPieceIds = <String>{};
     final dayPieces = <CalendarPiece>[];
-    for (final cal in loadedCalendars) {
-      if (cal.projectId != widget.projectId || cal.status == CalendarStatus.failed) continue;
+    final sourceCalendars = <ContentCalendar>[
+      ?activeCalendar,
+      ...loadedCalendars.where((c) => c.projectId == widget.projectId && c.status != CalendarStatus.failed),
+    ];
+    for (final cal in sourceCalendars) {
       for (final piece in cal.pieces) {
-        if (pieceIdsOnDay.contains(piece.id)) continue;
+        if (seenPieceIds.contains(piece.id)) continue;
         final pieceDate = piece.dateScheduled;
         if (pieceDate != null && DateUtils.isSameDay(pieceDate, day)) {
+          seenPieceIds.add(piece.id);
           dayPieces.add(piece);
         }
       }
     }
-
-    final totalCount = dayPosts.length + dayVaultItems.length + dayPieces.length;
 
     await showModalBottomSheet<void>(
       context: outerContext,
       useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetCtx) {
-        return Container(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetCtx).size.height * 0.78),
-          decoration: AppDecorations.sheet(),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const AppSheetGrabHandle(),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.28)),
-                        ),
-                        child: Icon(Icons.event_note_rounded, color: AppTheme.accent, size: 19),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              DateFormat('EEE, d MMM yyyy').format(day),
-                              style: AppTextStyles.sheetTitle(AppTheme.textPrimary).copyWith(fontSize: 16),
-                            ),
-                            Text(
-                              totalCount == 0
-                                  ? 'No content scheduled'
-                                  : '$totalCount item${totalCount == 1 ? '' : 's'}',
-                              style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                            ),
-                          ],
-                        ),
-                      ),
-                      TextButton.icon(
-                        key: const Key('calendarDaySheet.addPost'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppTheme.accent,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(sheetCtx);
-                          final at = DateTime(day.year, day.month, day.day, 10);
-                          outerContext.push(
-                            '/posts/new?projectId=${widget.projectId}&date=${Uri.encodeQueryComponent(at.toIso8601String())}',
-                          );
-                        },
-                        icon: const Icon(Icons.add_rounded, size: 17),
-                        label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Divider(color: AppTheme.borderSubtle, height: 1),
-                  const SizedBox(height: 10),
-                  if (totalCount == 0)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 22),
-                      child: Column(
-                        children: [
-                          Icon(Icons.calendar_today_outlined, size: 28, color: AppTheme.textMuted),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Nothing planned for this date.',
-                            style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-                          ),
-                          const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.pop(sheetCtx);
-                              final at = DateTime(day.year, day.month, day.day, 10);
-                              outerContext.push(
-                                '/posts/new?projectId=${widget.projectId}&date=${Uri.encodeQueryComponent(at.toIso8601String())}',
-                              );
-                            },
-                            icon: const Icon(Icons.add_rounded, size: 16),
-                            label: const Text('Schedule Post'),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: ListView(
-                        shrinkWrap: true,
-                        children: [
-                          if (dayPosts.isNotEmpty) ...[
-                            _SheetGroupLabel('Posts (${dayPosts.length})'),
-                            const SizedBox(height: 6),
-                            for (final post in dayPosts)
-                              _DayPostRow(
-                                post: post,
-                                linkedLibraryItem: _findLinkedVaultItem(post, allVaultItems),
-                                onOpenPost: () {
-                                  Navigator.pop(sheetCtx);
-                                  _navigateToPostLocation(outerContext, post.id);
-                                },
-                                onDeletePost: post.status == PostStatus.publishing
-                                    ? null
-                                    : () async {
-                                        Navigator.pop(sheetCtx);
-                                        await _confirmAndDeletePost(outerContext, post);
-                                      },
-                                onOpenLibrary: (item) {
-                                  Navigator.pop(sheetCtx);
-                                  _navigateToLibraryItem(outerContext, item);
-                                },
-                                onOpenCalendar: (calId, pieceId) {
-                                  Navigator.pop(sheetCtx);
-                                  _navigateToCalendarPiece(outerContext, calId, pieceId);
-                                },
-                              ),
-                          ],
-                          if (dayPieces.isNotEmpty) ...[
-                            if (dayPosts.isNotEmpty) const SizedBox(height: 10),
-                            _SheetGroupLabel('Content Plan (${dayPieces.length})'),
-                            const SizedBox(height: 6),
-                            for (final piece in dayPieces)
-                              _DayCalendarPieceRow(
-                                piece: piece,
-                                onTap: () {
-                                  Navigator.pop(sheetCtx);
-                                  _navigateToCalendarPiece(outerContext, piece.calendarId, piece.id);
-                                },
-                              ),
-                          ],
-                          if (dayVaultItems.isNotEmpty) ...[
-                            if (dayPosts.isNotEmpty || dayPieces.isNotEmpty) const SizedBox(height: 10),
-                            _SheetGroupLabel('Library (${dayVaultItems.length})'),
-                            const SizedBox(height: 6),
-                            for (final item in dayVaultItems)
-                              _DayVaultItemRow(
-                                item: item,
-                                folderName: item.folderId != null ? folderNames[item.folderId] : null,
-                                onTap: () {
-                                  Navigator.pop(sheetCtx);
-                                  _navigateToLibraryItem(outerContext, item);
-                                },
-                              ),
-                          ],
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
+      builder: (_) => UnifiedDayContentSheet(
+        outerContext: outerContext,
+        projectId: widget.projectId,
+        day: day,
+        dayPosts: dayPosts,
+        dayPieces: dayPieces,
+        dayVaultItems: dayVaultItems,
+        folderNames: folderNames,
+        allVaultItems: allVaultItems,
+        activeCalendar: activeCalendar,
+        onSchedulePost: () {
+          final at = DateTime(day.year, day.month, day.day, 10);
+          outerContext.push(
+            '/posts/new?projectId=${widget.projectId}&date=${Uri.encodeQueryComponent(at.toIso8601String())}',
+          );
+        },
+        onOpenPost: (postId) => _navigateToPostLocation(outerContext, postId),
+        onDeletePost: (post) => _confirmAndDeletePost(outerContext, post),
+        onOpenLibraryItem: (item) => _navigateToLibraryItem(outerContext, item),
+        onOpenCalendarPieceScript: (calId, pieceId) => _navigateToCalendarPiece(outerContext, calId, pieceId),
+        onCreate2dForPiece: (cal, piece) => openCalendarPieceIn2dStudio(outerContext, ref, cal, piece),
+      ),
+    );
+  }
+}
+
+class _SwipeableMonthPager extends StatelessWidget {
+  const _SwipeableMonthPager({
+    required this.controller,
+    required this.initialPage,
+    required this.currentMonth,
+    required this.monthForPage,
+    required this.onPageChanged,
+    required this.pageBuilder,
+  });
+
+  final PageController controller;
+  final int initialPage;
+  final DateTime currentMonth;
+  final DateTime Function(int page) monthForPage;
+  final ValueChanged<int> onPageChanged;
+  final Widget Function(DateTime month) pageBuilder;
+
+  static const double _cellAspectRatio = 0.68;
+  static const double _gridSpacing = 3;
+
+  int _rowsForMonth(DateTime m) {
+    final first = DateTime(m.year, m.month);
+    final lead = first.weekday % 7; // Sunday first
+    final days = DateUtils.getDaysInMonth(m.year, m.month);
+    return ((lead + days) / 7).ceil();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
+        final cellW = ((maxW - (_gridSpacing * 6)) / 7).clamp(24.0, 90.0);
+        final cellH = cellW / _cellAspectRatio;
+        final rows = _rowsForMonth(currentMonth);
+        // Weekday header (~16) + gap (4) + grid height (rows * cellH + (rows - 1) * spacing + 4)
+        final pagerHeight = 20.0 + (rows * cellH) + ((rows - 1) * _gridSpacing) + 6.0;
+
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          height: pagerHeight,
+          child: PageView.builder(
+            key: const Key('homeCalendar.monthPager'),
+            controller: controller,
+            onPageChanged: onPageChanged,
+            itemBuilder: (_, page) => pageBuilder(monthForPage(page)),
           ),
         );
       },
@@ -502,325 +1011,29 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
   }
 }
 
-class _SheetGroupLabel extends StatelessWidget {
-  const _SheetGroupLabel(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text.toUpperCase(),
-      style: AppTextStyles.sectionLabel(AppTheme.textMuted),
-    );
-  }
-}
-
-class _DayPostRow extends StatelessWidget {
-  const _DayPostRow({
-    required this.post,
-    required this.onOpenPost,
-    this.onDeletePost,
-    this.linkedLibraryItem,
-    this.onOpenLibrary,
-    this.onOpenCalendar,
-  });
-
-  final SocialPost post;
-  final VaultItem? linkedLibraryItem;
-  final VoidCallback onOpenPost;
-  final VoidCallback? onDeletePost;
-  final void Function(VaultItem item)? onOpenLibrary;
-  final void Function(String calendarId, String pieceId)? onOpenCalendar;
-
-  @override
-  Widget build(BuildContext context) {
-    final timeStr = post.scheduledFor != null ? DateFormat('HH:mm').format(post.scheduledFor!.toLocal()) : '';
-    final hasCal = (post.calendarId?.isNotEmpty ?? false) && (post.calendarPieceId?.isNotEmpty ?? false);
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onOpenPost,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 3,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: post.status.color,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            post.displayTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                          ),
-                          const SizedBox(height: 3),
-                          Row(
-                            children: [
-                              for (final p in post.platforms.take(3))
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 4),
-                                  child: Icon(p.icon, size: 13, color: p.color),
-                                ),
-                              Flexible(
-                                child: Text(
-                                  '${post.status.label}${timeStr.isNotEmpty ? ' · $timeStr' : ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (onDeletePost != null)
-                      IconButton(
-                        tooltip: 'Delete post',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                        icon: Icon(Icons.delete_outline_rounded, size: 17, color: AppTheme.textMuted),
-                        onPressed: onDeletePost,
-                      ),
-                    Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
-                  ],
-                ),
-                if (linkedLibraryItem != null || hasCal) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      if (linkedLibraryItem != null && onOpenLibrary != null)
-                        _LocationJumpPill(
-                          icon: Icons.folder_outlined,
-                          label: 'Open in Library',
-                          onTap: () => onOpenLibrary!(linkedLibraryItem!),
-                        ),
-                      if (hasCal && onOpenCalendar != null)
-                        _LocationJumpPill(
-                          icon: Icons.calendar_today_outlined,
-                          label: 'Calendar Script',
-                          onTap: () => onOpenCalendar!(post.calendarId!, post.calendarPieceId!),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DayCalendarPieceRow extends StatelessWidget {
-  const _DayCalendarPieceRow({required this.piece, required this.onTap});
-  final CalendarPiece piece;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final formatLabel = piece.contentType.isNotEmpty ? piece.contentType : 'Content';
-    final title = piece.headline.trim().isNotEmpty ? piece.headline.trim() : formatLabel;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: AppDecorations.iconBadge(AppTheme.accent, radius: 9),
-                  child: Icon(Icons.calendar_month_outlined, color: AppTheme.accent, size: 18),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$formatLabel · ${piece.status.label}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DayVaultItemRow extends StatelessWidget {
-  const _DayVaultItemRow({required this.item, this.folderName, required this.onTap});
-  final VaultItem item;
-  final String? folderName;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final (icon, color, kind) = switch (item.type) {
-      VaultItemType.video => (Icons.videocam_outlined, AppTheme.success, 'Video'),
-      VaultItemType.audio => (Icons.audiotrack_outlined, AppTheme.accent, 'Audio'),
-      VaultItemType.image => (Icons.image_outlined, AppTheme.primary, 'Image'),
-      VaultItemType.document => (Icons.article_outlined, AppTheme.textSecondary, 'Doc'),
-      VaultItemType.note => (
-          Icons.description_outlined,
-          item.noteCategory.color,
-          item.noteCategory.label,
-        ),
-    };
-    final location = folderName != null ? 'Library · $folderName' : 'Library';
-    final timeStr = DateFormat('HH:mm').format(item.updatedAt.toLocal());
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: AppDecorations.iconBadge(color, radius: 9),
-                  child: Icon(icon, color: color, size: 18),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$kind · $location · $timeStr',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LocationJumpPill extends StatelessWidget {
-  const _LocationJumpPill({required this.icon, required this.label, required this.onTap});
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: AppTheme.surfaceElevated,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 12, color: AppTheme.accent),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HomeMonthGrid extends StatelessWidget {
-  const _HomeMonthGrid({
+class _SplitHomeMonthGrid extends StatelessWidget {
+  const _SplitHomeMonthGrid({
     required this.month,
     required this.posts,
-    required this.selected,
-    required this.onSelect,
+    required this.calendarPieces,
+    required this.automationByPieceId,
+    required this.selectedDay,
+    required this.selectDatesMode,
+    required this.selectedPieceIds,
+    required this.onTapDay,
   });
 
   final DateTime month;
   final List<SocialPost> posts;
-  final DateTime? selected;
-  final ValueChanged<DateTime> onSelect;
+  final List<CalendarPiece> calendarPieces;
+  final Map<String, VideoCalendarAutomation> automationByPieceId;
+  final DateTime? selectedDay;
+  final bool selectDatesMode;
+  final Set<String> selectedPieceIds;
+  final void Function(DateTime date, List<CalendarPiece> dayPieces) onTapDay;
+
+  static const double _cellAspectRatio = 0.68;
+  static const double _gridSpacing = 3;
 
   @override
   Widget build(BuildContext context) {
@@ -828,91 +1041,232 @@ class _HomeMonthGrid extends StatelessWidget {
     final lead = first.weekday % 7; // Sunday first
     final days = DateUtils.getDaysInMonth(month.year, month.month);
     final cells = ((lead + days) / 7).ceil() * 7;
-    final today = DateTime.now();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final isLight = AppTheme.isLightOf(context);
+    const todayGold = Color(0xFFF59E0B);
 
     return Column(
       children: [
         Row(
           children: [
-            for (final w in ['S', 'M', 'T', 'W', 'T', 'F', 'S'])
+            for (final w in const ['S', 'M', 'T', 'W', 'T', 'F', 'S'])
               Expanded(
-                child: Center(
-                  child: Text(w, style: Theme.of(context).textTheme.labelSmall),
+                child: SizedBox(
+                  height: 16,
+                  child: Center(
+                    child: Text(w, style: Theme.of(context).textTheme.labelSmall),
+                  ),
                 ),
               ),
           ],
         ),
         const SizedBox(height: 4),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: cells,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 7,
-            childAspectRatio: 0.9,
-          ),
-          itemBuilder: (_, i) {
-            final dayNum = i - lead + 1;
-            if (dayNum < 1 || dayNum > days) return const SizedBox.shrink();
-            final date = DateTime(month.year, month.month, dayNum);
-            final dayPosts = posts.where((p) => DateUtils.isSameDay(p.scheduledFor, date)).toList();
-            final isSel = DateUtils.isSameDay(selected, date);
-            final isToday = DateUtils.isSameDay(today, date);
-            const todayGold = Color(0xFFF59E0B);
-            return InkWell(
-              key: Key('calendarDay.$dayNum'),
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => onSelect(date),
-              child: Container(
-                margin: const EdgeInsets.all(1.5),
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: isSel
-                      ? AppTheme.primary.withValues(alpha: 0.2)
-                      : isToday
-                          ? todayGold.withValues(alpha: 0.14)
-                          : AppTheme.background.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isToday ? todayGold : AppTheme.border,
-                    width: isToday ? 1.5 : 1,
+        Expanded(
+          child: GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            itemCount: cells,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              crossAxisSpacing: _gridSpacing,
+              mainAxisSpacing: _gridSpacing,
+              childAspectRatio: _cellAspectRatio,
+            ),
+            itemBuilder: (_, i) {
+              final dayNum = i - lead + 1;
+              if (dayNum < 1 || dayNum > days) return const SizedBox.shrink();
+              final date = DateTime(month.year, month.month, dayNum);
+              final dayPosts = posts.where((p) => DateUtils.isSameDay(p.scheduledFor, date)).toList();
+              final dayPieces = calendarPieces
+                  .where((p) => p.dateScheduled != null && DateUtils.isSameDay(p.dateScheduled, date))
+                  .toList();
+
+              final dayAutomations = dayPieces
+                  .map((p) => automationByPieceId[p.id])
+                  .whereType<VideoCalendarAutomation>()
+                  .where((a) => a.enabled && a.status != 'DISABLED')
+                  .toList();
+              final hasFailedAuto = dayAutomations.any((a) => a.isFailed);
+              final hasAi = !hasFailedAuto && dayAutomations.isNotEmpty && !date.isBefore(today);
+              final allAutomated = dayPieces.isNotEmpty &&
+                  dayPieces.every((p) {
+                    final a = automationByPieceId[p.id];
+                    return a != null && a.enabled && a.status != 'DISABLED';
+                  });
+
+              final isSel = DateUtils.isSameDay(selectedDay, date);
+              final isMultiSel = selectDatesMode &&
+                  dayPieces.isNotEmpty &&
+                  dayPieces.any((p) => selectedPieceIds.contains(p.id));
+              final isToday = DateUtils.isSameDay(today, date);
+
+              return InkWell(
+                key: Key('calendarDay.$dayNum'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => onTapDay(date, dayPieces),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 3),
+                  decoration: BoxDecoration(
+                    color: isMultiSel
+                        ? kCalendarAiBlue.withValues(alpha: 0.24)
+                        : hasFailedAuto
+                            ? AppTheme.error.withValues(alpha: 0.14)
+                            : isSel
+                                ? AppTheme.primary.withValues(alpha: 0.20)
+                                : isToday
+                                    ? todayGold.withValues(alpha: 0.14)
+                                    : AppTheme.background.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isMultiSel
+                          ? kCalendarAiBlue
+                          : hasFailedAuto
+                              ? AppTheme.error.withValues(alpha: 0.8)
+                              : isToday
+                                  ? todayGold
+                                  : isSel
+                                      ? AppTheme.primary
+                                      : hasAi
+                                          ? kCalendarAiBlue.withValues(alpha: 0.55)
+                                          : AppTheme.border,
+                      width: (isMultiSel || hasFailedAuto || isToday || isSel || hasAi) ? 1.4 : 0.9,
+                    ),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          '$dayNum',
-                          style: TextStyle(fontSize: 10.5, fontWeight: isToday ? FontWeight.w800 : FontWeight.w500),
-                        ),
-                        if (dayPosts.length > 2) ...[
-                          const Spacer(),
-                          Flexible(
-                            child: Text(
-                              '+${dayPosts.length - 2}',
-                              overflow: TextOverflow.clip,
-                              style: TextStyle(fontSize: 8.5, color: AppTheme.textSecondary),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Day number + optional AI Sparkle / Failure / Checkmark
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '$dayNum',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    height: 1.0,
+                                    fontWeight: (isToday || hasFailedAuto || dayPieces.isNotEmpty || dayPosts.isNotEmpty)
+                                        ? FontWeight.w800
+                                        : FontWeight.w500,
+                                    color: hasFailedAuto
+                                        ? AppTheme.error
+                                        : isToday
+                                            ? todayGold
+                                            : AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
+                          if (isMultiSel)
+                            const Icon(Icons.check_circle_rounded, size: 9.5, color: kCalendarAiBlue)
+                          else if (hasFailedAuto)
+                            Icon(Icons.error_outline_rounded, size: 9.5, color: AppTheme.error)
+                          else if (selectDatesMode && allAutomated && !date.isBefore(today))
+                            Icon(Icons.lock_outline_rounded, size: 9, color: AppTheme.textMuted)
+                          else if (hasAi)
+                            const Icon(Icons.auto_awesome_rounded, size: 9.5, color: kCalendarAiBlue),
                         ],
-                      ],
-                    ),
-                    for (final p in dayPosts.take(2))
-                      Container(
-                        margin: const EdgeInsets.only(top: 2),
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: p.status.color,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
                       ),
-                  ],
+                      const SizedBox(height: 2),
+                      // Top half: Scheduled Posts as format-colored LINES
+                      Expanded(
+                        child: dayPosts.isEmpty
+                            ? const SizedBox.shrink()
+                            : LayoutBuilder(
+                                builder: (_, halfBox) => SizedBox(
+                                  width: halfBox.maxWidth,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.center,
+                                    child: SizedBox(
+                                      width: halfBox.maxWidth,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          for (final p in dayPosts.take(2))
+                                            () {
+                                              final lineColor = scheduledPostFormatColor(p);
+                                              return Container(
+                                                margin: const EdgeInsets.only(bottom: 1.5),
+                                                height: 3,
+                                                decoration: BoxDecoration(
+                                                  color: lineColor,
+                                                  borderRadius: BorderRadius.circular(99),
+                                                  border: lineColor == kCalendarTextWhite && isLight
+                                                      ? Border.all(color: const Color(0xFF52525B), width: 0.4)
+                                                      : null,
+                                                ),
+                                              );
+                                            }(),
+                                          if (dayPosts.length > 2)
+                                            Text(
+                                              '+${dayPosts.length - 2}',
+                                              textAlign: TextAlign.right,
+                                              style: TextStyle(fontSize: 7.5, height: 1.0, color: AppTheme.textMuted),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                      // Subtle divider between Scheduled Posts (top) & Content Calendar (bottom)
+                      Divider(
+                        height: 2,
+                        thickness: 0.6,
+                        color: AppTheme.borderSubtle.withValues(alpha: 0.65),
+                      ),
+                      // Bottom half: Content Calendar items as format-colored DOTS
+                      Expanded(
+                        child: dayPieces.isEmpty
+                            ? const SizedBox.shrink()
+                            : FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.center,
+                                child: Wrap(
+                                  alignment: WrapAlignment.center,
+                                  runAlignment: WrapAlignment.center,
+                                  spacing: 2,
+                                  runSpacing: 2,
+                                  children: [
+                                    for (final piece in dayPieces.take(3))
+                                      () {
+                                        final dotColor = calendarPieceFormatColor(piece);
+                                        return Container(
+                                          width: 5.5,
+                                          height: 5.5,
+                                          decoration: BoxDecoration(
+                                            color: dotColor,
+                                            shape: BoxShape.circle,
+                                            border: dotColor == kCalendarTextWhite && isLight
+                                                ? Border.all(color: const Color(0xFF52525B), width: 0.5)
+                                                : null,
+                                          ),
+                                        );
+                                      }(),
+                                    if (dayPieces.length > 3)
+                                      Text(
+                                        '+${dayPieces.length - 3}',
+                                        style: TextStyle(fontSize: 7.5, height: 1.0, color: AppTheme.textMuted),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ],
     );

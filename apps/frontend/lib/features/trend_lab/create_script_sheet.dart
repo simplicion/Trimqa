@@ -32,7 +32,8 @@ void showCreateScriptSheet(
   required String projectId,
   required String reportId,
   required TrendCluster cluster,
-  bool openScriptInBottomSheet = false,
+  String? initialFormat,
+  bool openScriptInBottomSheet = true,
 }) {
   showModalBottomSheet(
     context: context,
@@ -46,6 +47,7 @@ void showCreateScriptSheet(
         projectId: projectId,
         reportId: reportId,
         cluster: cluster,
+        initialFormat: initialFormat,
         openScriptInBottomSheet: openScriptInBottomSheet,
       ),
     ),
@@ -58,11 +60,13 @@ class CreateScriptSheet extends ConsumerStatefulWidget {
     required this.projectId,
     required this.reportId,
     required this.cluster,
-    this.openScriptInBottomSheet = false,
+    this.initialFormat,
+    this.openScriptInBottomSheet = true,
   });
   final String projectId;
   final String reportId;
   final TrendCluster cluster;
+  final String? initialFormat;
   final bool openScriptInBottomSheet;
 
   @override
@@ -72,13 +76,26 @@ class CreateScriptSheet extends ConsumerStatefulWidget {
 class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
   late String? _angleId = widget.cluster.angles.firstOrNull?.id;
   late final Set<String> _platforms = _defaultPlatforms();
-  late String _format = _formatFromAngle(); // short_video | long_video | carousel | text
+  late String _format = widget.initialFormat ?? _formatFromAngle(); // short_video | long_video | carousel | text
   int _duration = 45;
   String? _mood;
   final _notes = TextEditingController();
   bool _busy = false;
 
   String get _apiFormat => (_format == 'short_video' || _format == 'long_video') ? 'video' : _format;
+
+  String get _sheetHeading => switch (_format) {
+        'carousel' => 'Create Carousel',
+        'text' => 'Create Text Post',
+        'long_video' => 'Create Long Video Script',
+        _ => 'Create Video Script',
+      };
+
+  String get _createButtonLabel => switch (_format) {
+        'carousel' => 'Generate carousel',
+        'text' => 'Generate text post',
+        _ => 'Generate script',
+      };
 
   Set<String> _defaultPlatforms() {
     final project = ref.read(activeProjectProvider).valueOrNull;
@@ -129,18 +146,18 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
 
       if (!mounted) return;
       final router = GoRouter.of(context);
-      final hostCtx = Navigator.of(context, rootNavigator: true).context;
+      final rootNav = Navigator.of(context, rootNavigator: true);
       Navigator.of(context).pop();
       if (widget.openScriptInBottomSheet) {
-        if (!hostCtx.mounted) return;
+        if (!rootNav.mounted) return;
         showModalBottomSheet<void>(
-          context: hostCtx,
+          context: rootNav.context,
           useRootNavigator: true,
           isScrollControlled: true,
           backgroundColor: AppTheme.surfaceElevated,
           shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
           builder: (ctx) => SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.94,
+            height: MediaQuery.of(ctx).size.height * 0.92,
             child: ClipRRect(
               borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
               child: TrendScriptScreen(
@@ -168,9 +185,9 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)))),
-          const SizedBox(height: 16),
-          Text('Create a script', style: Theme.of(context).textTheme.titleLarge),
+          const Center(child: AppSheetGrabHandle()),
+          const SizedBox(height: 14),
+          Text(_sheetHeading, style: Theme.of(context).textTheme.titleLarge),
           Text(widget.cluster.title, style: TextStyle(color: AppTheme.textSecondary)),
           const SizedBox(height: 16),
           Text('Angle', style: label),
@@ -266,7 +283,7 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
           FilledButton.icon(
             onPressed: _busy || _angleId == null ? null : _create,
             icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.auto_awesome_rounded),
-            label: Text(_busy ? 'Starting…' : 'Create script'),
+            label: Text(_busy ? 'Starting…' : _createButtonLabel),
           ),
         ]),
       ),

@@ -69,6 +69,32 @@ class ApiClient {
   }
 
   Future<_RefreshOutcome>? _refreshing;
+  final Map<String, Future<Map<String, dynamic>>> _inFlightMutations = {};
+  int _mutationSeq = 0;
+
+  String _nextIdempotencyKey() {
+    _mutationSeq += 1;
+    return 'm_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}_$_mutationSeq';
+  }
+
+  static String _canonicalizeValue(Object? value) {
+    if (value == null) return 'null';
+    if (value is Map) {
+      final keys = value.keys.map((k) => k.toString()).toList()..sort();
+      return '{${keys.map((k) => '${jsonEncode(k)}:${_canonicalizeValue(value[k])}').join(',')}}';
+    }
+    if (value is List) {
+      return '[${value.map(_canonicalizeValue).join(',')}]';
+    }
+    if (value is num || value is bool || value is String) {
+      return jsonEncode(value);
+    }
+    return jsonEncode(value.toString());
+  }
+
+  String _mutationFlightKey(String method, String path, Object? body, Map<String, dynamic>? query) {
+    return '$method|$path|${_canonicalizeValue(query)}|${_canonicalizeValue(body)}';
+  }
 
   TokenStore get tokens => _tokens;
 
@@ -225,6 +251,69 @@ class ApiClient {
           cancelToken: cancelToken);
 
   Future<Map<String, dynamic>> _send(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+    Duration? timeout,
+    bool auth = true,
+    bool device = false,
+    String? idempotencyKey,
+    CancelToken? cancelToken,
+    ProgressCallback? onSendProgress,
+  }) async {
+    final upperMethod = method.toUpperCase();
+    final isMutating = upperMethod == 'POST' ||
+        upperMethod == 'PUT' ||
+        upperMethod == 'PATCH' ||
+        upperMethod == 'DELETE';
+    final canDedupeInFlight = isMutating && body is! FormData && cancelToken == null;
+    if (canDedupeInFlight) {
+      final flightKey = _mutationFlightKey(upperMethod, path, body, query);
+      final existing = _inFlightMutations[flightKey];
+      if (existing != null) {
+        return existing;
+      }
+      final effectiveIdemKey = (idempotencyKey != null && idempotencyKey.trim().isNotEmpty)
+          ? idempotencyKey.trim()
+          : _nextIdempotencyKey();
+      final future = _executeSend(
+        upperMethod,
+        path,
+        body: body,
+        query: query,
+        timeout: timeout,
+        auth: auth,
+        device: device,
+        idempotencyKey: effectiveIdemKey,
+        cancelToken: cancelToken,
+        onSendProgress: onSendProgress,
+      );
+      _inFlightMutations[flightKey] = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_inFlightMutations[flightKey], future)) {
+          _inFlightMutations.remove(flightKey);
+        }
+      }
+    }
+
+    return _executeSend(
+      upperMethod,
+      path,
+      body: body,
+      query: query,
+      timeout: timeout,
+      auth: auth,
+      device: device,
+      idempotencyKey: idempotencyKey,
+      cancelToken: cancelToken,
+      onSendProgress: onSendProgress,
+    );
+  }
+
+  Future<Map<String, dynamic>> _executeSend(
     String method,
     String path, {
     Object? body,

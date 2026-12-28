@@ -11,6 +11,7 @@ import '../../../core/providers.dart';
 import '../../../core/routing/app_navigation.dart';
 import '../../../core/services/install_referrer_service.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/util/audit_timestamps.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
@@ -467,11 +468,32 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                 onPressed: () => Navigator.of(context).pop(),
                               ),
                               Expanded(
-                                child: Text(
-                                  widget.job.provider.displayName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      widget.job.provider.displayName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                                    ),
+                                    AuditMicroLine(
+                                      showIcon: false,
+                                      fontSize: 10,
+                                      color: Colors.white70,
+                                      text: buildAuditSummary(
+                                        createdAt: widget.job.queuedAt,
+                                        completedAt: widget.job.completedAt,
+                                        updatedAt: widget.job.updatedAt,
+                                        createdVerb: 'Created',
+                                        updatedVerb: 'Updated',
+                                        isRevised: widget.job.isRevision,
+                                        revisionCount: widget.job.revisionCount,
+                                        showOriginBadgeForVideo: true,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                               IconButton(

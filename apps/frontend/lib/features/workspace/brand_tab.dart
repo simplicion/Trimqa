@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
@@ -83,6 +84,17 @@ class _BrandEditorState extends ConsumerState<_BrandEditor> {
             label: 'Not saved yet: these are the server defaults',
             color: AppTheme.warning,
             icon: Icons.info_rounded,
+          ),
+        ),
+      if (!_voice.isUnsaved)
+        AuditMicroLine(
+          padding: const EdgeInsets.only(bottom: 10),
+          fontSize: 10,
+          text: buildAuditSummary(
+            createdAt: _voice.createdAt,
+            updatedAt: _voice.updatedAt,
+            createdVerb: 'Created',
+            updatedVerb: 'Edited',
           ),
         ),
       BrandVoiceForm(

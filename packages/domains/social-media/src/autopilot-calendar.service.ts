@@ -685,6 +685,9 @@ export class AutopilotCalendarService {
         delete data.calendarId;
         delete data.userId;
         await db.calendarContentPiece.updateMany({ where: { id: pieceId, userId }, data });
+        await db.contentCalendar
+            .updateMany({ where: { id: row.calendarId, userId }, data: { updatedAt: new Date() } })
+            .catch(() => {});
 
         // Keep an untouched draft post in sync with the new copy.
         const post = await db.socialPost.findFirst({ where: { userId, calendarPieceId: pieceId } });
@@ -731,6 +734,9 @@ export class AutopilotCalendarService {
             where: { id: pieceId, userId },
             data: { videoScriptOrHooks: JSON.stringify({ ...payload, productionScript }) },
         });
+        await db.contentCalendar
+            .updateMany({ where: { id: row.calendarId, userId }, data: { updatedAt: new Date() } })
+            .catch(() => {});
         this.deps.log('autopilot_shooting_script', { userId, pieceId, usage: meter.totals() });
         return { productionScript, cached: false, usage: meter.totals() };
     }

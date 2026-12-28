@@ -8,7 +8,7 @@ import {
     validateJobInstructionsAndAssets,
     validateStyleReferenceAssets,
 } from './video-agent-guard';
-import { computeRevisionPlan } from './video-agent.service';
+import { computeRevisionPlan, toPublicJob } from './video-agent.service';
 import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
 import { createR2PresignedPartUrl, createR2PresignedPutUrl } from '../../../services/storage/r2-storage';
 
@@ -463,4 +463,47 @@ test('computeRevisionPlan classifies surgical_edit, layer_update, and style_or_c
         assertVideoOnlyPrompt('Apply', { isRevision: true, hasConfigChanges: true }),
         'Apply'
     );
+});
+
+test('toPublicJob exposes queuedAt/createdAt, startedAt, completedAt, updatedAt, isRevised and revisionCount', () => {
+    const q = new Date('2026-12-28T10:00:00.000Z');
+    const s = new Date('2026-12-28T10:00:15.000Z');
+    const c = new Date('2026-12-28T10:02:10.000Z');
+    const u = new Date('2026-12-28T10:02:12.000Z');
+    const original = toPublicJob({
+        id: 'job_orig',
+        provider: 'DEVIN',
+        prompt: 'Original launch video',
+        status: 'COMPLETED',
+        progressPercent: 100,
+        parentJobId: null,
+        queuedAt: q,
+        startedAt: s,
+        completedAt: c,
+        updatedAt: u,
+        _count: { revisions: 2 },
+    });
+    assert.equal(original.createdAt, q.toISOString());
+    assert.equal(original.queuedAt, q.toISOString());
+    assert.equal(original.startedAt, s.toISOString());
+    assert.equal(original.completedAt, c.toISOString());
+    assert.equal(original.updatedAt, u.toISOString());
+    assert.equal(original.isRevised, false);
+    assert.equal(original.revisionCount, 2);
+
+    const revised = toPublicJob({
+        id: 'job_rev',
+        provider: 'CLAUDE_CODE',
+        prompt: 'Revised cut',
+        status: 'COMPLETED',
+        progressPercent: 100,
+        parentJobId: 'job_orig',
+        queuedAt: q,
+        startedAt: s,
+        completedAt: c,
+        updatedAt: new Date('2026-12-28T11:30:00.000Z'),
+        _count: { revisions: 0 },
+    });
+    assert.equal(revised.isRevised, true);
+    assert.equal(revised.revisionCount, 0);
 });

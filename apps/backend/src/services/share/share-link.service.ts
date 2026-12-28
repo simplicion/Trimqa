@@ -229,6 +229,8 @@ export class ShareLinkService {
                 creatorName: firstName,
                 canRemix: false,
                 referralCode: userId,
+                trialDays: 3,
+                inviteBadge: '3-Day Free Trial Included',
             };
         }
 

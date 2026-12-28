@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../inbox/ai_inbox_settings_sheet.dart';
 import '../../core/widgets/platform_brand_icon.dart';
@@ -663,18 +663,19 @@ class _RuleCard extends ConsumerWidget {
                   ),
                 ],
               ),
-              if (rule.createdAt != null || rule.updatedAt != null) ...[
+              if (rule.createdAt != null || rule.updatedAt != null || rule.lastTriggeredAt != null) ...[
                 const SizedBox(height: 3),
-                Text(
-                  [
-                    if (rule.createdAt != null)
-                      'Created ${DateFormat('MMM d, h:mm a').format(rule.createdAt!.toLocal())}',
-                    if (rule.updatedAt != null)
-                      'Updated ${DateFormat('MMM d, h:mm a').format(rule.updatedAt!.toLocal())}',
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+                AuditMicroLine(
+                  showIcon: false,
+                  fontSize: 10,
+                  text: buildAuditSummary(
+                    createdAt: rule.createdAt,
+                    updatedAt: rule.updatedAt,
+                    lastActivityAt: rule.lastTriggeredAt,
+                    createdVerb: 'Created',
+                    updatedVerb: 'Updated',
+                    activityVerb: 'Last run',
+                  ),
                 ),
               ],
             ],
@@ -919,7 +920,10 @@ class _RuleDetailSheet extends ConsumerWidget {
                                         ),
                                         const Spacer(),
                                         if (log.createdAt != null)
-                                          Text(timeAgo(log.createdAt!), style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                                          Text(
+                                            '${timeAgo(log.createdAt!)} · ${fmtAuditDateTime(log.createdAt!)}',
+                                            style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                                          ),
                                       ],
                                     ),
                                     const SizedBox(height: 6),

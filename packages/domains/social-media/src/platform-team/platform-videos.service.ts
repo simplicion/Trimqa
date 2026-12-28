@@ -38,6 +38,8 @@ export interface PlatformVideoItem {
 export interface PlatformHomeSummary {
     platform: CraftPlatform;
     connected: boolean;
+    audienceTerm: 'subscribers' | 'followers';
+    contentTerm: 'videos' | 'posts';
     totalViews: number;
     totalLikes: number;
     totalComments: number;
@@ -46,7 +48,26 @@ export interface PlatformHomeSummary {
     followersCount: number;
     engagementRate: number;
     growthRatePct: number | null;
+    viewsSeries: number[];
     latestVideo: PlatformVideoItem | null;
+}
+
+function buildViewsSeries(items: PlatformVideoItem[], rangeStartMs: number | null, endMs: number, buckets = 7): number[] {
+    if (!items.length) return Array(buckets).fill(0);
+    const validTs = items
+        .map((it) => (it.publishedAt ? Date.parse(it.publishedAt) : NaN))
+        .filter((ts) => Number.isFinite(ts));
+    const minTs = rangeStartMs ?? (validTs.length ? Math.min(...validTs) : endMs - 30 * 86_400_000);
+    const span = Math.max(1, endMs - minTs);
+    const out = Array(buckets).fill(0);
+    for (const it of items) {
+        const rawTs = it.publishedAt ? Date.parse(it.publishedAt) : endMs;
+        const ts = Number.isFinite(rawTs) ? Math.min(endMs, Math.max(minTs, rawTs)) : endMs;
+        const ratio = (ts - minTs) / span;
+        const idx = Math.min(buckets - 1, Math.max(0, Math.floor(ratio * buckets)));
+        out[idx] += Number(it.views || 0);
+    }
+    return out;
 }
 
 export interface VideoCommentItem {
@@ -658,18 +679,24 @@ export class PlatformVideosService {
         const userId = requireUserId(params.userId);
         await this.resolveProject(userId, params.projectId);
         const range = this.normalizeAnalyticsRange(params.range);
-        const platforms: CraftPlatform[] = ['facebook', 'instagram', 'linkedin', 'youtube'];
+        const platforms: CraftPlatform[] = ['instagram', 'youtube', 'linkedin', 'facebook'];
         const results = await Promise.all(
             platforms.map(async (plat): Promise<PlatformHomeSummary> => {
+                const audienceTerm: 'subscribers' | 'followers' = plat === 'youtube' ? 'subscribers' : 'followers';
+                const contentTerm: 'videos' | 'posts' = plat === 'youtube' ? 'videos' : 'posts';
                 try {
                     const data = await this.listPlatformVideos(plat, {
                         userId,
                         projectId: params.projectId,
                         range,
                     });
+                    const rangeStartMs = data.rangeStart ? Date.parse(data.rangeStart) : null;
+                    const rangeEndMs = Date.parse(data.rangeEnd) || Date.now();
                     return {
                         platform: plat,
                         connected: data.connected,
+                        audienceTerm,
+                        contentTerm,
                         totalViews: data.totalViews,
                         totalLikes: data.totalLikes,
                         totalComments: data.totalComments,
@@ -678,12 +705,15 @@ export class PlatformVideosService {
                         followersCount: data.followersCount,
                         engagementRate: data.engagementRate,
                         growthRatePct: data.growthRatePct,
+                        viewsSeries: buildViewsSeries(data.items || [], rangeStartMs, rangeEndMs),
                         latestVideo: data.latestVideo,
                     };
                 } catch {
                     return {
                         platform: plat,
                         connected: false,
+                        audienceTerm,
+                        contentTerm,
                         totalViews: 0,
                         totalLikes: 0,
                         totalComments: 0,
@@ -692,6 +722,7 @@ export class PlatformVideosService {
                         followersCount: 0,
                         engagementRate: 0,
                         growthRatePct: null,
+                        viewsSeries: [0, 0, 0, 0, 0, 0, 0],
                         latestVideo: null,
                     };
                 }

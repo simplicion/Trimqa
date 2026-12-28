@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/theme/app_theme.dart';
 import 'package:social_studio_mobile/data/models/vault_item.dart';
+import 'package:social_studio_mobile/features/library/library_asset_picker_sheet.dart';
 import 'package:social_studio_mobile/features/library/library_screen.dart';
 import 'package:social_studio_mobile/features/library/url_media_import_sheet.dart';
 import 'package:social_studio_mobile/features/library/vault_action_sheet.dart';
@@ -251,7 +252,196 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('13.7 MB → 5.4 MB'), findsOneWidget);
-    expect(find.textContaining('Video · Cloud'), findsOneWidget);
+    expect(find.textContaining('Video · MP4'), findsOneWidget);
+  });
+
+  test('validateLibraryCandidateLimits enforces 300 MB hard ceiling and VaultItem.isProcessedReady gates workspace', () async {
+    final overLimit = await validateLibraryCandidateLimits(
+      name: 'huge_4k_vlog.mov',
+      type: VaultItemType.video,
+      sizeBytes: 315 * 1024 * 1024,
+    );
+    expect(overLimit.error, contains('300 MB'));
+
+    final okLimit = await validateLibraryCandidateLimits(
+      name: 'clean_reel.mp4',
+      type: VaultItemType.video,
+      sizeBytes: 17 * 1024 * 1024,
+    );
+    expect(okLimit.error, isNull);
+
+    final processing = VaultItem(
+      id: 'v_proc',
+      name: 'Clip.mp4',
+      type: VaultItemType.video,
+      compressionStatus: 'processing',
+    );
+    final ready = VaultItem(
+      id: 'v_ready',
+      name: 'Ready.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-media/u1/v_ready/hls/master.m3u8',
+      r2Url: 'https://r2.example/library-media/u1/v_ready/hls/master.m3u8',
+      hlsMasterUrl: 'https://r2.example/library-media/u1/v_ready/hls/master.m3u8',
+      compressionStatus: 'ready',
+      rawSizeBytes: 17825792,
+      compressedSizeBytes: 4508877,
+      fileSizeBytes: 4508877,
+    );
+
+    expect(processing.isProcessedReady, isFalse);
+    expect(ready.isProcessedReady, isTrue);
+    expect(ready.savingsPercent, 75);
+  });
+
+  testWidgets('LibraryAssetPickerSheet locks processing items and allows only ready media', (tester) async {
+    final processingItem = VaultItem(
+      id: 'v_proc',
+      name: 'Processing_Clip.mp4',
+      type: VaultItemType.video,
+      compressionStatus: 'processing',
+      rawSizeBytes: 25 * 1024 * 1024,
+      fileSizeBytes: 25 * 1024 * 1024,
+    );
+    final readyItem = VaultItem(
+      id: 'v_ready',
+      name: 'Ready_Clip.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-media/u1/v_ready/hls/master.m3u8',
+      r2Url: 'https://r2.example/library-media/u1/v_ready/hls/master.m3u8',
+      hlsMasterUrl: 'https://r2.example/library-media/u1/v_ready/hls/master.m3u8',
+      compressionStatus: 'ready',
+      rawSizeBytes: 17 * 1024 * 1024,
+      compressedSizeBytes: 4 * 1024 * 1024,
+      fileSizeBytes: 4 * 1024 * 1024,
+      mediaMetadata: const {'format': 'hls_fmp4', 'variants': ['1080p', '360p']},
+    );
+
+    List<VaultItem>? picked;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([processingItem, readyItem])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Consumer(
+            builder: (context, ref, _) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    picked = await LibraryAssetPickerSheet.show(context);
+                  },
+                  child: const Text('Pick Media'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Pick Media'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Try tapping processing item -> stays unselected, Add button stays disabled
+    await tester.tap(find.byKey(const ValueKey('lib_pick_v_proc')));
+    await tester.pump(const Duration(milliseconds: 200));
+    final confirmBtn = tester.widget<ElevatedButton>(find.byKey(const Key('libraryPicker.confirmAddBtn')));
+    expect(confirmBtn.onPressed, isNull);
+
+    // Tap ready item -> enabled and selectable
+    await tester.tap(find.byKey(const ValueKey('lib_pick_v_ready')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(const Key('libraryPicker.confirmAddBtn')));
+    await tester.pumpAndSettle();
+
+    expect(picked?.length, 1);
+    expect(picked?.first.id, 'v_ready');
+  });
+
+  testWidgets('Library item detail sheet hides Open in Instagram Edits and shows Raw vs Processed card', (tester) async {
+    final readyItem = VaultItem(
+      id: 'v_detail_1',
+      name: 'Launch_Master.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-media/u1/v_detail_1/hls/master.m3u8',
+      r2Url: 'https://r2.example/library-media/u1/v_detail_1/hls/master.m3u8',
+      hlsMasterUrl: 'https://r2.example/library-media/u1/v_detail_1/hls/master.m3u8',
+      compressionStatus: 'ready',
+      rawSizeBytes: 17825792, // 17.0 MB
+      compressedSizeBytes: 4404019, // 4.2 MB
+      fileSizeBytes: 4404019,
+      mediaMetadata: const {'format': 'hls_fmp4', 'variants': ['1080p', '360p']},
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([readyItem])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Launch_Master.mp4'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('library.sheet.sizeCard')), findsOneWidget);
+    expect(find.text('17.0 MB'), findsOneWidget);
+    expect(find.text('4.2 MB (-75%)'), findsOneWidget);
+    expect(find.text('Open in Instagram Edits'), findsNothing);
+    expect(find.byKey(const Key('library.sheet.editInStudio')), findsOneWidget);
+    expect(find.byKey(const Key('library.sheet.share')), findsOneWidget);
+    expect(find.byKey(const Key('library.sheet.move')), findsOneWidget);
+    expect(find.byKey(const Key('library.sheet.delete')), findsOneWidget);
+  });
+
+  testWidgets('Edit in Studio works for cloud-only HLS ready Library video (no localPath)', (tester) async {
+    final cloudOnlyVideo = VaultItem(
+      id: 'v_cloud_hls',
+      name: 'Cloud_Only_Master.mp4',
+      type: VaultItemType.video,
+      localPath: null,
+      r2Key: 'library-media/u1/v_cloud_hls/hls/master.m3u8',
+      r2Url: 'https://r2.example/library-media/u1/v_cloud_hls/hls/master.m3u8',
+      hlsMasterUrl: 'https://r2.example/library-media/u1/v_cloud_hls/hls/master.m3u8',
+      compressionStatus: 'ready',
+      rawSizeBytes: 15728640,
+      compressedSizeBytes: 3670016,
+      fileSizeBytes: 3670016,
+      mediaMetadata: const {'format': 'hls_fmp4', 'variants': ['1080p', '360p']},
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([cloudOnlyVideo])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Cloud_Only_Master.mp4'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('library.sheet.editInStudio')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('AI 2D Studio'), findsOneWidget);
+    expect(find.text('Video Editor'), findsOneWidget);
   });
 
   testWidgets('Library renders Required Assets lock icon and full 64-char Carousel folder name', (tester) async {

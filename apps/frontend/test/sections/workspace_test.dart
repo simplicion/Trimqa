@@ -193,10 +193,16 @@ void main() {
       });
     await pumpApp(tester, bFull, location: '/home');
     expect(find.byKey(const Key('home.connectMorePlatforms')), findsNothing);
-    expect(find.text('Facebook'), findsOneWidget);
     expect(find.text('Instagram'), findsOneWidget);
-    expect(find.text('LinkedIn'), findsOneWidget);
     expect(find.text('YouTube'), findsOneWidget);
+    final rowScroll = find.descendant(
+      of: find.byKey(const Key('home.connectedPlatformRow')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(rowScroll, const Offset(-380, 0));
+    await settle(tester);
+    expect(find.text('LinkedIn'), findsOneWidget);
+    expect(find.text('Facebook'), findsOneWidget);
     expect(find.text('Analytics'), findsNothing);
   });
 
@@ -406,6 +412,31 @@ void main() {
     await settle(tester);
     expect(b.calls('DELETE', '$sm/projects/p1'), hasLength(1));
     expect(b.last('DELETE', '$sm/projects/p1')?.json['password'], 'CreatorPass123!');
+    expect(b.calls('GET', '$sm/billing/status'), isNotEmpty);
+  });
+
+  appTest('ProjectsList shows paid unclaimed extra slot banner and allows new project without extra payment', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'success': true,
+        'projects': [
+          projectJson(id: 'p1', name: 'Base 1'),
+          projectJson(id: 'p2', name: 'Base 2'),
+        ],
+        'total': 2,
+      })
+      ..json('GET', '$sm/billing/status', {
+        'canAccess': true,
+        'isTrial': false,
+        'hasActivePlan': true,
+        'unclaimedExtraSlotsCount': 1,
+      });
+
+    await pumpApp(tester, b, location: '/projects');
+    await settle(tester);
+    expect(find.byKey(const Key('projects.unclaimedSlotBanner')), findsOneWidget);
+    expect(find.text('New project (1 slot ready)'), findsOneWidget);
+    expect(find.textContaining('Add Extra Project (₹650)'), findsNothing);
   });
 
   appTest('SharedContent: search input, Platform & Status dropdowns, and long-press multi-select Select All delete', (tester) async {

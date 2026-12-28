@@ -2,6 +2,23 @@ const PLAY_STORE_PACKAGE_ID = 'com.workspace180.social_studio_mobile';
 const PLAY_STORE_BASE_URL = `https://play.google.com/store/apps/details?id=${PLAY_STORE_PACKAGE_ID}`;
 const CRAWLER_UA_RE =
   /(WhatsApp|facebookexternalhit|Facebot|TelegramBot|Twitterbot|Slackbot|Discordbot|LinkedInBot|vkShare|Pinterest|Googlebot|bingbot|Applebot)/i;
+const FALLBACK_ASSET_LINKS_JSON = JSON.stringify(
+  [
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: PLAY_STORE_PACKAGE_ID,
+        sha256_cert_fingerprints: [
+          '33:79:2E:54:8A:5D:29:03:9E:59:14:6F:16:2D:26:D8:6B:44:D9:8B:94:48:27:B2:75:3C:7E:DE:8D:A3:E8:EE',
+          'FF:2C:95:36:D7:43:7D:2B:FF:C5:88:D0:D0:6F:BB:68:A6:A7:06:D1:9E:02:83:01:42:C0:52:E2:A9:FD:F3:E3',
+        ],
+      },
+    },
+  ],
+  null,
+  2
+);
 
 interface Env {
   ASSETS: { fetch(request: Request | string): Promise<Response> };
@@ -17,13 +34,22 @@ export default {
     const pathname = url.pathname;
 
     if (pathname === '/.well-known/assetlinks.json') {
-      const assetRes = await env.ASSETS.fetch(request);
-      if (assetRes.ok) {
+      const assetRes = await env.ASSETS.fetch(request).catch(() => null);
+      if (assetRes && assetRes.ok) {
         const headers = new Headers(assetRes.headers);
         headers.set('Content-Type', 'application/json; charset=utf-8');
+        headers.set('Cache-Control', 'public, max-age=300');
         headers.set('Access-Control-Allow-Origin', '*');
         return new Response(assetRes.body, { status: assetRes.status, headers });
       }
+      return new Response(FALLBACK_ASSET_LINKS_JSON, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
     }
 
     const match = pathname.match(/^\/(?:s|watch)\/([A-Za-z0-9_-]{4,32})(?:\/install)?\/?$/);

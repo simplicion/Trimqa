@@ -15,6 +15,7 @@ import '../../core/services/active_tasks_service.dart';
 import '../../core/services/centralized_manual_publisher.dart';
 import '../../core/services/install_referrer_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
@@ -987,6 +988,15 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                       const SizedBox(height: 8),
                       PublishCountdown(key: ValueKey(p.scheduledFor), scheduledFor: p.scheduledFor!, onDue: _refresh),
                     ],
+                    AuditMicroLine(
+                      padding: const EdgeInsets.only(top: 6),
+                      fontSize: 10,
+                      text: buildAuditSummary(
+                        createdAt: p.createdAt,
+                        updatedAt: p.updatedAt,
+                        versionNumber: p.versionNumber,
+                      ),
+                    ),
                   ],
                 ),
               ),

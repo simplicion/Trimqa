@@ -10,6 +10,7 @@ import {
     assertProjectActiveForBilling,
     getActiveUnclaimedExtraSlots,
     parseBillingMetadata,
+    releaseProjectBillingSlotOnDelete,
     resolveProjectEntitlements,
 } from './project-billing-entitlement';
 
@@ -79,7 +80,7 @@ export class SocialProjectLimitError extends Error {
 }
 
 const userProjectCreateLocks = new Map<string, Promise<unknown>>();
-async function withUserProjectLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+export async function withUserProjectLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
     const key = String(userId).trim();
     const prev = userProjectCreateLocks.get(key) ?? Promise.resolve();
     const run = prev.catch(() => undefined).then(fn);
@@ -337,7 +338,11 @@ export class SocialProjectService {
                     if (typeof userModel?.findUnique === 'function') {
                         userRecord = await userModel.findUnique({ where: { id: userId } });
                     }
-                    const activeSlots = userRecord ? getActiveUnclaimedExtraSlots(userRecord) : [];
+                    const activeSlots = userRecord
+                        ? getActiveUnclaimedExtraSlots(userRecord)
+                              .slice()
+                              .sort((a, b) => new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime())
+                        : [];
                     if (activeSlots.length === 0) {
                         throw new SocialProjectLimitError();
                     }
@@ -1100,41 +1105,52 @@ export class SocialProjectService {
         const userId = explicitUserId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new Error('Authentication required');
 
-        const existing = await (prisma as any).project.findUnique({ where: { id: projectId } });
-        if (!existing || existing.userId !== userId || existing.projectType !== 'social_media') {
-            throw new Error('Project not found');
-        }
+        return withUserProjectLock(userId, async () => {
+            const db = prisma as any;
+            const existing = await db.project.findUnique({ where: { id: projectId } });
+            if (!existing || existing.userId !== userId || existing.projectType !== 'social_media') {
+                throw new Error('Project not found');
+            }
 
-        const accounts = await (prisma as any).socialAccount.findMany({
-            where: { projectId, userId },
-            select: { id: true }
-        });
-
-        for (const acc of accounts) {
-            try {
-                await SocialTokenVault.revoke(acc.id);
-            } catch (_) {}
-        }
-
-        if (accounts.length > 0) {
-            await (prisma as any).socialAccount.deleteMany({
-                where: { projectId, userId }
+            const accounts = await db.socialAccount.findMany({
+                where: { projectId, userId },
+                select: { id: true }
             });
-        }
 
-        const updated = await (prisma as any).project.update({
-            where: { id: projectId },
-            data: { deletedAt: new Date() }
+            for (const acc of accounts) {
+                try {
+                    await SocialTokenVault.revoke(acc.id);
+                } catch (_) {}
+            }
+
+            const runDelete = async (txDb: any) => {
+                if (!existing.deletedAt) {
+                    await releaseProjectBillingSlotOnDelete(txDb, userId, projectId);
+                }
+                if (accounts.length > 0 && typeof txDb.socialAccount?.deleteMany === 'function') {
+                    await txDb.socialAccount.deleteMany({
+                        where: { projectId, userId }
+                    });
+                }
+                return txDb.project.update({
+                    where: { id: projectId },
+                    data: { deletedAt: new Date(), extraAccessExpiresAt: null, lastPaidSessionId: null }
+                });
+            };
+
+            if (typeof db.$transaction === 'function') {
+                return db.$transaction(async (tx: any) =>
+                    runDelete(tx.project ? tx : db)
+                );
+            }
+            return runDelete(db);
         });
-
-        return updated;
     }
 
     /**
      * Discards an incomplete draft project (`projectSetupCompleted == false`).
-     * If the project consumed a paid 30-day extra slot (`extraAccessExpiresAt > now`),
-     * restores that unused slot back into `User.billingMetadata.unclaimedExtraSlots`
-     * (no refund, reusable for 30 days from original purchase).
+     * If deleting the draft frees a paid 30-day extra slot, restores that unused slot
+     * back into `User.billingMetadata.unclaimedExtraSlots` (preserving original expiry).
      */
     static async discardIncompleteProject(projectId: string, explicitUserId?: string) {
         const userId = explicitUserId || (requestContext.getStore()?.userId as string);
@@ -1160,70 +1176,33 @@ export class SocialProjectService {
             }
 
             const now = new Date();
-            const expiresAt = existing.extraAccessExpiresAt ? new Date(existing.extraAccessExpiresAt) : null;
-            const shouldRestoreExtraSlot =
-                Boolean(expiresAt && Number.isFinite(expiresAt.getTime()) && expiresAt.getTime() > now.getTime()) &&
-                String(existing.billingSlotType || '').toLowerCase() === 'extra';
+            let releaseResult = { restoredExtraSlot: false, slotExpiresAt: null as string | null, releasedFromProjectId: null as string | null };
 
-            const runDiscard = async (txProj: any, txUser: any) => {
-                await txProj.update({
+            const runDiscard = async (txDb: any) => {
+                releaseResult = await releaseProjectBillingSlotOnDelete(txDb, userId, projectId, now.getTime());
+                await txDb.project.update({
                     where: { id: projectId },
                     data: {
                         deletedAt: now,
                         extraAccessExpiresAt: null,
+                        lastPaidSessionId: null,
                     },
                 });
-                if (shouldRestoreExtraSlot && expiresAt && typeof txUser?.findUnique === 'function' && typeof txUser?.update === 'function') {
-                    const userRow = await txUser.findUnique({
-                        where: { id: userId },
-                        select: { id: true, billingMetadata: true },
-                    });
-                    if (userRow) {
-                        const meta = parseBillingMetadata(userRow.billingMetadata);
-                        const existingSlots = Array.isArray(meta.unclaimedExtraSlots)
-                            ? meta.unclaimedExtraSlots
-                            : [];
-                        const restoredId = `restored_${projectId}`;
-                        const alreadyRestored = existingSlots.some((s: any) => s?.id === restoredId);
-                        if (!alreadyRestored) {
-                            await txUser.update({
-                                where: { id: userId },
-                                data: {
-                                    billingMetadata: {
-                                        ...meta,
-                                        unclaimedExtraSlots: [
-                                            ...existingSlots,
-                                            {
-                                                id: restoredId,
-                                                sessionId: existing.lastPaidSessionId || restoredId,
-                                                expiresAt: expiresAt.toISOString(),
-                                                grantedAt: existing.createdAt
-                                                    ? new Date(existing.createdAt).toISOString()
-                                                    : now.toISOString(),
-                                                amountInr: EXTRA_PROJECT_PRICE_INR,
-                                            },
-                                        ],
-                                    },
-                                },
-                            });
-                        }
-                    }
-                }
             };
 
             if (typeof db.$transaction === 'function') {
                 await db.$transaction(async (tx: any) =>
-                    runDiscard(tx.project || db.project, tx.user || db.user),
+                    runDiscard(tx.project ? tx : db),
                 );
             } else {
-                await runDiscard(db.project, db.user);
+                await runDiscard(db);
             }
 
             return {
                 discarded: true,
                 projectId,
-                restoredExtraSlot: shouldRestoreExtraSlot,
-                slotExpiresAt: shouldRestoreExtraSlot && expiresAt ? expiresAt.toISOString() : null,
+                restoredExtraSlot: releaseResult.restoredExtraSlot,
+                slotExpiresAt: releaseResult.slotExpiresAt,
             };
         });
     }

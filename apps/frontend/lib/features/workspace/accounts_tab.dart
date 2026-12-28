@@ -8,6 +8,7 @@ import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
@@ -208,6 +209,16 @@ class _AccountTile extends StatelessWidget {
               ]),
               Text([a.platform.label, if (a.username != null) '@${a.username}'].join(' · '),
                   style: Theme.of(context).textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+              AuditMicroLine(
+                padding: const EdgeInsets.only(top: 2),
+                fontSize: 9.5,
+                text: buildAuditSummary(
+                  createdAt: a.createdAt,
+                  updatedAt: a.updatedAt,
+                  createdVerb: 'Linked',
+                  updatedVerb: 'Synced',
+                ),
+              ),
               if (status != null)
                 Text(status, style: TextStyle(fontSize: 12, color: a.needsAttention ? AppTheme.error : AppTheme.warning)),
             ]),

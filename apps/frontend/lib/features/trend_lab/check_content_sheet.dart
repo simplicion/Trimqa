@@ -10,11 +10,29 @@ import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
 import '../command_center/check_tab.dart';
 import '../library/save_to_folder_sheet.dart';
+import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/advanced_video_settings_sheet.dart';
 import 'content_check_screens.dart';
 import 'draft_post_sheet.dart';
 
 /// Opens "Check My Content" inside a bottom sheet (never navigating away to a full page).
-void showCheckContentSheet(BuildContext context, {required String projectId}) {
+void showCheckContentSheet(
+  BuildContext context, {
+  required String projectId,
+  String? initialToolId,
+  String? initialText,
+}) {
+  if (initialToolId != null) {
+    final tool = contentCheckTools.where((t) => t.id == initialToolId).firstOrNull;
+    if (tool != null) {
+      if (tool.id == 'hook') {
+        showHookScorerSheet(context, projectId: projectId, initialHook: initialText);
+      } else {
+        showGenericCheckToolSheet(context, projectId: projectId, tool: tool, initialText: initialText);
+      }
+      return;
+    }
+  }
   showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -80,7 +98,7 @@ void showCheckContentSheet(BuildContext context, {required String projectId}) {
   );
 }
 
-void showHookScorerSheet(BuildContext context, {required String projectId}) {
+void showHookScorerSheet(BuildContext context, {required String projectId, String? initialHook}) {
   showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -89,27 +107,38 @@ void showHookScorerSheet(BuildContext context, {required String projectId}) {
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (ctx) => Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-      child: _HookScorerBottomSheet(projectId: projectId),
+      child: _HookScorerBottomSheet(projectId: projectId, initialHook: initialHook),
     ),
   );
 }
 
 class _HookScorerBottomSheet extends ConsumerStatefulWidget {
-  const _HookScorerBottomSheet({required this.projectId});
+  const _HookScorerBottomSheet({required this.projectId, this.initialHook});
   final String projectId;
+  final String? initialHook;
 
   @override
   ConsumerState<_HookScorerBottomSheet> createState() => _HookScorerBottomSheetState();
 }
 
 class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> {
-  final _hookCtl = TextEditingController();
+  late final _hookCtl = TextEditingController(text: widget.initialHook ?? '');
   String _platform = 'instagram';
   bool _spoken = true;
   bool _scoring = false;
   bool _improving = false;
   List<Json> _ranked = const [];
   Json? _improved;
+
+  @override
+  void initState() {
+    super.initState();
+    if ((widget.initialHook ?? '').trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _score();
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -336,6 +365,17 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
                         ),
                       ),
                     const SizedBox(height: 12),
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        final improvedHook = jStrOr(after['hook'], '');
+                        if (improvedHook.isEmpty) return;
+                        _hookCtl.text = improvedHook;
+                        _score();
+                      },
+                      icon: const Icon(Icons.replay_rounded, size: 17),
+                      label: const Text('Apply & Re-Score'),
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -345,9 +385,9 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
                             label: const Text('Copy'),
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Expanded(
-                          child: FilledButton.tonalIcon(
+                          child: OutlinedButton.icon(
                             onPressed: () => SaveToFolderSheet.show(
                               context,
                               defaultTitle: 'Improved Hook',
@@ -357,6 +397,20 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
                             ),
                             icon: const Icon(Icons.create_new_folder_rounded, size: 16),
                             label: const Text('Save'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => open2dAnimationFlow(
+                              context,
+                              ref,
+                              projectId: widget.projectId,
+                              initialInputMode: Create2dInputMode.script,
+                              initialPrompt: jStrOr(after['hook'], ''),
+                            ),
+                            icon: const Icon(Icons.movie_creation_rounded, size: 16),
+                            label: const Text('2D Video'),
                           ),
                         ),
                       ],
@@ -401,21 +455,27 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
   }
 }
 
-void showGenericCheckToolSheet(BuildContext context, {required String projectId, required CheckToolInfo tool}) {
+void showGenericCheckToolSheet(
+  BuildContext context, {
+  required String projectId,
+  required CheckToolInfo tool,
+  String? initialText,
+}) {
   showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: AppTheme.surfaceElevated,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-    builder: (ctx) => _GenericCheckBottomSheet(projectId: projectId, tool: tool),
+    builder: (ctx) => _GenericCheckBottomSheet(projectId: projectId, tool: tool, initialText: initialText),
   );
 }
 
 class _GenericCheckBottomSheet extends StatefulWidget {
-  const _GenericCheckBottomSheet({required this.projectId, required this.tool});
+  const _GenericCheckBottomSheet({required this.projectId, required this.tool, this.initialText});
   final String projectId;
   final CheckToolInfo tool;
+  final String? initialText;
 
   @override
   State<_GenericCheckBottomSheet> createState() => _GenericCheckBottomSheetState();
@@ -468,6 +528,7 @@ class _GenericCheckBottomSheetState extends State<_GenericCheckBottomSheet> {
                 platform: _platform,
                 tools: {widget.tool.id},
                 projectId: widget.projectId,
+                initialText: widget.initialText,
               ),
             ),
           ],

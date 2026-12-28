@@ -27,4 +27,6 @@ export * from './studio-library.service';
 export * from './platform-team';
 export * from './trend-lab/trend-lab.service';
 export * from './automation';
+export * from './media-pipeline';
 export * from './notifications/notification-dispatcher';
+export * from './research/identity-news';

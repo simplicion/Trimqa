@@ -36,6 +36,7 @@ class EngagementRule {
     this.logs = const [],
     this.createdAt,
     this.updatedAt,
+    this.lastTriggeredAt,
   });
 
   final String id;
@@ -73,6 +74,7 @@ class EngagementRule {
   final List<EngagementInteractionLog> logs;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final DateTime? lastTriggeredAt;
 
   bool get isActive => status == 'active';
 
@@ -115,6 +117,7 @@ class EngagementRule {
         logs: logs,
         createdAt: createdAt,
         updatedAt: updatedAt,
+        lastTriggeredAt: lastTriggeredAt,
       );
 
       factory EngagementRule.fromJson(Json j) => EngagementRule(
@@ -153,6 +156,7 @@ class EngagementRule {
         logs: jList(j['logs'], EngagementInteractionLog.fromJson),
         createdAt: jDate(j['createdAt']),
         updatedAt: jDate(j['updatedAt']),
+        lastTriggeredAt: jDate(j['lastTriggeredAt']),
       );
 
   Map<String, dynamic> toJson() => {

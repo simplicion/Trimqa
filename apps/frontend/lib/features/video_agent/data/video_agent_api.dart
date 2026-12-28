@@ -903,4 +903,8 @@ class VideoAgentApi {
   Future<Map<String, dynamic>> triggerCalendarAutomationNow(String automationId) async {
     return _client.post('$_base/calendar-automation/$automationId/trigger-now');
   }
+
+  Future<Map<String, dynamic>> retryCalendarAutomation(String automationId) async {
+    return _client.post('$_base/calendar-automation/$automationId/retry');
+  }
 }

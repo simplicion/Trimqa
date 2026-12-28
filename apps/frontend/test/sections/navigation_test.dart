@@ -4,7 +4,6 @@ import 'package:social_studio_mobile/features/auth/login_screen.dart';
 import 'package:social_studio_mobile/features/common/feature_lock_view.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/library/library_screen.dart';
-import 'package:social_studio_mobile/features/planner/planner_screen.dart';
 import 'package:social_studio_mobile/features/shell/extra_routes.dart';
 import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_screen.dart';
@@ -24,21 +23,27 @@ void main() {
     expectNoRoutingError();
   });
 
-  appTest('every bottom tab opens its real screen', (tester) async {
-    await pumpApp(tester, seededBackend());
+  appTest('every bottom tab opens its real screen across the 4-tab bar', (tester) async {
+    final h = await pumpApp(tester, seededBackend());
     final screens = {
-      'Calendar': PlannerScreen,
       'Engage': EngagementNavScreen,
       'Library': LibraryScreen,
       'Studio': StudioScreen,
       'Home': StudioDashboardScreen,
     };
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.byTooltip('Calendar')), findsNothing);
+    expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).destinations.length, 4);
+
     for (final e in screens.entries) {
-      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(e.key)));
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.byTooltip(e.key)));
       await settle(tester);
       expect(find.byType(e.value), findsOneWidget, reason: '${e.key} tab');
       expectNoRoutingError();
     }
+
+    h.router.go('/planner');
+    await settle(tester);
+    expect(find.byType(StudioDashboardScreen), findsOneWidget);
   });
 
   appTest('Home radial FAB menu opens Content, Trend Lab, and Shared Content cleanly', (tester) async {
@@ -80,7 +85,7 @@ void main() {
 
   appTest('Studio tab renders Video Editor and Auto Clipper Coming Soon cards side by side', (tester) async {
     await pumpApp(tester, seededBackend());
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Studio')));
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.byTooltip('Studio')));
     await settle(tester);
     expect(find.byType(StudioScreen), findsOneWidget);
     expect(find.text('AI 2D Studio'), findsWidgets);
@@ -166,10 +171,10 @@ void main() {
 
     final navBar = find.byType(NavigationBar);
     expect(find.descendant(of: navBar, matching: find.text('26')), findsNothing);
-    expect(find.descendant(of: navBar, matching: find.text('Inbox')), findsNothing);
-    expect(find.descendant(of: navBar, matching: find.text('Engage')), findsOneWidget);
+    expect(find.descendant(of: navBar, matching: find.byTooltip('Inbox')), findsNothing);
+    expect(find.descendant(of: navBar, matching: find.byTooltip('Engage')), findsOneWidget);
 
-    await tester.tap(find.descendant(of: navBar, matching: find.text('Engage')));
+    await tester.tap(find.descendant(of: navBar, matching: find.byTooltip('Engage')));
     await settle(tester);
     expect(find.byType(EngagementNavScreen), findsOneWidget);
     expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
@@ -190,18 +195,18 @@ void main() {
     expect(find.text('Timeline Editor is Coming Soon'), findsOneWidget);
   });
 
-  appTest('bottom navigation bar is docked, minimal, static, and highlights selected tab cleanly', (tester) async {
+  appTest('bottom navigation bar is floating, icons-only, rounded capsule on both sides, with active pill', (tester) async {
     await pumpApp(tester, seededBackend());
     final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
     expect(navBar.elevation, 0);
-    expect(navBar.animationDuration, Duration.zero);
     expect(navBar.surfaceTintColor, Colors.transparent);
+    expect(navBar.labelBehavior, NavigationDestinationLabelBehavior.alwaysHide);
 
-    final dockedContainer = tester.widget<Container>(
-      find.ancestor(of: find.byType(NavigationBar), matching: find.byType(Container)).first,
-    );
-    final deco = dockedContainer.decoration as BoxDecoration;
-    expect(deco.borderRadius, isNull);
-    expect((deco.border as Border).top.width, greaterThan(0));
+    final pillContainer = tester.widget<Container>(find.byKey(const Key('appShell.floatingNavBar')));
+    expect(pillContainer.margin, const EdgeInsets.fromLTRB(20, 4, 20, 10));
+    final deco = pillContainer.decoration as BoxDecoration;
+    expect(deco.borderRadius, BorderRadius.circular(999));
+    expect(deco.border, isNotNull);
+    expect(deco.boxShadow, isNotEmpty);
   });
 }

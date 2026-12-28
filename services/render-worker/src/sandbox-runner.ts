@@ -21,7 +21,7 @@ import {
     mistralVibeAdapter,
     rovoDevAdapter,
 } from './adapters/extra-cli-adapters';
-import { downloadArtifactFromR2, uploadArtifactToR2 } from './r2-uploader';
+import { downloadArtifactFromR2, materializeHlsToMp4, uploadArtifactToR2 } from './r2-uploader';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 
@@ -55,19 +55,20 @@ export async function resolveLibraryKeyForRender(rawKey: string, userId: string)
         const asset = await getWorkerPrisma().studioMediaAsset
             ?.findFirst?.({
                 where: { id: assetId, userId, deletedAt: null },
-                select: { r2Key: true, rawR2Key: true, compressionStatus: true },
+                select: { r2Key: true, hlsMasterKey: true, rawR2Key: true, compressionStatus: true },
             })
             .catch(() => null);
         if (!asset) return rawKey;
-        if (asset.compressionStatus === 'ready' && asset.r2Key) {
-            return String(asset.r2Key);
+        if (asset.compressionStatus === 'ready' && (asset.hlsMasterKey || asset.r2Key)) {
+            return String(asset.hlsMasterKey || asset.r2Key);
         }
         const stillWorking =
             asset.compressionStatus === 'uploading' ||
             asset.compressionStatus === 'queued' ||
+            asset.compressionStatus === 'processing' ||
             asset.compressionStatus === 'compressing';
         if (!stillWorking || Date.now() >= deadline) {
-            return String(asset.r2Key || asset.rawR2Key || rawKey);
+            return String(asset.hlsMasterKey || asset.r2Key || asset.rawR2Key || rawKey);
         }
         await new Promise((r) => setTimeout(r, 2000));
     }
@@ -601,10 +602,17 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     throw new Error('ATTACHMENT_OWNERSHIP_MISMATCH: Refusing to download asset outside user workspace.');
                 }
                 const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
-                const safeName = String(asset.filename || `asset_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+                const rawSafeName = String(asset.filename || `asset_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+                const safeName = resolvedKey.endsWith('.m3u8')
+                    ? `${rawSafeName.replace(/\.[^.]+$/, '')}.mp4`
+                    : rawSafeName;
                 const localName = `${String(idx + 1).padStart(2, '0')}_${safeName}`;
                 const destPath = path.join(assetsDir, localName);
-                await downloadArtifactFromR2(resolvedKey, destPath);
+                if (resolvedKey.endsWith('.m3u8')) {
+                    await materializeHlsToMp4(resolvedKey, destPath, ['1080p', '360p']);
+                } else {
+                    await downloadArtifactFromR2(resolvedKey, destPath);
+                }
                 downloadedAssets.push({
                     path: `/workspace/assets/${localName}`,
                     category: String(asset.category || 'unknown'),
@@ -652,10 +660,17 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     throw new Error('STYLE_REFERENCE_OWNERSHIP_DENIED: Refusing to download another user’s style reference.');
                 }
                 const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
-                const safeName = String(refAsset.filename || `ref_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+                const rawSafeName = String(refAsset.filename || `ref_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+                const safeName = resolvedKey.endsWith('.m3u8')
+                    ? `${rawSafeName.replace(/\.[^.]+$/, '')}.mp4`
+                    : rawSafeName;
                 const localName = `ref_${String(idx + 1).padStart(2, '0')}_${safeName}`;
                 const destPath = path.join(styleRefDir, localName);
-                await downloadArtifactFromR2(resolvedKey, destPath);
+                if (resolvedKey.endsWith('.m3u8')) {
+                    await materializeHlsToMp4(resolvedKey, destPath, ['1080p', '360p']);
+                } else {
+                    await downloadArtifactFromR2(resolvedKey, destPath);
+                }
                 refLines.push(`- \`/workspace/style/references/${localName}\` (${String(refAsset.category || 'video')})`);
             }
 

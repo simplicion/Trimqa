@@ -147,20 +147,27 @@ export class EngagementRuleService {
                 commentLiked: true,
                 dmSent: true,
                 followStatus: true,
+                createdAt: true,
             },
         });
-        const agg = new Map<string, { replies: number; likes: number; dms: number; followVerified: number }>();
+        const agg = new Map<string, { replies: number; likes: number; dms: number; followVerified: number; lastTriggeredAt: Date | null }>();
         for (const l of logs) {
-            const cur = agg.get(l.ruleId) ?? { replies: 0, likes: 0, dms: 0, followVerified: 0 };
+            const cur = agg.get(l.ruleId) ?? { replies: 0, likes: 0, dms: 0, followVerified: 0, lastTriggeredAt: null };
             if (l.publicReplySent && String(l.publicReplySent).trim().length > 0) cur.replies++;
             if (l.commentLiked) cur.likes++;
             if (l.dmSent && String(l.dmSent).trim().length > 0) cur.dms++;
             if (l.followStatus === 'verified') cur.followVerified++;
+            if (l.createdAt) {
+                const dt = new Date(l.createdAt);
+                if (!Number.isNaN(dt.getTime()) && (!cur.lastTriggeredAt || dt > cur.lastTriggeredAt)) {
+                    cur.lastTriggeredAt = dt;
+                }
+            }
             agg.set(l.ruleId, cur);
         }
 
         return rules.map((r: any) => {
-            const a = agg.get(r.id) ?? { replies: 0, likes: 0, dms: 0, followVerified: 0 };
+            const a = agg.get(r.id) ?? { replies: 0, likes: 0, dms: 0, followVerified: 0, lastTriggeredAt: null };
             const postTitle = r.socialPost?.title?.trim()
                 || (r.socialPost?.content ? String(r.socialPost.content).split(/\r?\n/)[0].slice(0, 90) : null);
             return {
@@ -171,6 +178,7 @@ export class EngagementRuleService {
                 totalLiked: Math.max(r.statsCommentsLiked ?? 0, a.likes),
                 totalCommentReplies: a.replies,
                 totalFollowVerified: a.followVerified,
+                lastTriggeredAt: a.lastTriggeredAt ? a.lastTriggeredAt.toISOString() : null,
             };
         });
     }

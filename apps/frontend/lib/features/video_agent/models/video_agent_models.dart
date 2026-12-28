@@ -554,6 +554,7 @@ class VideoRenderJob {
     required this.status,
     required this.progressPercent,
     this.projectId,
+    this.calendarPieceId,
     this.parentJobId,
     this.styleId,
     this.instructions = const {},
@@ -566,6 +567,8 @@ class VideoRenderJob {
     this.socialCaption,
     this.hasSourceBundle = false,
     this.attemptCount = 0,
+    this.isRevisedOverride,
+    this.revisionCount = 0,
     this.durationMs,
     this.computeDurationMs,
     this.fileSizeBytes,
@@ -581,6 +584,7 @@ class VideoRenderJob {
   final String status;
   final int progressPercent;
   final String? projectId;
+  final String? calendarPieceId;
   final String? parentJobId;
   final String? styleId;
   final Map<String, dynamic> instructions;
@@ -593,6 +597,8 @@ class VideoRenderJob {
   final String? socialCaption;
   final bool hasSourceBundle;
   final int attemptCount;
+  final bool? isRevisedOverride;
+  final int revisionCount;
   final int? durationMs;
   final int? computeDurationMs;
   final int? fileSizeBytes;
@@ -614,6 +620,7 @@ class VideoRenderJob {
     String? status,
     int? progressPercent,
     String? projectId,
+    String? calendarPieceId,
     String? parentJobId,
     String? styleId,
     Map<String, dynamic>? instructions,
@@ -628,6 +635,8 @@ class VideoRenderJob {
     String? socialCaption,
     bool? hasSourceBundle,
     int? attemptCount,
+    bool? isRevisedOverride,
+    int? revisionCount,
     int? durationMs,
     int? computeDurationMs,
     int? fileSizeBytes,
@@ -645,6 +654,7 @@ class VideoRenderJob {
       status: status ?? this.status,
       progressPercent: progressPercent ?? this.progressPercent,
       projectId: projectId ?? this.projectId,
+      calendarPieceId: calendarPieceId ?? this.calendarPieceId,
       parentJobId: parentJobId ?? this.parentJobId,
       styleId: styleId ?? this.styleId,
       instructions: instructions ?? this.instructions,
@@ -657,6 +667,8 @@ class VideoRenderJob {
       socialCaption: socialCaption ?? this.socialCaption,
       hasSourceBundle: hasSourceBundle ?? this.hasSourceBundle,
       attemptCount: attemptCount ?? this.attemptCount,
+      isRevisedOverride: isRevisedOverride ?? this.isRevisedOverride,
+      revisionCount: revisionCount ?? this.revisionCount,
       durationMs: durationMs ?? this.durationMs,
       computeDurationMs: computeDurationMs ?? this.computeDurationMs,
       fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
@@ -667,7 +679,7 @@ class VideoRenderJob {
     );
   }
 
-  bool get isRevision => parentJobId != null && parentJobId!.isNotEmpty;
+  bool get isRevision => isRevisedOverride == true || (parentJobId != null && parentJobId!.isNotEmpty);
 
   String get inputMode => (instructions['inputMode']?.toString().toLowerCase().trim() ?? 'script');
 
@@ -765,6 +777,7 @@ class VideoRenderJob {
       status: json['status']?.toString() ?? 'QUEUED',
       progressPercent: (json['progressPercent'] as num?)?.toInt() ?? 0,
       projectId: json['projectId']?.toString(),
+      calendarPieceId: json['calendarPieceId']?.toString(),
       parentJobId: json['parentJobId']?.toString(),
       styleId: json['styleId']?.toString(),
       instructions: json['instructions'] is Map
@@ -779,10 +792,12 @@ class VideoRenderJob {
       socialCaption: json['socialCaption']?.toString(),
       hasSourceBundle: json['hasSourceBundle'] == true,
       attemptCount: (json['attemptCount'] as num?)?.toInt() ?? 0,
+      isRevisedOverride: json['isRevised'] is bool ? json['isRevised'] as bool : null,
+      revisionCount: (json['revisionCount'] as num?)?.toInt() ?? 0,
       durationMs: (json['durationMs'] as num?)?.toInt(),
       computeDurationMs: (json['computeDurationMs'] as num?)?.toInt(),
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
-      queuedAt: DateTime.tryParse(json['queuedAt']?.toString() ?? ''),
+      queuedAt: DateTime.tryParse((json['queuedAt'] ?? json['createdAt'])?.toString() ?? ''),
       startedAt: DateTime.tryParse(json['startedAt']?.toString() ?? ''),
       completedAt: DateTime.tryParse(json['completedAt']?.toString() ?? ''),
       updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
@@ -1121,7 +1136,8 @@ class VideoCalendarAutomation {
   bool get isDelayed => status == 'DELAYED' || status == 'READY_DELAYED_APPROVAL';
   bool get isReadyDelayedApproval => status == 'READY_DELAYED_APPROVAL';
   bool get isScheduledPost => status == 'READY_TO_POST' || status == 'POST_SCHEDULED' || status == 'VIDEO_READY';
-  bool get isFailed => status == 'FAILED' || isQuotaPaused;
+  bool get isSkipped => status == 'SKIPPED';
+  bool get isFailed => status == 'FAILED' || isSkipped || isQuotaPaused;
 
   VideoCalendarAutomation copyWith({
     bool? enabled,
@@ -1205,6 +1221,8 @@ class VideoCalendarAutomation {
         return 'Quota Paused';
       case 'PAUSED_ACCOUNT':
         return 'Account Paused';
+      case 'SKIPPED':
+        return 'Skipped (3 tries)';
       case 'FAILED':
         return 'Failed';
       case 'DISABLED':

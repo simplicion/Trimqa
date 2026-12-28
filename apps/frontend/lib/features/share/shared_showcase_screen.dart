@@ -234,6 +234,64 @@ class _SharedShowcaseViewerScreenState extends ConsumerState<SharedShowcaseViewe
                             ),
                           ),
                         )
+                      else if (targetType == 'creator_invite')
+                        Container(
+                          key: const Key('share.creatorInviteHero'),
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                AppTheme.primary.withValues(alpha: 0.22),
+                                AppTheme.accent.withValues(alpha: 0.10),
+                              ],
+                            ),
+                            border: Border.all(color: AppTheme.primary.withValues(alpha: 0.45)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primary.withValues(alpha: 0.20),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  'CREATOR INVITE · 3-DAY FREE TRIAL',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.8,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  Icon(Icons.auto_awesome_rounded, size: 28, color: AppTheme.primary),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      data?['creatorName']?.toString().trim().isNotEmpty == true
+                                          ? 'Invited by ${data!['creatorName']}'
+                                          : 'Welcome to Trimqa',
+                                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                'AI 2D Video Studio · 30-Day Auto Content Calendar · Automated DMs & Publishing',
+                                style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
+                              ),
+                            ],
+                          ),
+                        )
                       else
                         Container(
                           height: 180,
@@ -271,9 +329,11 @@ class _SharedShowcaseViewerScreenState extends ConsumerState<SharedShowcaseViewe
                         onPressed: _openRemixOrAuth,
                         icon: Icon(session == null ? Icons.rocket_launch_rounded : Icons.auto_fix_high_rounded),
                         label: Text(
-                          session == null
-                              ? 'Try Trimqa Free — Make Similar'
-                              : (targetType == 'video_render' ? 'Remix / Open in Studio' : 'Open in Trimqa'),
+                          targetType == 'creator_invite'
+                              ? (session == null ? 'Accept Invite & Start Free Trial' : 'Open Trimqa Workspace')
+                              : (session == null
+                                  ? 'Try Trimqa Free — Make Similar'
+                                  : (targetType == 'video_render' ? 'Remix / Open in Studio' : 'Open in Trimqa')),
                         ),
                       ),
                       const SizedBox(height: 10),

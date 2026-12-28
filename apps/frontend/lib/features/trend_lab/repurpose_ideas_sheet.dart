@@ -1,19 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
-import '../../data/models/vault_item.dart';
-import '../command_center/cc_widgets.dart';
-import '../library/save_to_folder_sheet.dart';
-import '../planner/carousel_sheet.dart';
-import '../shared_content/carousel_slide_renderer.dart' show saveCarouselSlidesToGallery;
-import '../studio/teleprompter_setup_sheet.dart';
-import '../video_agent/providers/video_agent_providers.dart';
+import 'content_action_dock.dart';
 
 void showRepurposeIdeasSheet(BuildContext context, {required String projectId}) {
   showModalBottomSheet<void>(
@@ -49,9 +42,9 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
     super.dispose();
   }
 
-  Future<void> _discover() async {
+  Future<void> _discover({bool autonomousNews = false}) async {
     final text = _sourceCtl.text.trim();
-    if (text.length < 8) {
+    if (!autonomousNews && text.length < 8) {
       showError(context, 'Paste a topic, article, news, or launch notes first.');
       return;
     }
@@ -59,7 +52,7 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
     try {
       final data = await ref.read(socialApiProvider).discoverIdeas(
             'instagram',
-            input: text,
+            input: autonomousNews ? '__AUTONOMOUS_IDENTITY_NEWS__' : text,
             projectId: widget.projectId,
           );
 
@@ -143,13 +136,28 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
               ),
             ),
             const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: _busy ? null : _discover,
-              icon: _busy
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.search_rounded),
-              label: Text(_busy ? 'Searching & finding ideas…' : 'Find Ideas'),
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : () => _discover(),
+                    icon: _busy
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.search_rounded, size: 17),
+                    label: Text(_busy ? 'Searching…' : 'Find Ideas'),
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: _busy ? null : () => _discover(autonomousNews: true),
+                    icon: const Icon(Icons.public_rounded, size: 17),
+                    label: const Text('Latest Niche News', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                  ),
+                ),
+              ],
             ),
             if (_webSources.isNotEmpty) ...[
               const SizedBox(height: 14),
@@ -298,22 +306,6 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
     }
   }
 
-  String _fullSaveBody(Json d) {
-    final script = jStrOr(jMap(d['script'])['teleprompterText'], '');
-    final slides = jList(d['slides'], (m) => m);
-    final caption = jStrOr(d['caption'], '');
-    final tags = jStrList(d['hashtags']);
-    final parts = <String>[];
-    if (script.isNotEmpty) parts.add('VIDEO SCRIPT:\n$script');
-    if (slides.isNotEmpty) {
-      parts.add(
-        'CAROUSEL:\n${[for (var i = 0; i < slides.length; i++) '${i + 1}. ${jStrOr(slides[i]['headline'], '')}\n${jStrOr(slides[i]['body'], '')}'.trim()].join('\n\n')}',
-      );
-    }
-    if (caption.isNotEmpty) parts.add('POST / CAPTION:\n$caption${tags.isNotEmpty ? '\n\n${tags.join(' ')}' : ''}');
-    return parts.join('\n\n---\n\n');
-  }
-
   @override
   Widget build(BuildContext context) {
     final d = _draft;
@@ -437,141 +429,20 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
                           ),
               ),
               if (d != null) ...[
-                if (jList(d['slides'], (m) => m).isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  FilledButton.tonalIcon(
-                    onPressed: () async {
-                      try {
-                        final slides = jList(d['slides'], (m) => m);
-                        final count = await saveCarouselSlidesToGallery(slides);
-                        if (context.mounted) {
-                          showSuccess(context, 'Saved $count carousel slide${count == 1 ? '' : 's'} to Pictures/Trimqa.');
-                        }
-                      } catch (e) {
-                        if (context.mounted) showError(context, 'Could not save slides: $e');
-                      }
-                    },
-                    icon: const Icon(Icons.download_rounded, size: 17),
-                    label: Text('Save Carousel PNGs to Phone (${jList(d['slides'], (m) => m).length})'),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (widget.format == 'video' ||
-                        jStrOr(jMap(d['script'])['teleprompterText'], '').isNotEmpty) ...[
-                      FilledButton.icon(
-                        key: const Key('repurposeIdea.make2dBtn'),
-                        onPressed: () {
-                          final hostCtx = Navigator.of(context, rootNavigator: true).context;
-                          final scriptText = jStrOr(jMap(d['script'])['teleprompterText'], '');
-                          Navigator.of(context).pop();
-                          widget.onCloseParent?.call();
-                          if (hostCtx.mounted) {
-                            open2dAnimationFlow(
-                              hostCtx,
-                              ref,
-                              projectId: widget.projectId,
-                              initialPrompt:
-                                  '${widget.ideaTitle}\n\n${scriptText.isNotEmpty ? scriptText : widget.promptIdea}',
-                              initialDurationSec: widget.videoForm == 'long' ? 180 : 45,
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.auto_awesome_motion_rounded, size: 17),
-                        label: const Text('Make 2D Video'),
-                      ),
-                      FilledButton.tonalIcon(
-                        key: const Key('repurposeIdea.shootBtn'),
-                        onPressed: () {
-                          final hostCtx = Navigator.of(context, rootNavigator: true).context;
-                          final scriptText = jStrOr(jMap(d['script'])['teleprompterText'], '');
-                          Navigator.of(context).pop();
-                          widget.onCloseParent?.call();
-                          if (hostCtx.mounted) {
-                            showTeleprompterSetupSheet(
-                              hostCtx,
-                              projectId: widget.projectId,
-                              prefillHook: widget.ideaTitle,
-                              prefillScript: scriptText.isNotEmpty ? scriptText : widget.promptIdea,
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.videocam_rounded, size: 17),
-                        label: const Text('Shoot'),
-                      ),
-                    ],
-                    if (widget.format == 'carousel' || jList(d['slides'], (m) => m).isNotEmpty)
-                      FilledButton.icon(
-                        key: const Key('repurposeIdea.carouselBtn'),
-                        onPressed: () {
-                          final hostCtx = Navigator.of(context, rootNavigator: true).context;
-                          Navigator.of(context).pop();
-                          widget.onCloseParent?.call();
-                          if (hostCtx.mounted) {
-                            showCarouselSheet(
-                              hostCtx,
-                              projectId: widget.projectId,
-                              title: widget.ideaTitle,
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.view_carousel_rounded, size: 17),
-                        label: const Text('Design Real Carousel'),
-                      ),
-                    OutlinedButton.icon(
-                      key: const Key('repurposeIdea.createPostBtn'),
-                      onPressed: () {
-                        final router = GoRouter.maybeOf(context);
-                        final caption = jStrOr(d['caption'], '');
-                        final tags = jStrList(d['hashtags']);
-                        final content = tags.isEmpty ? caption : '$caption\n\n${tags.join(' ')}';
-                        Navigator.of(context).pop();
-                        widget.onCloseParent?.call();
-                        router?.push(
-                          '/posts/new?projectId=${widget.projectId}',
-                          extra: {
-                            'title': widget.ideaTitle,
-                            'content': content.trim().isNotEmpty ? content : widget.promptIdea,
-                            'mediaType': widget.format == 'carousel' ? 'carousel' : 'video',
-                          },
-                        );
-                      },
-                      icon: const Icon(Icons.send_rounded, size: 16),
-                      label: const Text('Create Post'),
-                    ),
-                  ],
-                ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => copyText(context, _fullSaveBody(d), 'Content'),
-                        icon: const Icon(Icons.copy_rounded, size: 17),
-                        label: const Text('Copy'),
-                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 2,
-                      child: FilledButton.icon(
-                        onPressed: () => SaveToFolderSheet.show(
-                          context,
-                          defaultTitle: widget.ideaTitle,
-                          content: _fullSaveBody(d),
-                          category: VaultNoteCategory.script,
-                          tags: ['trend-lab', 'repurpose', widget.format],
-                        ),
-                        icon: const Icon(Icons.create_new_folder_rounded, size: 18),
-                        label: const Text('Save to Folder'),
-                        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                      ),
-                    ),
-                  ],
+                ContentActionDock(
+                  projectId: widget.projectId,
+                  format: widget.format,
+                  title: widget.ideaTitle,
+                  platform: widget.format == 'text' ? 'linkedin' : 'instagram',
+                  hook: jStrOr(jList(d['hooks'], (m) => m).firstOrNull?['hook'], ''),
+                  scriptText: jStrOr(jMap(d['script'])['teleprompterText'], ''),
+                  slides: jList(d['slides'], (m) => m),
+                  caption: jStrOr(d['caption'], ''),
+                  cta: jStrOr(d['cta'], ''),
+                  hashtags: jStrList(d['hashtags']),
+                  durationSec: jInt(jMap(d['script'])['totalSeconds']),
+                  pillar: 'Repurpose Ideas',
                 ),
               ],
             ],

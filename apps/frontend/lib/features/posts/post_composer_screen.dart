@@ -503,8 +503,11 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                   if (!mounted || selected == null || selected.isEmpty) return;
                   for (final it in selected) {
                     if (!mounted) return;
-                    if (it.r2Url != null && it.r2Url!.isNotEmpty) {
-                      setState(() => _mediaUrls.add(it.r2Url!));
+                    final cloudUrl = (it.r2Url != null && it.r2Url!.isNotEmpty)
+                        ? it.r2Url!
+                        : (it.hlsMasterUrl != null && it.hlsMasterUrl!.isNotEmpty ? it.hlsMasterUrl! : null);
+                    if (cloudUrl != null) {
+                      setState(() => _mediaUrls.add(cloudUrl));
                     } else if (it.localPath != null && it.localPath!.isNotEmpty) {
                       await _uploadLocal(XFile(it.localPath!, name: it.name));
                     }

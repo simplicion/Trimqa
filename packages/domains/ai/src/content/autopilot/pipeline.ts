@@ -1136,7 +1136,7 @@ export async function runSinglePiecePipeline(req: SinglePieceRequest, deps: Pipe
         angle: `${req.angle.title}: ${req.angle.tension}`.slice(0, 300),
         hookType: hookTypeForAngle(req.angle.tension),
         whatContentDelivers: req.angle.title.slice(0, 1000),
-        ...(req.format === 'reel' ? { targetDurationSec: Math.min(180, Math.max(15, Math.round(req.durationSec || 45))) } : {}),
+        ...(req.format === 'reel' ? { targetDurationSec: Math.min(600, Math.max(15, Math.round(req.durationSec || 45))) } : {}),
         ...(req.format === 'carousel' ? { slideCount: Math.min(10, Math.max(4, req.slideCount || 7)) } : {}),
         ...(req.mood ? { mood: req.mood } : {}),
         ...(req.trend ? { trend: req.trend, trendId: req.trend.id, sourceUrls: req.trend.sourceUrls.slice(0, 3) } : {}),

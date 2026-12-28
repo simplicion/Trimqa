@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/autopilot.dart';
 
@@ -129,6 +130,16 @@ class _IdentityEditorState extends ConsumerState<_IdentityEditor> {
           ),
           const SizedBox(height: 8),
           LinearProgressIndicator(value: b.percent / 100, minHeight: 4),
+          AuditMicroLine(
+            padding: const EdgeInsets.only(top: 6),
+            fontSize: 10,
+            text: buildAuditSummary(
+              createdAt: b.createdAt,
+              updatedAt: b.updatedAt,
+              createdVerb: 'Created',
+              updatedVerb: 'Edited',
+            ),
+          ),
           const SizedBox(height: 16),
           const Text('Brand type'),
           const SizedBox(height: 6),

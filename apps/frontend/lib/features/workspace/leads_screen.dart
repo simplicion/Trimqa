@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
@@ -493,8 +494,8 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                                                   const Spacer(),
                                                 if (capturedAt != null)
                                                   Text(
-                                                    DateFormat.yMMMd().format(capturedAt.toLocal()),
-                                                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                                    fmtAuditDateTime(capturedAt),
+                                                    style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
                                                   ),
                                               ],
                                             ),

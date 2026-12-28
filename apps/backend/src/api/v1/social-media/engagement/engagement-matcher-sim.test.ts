@@ -116,9 +116,9 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
             },
         ];
         (prisma as any).socialInteractionLog.findMany = async () => [
-            { ruleId: 'r1', publicReplySent: 'Check your DMs!', commentLiked: true, dmSent: 'Here is the link', followStatus: 'verified' },
-            { ruleId: 'r1', publicReplySent: 'Sent!', commentLiked: true, dmSent: 'Sent link', followStatus: 'pending' },
-            { ruleId: 'r1', publicReplySent: null, commentLiked: true, dmSent: null, followStatus: 'verified' },
+            { ruleId: 'r1', publicReplySent: 'Check your DMs!', commentLiked: true, dmSent: 'Here is the link', followStatus: 'verified', createdAt: new Date('2026-12-28T10:15:00.000Z') },
+            { ruleId: 'r1', publicReplySent: 'Sent!', commentLiked: true, dmSent: 'Sent link', followStatus: 'pending', createdAt: new Date('2026-12-28T12:30:00.000Z') },
+            { ruleId: 'r1', publicReplySent: null, commentLiked: true, dmSent: null, followStatus: 'verified', createdAt: new Date('2026-12-28T09:00:00.000Z') },
         ];
 
         const rows = await EngagementRuleService.listRules('co_1');
@@ -128,5 +128,6 @@ describe('EngagementMatcher simulation & live scoping + rule telemetry', () => {
         assert.equal(rows[0].totalLiked, 3);
         assert.equal(rows[0].totalDmsSent, 2);
         assert.equal(rows[0].totalFollowVerified, 2);
+        assert.equal(rows[0].lastTriggeredAt, '2026-12-28T12:30:00.000Z');
     });
 });

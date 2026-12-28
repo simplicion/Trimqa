@@ -270,10 +270,16 @@ void main() {
     await pumpApp(tester, b, location: '/home');
 
     expect(find.text('Analytics'), findsNothing);
-    expect(find.text('Facebook'), findsOneWidget);
     expect(find.text('Instagram'), findsOneWidget);
-    expect(find.text('LinkedIn'), findsOneWidget);
     expect(find.text('YouTube'), findsOneWidget);
+    final rowScroll = find.descendant(
+      of: find.byKey(const Key('home.connectedPlatformRow')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(rowScroll, const Offset(-380, 0));
+    await settle(tester);
+    expect(find.text('LinkedIn'), findsOneWidget);
+    expect(find.text('Facebook'), findsOneWidget);
   });
 
   appTest('V3 Phase 3: Composer is single-screen, shows connected-only channels, and Next opens Schedule & Auto-DM Bottom Sheet', (tester) async {
@@ -328,7 +334,8 @@ void main() {
     await settle(tester);
     expect(find.text('QUICK TEMPLATES'), findsNothing);
     expect(find.text('Enable AI Multi-Turn Agent'), findsNothing);
-    expect(find.text('Universal (All)'), findsOneWidget);
+    expect(find.text('Universal'), findsOneWidget);
+    await tapVisible(tester, find.byKey(const Key('engagement.sendDmSwitch')));
     expect(find.text('Required Follow'), findsOneWidget);
   });
 }

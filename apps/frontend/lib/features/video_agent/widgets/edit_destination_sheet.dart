@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/vault_item.dart';
 import '../../studio/studio_feature_flags.dart';
 import '../providers/video_agent_providers.dart';
 import 'create_2d_video_sheet.dart' show Create2dInputMode;
@@ -15,6 +16,7 @@ Future<void> showEditDestinationSheet(
   WidgetRef ref, {
   required VoidCallback onOpenTimelineEditor,
   String? localVideoPath,
+  List<VaultItem>? initialLibraryItems,
   String? projectId,
   String? pieceId,
   String? initialPrompt,
@@ -152,7 +154,8 @@ Future<void> showEditDestinationSheet(
   }
 
   final clipPath = localVideoPath;
-  if (clipPath == null || clipPath.isEmpty) {
+  if ((clipPath == null || clipPath.isEmpty) &&
+      (initialLibraryItems == null || initialLibraryItems.isEmpty)) {
     await open2dAnimationFlow(
       context,
       ref,
@@ -172,7 +175,8 @@ Future<void> showEditDestinationSheet(
     calendarPieceId: pieceId,
     initialPrompt: initialPrompt ??
         'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, synchronized high-contrast captions, and subtle background pulse while keeping my spoken voice clear.',
-    initialAttachmentPaths: [clipPath],
+    initialAttachmentPaths: clipPath != null && clipPath.isNotEmpty ? [clipPath] : null,
+    initialLibraryItems: initialLibraryItems,
     initialVoiceMode: 'original_audio',
     initialDurationSec: initialDurationSec,
     initialInputMode: Create2dInputMode.video,

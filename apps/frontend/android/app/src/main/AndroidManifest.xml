@@ -59,16 +59,25 @@
                 <data android:scheme="180social" />
                 <data android:scheme="socialstudio" />
             </intent-filter>
-            <!-- Verified HTTPS Android App Links for Smart Viral Shares -->
+            <!-- Verified HTTPS Android App Links for Smart Viral Shares (isolated per host so any single domain check never blocks others) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="180workspace.com" android:pathPrefix="/s" />
                 <data android:scheme="https" android:host="180workspace.com" android:pathPrefix="/watch" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="www.180workspace.com" android:pathPrefix="/s" />
                 <data android:scheme="https" android:host="www.180workspace.com" android:pathPrefix="/watch" />
-                <data android:scheme="https" android:host="trimqa.com" android:pathPrefix="/s" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="api.180workspace.com" android:pathPrefix="/s" />
                 <data android:scheme="https" android:host="api.180workspace.com" android:pathPrefix="/watch" />
             </intent-filter>

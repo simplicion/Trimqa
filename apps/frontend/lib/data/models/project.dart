@@ -129,6 +129,7 @@ class Project {
     this.metrics = const ProjectMetrics(),
     this.billingStatus,
     this.createdAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -145,6 +146,7 @@ class Project {
   final ProjectMetrics metrics;
   final ProjectBillingInfo? billingStatus;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   bool get isBillingPaused => billingStatus?.isPaused ?? false;
   bool get needsSetupCompletion => !isBillingPaused && settings.projectSetupCompleted == false;
@@ -168,6 +170,7 @@ class Project {
       metrics: ProjectMetrics.fromJson(jMap(j['metrics'])),
       billingStatus: bs == null ? null : ProjectBillingInfo.fromJson(bs),
       createdAt: jDate(j['createdAt']),
+      updatedAt: jDate(j['updatedAt']),
     );
   }
 }

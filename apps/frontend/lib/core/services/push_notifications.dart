@@ -188,7 +188,7 @@ class PushNotificationService extends StateNotifier<PushStatus> {
     if (type.startsWith('trend_')) {
       return (reportId != null && reportId.isNotEmpty) ? '/trend-lab/reports/$reportId' : '/trend-lab';
     }
-    if (type == 'library_import') return '/library';
+    if (type.startsWith('library_')) return '/library';
     if (type.startsWith('shared_content_')) {
       return (projectId != null && projectId.isNotEmpty) ? '/projects/$projectId/shared_content' : '/projects';
     }

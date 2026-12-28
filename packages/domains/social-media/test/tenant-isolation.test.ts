@@ -257,6 +257,7 @@ test('content calendar: piece update is scoped (own piece, legacy piece of anoth
     const row = db.calendarContentPiece.rows.find((p) => p.id === 'piece-1')!;
     assert.equal(row.calendarId, 'cal-1');
     assert.equal(row.userId, 'co-1');
+    assert.ok(db.contentCalendar.rows.find((c) => c.id === 'cal-1')!.updatedAt instanceof Date);
 });
 
 test('content calendar: create with another user\'s project is a 404 before any AI call or write', async () => {

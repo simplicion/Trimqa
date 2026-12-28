@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers.dart';
 import '../../core/services/install_referrer_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/trend_report.dart';
 import '../command_center/cc_widgets.dart';
@@ -58,63 +59,170 @@ class _TrendReportScreenState extends ConsumerState<TrendReportScreen> with JobP
     final clusters = report?.clusters ?? const <TrendCluster>[];
     final selected = clusters.where((c) => c.id == _clusterId).firstOrNull ?? clusters.firstOrNull;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(j?.topic.isNotEmpty == true ? j!.topic : 'Trend Report', maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          if (selected != null && j?.isDone == true)
-            IconButton(
-              tooltip: 'Share trend report link',
-              icon: const Icon(Icons.share_rounded),
-              onPressed: () => ShareLinkHelper.shareTarget(
-                context: context,
-                ref: ref,
-                targetType: 'trend_report',
-                targetId: widget.reportId,
-                projectId: widget.projectId,
-                title: selected.title.isNotEmpty ? selected.title : j!.topic,
-                subtitle: 'Opportunity ${selected.metrics.opportunityScore}/100 · Trimqa Trend Lab',
+      appBar: widget.inBottomSheet
+          ? null
+          : AppBar(
+              title: Text(j?.topic.isNotEmpty == true ? j!.topic : 'Trend Report', maxLines: 1, overflow: TextOverflow.ellipsis),
+              actions: [
+                if (selected != null && j?.isDone == true)
+                  IconButton(
+                    tooltip: 'Share trend report link',
+                    icon: const Icon(Icons.share_rounded),
+                    onPressed: () => ShareLinkHelper.shareTarget(
+                      context: context,
+                      ref: ref,
+                      targetType: 'trend_report',
+                      targetId: widget.reportId,
+                      projectId: widget.projectId,
+                      title: selected.title.isNotEmpty ? selected.title : j!.topic,
+                      subtitle: 'Opportunity ${selected.metrics.opportunityScore}/100 · Trimqa Trend Lab',
+                    ),
+                  ),
+              ],
+            ),
+      body: Column(
+        children: [
+          if (widget.inBottomSheet) ...[
+            const SizedBox(height: 10),
+            const Center(child: AppSheetGrabHandle()),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 12, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      j?.topic.isNotEmpty == true ? j!.topic : 'Trend Report',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  if (selected != null && j?.isDone == true)
+                    IconButton(
+                      tooltip: 'Share trend report link',
+                      icon: const Icon(Icons.share_rounded),
+                      onPressed: () => ShareLinkHelper.shareTarget(
+                        context: context,
+                        ref: ref,
+                        targetType: 'trend_report',
+                        targetId: widget.reportId,
+                        projectId: widget.projectId,
+                        title: selected.title.isNotEmpty ? selected.title : j!.topic,
+                        subtitle: 'Opportunity ${selected.metrics.opportunityScore}/100 · Trimqa Trend Lab',
+                      ),
+                    ),
+                ],
               ),
             ),
+            const Divider(height: 1),
+          ],
+          Expanded(
+            child: j == null
+                ? (pollError != null ? ErrorView(error: pollError!, onRetry: startPolling) : const LoadingView())
+                : j.isFailed
+                    ? ErrorView(error: j.errorMessage ?? 'The research could not finish.', onRetry: () => Navigator.of(context).maybePop())
+                    : j.isRunning
+                        ? _ResearchProgress(job: j)
+                        : clusters.isEmpty
+                            ? _NoTrends(report: report!)
+                            : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 120), children: [
+                                AuditMicroLine(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  fontSize: 10,
+                                  text: buildAuditSummary(
+                                    createdAt: j.createdAt,
+                                    updatedAt: j.updatedAt,
+                                    createdVerb: 'Researched',
+                                    updatedVerb: 'Updated',
+                                  ),
+                                ),
+                                if (clusters.length > 1) ...[
+                                  SectionHeader('Trends found'),
+                                  Wrap(spacing: 6, runSpacing: 6, children: [
+                                    for (final c in clusters)
+                                      ChoiceChip(
+                                        label: Text('${c.title} · ${c.metrics.opportunityScore}', overflow: TextOverflow.ellipsis),
+                                        selected: c.id == selected!.id,
+                                        onSelected: (_) => setState(() => _clusterId = c.id),
+                                      ),
+                                  ]),
+                                  const SizedBox(height: 8),
+                                ],
+                                _ClusterReport(cluster: selected!, report: report!),
+                              ]),
+          ),
         ],
       ),
-      body: j == null
-          ? (pollError != null ? ErrorView(error: pollError!, onRetry: startPolling) : const LoadingView())
-          : j.isFailed
-              ? ErrorView(error: j.errorMessage ?? 'The research could not finish.', onRetry: () => Navigator.of(context).maybePop())
-              : j.isRunning
-                  ? _ResearchProgress(job: j)
-                  : clusters.isEmpty
-                      ? _NoTrends(report: report!)
-                      : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 120), children: [
-                          if (clusters.length > 1) ...[
-                            SectionHeader('Trends found'),
-                            Wrap(spacing: 6, runSpacing: 6, children: [
-                              for (final c in clusters)
-                                ChoiceChip(
-                                  label: Text('${c.title} · ${c.metrics.opportunityScore}', overflow: TextOverflow.ellipsis),
-                                  selected: c.id == selected!.id,
-                                  onSelected: (_) => setState(() => _clusterId = c.id),
-                                ),
-                            ]),
-                            const SizedBox(height: 8),
-                          ],
-                          _ClusterReport(cluster: selected!, report: report!),
-                        ]),
       bottomNavigationBar: selected == null || j?.isDone != true
           ? null
           : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: FilledButton.icon(
-                  icon: const Icon(Icons.edit_note_rounded),
-                  label: const Text('Create script from this'),
-                  onPressed: () => showCreateScriptSheet(
-                    context,
-                    projectId: widget.projectId,
-                    reportId: widget.reportId,
-                    cluster: selected,
-                    openScriptInBottomSheet: widget.inBottomSheet,
-                  ),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceElevated,
+                  border: Border(top: BorderSide(color: AppTheme.border)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Create from this trend',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10)),
+                            icon: const Icon(Icons.videocam_rounded, size: 16),
+                            label: const Text('Script', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5)),
+                            onPressed: () => showCreateScriptSheet(
+                              context,
+                              projectId: widget.projectId,
+                              reportId: widget.reportId,
+                              cluster: selected,
+                              initialFormat: 'short_video',
+                              openScriptInBottomSheet: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10)),
+                            icon: const Icon(Icons.view_carousel_rounded, size: 16),
+                            label: const Text('Carousel', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5)),
+                            onPressed: () => showCreateScriptSheet(
+                              context,
+                              projectId: widget.projectId,
+                              reportId: widget.reportId,
+                              cluster: selected,
+                              initialFormat: 'carousel',
+                              openScriptInBottomSheet: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10)),
+                            icon: const Icon(Icons.notes_rounded, size: 16),
+                            label: const Text('Text Post', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5)),
+                            onPressed: () => showCreateScriptSheet(
+                              context,
+                              projectId: widget.projectId,
+                              reportId: widget.reportId,
+                              cluster: selected,
+                              initialFormat: 'text',
+                              openScriptInBottomSheet: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),

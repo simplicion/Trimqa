@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/services/install_referrer_service.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/util/audit_timestamps.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import 'video_job_actions.dart';
@@ -152,6 +153,21 @@ class RenderJobStatusCard extends ConsumerWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: textPrimary, fontSize: 13),
+          ),
+          AuditMicroLine(
+            padding: const EdgeInsets.only(top: 5),
+            fontSize: 10,
+            color: textSecondary.withValues(alpha: 0.85),
+            text: buildAuditSummary(
+              createdAt: job.queuedAt,
+              completedAt: job.completedAt,
+              updatedAt: job.updatedAt,
+              createdVerb: 'Created',
+              updatedVerb: 'Updated',
+              isRevised: job.isRevision,
+              revisionCount: job.revisionCount,
+              showOriginBadgeForVideo: true,
+            ),
           ),
           if (job.isActive) ...[
             const SizedBox(height: 10),

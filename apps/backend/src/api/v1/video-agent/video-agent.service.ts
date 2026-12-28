@@ -15,7 +15,7 @@ import {
 } from './video-agent-identity';
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
-import { assertProjectActiveForBilling, resolveProjectEntitlements } from '@workspace/social-media';
+import { StudioLibraryService, assertProjectActiveForBilling, resolveProjectEntitlements } from '@workspace/social-media';
 import { assertSafePublicUrl } from '@workspace/video-engine-runtime';
 import { decideToolsForVideoJob } from './video-agent-tool-decider';
 import { resolveSkillsForJob } from './video-agent-skills.service';
@@ -174,12 +174,37 @@ export function getProviderDisplayName(provider: VideoAgentProvider): string {
 export class VideoAgentError extends Error {
     statusCode: number;
     code: string;
-    constructor(statusCode: number, code: string, message: string) {
+    details?: Record<string, unknown>;
+    constructor(statusCode: number, code: string, message: string, details?: Record<string, unknown>) {
         super(message);
         this.name = 'VideoAgentError';
         this.statusCode = statusCode;
         this.code = code;
+        if (details) this.details = details;
     }
+}
+
+export function computeRenderRequestFingerprint(params: {
+    userId: string;
+    projectId?: string | null;
+    prompt: string;
+    sourceAssetUrls?: string[];
+    inputMode?: string;
+    aspectRatio?: string;
+}): string {
+    const normalizedPrompt = String(params.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const normalizedAssets = Array.isArray(params.sourceAssetUrls)
+        ? params.sourceAssetUrls.map((u) => String(u || '').trim()).filter(Boolean).sort()
+        : [];
+    const payload = JSON.stringify({
+        userId: String(params.userId || '').trim(),
+        projectId: String(params.projectId || '').trim(),
+        prompt: normalizedPrompt,
+        sourceAssetUrls: normalizedAssets,
+        inputMode: String(params.inputMode || '').toLowerCase().trim(),
+        aspectRatio: String(params.aspectRatio || '').trim(),
+    });
+    return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
 export function normalizeProjectId(projectId?: string | null): string {
@@ -1246,10 +1271,99 @@ export async function createRenderJob(params: {
         sourceAssets: (params.instructions as any)?.sourceAssets,
     });
 
+    await StudioLibraryService.assertLibraryAssetsReady(
+        params.userId,
+        validatedAssets.map((a) => a.key || a.url)
+    );
+
     const db = prisma as any;
     const scopedProjectId = normalizeProjectId(params.projectId);
     if (scopedProjectId) {
         await assertProjectActiveForBilling(db, params.userId, scopedProjectId);
+    }
+
+    const resolvedSourceUrls = validatedAssets.length > 0
+        ? validatedAssets.map((a) => a.url)
+        : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 24).map(String) : []);
+    const requestFingerprint = computeRenderRequestFingerprint({
+        userId: params.userId,
+        projectId: scopedProjectId || null,
+        prompt,
+        sourceAssetUrls: resolvedSourceUrls,
+        inputMode: String((validatedInstructions as any)?.inputMode || ''),
+        aspectRatio: String((validatedInstructions as any)?.aspectRatio || ''),
+    });
+    (validatedInstructions as any).requestFingerprint = requestFingerprint;
+
+    // Strict Create-Once / Edit-Only-Unless-Deleted Guard:
+    // Revisions (parentJobId set) and resumed jobs are allowed; brand-new duplicates are rejected (409).
+    if (!params.parentJobId && typeof db.videoRenderJob?.findFirst === 'function') {
+        if (params.calendarPieceId) {
+            const existingCalendarJob = await db.videoRenderJob
+                .findFirst({
+                    where: {
+                        userId: params.userId,
+                        calendarPieceId: params.calendarPieceId,
+                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    select: { id: true, status: true, outputVideoUrl: true },
+                })
+                .catch(() => null);
+            if (existingCalendarJob) {
+                throw new VideoAgentError(
+                    409,
+                    'VIDEO_ALREADY_EXISTS',
+                    'A video is already created for this calendar item. Edit the existing video or delete it first to recreate.',
+                    {
+                        existingJobId: existingCalendarJob.id,
+                        existingStatus: existingCalendarJob.status,
+                        calendarPieceId: params.calendarPieceId,
+                    }
+                );
+            }
+        } else if (typeof db.videoRenderJob?.findMany === 'function') {
+            const candidates: any[] = await db.videoRenderJob
+                .findMany({
+                    where: {
+                        userId: params.userId,
+                        ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 40,
+                    select: { id: true, status: true, prompt: true, sourceAssetUrls: true, instructions: true, projectId: true },
+                })
+                .catch(() => []);
+            const sortedTargetUrls = [...resolvedSourceUrls].map((u) => String(u).trim()).filter(Boolean).sort();
+            const normalizedTargetPrompt = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
+            const duplicateJob = candidates.find((c) => {
+                const cIns = c?.instructions && typeof c.instructions === 'object' ? (c.instructions as Record<string, any>) : {};
+                if (typeof cIns.requestFingerprint === 'string' && cIns.requestFingerprint === requestFingerprint) {
+                    return true;
+                }
+                const cPrompt = String(c?.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ');
+                const cUrls = Array.isArray(c?.sourceAssetUrls)
+                    ? [...c.sourceAssetUrls].map((u: any) => String(u || '').trim()).filter(Boolean).sort()
+                    : [];
+                return (
+                    cPrompt === normalizedTargetPrompt &&
+                    JSON.stringify(cUrls) === JSON.stringify(sortedTargetUrls) &&
+                    String(c?.projectId || '') === scopedProjectId
+                );
+            });
+            if (duplicateJob) {
+                throw new VideoAgentError(
+                    409,
+                    'VIDEO_ALREADY_EXISTS',
+                    'This video is already created. Edit the existing video or delete it before creating a new one.',
+                    {
+                        existingJobId: duplicateJob.id,
+                        existingStatus: duplicateJob.status,
+                    }
+                );
+            }
+        }
     }
 
     let effectiveConcurrencyLimit = MAX_CONCURRENT_ACTIVE_JOBS_PER_USER;
@@ -1415,6 +1529,9 @@ export function toPublicJob(row: any) {
         durationMs: row.durationMs ?? null,
         computeDurationMs: row.computeDurationMs ?? null,
         fileSizeBytes: row.fileSizeBytes ?? null,
+        isRevised: Boolean(row.parentJobId),
+        revisionCount: Number(row?._count?.revisions ?? row?.revisionCount ?? 0),
+        createdAt: row.queuedAt ? new Date(row.queuedAt).toISOString() : null,
         queuedAt: row.queuedAt ? new Date(row.queuedAt).toISOString() : null,
         startedAt: row.startedAt ? new Date(row.startedAt).toISOString() : null,
         completedAt: row.completedAt ? new Date(row.completedAt).toISOString() : null,
@@ -1434,6 +1551,7 @@ export async function listUserRenderJobs(params: {
         where: scopedProjectId
             ? { userId: params.userId, projectId: scopedProjectId }
             : { userId: params.userId },
+        include: { _count: { select: { revisions: true } } },
         orderBy: { queuedAt: 'desc' },
         take,
     });
@@ -1453,6 +1571,7 @@ export async function getUserRenderJob(params: {
             userId: params.userId,
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         },
+        include: { _count: { select: { revisions: true } } },
     });
     if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
@@ -1626,6 +1745,27 @@ export async function deleteUserRenderJob(params: {
     }
 
     await db.videoRenderJob.delete({ where: { id: row.id } });
+    // Clear stale piece video link / automation render pointer so user can cleanly recreate after deleting
+    if (row.calendarPieceId && typeof db.calendarContentPiece?.updateMany === 'function') {
+        await db.calendarContentPiece
+            .updateMany({
+                where: {
+                    id: row.calendarPieceId,
+                    userId: params.userId,
+                    ...(row.outputVideoUrl ? { finalVideoUrl: String(row.outputVideoUrl) } : {}),
+                },
+                data: { finalVideoUrl: null, status: 'planned' },
+            })
+            .catch(() => {});
+    }
+    if (typeof db.videoCalendarAutomation?.updateMany === 'function') {
+        await db.videoCalendarAutomation
+            .updateMany({
+                where: { userId: params.userId, renderJobId: row.id },
+                data: { renderJobId: null },
+            })
+            .catch(() => {});
+    }
     return { deleted: true, id: row.id, skippedSharedKeys };
 }
 
@@ -1754,8 +1894,36 @@ export async function resumeRenderJob(params: {
     if (!prev) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');
     }
+    if (typeof db.videoRenderJob?.findFirst === 'function') {
+        const activeChild = await db.videoRenderJob
+            .findFirst({
+                where: {
+                    userId: params.userId,
+                    parentJobId: prev.id,
+                    status: { in: ACTIVE_JOB_STATUSES },
+                },
+                select: { id: true, status: true },
+            })
+            .catch(() => null);
+        if (activeChild) {
+            throw new VideoAgentError(
+                409,
+                'REVISION_IN_PROGRESS',
+                'An edit for this video is already rendering. Wait for it to finish before submitting another edit.',
+                { existingJobId: activeChild.id, existingStatus: activeChild.status }
+            );
+        }
+    }
     if (['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'].includes(String(prev.status))) {
         throw new VideoAgentError(409, 'JOB_ALREADY_ACTIVE', 'This render job is still active.');
+    }
+    if (String(prev.status) === 'COMPLETED') {
+        throw new VideoAgentError(
+            409,
+            'VIDEO_ALREADY_EXISTS',
+            'This video is already completed. Edit it using Revise or delete it before recreating.',
+            { existingJobId: prev.id, existingStatus: prev.status }
+        );
     }
 
     const prevInstructions =
@@ -1938,6 +2106,26 @@ export async function reviseRenderJob(params: {
     });
     if (!prev) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Original render job not found.');
+    }
+    if (typeof db.videoRenderJob?.findFirst === 'function') {
+        const activeChild = await db.videoRenderJob
+            .findFirst({
+                where: {
+                    userId: params.userId,
+                    parentJobId: prev.id,
+                    status: { in: ACTIVE_JOB_STATUSES },
+                },
+                select: { id: true, status: true },
+            })
+            .catch(() => null);
+        if (activeChild) {
+            throw new VideoAgentError(
+                409,
+                'REVISION_IN_PROGRESS',
+                'An edit for this video is already rendering. Wait for it to finish before submitting another edit.',
+                { existingJobId: activeChild.id, existingStatus: activeChild.status }
+            );
+        }
     }
 
     const prevInstructions =

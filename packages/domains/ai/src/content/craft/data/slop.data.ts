@@ -924,6 +924,41 @@ export const SLOP_DATA = {
       "find": "go viral overnight",
       "replace": "get reach",
       "family": "nouns"
+    },
+    {
+      "find": "at its core",
+      "replace": "basically",
+      "family": "connectives"
+    },
+    {
+      "find": "in a world where",
+      "replace": "now that",
+      "family": "openers"
+    },
+    {
+      "find": "let's unpack",
+      "replace": "look at",
+      "family": "openers"
+    },
+    {
+      "find": "the bottom line is",
+      "replace": "so",
+      "family": "closers"
+    },
+    {
+      "find": "thought-provoking",
+      "replace": "useful",
+      "family": "adjectives"
+    },
+    {
+      "find": "double down on",
+      "replace": "focus on",
+      "family": "verbs"
+    },
+    {
+      "find": "quietly reshaping",
+      "replace": "changing",
+      "family": "verbs"
     }
   ],
   "structures": [

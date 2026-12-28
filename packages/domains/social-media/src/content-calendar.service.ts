@@ -294,6 +294,9 @@ export class ContentCalendarService {
         if (calendarId) scope.calendarId = calendarId;
         if (!(await getDb().calendarContentPiece.findFirst({ where: scope, select: { id: true } }))) throw notFound('Calendar piece');
         const piece = await getDb().calendarContentPiece.update({ where: scope, data: updateData });
+        if (piece?.calendarId) {
+            await getDb().contentCalendar.updateMany({ where: { id: piece.calendarId, userId }, data: { updatedAt: new Date() } }).catch(() => {});
+        }
 
         let tags: any[] = [];
         if (piece.hashtagsResearched) {
@@ -338,6 +341,7 @@ export class ContentCalendarService {
                     reelsCount,
                     postsCount,
                     carouselsCount,
+                    updatedAt: new Date(),
                 },
             })
             .catch(() => {});
@@ -595,6 +599,225 @@ export class ContentCalendarService {
             })),
             pieces,
             totalPieces: pieces.length,
+        };
+    }
+
+    /**
+     * Resolves or creates the project's primary Content Calendar, returning a date occupancy map
+     * (`YYYY-MM-DD -> pieceCount`) and `suggestedNextEmptyStart` (e.g. next month if current is scheduled).
+     */
+    static async getProjectCalendarSlots(projectId: string, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        await this.assertOwnedProject(String(projectId), userId);
+        const db = getDb();
+
+        const calendars: any[] = await db.contentCalendar.findMany({
+            where: { userId, projectId: String(projectId) },
+            orderBy: { createdAt: 'desc' },
+        });
+        const activeCals = calendars.filter((c: any) => c.status !== 'failed');
+        const primary =
+            activeCals.find((c: any) => c?.metadata?.kind !== 'trend_lab' && c.name !== 'Trend Lab') ||
+            activeCals[0] ||
+            null;
+        const calendarIds = activeCals.map((c: any) => c.id);
+
+        const existingPieces: any[] = calendarIds.length
+            ? await db.calendarContentPiece.findMany({
+                  where: { calendarId: { in: calendarIds }, userId, dateScheduled: { not: null } },
+                  select: { dateScheduled: true },
+                  take: 600,
+              })
+            : [];
+
+        const occupiedDates: Record<string, number> = {};
+        let maxDateMs = 0;
+        for (const p of existingPieces) {
+            if (!p.dateScheduled) continue;
+            const d = new Date(p.dateScheduled);
+            if (Number.isNaN(d.getTime())) continue;
+            const ymd = d.toISOString().slice(0, 10);
+            occupiedDates[ymd] = (occupiedDates[ymd] || 0) + 1;
+            if (d.getTime() > maxDateMs) maxDateMs = d.getTime();
+        }
+
+        const now = new Date();
+        const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+        let cursor = tomorrow;
+        if (maxDateMs >= tomorrow.getTime()) {
+            const maxD = new Date(maxDateMs);
+            cursor = new Date(Date.UTC(maxD.getUTCFullYear(), maxD.getUTCMonth(), maxD.getUTCDate() + 1));
+        }
+        // Guarantee the suggested start day itself is unoccupied.
+        for (let guard = 0; guard < 120; guard++) {
+            const key = cursor.toISOString().slice(0, 10);
+            if (!occupiedDates[key]) break;
+            cursor = new Date(cursor.getTime() + 86_400_000);
+        }
+
+        return {
+            calendarId: primary?.id || null,
+            calendarName: primary?.name || null,
+            occupiedDates,
+            suggestedNextEmptyStart: cursor.toISOString().slice(0, 10),
+        };
+    }
+
+    /**
+     * Assigns 1 piece (onto a specific date) or a batch of N pieces (starting at `startDate`,
+     * optionally skipping already-occupied calendar dates) into the project's primary Content Calendar.
+     */
+    static async assignProjectPieces(projectId: string, body: any, explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        const pid = String(projectId || '').trim();
+        await this.assertOwnedProject(pid, userId);
+        const db = getDb();
+
+        const rawPieces = Array.isArray(body?.pieces) ? body.pieces : body?.piece ? [body.piece] : [];
+        if (!rawPieces.length) throw new Error('At least one piece is required to assign to calendar');
+        if (rawPieces.length > 60) throw new Error('Assign at most 60 pieces at once');
+
+        const skipOccupied = body?.skipOccupiedDates !== false;
+        const calendars: any[] = await db.contentCalendar.findMany({
+            where: { userId, projectId: pid },
+            orderBy: { createdAt: 'desc' },
+        });
+        let primary =
+            calendars.find((c: any) => c.status !== 'failed' && c?.metadata?.kind !== 'trend_lab' && c.name !== 'Trend Lab') ||
+            calendars.find((c: any) => c.status !== 'failed') ||
+            null;
+
+        const parseDayUtc = (raw: unknown): Date => {
+            if (typeof raw === 'string' && raw.trim()) {
+                const parsed = new Date(raw.trim().length <= 10 ? `${raw.trim()}T10:00:00.000Z` : raw.trim());
+                if (!Number.isNaN(parsed.getTime())) {
+                    return new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(), 10, 0, 0));
+                }
+            }
+            const now = new Date();
+            return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 10, 0, 0));
+        };
+
+        const batchStart = parseDayUtc(body?.startDate || rawPieces[0]?.dateScheduled);
+        if (!primary) {
+            const proj = await db.project.findFirst({ where: { id: pid, userId }, select: { name: true } });
+            const endD = new Date(batchStart.getTime() + Math.max(29, rawPieces.length) * 86_400_000);
+            primary = await db.contentCalendar.create({
+                data: {
+                    userId,
+                    projectId: pid,
+                    name: `${String(proj?.name || 'Content').trim()} Master Calendar`,
+                    description: 'Unified project content calendar',
+                    status: 'active',
+                    startDate: batchStart,
+                    endDate: endD,
+                    totalDays: Math.max(1, rawPieces.length),
+                    metadata: { kind: 'primary' },
+                },
+            });
+        }
+
+        const occupiedSet = new Set<string>();
+        if (skipOccupied) {
+            const allCalIds = calendars.filter((c: any) => c.status !== 'failed').map((c: any) => c.id);
+            if (!allCalIds.includes(primary.id)) allCalIds.push(primary.id);
+            const existing: any[] = await db.calendarContentPiece.findMany({
+                where: { calendarId: { in: allCalIds }, userId, dateScheduled: { not: null } },
+                select: { dateScheduled: true },
+                take: 600,
+            });
+            for (const row of existing) {
+                if (row.dateScheduled) occupiedSet.add(new Date(row.dateScheduled).toISOString().slice(0, 10));
+            }
+        }
+
+        const calStart = primary.startDate ? new Date(primary.startDate) : batchStart;
+        let cursor = new Date(batchStart.getTime());
+        const createdPieces: any[] = [];
+        const assignedDates: string[] = [];
+
+        for (let i = 0; i < rawPieces.length; i++) {
+            const p = rawPieces[i] || {};
+            let scheduledDate: Date;
+            if (rawPieces.length === 1 && p.dateScheduled) {
+                scheduledDate = parseDayUtc(p.dateScheduled);
+            } else {
+                const offset = typeof p.dayOffset === 'number' && !skipOccupied ? Math.max(0, Math.round(p.dayOffset)) : null;
+                if (offset !== null) {
+                    scheduledDate = new Date(batchStart.getTime() + offset * 86_400_000);
+                } else {
+                    if (i > 0) cursor = new Date(cursor.getTime() + 86_400_000);
+                    let guard = 0;
+                    while (skipOccupied && occupiedSet.has(cursor.toISOString().slice(0, 10)) && guard < 180) {
+                        cursor = new Date(cursor.getTime() + 86_400_000);
+                        guard++;
+                    }
+                    scheduledDate = new Date(cursor.getTime());
+                }
+            }
+
+            const dayKey = scheduledDate.toISOString().slice(0, 10);
+            occupiedSet.add(dayKey);
+            assignedDates.push(dayKey);
+
+            const tagsStr = Array.isArray(p.hashtags)
+                ? p.hashtags.map((s: unknown) => String(s ?? '').trim()).filter(Boolean).join(', ')
+                : String(p.hashtags || p.hashtagsResearched || '');
+            const weekNumber = Math.max(
+                1,
+                Math.floor(Math.max(0, scheduledDate.getTime() - calStart.getTime()) / (7 * 86_400_000)) + 1,
+            );
+            const rawType = String(p.contentType || 'Text Post').trim();
+
+            const created = await db.calendarContentPiece.create({
+                data: {
+                    calendarId: primary.id,
+                    userId,
+                    dateScheduled: scheduledDate,
+                    platform: String(p.platform || 'instagram').trim() || 'instagram',
+                    contentType: rawType,
+                    pillar: String(p.pillar || 'Content Studio').trim() || 'Content Studio',
+                    headline: String(p.headline || 'Untitled Post').trim().slice(0, 200),
+                    adCopyFull: String(p.adCopyFull || p.caption || '').trim(),
+                    videoScriptOrHooks:
+                        typeof p.videoScriptOrHooks === 'object' && p.videoScriptOrHooks !== null
+                            ? JSON.stringify(p.videoScriptOrHooks)
+                            : String(p.videoScriptOrHooks || ''),
+                    visualAssetsBrief:
+                        typeof p.visualAssetsBrief === 'object' && p.visualAssetsBrief !== null
+                            ? JSON.stringify(p.visualAssetsBrief)
+                            : String(p.visualAssetsBrief || ''),
+                    hashtagsResearched: tagsStr,
+                    callToAction: String(p.callToAction || p.cta || '').trim(),
+                    postingTimeTz: String(p.postingTimeTz || '10:00 AM').trim(),
+                    notes: String(p.notes || '').trim(),
+                    status: 'ready',
+                    weekNumber,
+                    viralScore: Number(p.viralScore || p.hookScore || 7),
+                },
+            });
+
+            createdPieces.push(
+                expandAutopilotFields({
+                    ...created,
+                    _id: created.id,
+                    hashtags: tagsStr ? tagsStr.split(',').map((s: string) => s.trim()).filter(Boolean) : [],
+                    engagementTarget: {
+                        estimatedImpressions: created.engagementTargetEstimatedImpressions || 0,
+                        estimatedEngagementPercent: created.engagementTargetEstimatedEngagementPercent || 0,
+                    },
+                }),
+            );
+        }
+
+        await this.recalculateCalendarCounts(primary.id);
+        await db.contentCalendar.updateMany({ where: { id: primary.id, userId }, data: { updatedAt: new Date() } }).catch(() => {});
+
+        return {
+            calendarId: primary.id,
+            assignedCount: createdPieces.length,
+            assignedDates,
+            pieces: createdPieces,
         };
     }
 }

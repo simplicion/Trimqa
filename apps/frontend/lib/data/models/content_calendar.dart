@@ -101,6 +101,7 @@ class ContentCalendar {
     this.startDate,
     this.endDate,
     this.createdAt,
+    this.updatedAt,
     this.raw = const {},
     this.pieces = const [],
   });
@@ -132,6 +133,7 @@ class ContentCalendar {
   final DateTime? startDate;
   final DateTime? endDate;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
   final Json raw;
   final List<CalendarPiece> pieces;
 
@@ -189,6 +191,7 @@ class ContentCalendar {
         startDate: jDate(j['startDate']),
         endDate: jDate(j['endDate']),
         createdAt: jDate(j['createdAt']),
+        updatedAt: jDate(j['updatedAt']),
         raw: j,
         pieces: pieces,
       );
@@ -234,6 +237,8 @@ class CalendarPiece {
     this.trend,
     this.mood,
     this.criticSkipped = false,
+    this.createdAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -273,6 +278,8 @@ class CalendarPiece {
 
   /// True when the AI quality review could not run; only the hard brand rules were applied.
   final bool criticSkipped;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   factory CalendarPiece.fromJson(Json j) {
     final target = jMap(j['engagementTarget']);
@@ -317,6 +324,8 @@ class CalendarPiece {
       trend: trendJson.isEmpty ? null : PieceTrendInfo.fromJson(trendJson),
       mood: jStr(j['mood']) ?? jStr(payload['mood']),
       criticSkipped: j['criticSkipped'] == true || jMap(payload['critic'])['skipped'] == true,
+      createdAt: jDate(j['createdAt']),
+      updatedAt: jDate(j['updatedAt']),
     );
   }
 }

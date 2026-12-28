@@ -10,7 +10,8 @@ import { getDb } from './publishing/http';
 import { SocialDomainError, notFound, requireUserId } from './tenant-scope';
 
 export const LIBRARY_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB strict per-account quota
-export const MAX_SINGLE_LIBRARY_FILE_BYTES = 1024 * 1024 * 1024; // 1 GB max single upload
+export const MAX_SINGLE_LIBRARY_FILE_BYTES = 300 * 1024 * 1024; // 300 MB max single upload
+export const MAX_LIBRARY_MEDIA_DURATION_MS = 305_000; // 5 minutes (+5s container rounding tolerance)
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ITEM_TYPES = ['video', 'image', 'audio', 'note', 'document', 'other'];
@@ -163,7 +164,16 @@ export class StudioLibraryService {
         const sizeBytes = Number(input.sizeBytes || 0);
         if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) throw invalid('File size must be greater than 0.');
         if (sizeBytes > MAX_SINGLE_LIBRARY_FILE_BYTES) {
-            throw new SocialDomainError('FILE_TOO_LARGE', 413, 'Single file upload is limited to 1 GB.');
+            throw new SocialDomainError('FILE_TOO_LARGE', 413, 'Single file upload is limited to 300 MB.');
+        }
+
+        const durationMs = int(input.durationMs, 0, 24 * 3600_000);
+        if ((type === 'video' || type === 'audio') && durationMs > MAX_LIBRARY_MEDIA_DURATION_MS) {
+            throw new SocialDomainError(
+                'MEDIA_TOO_LONG',
+                413,
+                'Maximum video/audio length is 5 minutes (300 seconds).'
+            );
         }
 
         const db = getDb() as any;
@@ -187,7 +197,6 @@ export class StudioLibraryService {
         const rawR2Key = `library-raw/${userId}/${assetId}/${safeFilename}`;
         const mimeType = str(input.mimeType, 120) ?? 'application/octet-stream';
         const displayName = str(input.name, 200) ?? safeFilename;
-        const durationMs = int(input.durationMs, 0, 24 * 3600_000);
         const deviceId = input.deviceId ? str(input.deviceId, 128) : null;
 
         const data = {
@@ -203,6 +212,10 @@ export class StudioLibraryService {
             rawR2Key,
             r2Key: null as string | null,
             r2Url: null as string | null,
+            hlsMasterKey: null as string | null,
+            hlsMasterUrl: null as string | null,
+            thumbnailKey: null as string | null,
+            thumbnailUrl: null as string | null,
             compressionStatus: 'uploading',
             compressionError: null as string | null,
             ...(deviceId ? { deviceId } : {}),
@@ -266,13 +279,37 @@ export class StudioLibraryService {
         const assetId = id(assetIdInput, 'assetId');
         const db = getDb() as any;
         const existing = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
-        if (!existing) return { usage: await this.getStorageUsage(userId), r2KeysToDelete: [] as string[] };
-        const keys = [existing.rawR2Key, existing.r2Key].filter((k): k is string => typeof k === 'string' && k.length > 0);
+        if (!existing) {
+            return {
+                usage: await this.getStorageUsage(userId),
+                r2KeysToDelete: [] as string[],
+                r2PrefixesToDelete: [] as string[],
+            };
+        }
+        const keys = [existing.rawR2Key, existing.r2Key, existing.hlsMasterKey, existing.thumbnailKey].filter(
+            (k): k is string => typeof k === 'string' && k.length > 0
+        );
+        const prefixes = [`library-media/${userId}/${assetId}/`, `library-raw/${userId}/${assetId}/`];
         await db.studioMediaAsset.update({
             where: { id: assetId },
-            data: { deletedAt: new Date(), rawR2Key: null, r2Key: null, r2Url: null, fileSizeBytes: BigInt(0), compressionStatus: 'failed' },
+            data: {
+                deletedAt: new Date(),
+                rawR2Key: null,
+                r2Key: null,
+                r2Url: null,
+                hlsMasterKey: null,
+                hlsMasterUrl: null,
+                thumbnailKey: null,
+                thumbnailUrl: null,
+                fileSizeBytes: BigInt(0),
+                compressionStatus: 'failed',
+            },
         });
-        return { usage: await this.getStorageUsage(userId), r2KeysToDelete: Array.from(new Set(keys)) };
+        return {
+            usage: await this.getStorageUsage(userId),
+            r2KeysToDelete: Array.from(new Set(keys)),
+            r2PrefixesToDelete: prefixes,
+        };
     }
 
     static async ensureRequiredAssetsFolder(userId: string, projectId: string | null, dbOverride?: any) {
@@ -467,7 +504,6 @@ export class StudioLibraryService {
         const db = getDb() as any;
         const existing = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
         if (!existing) throw notFound('Library asset');
-
         const usage = await this.findProtectedAssetUsage(db, userId, [assetId]);
         const refReason = usage.get(assetId);
         if (refReason) {
@@ -478,12 +514,93 @@ export class StudioLibraryService {
             );
         }
 
-        const keys = [existing.rawR2Key, existing.r2Key].filter((k): k is string => typeof k === 'string' && k.length > 0);
+        const keys = [existing.rawR2Key, existing.r2Key, existing.hlsMasterKey, existing.thumbnailKey].filter(
+            (k): k is string => typeof k === 'string' && k.length > 0
+        );
+        const prefixes = [`library-media/${userId}/${assetId}/`, `library-raw/${userId}/${assetId}/`];
         await db.studioMediaAsset.update({
             where: { id: assetId },
-            data: { deletedAt: new Date(), rawR2Key: null, r2Key: null, r2Url: null, fileSizeBytes: BigInt(0) },
+            data: {
+                deletedAt: new Date(),
+                rawR2Key: null,
+                r2Key: null,
+                r2Url: null,
+                hlsMasterKey: null,
+                hlsMasterUrl: null,
+                thumbnailKey: null,
+                thumbnailUrl: null,
+                fileSizeBytes: BigInt(0),
+            },
         });
-        return { deletedId: assetId, r2KeysToDelete: Array.from(new Set(keys)), usage: await this.getStorageUsage(userId) };
+        return {
+            deletedId: assetId,
+            r2KeysToDelete: Array.from(new Set(keys)),
+            r2PrefixesToDelete: prefixes,
+            usage: await this.getStorageUsage(userId),
+        };
+    }
+
+    /**
+     * Strict workspace readiness gate: extracts any Library asset IDs or R2 keys/URLs and verifies
+     * all referenced cloud media files have finished processing (`compressionStatus === 'ready'`).
+     * Throws 409 MEDIA_STILL_PROCESSING if any item is still uploading, queued, processing, or failed.
+     */
+    static async assertLibraryAssetsReady(userId: string, inputs: Array<string | null | undefined>): Promise<void> {
+        requireUserId(userId);
+        const refs = inputs.map((v) => String(v || '').trim()).filter(Boolean);
+        if (!refs.length) return;
+
+        const referencedAssetIds = new Set<string>();
+        const unkeyedRawRefs: string[] = [];
+
+        for (const ref of refs) {
+            if (ID_RE.test(ref) && ref.startsWith('lib_')) {
+                referencedAssetIds.add(ref);
+                continue;
+            }
+            const m = ref.match(/library-(?:raw|media)\/([^/]+)\/([^/]+)\//);
+            if (m) {
+                if (m[1] !== userId) {
+                    throw new SocialDomainError('FORBIDDEN', 403, 'Referenced Library asset belongs to another account.');
+                }
+                referencedAssetIds.add(m[2]);
+            } else if (ref.includes('library-raw/')) {
+                unkeyedRawRefs.push(ref);
+            }
+        }
+
+        if (unkeyedRawRefs.length > 0) {
+            throw new SocialDomainError(
+                'MEDIA_STILL_PROCESSING',
+                409,
+                'Uploaded media is still processing. Please wait until processing finishes.'
+            );
+        }
+        if (referencedAssetIds.size === 0) return;
+
+        const db = getDb() as any;
+        if (typeof db.studioMediaAsset?.findMany !== 'function') return;
+        const rows: any[] = await db.studioMediaAsset.findMany({
+            where: { id: { in: Array.from(referencedAssetIds) }, deletedAt: null },
+            select: { id: true, userId: true, name: true, type: true, compressionStatus: true, compressionError: true },
+        });
+        for (const row of rows) {
+            if (row.userId !== userId) {
+                throw new SocialDomainError('FORBIDDEN', 403, 'Referenced Library asset belongs to another account.');
+            }
+            if (row.type === 'note') continue;
+            if (row.compressionStatus !== 'ready') {
+                const detail =
+                    row.compressionStatus === 'failed' && row.compressionError
+                        ? `: ${row.compressionError}`
+                        : ' is still processing. Wait until it finishes before using it.';
+                throw new SocialDomainError(
+                    'MEDIA_STILL_PROCESSING',
+                    409,
+                    `"${row.name || row.id}"${detail}`
+                );
+            }
+        }
     }
 
     static async pull(userId: string, opts: { projectId?: string | null; since?: string | null } = {}) {
@@ -667,32 +784,49 @@ export class StudioLibraryService {
         if (delF.length) await db.studioMediaFolder.updateMany({ where: { id: { in: delF }, userId }, data: { deletedAt: now } });
 
         const r2KeysToDelete: string[] = [];
+        const r2PrefixesToDelete: string[] = [];
         const deletedAssetIds = new Set<string>(delI);
         if (delF.length) {
             const folderItems: any[] = await db.studioMediaAsset.findMany({
                 where: { userId, folderId: { in: delF }, deletedAt: null },
-                select: { id: true, r2Key: true, rawR2Key: true },
+                select: { id: true, r2Key: true, rawR2Key: true, hlsMasterKey: true, thumbnailKey: true },
             });
             for (const row of folderItems) {
                 deletedAssetIds.add(row.id);
+                r2PrefixesToDelete.push(`library-media/${userId}/${row.id}/`, `library-raw/${userId}/${row.id}/`);
                 if (row.r2Key) r2KeysToDelete.push(row.r2Key);
                 if (row.rawR2Key) r2KeysToDelete.push(row.rawR2Key);
+                if (row.hlsMasterKey) r2KeysToDelete.push(row.hlsMasterKey);
+                if (row.thumbnailKey) r2KeysToDelete.push(row.thumbnailKey);
             }
         }
         if (delI.length) {
             const directItems: any[] = await db.studioMediaAsset.findMany({
                 where: { userId, id: { in: delI } },
-                select: { r2Key: true, rawR2Key: true },
+                select: { id: true, r2Key: true, rawR2Key: true, hlsMasterKey: true, thumbnailKey: true },
             });
             for (const row of directItems) {
+                r2PrefixesToDelete.push(`library-media/${userId}/${row.id}/`, `library-raw/${userId}/${row.id}/`);
                 if (row.r2Key) r2KeysToDelete.push(row.r2Key);
                 if (row.rawR2Key) r2KeysToDelete.push(row.rawR2Key);
+                if (row.hlsMasterKey) r2KeysToDelete.push(row.hlsMasterKey);
+                if (row.thumbnailKey) r2KeysToDelete.push(row.thumbnailKey);
             }
         }
         if (deletedAssetIds.size > 0) {
             await db.studioMediaAsset.updateMany({
                 where: { id: { in: Array.from(deletedAssetIds) }, userId },
-                data: { deletedAt: now, r2Key: null, rawR2Key: null, r2Url: null, fileSizeBytes: BigInt(0) },
+                data: {
+                    deletedAt: now,
+                    r2Key: null,
+                    rawR2Key: null,
+                    r2Url: null,
+                    hlsMasterKey: null,
+                    hlsMasterUrl: null,
+                    thumbnailKey: null,
+                    thumbnailUrl: null,
+                    fileSizeBytes: BigInt(0),
+                },
             });
         }
 
@@ -701,6 +835,7 @@ export class StudioLibraryService {
             items: itemRows.length,
             deleted: delF.length + deletedAssetIds.size,
             r2KeysToDelete: Array.from(new Set(r2KeysToDelete)),
+            r2PrefixesToDelete: Array.from(new Set(r2PrefixesToDelete)),
             storage: await this.getStorageUsage(userId),
         };
     }

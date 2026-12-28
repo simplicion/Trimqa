@@ -61,15 +61,21 @@ export function createPlatformTeamRouter(getService: () => PlatformTeamService =
     router.post('/hooks/score', handle(({ svc, platform, req }) => svc.scoreHooks(platform, req.body)));
     router.post('/hooks/improve', handle(({ svc, platform, userId, req }) => svc.improveHook(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/beat-sheet', handle(({ svc, platform, req }) => svc.beatSheet(platform, req.body)));
+    router.post('/beat-sheet/improve', handle(({ svc, platform, userId, req }) => svc.improveScript(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/copy/lint', handle(({ svc, platform, req }) => svc.lintCopy(platform, req.body)));
+    router.post('/copy/improve', handle(({ svc, platform, userId, req }) => svc.improveCopy(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/thread', handle(({ svc, req }) => svc.thread(req.body)));
     router.post('/humanize', handle(({ svc, req }) => svc.humanize(req.body)));
+    router.post('/humanize/rewrite', handle(({ svc, platform, userId, req }) => svc.rewriteHumanize(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/profile/audit', handle(({ svc, platform, req }) => svc.auditProfile(platform, req.body)));
     router.post('/profile/audit-connected', handle(({ svc, platform, userId, req }) => svc.auditConnected(platform, { userId, projectId: String(req.body?.projectId || '') })));
+    router.post('/profile/improve', handle(({ svc, platform, userId, req }) => svc.improveProfile(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/check/reaction', handle(({ svc, platform, userId, req }) => svc.reaction(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/check/reaction/improve', handle(({ svc, platform, userId, req }) => svc.improveReaction(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
     router.post('/outliers', handle(({ svc, req }) => svc.outliers(req.body)));
     router.post('/comments/triage', handle(({ svc, req }) => svc.triage(req.body)));
     router.post('/posts/audit', handle(({ svc, platform, req }) => svc.auditPost(platform, req.body)));
+    router.post('/posts/audit/next-moves', handle(({ svc, platform, userId, req }) => svc.postAuditNextMoves(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
 
     // Own post metrics: stored numbers from each platform's API, ranked against the account's own median.
     router.get('/posts/outliers', handle(({ svc, platform, userId, req }) => svc.ownOutliers(platform, { userId, projectId: String(req.query.projectId || '') })));

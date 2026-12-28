@@ -111,3 +111,21 @@ export const bulkDeleteCalendarPieces = async (req: Request, res: Response) => {
         res.json(result);
     } catch (err) { sendRouteError(res, err, 'content-calendar.bulk-delete-pieces'); }
 };
+
+export const getProjectCalendarSlots = async (req: Request, res: Response) => {
+    const userId = requireUser(req, res);
+    if (!userId) return;
+    try {
+        const result = await ContentCalendarService.getProjectCalendarSlots(String(req.params.projectId), userId);
+        res.json({ success: true, ...result });
+    } catch (err) { sendRouteError(res, err, 'content-calendar.slots'); }
+};
+
+export const assignProjectPieces = async (req: Request, res: Response) => {
+    const userId = requireUser(req, res);
+    if (!userId) return;
+    try {
+        const result = await ContentCalendarService.assignProjectPieces(String(req.params.projectId), req.body || {}, userId);
+        res.status(201).json({ success: true, ...result });
+    } catch (err) { sendRouteError(res, err, 'content-calendar.assign'); }
+};

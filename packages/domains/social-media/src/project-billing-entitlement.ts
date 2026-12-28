@@ -252,6 +252,148 @@ export async function assertProjectActiveForBilling(
     return summary;
 }
 
+export interface ReleaseSlotResult {
+    restoredExtraSlot: boolean;
+    slotExpiresAt: string | null;
+    releasedFromProjectId: string | null;
+}
+
+/**
+ * Releases any unexpired 30-day paid extra project slot freed by deleting `projectId`
+ * back into `User.billingMetadata.unclaimedExtraSlots` without extending its original expiry:
+ * 1) If `projectId` itself carried an active paid extra slot (`extraAccessExpiresAt > nowMs`),
+ *    that slot is returned directly so the user can recreate another project on the same paid slot.
+ * 2) If `projectId` occupied a Base slot (`slotIndex < BASE_INCLUDED_PROJECTS`), any remaining
+ *    project promoted into the vacated Base slot (`newIdx < BASE_INCLUDED_PROJECTS`) that still
+ *    holds an unexpired paid `extraAccessExpiresAt > nowMs` transfers its now-redundant paid slot
+ *    back into `unclaimedExtraSlots` (and becomes `billingSlotType = 'base'`).
+ */
+export async function releaseProjectBillingSlotOnDelete(
+    db: any,
+    userId: string,
+    projectId: string,
+    nowMs: number = Date.now()
+): Promise<ReleaseSlotResult> {
+    if (!db || !userId || !projectId) {
+        return { restoredExtraSlot: false, slotExpiresAt: null, releasedFromProjectId: null };
+    }
+    if (typeof db.project?.findMany !== 'function' || typeof db.user?.findUnique !== 'function' || typeof db.user?.update !== 'function') {
+        return { restoredExtraSlot: false, slotExpiresAt: null, releasedFromProjectId: null };
+    }
+
+    const activeProjects: any[] = await db.project.findMany({
+        where: { userId: String(userId), deletedAt: null },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+
+    const ordered = (Array.isArray(activeProjects) ? activeProjects : [])
+        .filter((p) => p && !p.deletedAt)
+        .slice()
+        .sort((a, b) => {
+            const ta = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+            const tb = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+            if (ta !== tb) return ta - tb;
+            return String(a?.id || '').localeCompare(String(b?.id || ''));
+        });
+
+    const deletedIdx = ordered.findIndex((p) => String(p.id) === String(projectId));
+    if (deletedIdx < 0) {
+        return { restoredExtraSlot: false, slotExpiresAt: null, releasedFromProjectId: null };
+    }
+
+    const deletedProject = ordered[deletedIdx];
+    const deletedExpMs = deletedProject.extraAccessExpiresAt
+        ? new Date(deletedProject.extraAccessExpiresAt).getTime()
+        : 0;
+
+    let slotOwner: any = null;
+    let slotExpMs = 0;
+
+    if (Number.isFinite(deletedExpMs) && deletedExpMs > nowMs) {
+        slotOwner = deletedProject;
+        slotExpMs = deletedExpMs;
+    } else if (deletedIdx < BASE_INCLUDED_PROJECTS) {
+        const remaining = ordered.filter((p) => String(p.id) !== String(projectId));
+        for (const candidate of remaining.slice(0, BASE_INCLUDED_PROJECTS)) {
+            const candExpMs = candidate?.extraAccessExpiresAt
+                ? new Date(candidate.extraAccessExpiresAt).getTime()
+                : 0;
+            if (Number.isFinite(candExpMs) && candExpMs > nowMs) {
+                slotOwner = candidate;
+                slotExpMs = candExpMs;
+                break;
+            }
+        }
+    }
+
+    if (!slotOwner || !Number.isFinite(slotExpMs) || slotExpMs <= nowMs) {
+        return { restoredExtraSlot: false, slotExpiresAt: null, releasedFromProjectId: null };
+    }
+
+    const userRow = await db.user.findUnique({
+        where: { id: String(userId) },
+        select: { id: true, billingMetadata: true },
+    });
+    if (!userRow) {
+        return { restoredExtraSlot: false, slotExpiresAt: null, releasedFromProjectId: null };
+    }
+
+    const expiresAtIso = new Date(slotExpMs).toISOString();
+    const grantedAtIso = slotOwner.createdAt
+        ? new Date(slotOwner.createdAt).toISOString()
+        : new Date(nowMs).toISOString();
+    const sessionToken = String(slotOwner.lastPaidSessionId || `restored_${slotOwner.id}`);
+    const restoredId = `restored_${projectId}_${slotOwner.id}`;
+
+    const meta = parseBillingMetadata(userRow.billingMetadata);
+    const activeExisting = getActiveUnclaimedExtraSlots({ billingMetadata: meta }, nowMs);
+    const alreadyPresent = activeExisting.some(
+        (s) => s.id === restoredId || (s.id === `restored_${slotOwner.id}` && s.expiresAt === expiresAtIso)
+    );
+
+    if (!alreadyPresent) {
+        await db.user.update({
+            where: { id: String(userId) },
+            data: {
+                billingMetadata: {
+                    ...meta,
+                    unclaimedExtraSlots: [
+                        ...activeExisting,
+                        {
+                            id: restoredId,
+                            sessionId: sessionToken,
+                            expiresAt: expiresAtIso,
+                            grantedAt: grantedAtIso,
+                            amountInr: EXTRA_PROJECT_PRICE_INR,
+                        },
+                    ],
+                },
+            },
+        });
+    }
+
+    // Clear the transferred/released slot off the source project so retries never double-release it.
+    if (typeof db.project?.update === 'function') {
+        const isPromotedRemaining = String(slotOwner.id) !== String(projectId);
+        await db.project
+            .update({
+                where: { id: String(slotOwner.id) },
+                data: {
+                    extraAccessExpiresAt: null,
+                    lastPaidSessionId: null,
+                    ...(isPromotedRemaining ? { billingSlotType: 'base' } : {}),
+                },
+            })
+            .catch(() => {});
+    }
+
+    return {
+        restoredExtraSlot: true,
+        slotExpiresAt: expiresAtIso,
+        releasedFromProjectId: String(slotOwner.id),
+    };
+}
+
 export class TrialChannelAlreadyUsedError extends Error {
     status = 403;
     statusCode = 403;

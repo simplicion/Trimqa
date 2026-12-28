@@ -3,6 +3,14 @@
   "name": "trimqa-marketing",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-27",
+  "routes": [
+    { "pattern": "180workspace.com/s/*", "zone_name": "180workspace.com" },
+    { "pattern": "180workspace.com/watch/*", "zone_name": "180workspace.com" },
+    { "pattern": "180workspace.com/.well-known/assetlinks.json", "zone_name": "180workspace.com" },
+    { "pattern": "www.180workspace.com/s/*", "zone_name": "180workspace.com" },
+    { "pattern": "www.180workspace.com/watch/*", "zone_name": "180workspace.com" },
+    { "pattern": "www.180workspace.com/.well-known/assetlinks.json", "zone_name": "180workspace.com" }
+  ],
   "observability": {
     "enabled": true,
     "traces": {

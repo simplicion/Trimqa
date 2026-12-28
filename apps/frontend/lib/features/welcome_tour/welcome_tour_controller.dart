@@ -11,7 +11,7 @@ import '../auth/auth_provider.dart';
 /// Per-ProviderScope GlobalKeys anchoring real UI widgets for the first-time guided tour.
 class TourAnchors {
   final GlobalKey connectPlatformsKey = GlobalKey(debugLabel: 'tour.connectPlatforms');
-  final GlobalKey calendarNavKey = GlobalKey(debugLabel: 'tour.calendarNav');
+  final GlobalKey homeCalendarKey = GlobalKey(debugLabel: 'tour.homeCalendar');
   final GlobalKey engageNavKey = GlobalKey(debugLabel: 'tour.engageNav');
   final GlobalKey libraryNavKey = GlobalKey(debugLabel: 'tour.libraryNav');
   final GlobalKey studioNavKey = GlobalKey(debugLabel: 'tour.studioNav');
@@ -63,8 +63,9 @@ List<WelcomeTourStep> buildWelcomeTourSteps(TourAnchors anchors) => [
       WelcomeTourStep(
         id: 'content_calendar',
         title: 'AI Content Calendar',
-        description: 'Generate 7, 14, or 30 days of scripts, carousels & Reels tailored to your brand here.',
-        targetKey: anchors.calendarNavKey,
+        description: 'View scheduled drops, plan 7–30 day AI calendars & set Auto Post right from Home.',
+        targetKey: anchors.homeCalendarKey,
+        fallbackKey: anchors.profileSettingsKey,
       ),
       WelcomeTourStep(
         id: 'automations_engage',

@@ -525,4 +525,117 @@ void main() {
     expect(find.textContaining('12 AI videos'), findsOneWidget);
     expect(find.textContaining('4/9 AI engines'), findsOneWidget);
   });
+
+  appTest('Home renders 4 scrollable showcase platform cards with fl_chart, YouTube subscribers/videos terms, and tappable breakdown sheet', (
+    tester,
+  ) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'success': true,
+        'projects': [
+          projectJson(
+            accounts: [
+              accountJson(id: 'a_ig', platform: 'instagram', name: 'Acme IG'),
+              accountJson(id: 'a_yt', platform: 'youtube', name: 'Acme YT'),
+              accountJson(id: 'a_li', platform: 'linkedin', name: 'Acme LI'),
+              accountJson(id: 'a_fb', platform: 'facebook', name: 'Acme FB'),
+            ],
+          ),
+        ],
+      })
+      ..json('GET', '$sm/projects/:id/platform-summaries', {
+        'success': true,
+        'summaries': [
+          {
+            'platform': 'instagram',
+            'connected': true,
+            'audienceTerm': 'followers',
+            'contentTerm': 'posts',
+            'totalViews': 58,
+            'followersCount': 2,
+            'totalVideosUploaded': 5,
+            'growthRatePct': 3.4,
+            'viewsSeries': [4, 12, 9, 14, 7, 12, 20],
+          },
+          {
+            'platform': 'youtube',
+            'connected': true,
+            'audienceTerm': 'subscribers',
+            'contentTerm': 'videos',
+            'totalViews': 2,
+            'followersCount': 140,
+            'totalVideosUploaded': 3,
+            'growthRatePct': 0,
+            'viewsSeries': [0, 0, 1, 0, 1, 0, 0],
+          },
+          {
+            'platform': 'linkedin',
+            'connected': true,
+            'audienceTerm': 'followers',
+            'contentTerm': 'posts',
+            'totalViews': 320,
+            'followersCount': 85,
+            'totalVideosUploaded': 4,
+            'growthRatePct': 12.5,
+            'viewsSeries': [20, 40, 35, 60, 50, 55, 60],
+          },
+          {
+            'platform': 'facebook',
+            'connected': true,
+            'audienceTerm': 'followers',
+            'contentTerm': 'posts',
+            'totalViews': 95,
+            'followersCount': 19,
+            'totalVideosUploaded': 2,
+            'growthRatePct': null,
+            'viewsSeries': [10, 15, 20, 10, 15, 15, 10],
+          },
+        ],
+      });
+
+    await pumpApp(tester, b, location: '/home');
+    await settle(tester);
+
+    expect(find.text('Performance Overview'), findsOneWidget);
+    expect(find.text('Your social media at a glance'), findsOneWidget);
+    expect(find.byKey(const Key('home.connectedPlatformRow')), findsOneWidget);
+    expect(find.byKey(const Key('home.platformCard.instagram')), findsOneWidget);
+    expect(find.byKey(const Key('home.platformCard.youtube')), findsOneWidget);
+
+    // Authentic platform terminology & metrics
+    expect(find.text('2 followers'), findsOneWidget);
+    expect(find.text('5 posts'), findsOneWidget);
+    expect(find.text('140 subscribers'), findsOneWidget);
+    expect(find.text('3 videos'), findsOneWidget);
+    expect(find.text('↑ 3.4%'), findsOneWidget);
+    expect(find.text('— 0%'), findsOneWidget);
+
+    // Horizontal scroll reveals LinkedIn & Facebook in the same row
+    final rowScrollable = find.descendant(
+      of: find.byKey(const Key('home.connectedPlatformRow')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(rowScrollable, const Offset(-380, 0));
+    await settle(tester);
+    expect(find.byKey(const Key('home.platformCard.linkedin')), findsOneWidget);
+    expect(find.byKey(const Key('home.platformCard.facebook')), findsOneWidget);
+
+    // Tapping bottom cadence strip opens full breakdown bottom sheet without any close 'X' icon
+    await tester.tap(find.byKey(const Key('home.cadenceStrip')));
+    await settle(tester);
+    expect(find.byKey(const Key('home.platformBreakdownSheet')), findsOneWidget);
+    expect(find.text('Workspace Activity & Delivery'), findsOneWidget);
+    expect(find.text('Publishing & Queue'), findsOneWidget);
+    expect(find.text('AI Studio & Engines'), findsOneWidget);
+    final sheetScroll = find.descendant(
+      of: find.byKey(const Key('home.platformBreakdownSheet')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(find.text('Engage Rules & Leads'), 200, scrollable: sheetScroll);
+    expect(find.text('Engage Rules & Leads'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Cloud Library & Intelligence'), 200, scrollable: sheetScroll);
+    expect(find.text('Cloud Library & Intelligence'), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsNothing);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+  });
 }

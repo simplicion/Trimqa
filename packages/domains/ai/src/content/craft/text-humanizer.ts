@@ -21,11 +21,20 @@ export interface DetectionCheck {
   status: 'PASS' | 'WARN' | 'FAIL';
 }
 
+export interface BurstinessMetrics {
+  sentenceCount: number;
+  avgSentenceWords: number;
+  sentenceLengthStdDev: number;
+  coefficientOfVariation: number;
+  monotoneWarning: boolean;
+}
+
 export interface AiDetectionReport {
   overallScore: number; // 0 - 100 (higher = more human)
   verdict: 'HUMAN' | 'SLIGHT_AI_PATTERNS' | 'HEAVY_AI_SLOP';
   checks: DetectionCheck[];
   recommendations: string[];
+  burstiness?: BurstinessMetrics;
 }
 
 const URL_RE = /(?:https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+)/g;
@@ -166,12 +175,37 @@ export class TextHumanizer {
   }
 
   /**
+   * Computes sentence-length variance (burstiness). Human writing mixes short punches with detailed lines.
+   */
+  public static measureBurstiness(text: string): BurstinessMetrics {
+    const rawSentences = (text.match(SENT_RE) || [])
+      .map(s => s.trim())
+      .filter(s => s.split(/\s+/).length > 1);
+    if (!rawSentences.length) {
+      return { sentenceCount: 0, avgSentenceWords: 0, sentenceLengthStdDev: 0, coefficientOfVariation: 0, monotoneWarning: false };
+    }
+    const lengths = rawSentences.map(s => s.split(/\s+/).length);
+    const mean = lengths.reduce((a, b) => a + b, 0) / lengths.length;
+    const variance = lengths.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / lengths.length;
+    const stdDev = Math.sqrt(variance);
+    const cv = mean > 0 ? stdDev / mean : 0;
+    return {
+      sentenceCount: rawSentences.length,
+      avgSentenceWords: Math.round(mean * 10) / 10,
+      sentenceLengthStdDev: Math.round(stdDev * 10) / 10,
+      coefficientOfVariation: Math.round(cv * 100) / 100,
+      monotoneWarning: rawSentences.length >= 4 && cv < 0.35,
+    };
+  }
+
+  /**
    * 5-factor AI detector panel
    */
   public static detect(text: string): AiDetectionReport {
     const rawSentences = (text.match(SENT_RE) || [])
       .map(s => s.trim())
       .filter(s => s.split(/\s+/).length > 2);
+    const burstiness = this.measureBurstiness(text);
     const words = text.match(WORD_RE) || [];
     const wordCount = words.length;
 
@@ -309,7 +343,8 @@ export class TextHumanizer {
       overallScore,
       verdict,
       checks,
-      recommendations
+      recommendations,
+      burstiness,
     };
   }
 }
