@@ -336,7 +336,23 @@ test('Sandbox simulation: sfx-synth generates real 48kHz stereo WAV & HyperFrame
         assert.ok(wavBuf.length > 100_000, 'Expected 48kHz stereo PCM WAV payload');
 
         // 1b. Live GSAP out-of-order frame evaluation parity check (mirrors gsapTimeline.ts)
-        const gsapMod: any = await import('gsap');
+        let gsapMod: any;
+        try {
+            gsapMod = await import('gsap');
+        } catch {
+            const { pathToFileURL } = await import('node:url');
+            const sandboxGsapEntry = path.join(
+                repoRoot,
+                'services',
+                'render-worker',
+                'sandbox',
+                'template-remotion',
+                'node_modules',
+                'gsap',
+                'index.js'
+            );
+            gsapMod = await import(pathToFileURL(sandboxGsapEntry).href);
+        }
         const gsap = gsapMod.default || gsapMod.gsap || gsapMod;
         const evalFrame = (frame: number, fps = 30) => {
             const state = { x: 100, scale: 0.5, opacity: 0 };

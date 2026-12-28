@@ -224,6 +224,11 @@ jobs:
       - name: Run AI Director & Multi-Agent Tests
         run: node scripts/test-all.mjs
 
+      - name: Install FFmpeg & Sandbox Helpers for Regression Tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          npm --prefix services/render-worker/sandbox/template-remotion install --no-save --no-package-lock --no-audit --no-fund gsap
+
       - name: Run Backend & Render Worker Regression Suites
         run: |
           npx tsx --test \
