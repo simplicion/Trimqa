@@ -102,6 +102,76 @@ export class InMemoryJobStore implements JobStore {
     }
 }
 
+/**
+ * Persistent PostgreSQL JobStore backed by CarouselRenderSession so creative jobs survive backend restarts.
+ * Keeps a warm in-memory write-through cache alongside Postgres persistence.
+ */
+export class PrismaCarouselJobStore implements JobStore {
+    private cache = new Map<string, CreativeJob>();
+    constructor(private readonly db: any) {}
+
+    async get(id: string): Promise<CreativeJob | null> {
+        const cached = this.cache.get(id);
+        if (cached) return JSON.parse(JSON.stringify(cached));
+        const row = await this.db?.carouselRenderSession?.findUnique?.({ where: { id } }).catch(() => null);
+        if (!row) return null;
+        const meta = row.qaReportJson && typeof row.qaReportJson === 'object' ? (row.qaReportJson as any).creativeJobSnapshot : null;
+        if (meta && typeof meta === 'object') {
+            this.cache.set(id, meta);
+            return JSON.parse(JSON.stringify(meta));
+        }
+        return null;
+    }
+
+    async save(job: CreativeJob): Promise<void> {
+        this.cache.delete(job.id);
+        this.cache.set(job.id, JSON.parse(JSON.stringify(job)));
+        if (this.cache.size > 300) {
+            this.cache.delete(this.cache.keys().next().value as string);
+        }
+        if (!this.db?.carouselRenderSession?.upsert) return;
+        const sessionStatus = job.status === 'completed' ? 'completed' : job.status === 'failed' ? 'failed' : 'building';
+        const progressPct = job.progress?.total ? Math.round((job.progress.done / job.progress.total) * 100) : 0;
+        const snapshot = JSON.parse(JSON.stringify(job));
+        await this.db.carouselRenderSession
+            .upsert({
+                where: { id: job.id },
+                create: {
+                    id: job.id,
+                    userId: job.userId,
+                    projectId: job.projectId || '',
+                    pieceId: job.pieceId,
+                    postId: job.postId,
+                    kind: job.kind === 'static' ? 'render_static' : 'render_carousel',
+                    mode: 'topic',
+                    status: sessionStatus,
+                    progressPercent: progressPct,
+                    progressMessage: job.step,
+                    topicOrPrompt: job.slides?.[0]?.title || job.step || 'Creative Job',
+                    format: job.format,
+                    slideCount: job.slides?.length || 6,
+                    slidesSpecJson: job.slides || [],
+                    slideUrlsJson: job.result?.mediaUrls || [],
+                    qaReportJson: { creativeJobSnapshot: snapshot },
+                    errorMessage: job.error?.message || null,
+                    completedAt: job.completedAt ? new Date(job.completedAt) : null,
+                    expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
+                },
+                update: {
+                    status: sessionStatus,
+                    progressPercent: progressPct,
+                    progressMessage: job.step,
+                    slidesSpecJson: job.slides || [],
+                    slideUrlsJson: job.result?.mediaUrls || [],
+                    qaReportJson: { creativeJobSnapshot: snapshot },
+                    errorMessage: job.error?.message || null,
+                    completedAt: job.completedAt ? new Date(job.completedAt) : null,
+                },
+            })
+            .catch(() => {});
+    }
+}
+
 export interface CreativeDeps {
     db: CreativeDb;
     store: AssetStore;
@@ -882,7 +952,7 @@ export function createDefaultCreativeService(opts: { store: AssetStore; jobs?: J
         db: prisma,
         events: getDefaultAgentEventStore(),
         store: opts.store,
-        jobs: opts.jobs,
+        jobs: opts.jobs || new PrismaCarouselJobStore(prisma),
         loadBrand: async (projectId, userId) => {
             // WS1's canonical entry point: user-scoped, throws 404 for a foreign project.
             // eslint-disable-next-line @typescript-eslint/no-var-requires

@@ -75,8 +75,33 @@ async function safeUpdateSession(prisma: any, id: string, data: Record<string, a
     return Number(r?.count || 0) > 0;
 }
 
+function isPublicHttpUrl(rawUrl: string): boolean {
+    try {
+        const u = new URL(rawUrl);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+        const h = u.hostname.toLowerCase();
+        if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h === 'metadata.google.internal') {
+            return false;
+        }
+        if (
+            /^127\./.test(h) ||
+            /^10\./.test(h) ||
+            /^192\.168\./.test(h) ||
+            /^169\.254\./.test(h) ||
+            /^172\.(1[6-9]|2\d|3[0-1])\./.test(h) ||
+            h === '0.0.0.0' ||
+            h === '::1'
+        ) {
+            return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 async function safeDownloadToFile(url: string, destPath: string, headers: Record<string, string> = {}): Promise<boolean> {
-    if (!/^https?:\/\//i.test(url)) return false;
+    if (!isPublicHttpUrl(url)) return false;
     try {
         const res = await fetch(url, {
             headers: {
@@ -399,7 +424,43 @@ export function buildDeterministicFallbackDeck(params: {
         });
     }
 
-    return { globalCss, slides, panoramicSpreads: [] };
+    const panoramicSpreads: Array<{ leftIndex: number; html: string; css?: string }> = [];
+    if (params.usePanoramic && count >= 2) {
+        const firstAsset = params.stockAssets[0];
+        const bgImg = firstAsset?.containerPath ? `url('file://${firstAsset.containerPath}')` : 'linear-gradient(135deg,#1d2b36,#0f172a)';
+        const bridgeHeadline1 = escapeHtml(slides[0]?.headline || cleanTopic);
+        const bridgeHeadline2 = escapeHtml(slides[1]?.headline || 'Keep Focused');
+        panoramicSpreads.push({
+            leftIndex: 0,
+            html: `<div style="width:${W * 2}px;height:${H}px;position:relative;display:flex;background:${bgImg} center/cover no-repeat;background-color:#1d2b36;overflow:hidden;">
+              <div style="position:absolute;inset:0;background:rgba(15,23,42,0.34);"></div>
+              <div style="width:${W}px;height:${H}px;padding:64px;position:relative;z-index:2;display:flex;align-items:center;justify-content:center;">
+                <div class="sheet" style="transform:rotate(-2deg);">
+                  <div class="clip"></div>
+                  <div>
+                    <div class="sticky-pill">${brand}</div>
+                    <h1 class="hand-title" style="margin-top:28px;">${bridgeHeadline1}</h1>
+                    <p class="note-body">${escapeHtml(slides[0]?.body || '')}</p>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;font-size:24px;font-weight:700;color:#475569;"><span>${handle}</span><span>Swipe -></span></div>
+                </div>
+              </div>
+              <div style="width:${W}px;height:${H}px;padding:64px;position:relative;z-index:2;display:flex;align-items:center;justify-content:center;">
+                <div class="sheet" style="transform:rotate(1.2deg);">
+                  <div>
+                    <div class="sticky-pill">Slide 2 / ${count}</div>
+                    <h1 class="hand-title" style="margin-top:28px;">${bridgeHeadline2}</h1>
+                    <p class="note-body">${escapeHtml(slides[1]?.body || '')}</p>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;font-size:24px;font-weight:700;color:#475569;"><span>${handle}</span><span>Next -></span></div>
+                </div>
+              </div>
+              <img src="file:///workspace/assets/cutout-01.png" onerror="this.style.display='none'" style="position:absolute;left:${W - 220}px;bottom:80px;width:440px;height:440px;object-fit:contain;z-index:5;transform:rotate(-14deg);filter:drop-shadow(0 18px 28px rgba(0,0,0,0.35));" />
+            </div>`,
+        });
+    }
+
+    return { globalCss, slides, panoramicSpreads };
 }
 
 function buildCarouselShellScript(): string {
@@ -410,6 +471,9 @@ export XDG_CACHE_HOME="/tmp/.cache"
 export NODE_PATH="/opt/carousel-tools/node_modules"
 
 cd /workspace/carousel
+if [ "\${USE_CUTOUTS:-1}" = "1" ] && [ -s /workspace/assets/stock-01.jpg ] && [ ! -s /workspace/assets/cutout-01.png ]; then
+  /usr/local/bin/carousel-cutout --input /workspace/assets/stock-01.jpg --output /workspace/assets/cutout-01.png --sticker-border || true
+fi
 PROMPT_FILE="/workspace/carousel_prompt.txt"
 cat <<'EOF' > "$PROMPT_FILE"
 You are the Trimqa Autonomous Carousel Design Swarm.
@@ -531,6 +595,7 @@ async function runContainerCarouselPass(params: {
     let env: Record<string, string> = {
         CAROUSEL_WIDTH: String(width),
         CAROUSEL_HEIGHT: String(height),
+        USE_CUTOUTS: session.useCutouts !== false ? '1' : '0',
         AGENT_PROVIDER: 'FALLBACK_RENDER',
     };
     let credMaterial: { env: Record<string, string>; captureUpdatedBundle: (h: string, b: any) => Promise<any> } | null = null;

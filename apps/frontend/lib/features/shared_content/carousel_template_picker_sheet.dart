@@ -260,6 +260,7 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
           setState(() => _submittingCustom = false);
           ref.invalidate(carouselTemplatesV2Provider);
           if (updated.isCompleted && updated.templateId != null) {
+            final newTemplateId = updated.templateId!;
             setState(() {
               _creatingCustom = false;
               _selectedCategory = 'My Custom';
@@ -268,6 +269,14 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
               _promptCtl.clear();
               _references.clear();
             });
+            try {
+              final fresh = await ref.refresh(carouselTemplatesV2Provider.future);
+              if (!mounted) return;
+              final built = fresh.templates.where((t) => t.id == newTemplateId).firstOrNull;
+              if (built != null) {
+                unawaited(_openTemplateDetail(built));
+              }
+            } catch (_) {}
           } else if (updated.isFailed) {
             setState(() => _error = updated.errorMessage ?? 'Template builder failed.');
           }

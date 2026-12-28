@@ -69,6 +69,22 @@ test('buildDeterministicFallbackDeck produces exact slide counts and XSS-escaped
     assert.equal(scrapbook.slides.length, 5);
     assert.ok(scrapbook.slides[0].html.includes('clip'));
     assert.ok(scrapbook.slides[0].html.includes('sheet'));
+
+    const pano = buildDeterministicFallbackDeck({
+        topicOrPrompt: 'Why You Should Start Journaling',
+        archetypeKey: 'scrapbook_collage_panoramic',
+        slideCount: 4,
+        format: 'portrait',
+        brandName: 'MindNotes',
+        handle: '@mindnotes',
+        accentColor: '#FDE047',
+        secondaryColor: '#0F766E',
+        stockAssets: [],
+        usePanoramic: true,
+    });
+    assert.equal(pano.panoramicSpreads.length, 1);
+    assert.equal(pano.panoramicSpreads[0].leftIndex, 0);
+    assert.ok(pano.panoramicSpreads[0].html.includes('width:2160px'));
 });
 
 test('fetchHostStockAssets deduplicates avoidIds and handles missing keys gracefully', async () => {

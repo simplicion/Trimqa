@@ -7,6 +7,7 @@ import {
     diagnoseCarouselOutcome,
     FLAGSHIP_CAROUSEL_TEMPLATES,
     listFlagshipTemplates,
+    PrismaCarouselJobStore,
     selectArchetypeBandit,
 } from './index';
 
@@ -151,4 +152,55 @@ test('3 consecutive strong wins promote archetype to proven winner memory + edit
     });
     assert.equal(fb.feedback.kind, 'proposal_rejected');
     assert.equal(fb.feedback.scope, 'creative');
+});
+
+test('PrismaCarouselJobStore persists CreativeJob snapshot to CarouselRenderSession and survives cold cache restart', async () => {
+    const persisted = new Map<string, any>();
+    const fakeDb = {
+        carouselRenderSession: {
+            upsert: async ({ where, create, update }: any) => {
+                const row = persisted.has(where.id) ? { ...persisted.get(where.id), ...update } : { ...create };
+                persisted.set(where.id, row);
+                return row;
+            },
+            findUnique: async ({ where }: any) => persisted.get(where.id) ?? null,
+        },
+    };
+
+    const storeA = new PrismaCarouselJobStore(fakeDb);
+    await storeA.save({
+        id: 'crj_persist_1',
+        kind: 'carousel',
+        userId: 'u_1',
+        projectId: 'p_1',
+        createdById: 'u_1',
+        status: 'completed',
+        step: 'Done',
+        progress: { done: 4, total: 4 },
+        format: 'portrait',
+        useImageModel: false,
+        allowStockFallback: true,
+        imageMode: 'stock',
+        pieceId: null,
+        postId: null,
+        operation: { type: 'create' },
+        slides: [],
+        result: {
+            slides: [],
+            mediaUrls: ['https://cdn.example.com/s1.jpg'],
+            coverUrl: 'https://cdn.example.com/s1.jpg',
+            font: { requested: 'Inter', used: 'Inter', fallback: false },
+        },
+        warnings: [],
+        error: null,
+        createdAt: '2026-12-28T00:00:00.000Z',
+        updatedAt: '2026-12-28T00:01:00.000Z',
+        completedAt: '2026-12-28T00:01:00.000Z',
+    });
+
+    // Fresh store instance simulates process restart
+    const storeB = new PrismaCarouselJobStore(fakeDb);
+    const restored = await storeB.get('crj_persist_1');
+    assert.equal(restored?.status, 'completed');
+    assert.equal(restored?.result?.coverUrl, 'https://cdn.example.com/s1.jpg');
 });

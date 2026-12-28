@@ -30,6 +30,7 @@ import path from 'node:path';
 import { Router, Request, Response } from 'express';
 import { prisma } from '@workspace/db';
 import {
+    assertSafeMediaUrl,
     CarouselLearningService,
     findFlagshipTemplate,
     FLAGSHIP_CAROUSEL_TEMPLATES,
@@ -366,6 +367,17 @@ export function createCreativeRouter(getService: () => CreativeService = default
         const refUrls: string[] = Array.isArray(req.body?.referenceUrls)
             ? req.body.referenceUrls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 4)
             : [];
+        for (const u of refUrls) {
+            try {
+                await assertSafeMediaUrl('carousel', u);
+            } catch {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_REFERENCE_URL',
+                    error: 'Reference URLs must be valid public HTTPS URLs.',
+                });
+            }
+        }
 
         if (prompt.length < 3 && refUrls.length === 0) {
             return res.status(400).json({
@@ -525,6 +537,17 @@ export function createCreativeRouter(getService: () => CreativeService = default
         const refUrls: string[] = Array.isArray(req.body?.referenceUrls)
             ? req.body.referenceUrls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 6)
             : [];
+        for (const u of refUrls) {
+            try {
+                await assertSafeMediaUrl('carousel', u);
+            } catch {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_REFERENCE_URL',
+                    error: 'Reference URLs must be valid public HTTPS URLs.',
+                });
+            }
+        }
 
         const session = await db.carouselRenderSession.create({
             data: {

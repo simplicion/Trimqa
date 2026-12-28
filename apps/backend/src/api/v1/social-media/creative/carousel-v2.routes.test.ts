@@ -200,6 +200,19 @@ test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite 
             body: JSON.stringify({ accepted: true }),
         });
         assert.equal(foreignFb.status, 404);
+        // 8. Private/loopback SSRF URL in custom template references is rejected with 400
+        const ssrfRes = await fetch(`${base}/projects/proj_alpha/creative/templates/custom`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                name: 'Blocked Ref',
+                prompt: 'Test ref',
+                referenceUrls: ['http://169.254.169.254/latest/meta-data/'],
+            }),
+        });
+        assert.equal(ssrfRes.status, 400);
+        const ssrfJson: any = await ssrfRes.json();
+        assert.equal(ssrfJson.code, 'INVALID_REFERENCE_URL');
     } finally {
         server.closeAllConnections?.();
         await new Promise<void>((resolve) => server.close(() => resolve()));
