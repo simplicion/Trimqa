@@ -8,6 +8,7 @@ import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../data/models/platform.dart';
+import '../../data/models/social_post.dart';
 import '../studio/video_thumbnails.dart';
 
 /// Interactive native-fidelity preview across Instagram, YouTube, LinkedIn, and Facebook.
@@ -97,8 +98,8 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
 
   String _captionFor(SocialPlatform p) {
     final custom = widget.platformCaptions[p];
-    if (custom != null && custom.trim().isNotEmpty) return custom.trim();
-    return widget.caption.trim();
+    if (custom != null && custom.trim().isNotEmpty) return SocialPost.sanitizeCaptionDisplay(custom.trim());
+    return SocialPost.sanitizeCaptionDisplay(widget.caption.trim());
   }
 
   String _titleFor(SocialPlatform p) {
@@ -681,12 +682,26 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
                     ],
                   ),
                 ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFF0000).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Community',
+                    style: TextStyle(color: Color(0xFFFF4E45), fontSize: 10, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 const Icon(Icons.more_vert_rounded, size: 18),
               ],
             ),
             const SizedBox(height: 10),
             Text(
               desc.isEmpty ? (title.isEmpty ? 'Your YouTube Community post...' : title) : desc,
+              maxLines: _expandedCaption ? null : 6,
+              overflow: _expandedCaption ? TextOverflow.visible : TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 13, height: 1.4),
             ),
             if (widget.mediaUrls.isNotEmpty) ...[
@@ -694,19 +709,41 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: AspectRatio(
-                  aspectRatio: 4 / 3,
-                  child: _buildMediaViewport(fit: BoxFit.cover, emptyLabel: 'Community Image'),
+                  aspectRatio: widget.mediaUrls.length > 1 || _resolvedMediaType == 'image' ? 4 / 5 : 4 / 3,
+                  child: _buildMediaViewport(
+                    fit: widget.mediaUrls.length > 1 ? BoxFit.contain : BoxFit.cover,
+                    emptyLabel: 'Community Image',
+                  ),
                 ),
               ),
+              if (widget.mediaUrls.length > 1)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (int i = 0; i < widget.mediaUrls.length; i++)
+                        Container(
+                          width: i == _carouselIndex ? 14 : 6,
+                          height: 6,
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(3),
+                            color: i == _carouselIndex ? const Color(0xFFFF4E45) : AppTheme.textMuted.withValues(alpha: 0.35),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
             ],
             const Divider(height: 20),
             Row(
-              children: [
-                const Icon(Icons.thumb_up_alt_outlined, size: 18),
-                const SizedBox(width: 18),
-                const Icon(Icons.thumb_down_alt_outlined, size: 18),
-                const Spacer(),
-                const Icon(Icons.mode_comment_outlined, size: 18),
+              children: const [
+                Icon(Icons.thumb_up_alt_outlined, size: 18),
+                SizedBox(width: 18),
+                Icon(Icons.thumb_down_alt_outlined, size: 18),
+                Spacer(),
+                Icon(Icons.mode_comment_outlined, size: 18),
               ],
             ),
           ],
@@ -955,13 +992,16 @@ class _PlatformPostPreviewState extends State<PlatformPostPreview> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        PageView.builder(
-          itemCount: urls.length,
-          onPageChanged: (i) => setState(() => _carouselIndex = i),
-          itemBuilder: (_, i) => _SingleMediaItem(
-            url: urls[i],
-            thumbnailUrl: i == 0 ? widget.thumbnailUrl : null,
-            fit: fit,
+        Container(
+          color: const Color(0xFF0E0E11),
+          child: PageView.builder(
+            itemCount: urls.length,
+            onPageChanged: (i) => setState(() => _carouselIndex = i),
+            itemBuilder: (_, i) => _SingleMediaItem(
+              url: urls[i],
+              thumbnailUrl: i == 0 ? widget.thumbnailUrl : null,
+              fit: fit,
+            ),
           ),
         ),
         Positioned(

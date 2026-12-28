@@ -25,6 +25,8 @@ export interface PublishInput {
     media: MediaItem[];
     thumbnailUrl?: string;
     platformMeta: Record<string, any>;
+    /** Optional real-time progress callback reported during upload & processing (0..100). */
+    onProgress?: (percent: number, stage: string) => void;
     account: {
         id: string;
         platformAccountId: string;

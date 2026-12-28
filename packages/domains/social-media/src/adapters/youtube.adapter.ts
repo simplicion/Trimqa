@@ -98,9 +98,11 @@ export class YouTubePublisher implements PlatformPublisher {
 
     async publish(input: PublishInput, token: string): Promise<PublishOutcome> {
         const v = input.media.find((m) => m.kind === 'video')!;
+        input.onProgress?.(8, 'Preparing YouTube video...');
         const media = await downloadMedia('youtube', v.url);
         const metadata = this.buildMetadata(input);
 
+        input.onProgress?.(14, 'Opening YouTube upload session...');
         const init = await providerFetch('youtube', `${UPLOAD_BASE}?uploadType=resumable&part=snippet,status`, {
             method: 'POST',
             headers: {
@@ -122,6 +124,8 @@ export class YouTubePublisher implements PlatformPublisher {
         let video: any = null;
         while (offset < media.size) {
             const end = Math.min(offset + chunk, media.size);
+            const pct = Math.min(88, 18 + Math.round((end / media.size) * 70));
+            input.onProgress?.(pct, `Uploading video (${Math.round((end / media.size) * 100)}%)...`);
             const res = await providerFetch('youtube', sessionUrl, {
                 method: 'PUT',
                 headers: {
@@ -153,6 +157,7 @@ export class YouTubePublisher implements PlatformPublisher {
             warning = `YouTube saved the video as "${actual}" instead of "${requested}". The Google Cloud project is probably not verified for the YouTube Data API (complete the API audit to publish publicly).`;
         }
         if (input.thumbnailUrl && input.platformMeta.uploadThumbnail !== false) {
+            input.onProgress?.(93, 'Uploading custom thumbnail...');
             try {
                 const thumb = await downloadMedia('youtube', input.thumbnailUrl, 2 * 1024 * 1024);
                 const tr = await providerFetch('youtube', `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(video.id)}`, {

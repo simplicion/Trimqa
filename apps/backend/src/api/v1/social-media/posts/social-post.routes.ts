@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { SocialPostService, PublishDispatcher } from '@workspace/social-media';
+import { SocialPostService, PublishDispatcher, getPublishProgress } from '@workspace/social-media';
 import { userOfRequest, sendRouteError } from '../route-errors';
 import { deliverableMultipart, attachFinalVideo } from './deliverable-upload';
 import { requireNativeDevice } from '../../desktop/desktop-device';
@@ -149,11 +149,30 @@ router.post('/sync-studio-render', async (req: Request, res: Response) => {
 /** Typed publishing errors keep their HTTP status and code (e.g. 503 PUBLISH_NOT_CONFIGURED, 409 APPROVAL_REQUIRED). */
 const sendPublishError = (res: Response, error: any) => sendRouteError(res, error, 'posts.publish');
 
+// Live publish progress (0..100%) for active foreground/background publish tracking
+router.get('/:id/publish-progress', async (req: Request, res: Response) => {
+    try {
+        const userId = userOfRequest(req);
+        if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
+        await SocialPostService.getPost(String(req.params.id));
+        const progress = getPublishProgress(String(req.params.id), userId);
+        res.json({ success: true, progress });
+    } catch (error: any) {
+        sendRouteError(res, error, 'posts.progress');
+    }
+});
+
 // Publish now: every unpublished variant; per-platform status, honest partial failure, never re-posts a published variant.
 router.post('/:id/publish', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
-        const result = await PublishDispatcher.publishPost(String(req.params.id), { userId: user?.id, trigger: 'manual' });
+        const modeRaw = req.body?.youtubeCarouselMode;
+        const youtubeCarouselMode = modeRaw === 'short' ? 'short' : modeRaw === 'community' ? 'community' : undefined;
+        const result = await PublishDispatcher.publishPost(String(req.params.id), {
+            userId: user?.id,
+            trigger: 'manual',
+            youtubeCarouselMode,
+        });
         res.json(result);
     } catch (error: any) {
         sendPublishError(res, error);

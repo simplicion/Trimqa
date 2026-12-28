@@ -19,7 +19,8 @@ import { PublishError, isPublishError, toPublishError } from './errors';
 import { ProjectPausedBillingError, assertProjectActiveForBilling } from '../project-billing-entitlement';
 import { getDb, guessMime, isPdfUrl, isVideoUrl, timing } from './http';
 import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
-import { hasPublishMediaUploader, normalizePublishInputMedia } from './social-media-normalizer';
+import { hasPublishMediaUploader, normalizePublishInputMedia, convertCarouselImagesToShortMp4 } from './social-media-normalizer';
+import { finishPublishProgress, startPublishProgress, updateVariantProgress } from './publish-progress';
 import { SocialTokenVault } from './token-vault';
 import { PrismaAgentEventStore, createAgentRunEmitter } from '@workspace/ai/agent-runs';
 
@@ -35,6 +36,8 @@ export interface DispatchOptions {
     claimed?: boolean;
     /** Skip failed variants whose last error is not retryable (scheduler auto-retries). */
     onlyRetryable?: boolean;
+    /** Optional YouTube non-video carousel mode override ('community' = YouTube Community handoff, 'short' = auto-compile Short MP4). */
+    youtubeCarouselMode?: 'community' | 'short';
 }
 
 export interface VariantResult {
@@ -67,16 +70,44 @@ export interface DispatchResult {
 const leaseMs = () => intEnv('SOCIAL_PUBLISH_LEASE_MS', 30 * 60 * 1000);
 const OK_STATES = ['published', 'processing', 'ready_to_publish', 'user_action_required'];
 
+/** True when a YouTube variant targets non-video media (carousel/image/text) for YouTube Community. */
+export function isYouTubeCommunityVariant(post: any, variant?: any, youtubeCarouselMode?: 'community' | 'short'): boolean {
+    const p = normalizePlatform(variant?.platform || post?.socialAccount?.platform);
+    if (p !== 'youtube') return false;
+    const meta = asObj(variant?.platformMeta);
+    if (youtubeCarouselMode === 'short' || meta.youtubeCarouselAsShort === true) return false;
+    const fmtOverride = String(meta.format || '').toLowerCase();
+    if (fmtOverride === 'community') return true;
+    if (fmtOverride === 'video' || fmtOverride === 'short') return false;
+    const custom: string[] = Array.isArray(variant?.customMediaUrls) ? variant.customMediaUrls : [];
+    const base: string[] = Array.isArray(post?.mediaUrls) ? post.mediaUrls : [];
+    const hasAnyVideo =
+        Boolean(post?.finalVideoUrl && isVideoUrl(String(post.finalVideoUrl))) ||
+        custom.some((u) => isVideoUrl(String(u))) ||
+        base.some((u) => isVideoUrl(String(u)));
+    if (hasAnyVideo || String(post?.mediaType || '').toLowerCase() === 'video') return false;
+    return ['carousel', 'image', 'text', 'document'].includes(String(post?.mediaType || 'text').toLowerCase()) || base.length > 1 || base.length === 0;
+}
+
 /**
  * Determines if a platform/variant operates in user-assisted publishing mode.
- * For user-assisted platforms (X and Reddit by default unless explicit API credentials and token are configured),
- * 180 Workspace prepares the payload for secure on-device handoff rather than dispatching via platform REST/Graph API.
+ * For user-assisted platforms (X, Reddit, or YouTube Community non-video posts since YouTube Data API v3 has
+ * no public Community Post endpoint), 180 Workspace prepares the payload for instant mobile handoff rather than
+ * blocking automated publishing on other connected platforms.
  */
-export function isAssistedPlatform(platform: string, variant?: any): boolean {
+export function isAssistedPlatform(
+    platform: string,
+    variant?: any,
+    post?: any,
+    youtubeCarouselMode?: 'community' | 'short',
+): boolean {
     const p = normalizePlatform(platform);
     if (!p) return false;
     const meta = asObj(variant?.platformMeta);
     if (meta.publishingMode === 'user_assisted') return true;
+    if (p === 'youtube' && post && isYouTubeCommunityVariant(post, variant, youtubeCarouselMode)) {
+        return true;
+    }
     if (meta.publishingMode === 'api') return false;
     // Unconfigured platforms default to the assisted handoff, except in the dev sandbox (SIMULATE_SOCIAL_PUBLISHING,
     // never in production), where the keyless API flow is simulated end-to-end with real validation.
@@ -132,7 +163,8 @@ export function buildPublishInput(post: any, variant: any, account: any, platfor
     };
 
     const override = String(meta.format || '').toLowerCase();
-    let format: PublishFormat = (['video', 'image', 'carousel', 'document', 'text'].includes(override) ? override : post.mediaType) as PublishFormat;
+    const effectiveFormat = override === 'community' ? (pool.length > 1 ? 'carousel' : pool.length === 1 ? 'image' : 'text') : override;
+    let format: PublishFormat = (['video', 'image', 'carousel', 'document', 'text'].includes(effectiveFormat) ? effectiveFormat : post.mediaType) as PublishFormat;
     let media: MediaItem[] = [];
     if (format === 'video') {
         const videoUrl = custom.find((u) => isVideoUrl(u)) || post.finalVideoUrl || base.find((u) => isVideoUrl(u)) || pool[0];
@@ -186,7 +218,7 @@ export class PublishDispatcher {
             if (!platform) issues.push(`Unsupported platform ${v.platform}.`);
             else {
                 const simulated = isSimulationMode();
-                const assisted = isAssistedPlatform(platform, v);
+                const assisted = isAssistedPlatform(platform, v, post);
                 if (!simulated && !assisted && !isPlatformConfigured(platform)) {
                     issues.push(`${platform} publishing is not configured on this server (${credentialEnvNames(platform).join(', ')}).`);
                 }
@@ -315,7 +347,7 @@ export class PublishDispatcher {
 
         const unconfigured = activeTargets
             .map((v: any) => ({ platform: normalizePlatform(v.platform), variant: v }))
-            .filter(({ platform, variant }: any) => platform && !isPlatformConfigured(platform) && !isAssistedPlatform(platform, variant))
+            .filter(({ platform, variant }: any) => platform && !isPlatformConfigured(platform) && !isAssistedPlatform(platform, variant, post, opts.youtubeCarouselMode))
             .map(({ platform }: any) => platform);
 
         if (!opts.claimed && unconfigured.length === activeTargets.length && activeTargets.length > 0 && !isSimulationMode()) {
@@ -345,13 +377,16 @@ export class PublishDispatcher {
         });
         events.emit('AgentStarted', { agent: 'publisher', postId: post.id, trigger: opts.trigger || 'manual' });
         events.emit('PublishStarted', { postId: post.id, platforms: activeTargets.map((v: any) => normalizePlatform(v.platform) || v.platform) });
+        startPublishProgress(post.id, opts.userId, activeTargets.map((v: any) => String(v.platform)));
         try {
             await Promise.all(activeTargets.map((v: any) => this.publishVariant(fresh, v, opts)));
             const result = await this.summarize(post.id, opts);
+            finishPublishProgress(post.id, result.status, result.message);
             events.emit('PublishCompleted', { final: true, postId: post.id, status: (result as any)?.status ?? null, variants: ((result as any)?.variants || []).map((v: any) => ({ platform: v.platform, status: v.status ?? v.publishStatus ?? null })) });
             await events.flush();
             return result;
         } catch (err: any) {
+            finishPublishProgress(post.id, 'failed', err?.message || 'Publish failed');
             events.emit('AgentFailed', { agent: 'publisher', postId: post.id, code: err?.code || 'PUBLISH_FAILED' });
             await events.flush();
             throw err;
@@ -451,21 +486,32 @@ export class PublishDispatcher {
         try {
             if (!platform) throw new PublishError('UNSUPPORTED_PLATFORM', `Unsupported platform "${variant.platform}".`);
             
-            if (isAssistedPlatform(platform, variant)) {
-                // User-assisted publishing: prepare for mobile handoff
+            if (isAssistedPlatform(platform, variant, post, opts.youtubeCarouselMode)) {
+                // User-assisted publishing: prepare for mobile handoff (X/Reddit/YouTube Community)
                 const done = new Date(timing.now());
                 const existingMeta = asObj(variant.platformMeta);
+                const ytCommunity = platform === 'youtube' && isYouTubeCommunityVariant(post, variant, opts.youtubeCarouselMode);
+                updateVariantProgress(
+                    post.id,
+                    variant.platform,
+                    100,
+                    ytCommunity ? 'Ready for YouTube Community' : `Ready for ${platform}`,
+                    'completed',
+                );
                 await db.socialPostVariant.update({
                     where: { id: variant.id },
                     data: {
                         publishStatus: 'ready_to_publish',
-                        lastError: 'Ready for user-assisted handoff via mobile app.',
+                        lastError: ytCommunity
+                            ? 'Ready for YouTube Community handoff (Google provides no REST API for Community tab).'
+                            : 'Ready for user-assisted handoff via mobile app.',
                         lastErrorCode: null,
                         lastErrorRetryable: false,
                         publishLeaseUntil: null,
                         platformMeta: {
                             ...existingMeta,
                             publishingMode: 'user_assisted',
+                            ...(ytCommunity ? { format: 'community' } : {}),
                             preparedAt: done.toISOString(),
                         },
                     },
@@ -475,7 +521,9 @@ export class PublishDispatcher {
                     data: {
                         status: 'processing',
                         finishedAt: done,
-                        errorMessage: 'Handoff payload prepared for user review in mobile app.',
+                        errorMessage: ytCommunity
+                            ? 'YouTube Community payload prepared for instant handoff.'
+                            : 'Handoff payload prepared for user review in mobile app.',
                     },
                 });
                 return;
@@ -506,13 +554,44 @@ export class PublishDispatcher {
                 }
             }
             const publisher = getPublisher(platform);
-            const rawInput = buildPublishInput(post, variant, account, platform);
+            let rawInput = buildPublishInput(post, variant, account, platform);
+            rawInput.onProgress = (pct, stage) => updateVariantProgress(post.id, variant.platform, pct, stage, 'running');
+            updateVariantProgress(post.id, variant.platform, 8, `Preparing media for ${platform}...`, 'running');
+
+            // Optional opt-in: convert YouTube carousel/image slides into a 9:16 Short MP4 when requested.
+            if (
+                platform === 'youtube' &&
+                rawInput.format !== 'video' &&
+                (opts.youtubeCarouselMode === 'short' || asObj(variant.platformMeta).youtubeCarouselAsShort === true)
+            ) {
+                const imgUrls = rawInput.media.filter((m) => m.kind === 'image').map((m) => m.url);
+                if (imgUrls.length > 0 && hasPublishMediaUploader()) {
+                    const shortAsset = await convertCarouselImagesToShortMp4(post.id, imgUrls, rawInput.onProgress);
+                    rawInput = {
+                        ...rawInput,
+                        format: 'video',
+                        media: [{
+                            url: shortAsset.url,
+                            kind: 'video',
+                            mimeType: shortAsset.mimeType,
+                            width: shortAsset.width,
+                            height: shortAsset.height,
+                            durationSec: shortAsset.durationSec,
+                            sizeBytes: shortAsset.sizeBytes,
+                        }],
+                        platformMeta: { ...rawInput.platformMeta, isShort: true },
+                    };
+                }
+            }
+
             // Automatically convert PNG/WebP/out-of-ratio images and harmonize carousel slide ratios to JPEG
             // before strict platform validation so Instagram/Facebook/LinkedIn accept phone & slide uploads.
             const { input } = await normalizePublishInputMedia(rawInput);
+            input.onProgress = rawInput.onProgress;
             const issues = publisher.validate(input);
             if (issues.length) throw new PublishError('VALIDATION_FAILED', issues.join(' '), { platform, details: { issues } });
             const outcome = await publisher.publish(input, token);
+            updateVariantProgress(post.id, variant.platform, 100, `Published to ${platform}`, 'completed');
             const done = new Date(timing.now());
             const accDbId = account?.isSimulated ? null : account?.id;
             await db.socialPostVariant.update({
@@ -538,6 +617,7 @@ export class PublishDispatcher {
             });
         } catch (e) {
             const err = toPublishError(e, platform || variant.platform);
+            updateVariantProgress(post.id, variant.platform, 100, err.message, 'failed');
             if (err.code === 'REAUTH_REQUIRED' && account && !account.isSimulated) {
                 await SocialTokenVault.markReauthRequired(account.id, err.message).catch(() => null);
                 // Auto-pause content automation so expired tokens don't spam retries.

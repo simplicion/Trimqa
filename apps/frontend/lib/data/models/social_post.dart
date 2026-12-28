@@ -213,6 +213,23 @@ class ExternalLink {
 }
 
 class SocialPost {
+  /// Cleans legacy accidentally stringified hashtag JSON arrays like `#["#Tag1" "#Tag2"]` -> `#Tag1 #Tag2`.
+  static String sanitizeCaptionDisplay(String raw) {
+    return raw.replaceAllMapped(RegExp(r'#?\[([^\]]+)\]'), (m) {
+      final inner = m.group(1) ?? '';
+      if (!inner.contains('#') && !inner.contains('"')) return m.group(0)!;
+      final tokens = inner
+          .replaceAll('"', ' ')
+          .replaceAll("'", ' ')
+          .split(RegExp(r'[\s,]+'))
+          .map((t) => t.trim())
+          .where((t) => t.isNotEmpty && t != '#')
+          .map((t) => t.startsWith('#') ? t : '#$t')
+          .toList();
+      return tokens.isEmpty ? m.group(0)! : tokens.join(' ');
+    });
+  }
+
   SocialPost({
     required this.id,
     required this.content,
@@ -395,6 +412,58 @@ class PublishReadiness {
   }
 }
 
+/// Real-time publish progress snapshot from `GET /posts/:id/publish-progress`.
+class VariantPublishProgress {
+  const VariantPublishProgress({
+    required this.platform,
+    required this.percent,
+    required this.stage,
+    required this.status,
+  });
+  final String platform;
+  final int percent;
+  final String stage;
+  final String status;
+
+  factory VariantPublishProgress.fromJson(Json j) => VariantPublishProgress(
+        platform: jStrOr(j['platform'], ''),
+        percent: (j['percent'] as num?)?.toInt() ?? 0,
+        stage: jStrOr(j['stage'], ''),
+        status: jStrOr(j['status'], 'running'),
+      );
+}
+
+class PublishProgressSnapshot {
+  const PublishProgressSnapshot({
+    required this.postId,
+    required this.overallPercent,
+    required this.stage,
+    required this.active,
+    this.variants = const {},
+  });
+
+  final String postId;
+  final int overallPercent;
+  final String stage;
+  final bool active;
+  final Map<String, VariantPublishProgress> variants;
+
+  factory PublishProgressSnapshot.fromJson(Json j) {
+    final rawVars = jMap(j['variants']);
+    return PublishProgressSnapshot(
+      postId: jStrOr(j['postId'], ''),
+      overallPercent: (j['overallPercent'] as num?)?.toInt() ?? 0,
+      stage: jStrOr(j['stage'], ''),
+      active: jBool(j['active']),
+      variants: {
+        for (final e in rawVars.entries)
+          if (e.value is Map)
+            e.key.toLowerCase(): VariantPublishProgress.fromJson(jMap(e.value)),
+      },
+    );
+  }
+}
+
 /// Result of `POST /posts/:id/publish`, shown verbatim (including per-platform errors).
 class PublishResult {
   PublishResult({
@@ -404,6 +473,7 @@ class PublishResult {
     required this.errors,
     this.post,
     this.simulated = false,
+    this.readyToPublishPlatforms = const [],
   });
 
   /// The server ran in sandbox mode: nothing was posted; links are placeholders.
@@ -414,13 +484,23 @@ class PublishResult {
   final Map<String, String> publishedLinks;
   final Map<String, String> errors;
   final SocialPost? post;
+  final List<String> readyToPublishPlatforms;
 
-  factory PublishResult.fromJson(Json j) => PublishResult(
-        status: jStr(j['status']) ?? 'unknown',
-        message: jStr(j['message']) ?? '',
-        publishedLinks: jMap(j['publishedLinks']).map((k, v) => MapEntry(k, '$v')),
-        errors: jMap(j['errors']).map((k, v) => MapEntry(k, '$v')),
-        post: j['post'] is Map ? SocialPost.fromJson(jMap(j['post'])) : null,
-        simulated: jBool(j['simulated']),
-      );
+  factory PublishResult.fromJson(Json j) {
+    final rawVariants = j['variants'] is List ? j['variants'] as List : const [];
+    final readyPlatforms = <String>[
+      for (final v in rawVariants)
+        if (v is Map && v['publishStatus']?.toString() == 'ready_to_publish' && v['platform'] != null)
+          v['platform'].toString(),
+    ];
+    return PublishResult(
+      status: jStr(j['status']) ?? 'unknown',
+      message: jStr(j['message']) ?? '',
+      publishedLinks: jMap(j['publishedLinks']).map((k, v) => MapEntry(k, '$v')),
+      errors: jMap(j['errors']).map((k, v) => MapEntry(k, '$v')),
+      post: j['post'] is Map ? SocialPost.fromJson(jMap(j['post'])) : null,
+      simulated: jBool(j['simulated']),
+      readyToPublishPlatforms: readyPlatforms,
+    );
+  }
 }

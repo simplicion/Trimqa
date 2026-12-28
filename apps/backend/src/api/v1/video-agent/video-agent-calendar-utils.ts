@@ -310,9 +310,18 @@ export function buildFallbackPostCopy(piece: {
     const body = String(piece.adCopyFull || '').trim();
     const cta = String(piece.callToAction || '').trim();
     const rawTags = String(piece.hashtagsResearched || '').trim();
-    const hashtags = rawTags
-        .split(/[\s,]+/)
-        .map((t) => t.trim())
+    let parsedList: string[] = [];
+    if (rawTags.startsWith('[')) {
+        try {
+            const arr = JSON.parse(rawTags);
+            if (Array.isArray(arr)) parsedList = arr.map((x) => String(x || ''));
+        } catch {}
+    }
+    if (parsedList.length === 0 && rawTags) {
+        parsedList = rawTags.replace(/[\[\]"]/g, '').split(/[\s,]+/);
+    }
+    const hashtags = parsedList
+        .map((t) => t.trim().replace(/^["'\[\]]+|["'\[\]]+$/g, ''))
         .filter(Boolean)
         .map((t) => (t.startsWith('#') ? t : `#${t}`))
         .slice(0, 12);

@@ -18,6 +18,8 @@ export interface PlatformExtractionResult {
 
 const DESKTOP_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+const META_CRAWLER_UA =
+  "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
 
 function decodeJsonEscapedUrl(raw: string): string {
   return raw
@@ -26,6 +28,8 @@ function decodeJsonEscapedUrl(raw: string): string {
     .replace(/\\\//g, "/")
     .replace(/&amp;/gi, "&")
     .replace(/&quot;/gi, '"')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
     .trim();
 }
 
@@ -33,6 +37,8 @@ function isLikelyStaticBrandLogo(url: string): boolean {
   const lower = url.toLowerCase();
   return (
     lower.includes("static.licdn.com") ||
+    lower.includes("static.cdninstagram.com/rsrc.php") ||
+    lower.includes("static.xx.fbcdn.net/rsrc.php") ||
     lower.includes("favicon") ||
     lower.includes("logo") ||
     lower.includes("sprite") ||
@@ -147,23 +153,33 @@ export async function extractInstagramEmbedMedia(targetUrl: string): Promise<Pla
     `https://www.instagram.com/p/${shortcode}/embed/`,
   ];
 
-  for (const embedUrl of embedUrls) {
-    const page = await safeFetchText(embedUrl, {
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      Referer: "https://www.instagram.com/",
-    });
+  // Try public SSR crawler first on main post page (unlocks CDN mp4/images cleanly when embed is gated),
+  // then embed/captioned endpoints.
+  const probes: Array<{ url: string; headers: Record<string, string> }> = [
+    { url: `https://www.instagram.com/${isReel ? "reel" : "p"}/${shortcode}/`, headers: { "User-Agent": META_CRAWLER_UA, Accept: "text/html,application/xhtml+xml" } },
+    ...embedUrls.map((u) => ({
+      url: u,
+      headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", Referer: "https://www.instagram.com/" },
+    })),
+  ];
+
+  for (const probe of probes) {
+    const page = await safeFetchText(probe.url, probe.headers);
     if (!page || page.status >= 400) continue;
     const html = page.text;
 
     const captionMatch = html.match(/class=["']Caption["'][^>]*>([\s\S]{1,400}?)<\/div>/i);
+    const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1];
     if (captionMatch?.[1]) {
       const cleaned = captionMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
       if (cleaned) title = cleaned.slice(0, 150);
+    } else if (ogTitle?.trim()) {
+      title = decodeJsonEscapedUrl(ogTitle).slice(0, 150) || title;
     }
 
     for (const vm of html.matchAll(/"video_url"\s*:\s*"([^"]+)"/g)) {
       const u = decodeJsonEscapedUrl(vm[1]);
-      if (u.startsWith("http") && !seen.has(u)) {
+      if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
         seen.add(u);
         candidates.push({ url: u, type: "video", ext: ".mp4", title });
       }
@@ -171,7 +187,15 @@ export async function extractInstagramEmbedMedia(targetUrl: string): Promise<Pla
 
     for (const vsrc of html.matchAll(/<video[^>]+src=["']([^"']+)["']/gi)) {
       const u = decodeJsonEscapedUrl(vsrc[1]);
-      if (u.startsWith("http") && !seen.has(u)) {
+      if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
+        seen.add(u);
+        candidates.push({ url: u, type: "video", ext: ".mp4", title });
+      }
+    }
+
+    for (const mp4m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>\\]*(?:cdninstagram|fbcdn)\.net[^"'\s<>\\]*\.mp4[^"'\s<>\\]*/gi)) {
+      const u = decodeJsonEscapedUrl(mp4m[0]);
+      if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
         seen.add(u);
         candidates.push({ url: u, type: "video", ext: ".mp4", title });
       }
@@ -180,6 +204,14 @@ export async function extractInstagramEmbedMedia(targetUrl: string): Promise<Pla
     if (candidates.length === 0) {
       for (const im of html.matchAll(/"display_url"\s*:\s*"([^"]+)"/g)) {
         const u = decodeJsonEscapedUrl(im[1]);
+        if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
+          seen.add(u);
+          candidates.push({ url: u, type: "image", ext: ".jpg", title });
+        }
+      }
+      const ogImg = html.match(/<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i)?.[1];
+      if (candidates.length === 0 && ogImg) {
+        const u = decodeJsonEscapedUrl(ogImg);
         if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
           seen.add(u);
           candidates.push({ url: u, type: "image", ext: ".jpg", title });
@@ -195,19 +227,21 @@ export async function extractInstagramEmbedMedia(targetUrl: string): Promise<Pla
 }
 
 export async function extractFacebookPublicMedia(targetUrl: string): Promise<PlatformExtractionResult | null> {
-  const urlsToTry = [
-    targetUrl,
-    `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(targetUrl)}&show_text=0`,
+  const probes: Array<{ url: string; headers: Record<string, string> }> = [
+    { url: targetUrl, headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } },
+    { url: targetUrl, headers: { "User-Agent": META_CRAWLER_UA, Accept: "text/html,application/xhtml+xml" } },
+    {
+      url: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(targetUrl)}&show_text=0`,
+      headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+    },
   ];
 
   const candidates: ExtractedMediaCandidate[] = [];
   const seen = new Set<string>();
   let title = "Facebook Video";
 
-  for (const probeUrl of urlsToTry) {
-    const page = await safeFetchText(probeUrl, {
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    });
+  for (const probe of probes) {
+    const page = await safeFetchText(probe.url, probe.headers);
     if (!page || page.status >= 400) continue;
     const html = page.text;
 
@@ -223,11 +257,12 @@ export async function extractFacebookPublicMedia(targetUrl: string): Promise<Pla
       /"playable_url"\s*:\s*"([^"]+)"/g,
       /sd_src\s*:\s*"([^"]+)"/g,
       /<meta[^>]+property=["']og:video(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']/gi,
+      /https?:\\?\/\\?\/video[^"'\s<>\\]*fbcdn\.net\/[^"'\s<>\\]+/gi,
     ];
     for (const re of patterns) {
       for (const m of html.matchAll(re)) {
-        const u = decodeJsonEscapedUrl(m[1]);
-        if (u.startsWith("http") && !seen.has(u)) {
+        const u = decodeJsonEscapedUrl(m[1] ?? m[0]);
+        if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
           seen.add(u);
           candidates.push({ url: u, type: "video", ext: ".mp4", title });
         }
@@ -455,11 +490,102 @@ export async function extractYouTubeInnertubeFallback(targetUrl: string): Promis
   return null;
 }
 
+export async function extractThreadsPublicMedia(targetUrl: string): Promise<PlatformExtractionResult | null> {
+  const canonical = targetUrl.replace(/threads\.net/i, "threads.com");
+  const candidates: ExtractedMediaCandidate[] = [];
+  const seen = new Set<string>();
+  let title = "Threads Post";
+
+  const probes: Array<{ url: string; headers: Record<string, string> }> = [
+    { url: canonical, headers: { "User-Agent": META_CRAWLER_UA, Accept: "text/html,application/xhtml+xml" } },
+    { url: canonical, headers: { "User-Agent": DESKTOP_UA, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } },
+  ];
+  for (const probe of probes) {
+    const page = await safeFetchText(probe.url, probe.headers);
+    if (!page || page.status >= 400) continue;
+    const html = page.text;
+
+    const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1];
+    if (ogTitle?.trim()) title = decodeJsonEscapedUrl(ogTitle).slice(0, 150) || title;
+
+    for (const vm of html.matchAll(/<meta[^>]+property=["']og:video(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']/gi)) {
+      const u = decodeJsonEscapedUrl(vm[1]);
+      if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
+        seen.add(u);
+        candidates.push({ url: u, type: "video", ext: ".mp4", title });
+      }
+    }
+    for (const mp4m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>\\]*(?:cdninstagram|fbcdn)\.net[^"'\s<>\\]*\.mp4[^"'\s<>\\]*/gi)) {
+      const u = decodeJsonEscapedUrl(mp4m[0]);
+      if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
+        seen.add(u);
+        candidates.push({ url: u, type: "video", ext: ".mp4", title });
+      }
+    }
+
+    if (candidates.length === 0) {
+      for (const im of html.matchAll(/<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/gi)) {
+        const u = decodeJsonEscapedUrl(im[1]);
+        if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
+          seen.add(u);
+          candidates.push({ url: u, type: "image", ext: ".jpg", title });
+        }
+      }
+    }
+
+    if (candidates.length > 0) {
+      return { platform: "threads", title, candidates };
+    }
+  }
+  return null;
+}
+
+export async function extractSnapchatPublicMedia(targetUrl: string): Promise<PlatformExtractionResult | null> {
+  const candidates: ExtractedMediaCandidate[] = [];
+  const seen = new Set<string>();
+  let title = "Snapchat Spotlight";
+
+  const page = await safeFetchText(targetUrl, {
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  });
+  if (!page || page.status >= 400) return null;
+  const html = page.text;
+
+  const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1];
+  if (ogTitle?.trim()) title = decodeJsonEscapedUrl(ogTitle).slice(0, 150) || title;
+
+  for (const re of [
+    /<meta[^>]+property=["']og:video(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']/gi,
+    /<meta[^>]+name=["']twitter:player:stream["'][^>]+content=["']([^"']+)["']/gi,
+    /https?:\/\/[^"'\s<>]*sc-cdn\.net\/y\/[^"'\s<>]*\.IRZXSOY[^"'\s<>]*/gi,
+  ]) {
+    for (const m of html.matchAll(re)) {
+      const u = decodeJsonEscapedUrl(m[1] ?? m[0]);
+      if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
+        seen.add(u);
+        candidates.push({ url: u, type: "video", ext: ".mp4", title });
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
+    if (ogImg) {
+      const u = decodeJsonEscapedUrl(ogImg);
+      if (u.startsWith("http") && !isLikelyStaticBrandLogo(u)) {
+        candidates.push({ url: u, type: "image", ext: ".jpg", title });
+      }
+    }
+  }
+
+  return candidates.length > 0 ? { platform: "snapchat", title, candidates } : null;
+}
+
 export async function extractByPlatformFallback(targetUrl: string): Promise<PlatformExtractionResult | null> {
   const lower = targetUrl.toLowerCase();
   const social = detectPlatform(targetUrl);
 
-  if (lower.includes("twitter.com") || lower.includes("x.com")) {
+  if (social === "x" || lower.includes("twitter.com") || lower.includes("x.com")) {
     return extractTwitterFxMedia(targetUrl);
   }
   if (social === "instagram") {
@@ -471,8 +597,14 @@ export async function extractByPlatformFallback(targetUrl: string): Promise<Plat
   if (social === "linkedin") {
     return extractLinkedInPublicMedia(targetUrl);
   }
-  if (lower.includes("tiktok.com")) {
+  if (social === "tiktok" || lower.includes("tiktok.com")) {
     return extractTikTokPublicMedia(targetUrl);
+  }
+  if (social === "threads" || lower.includes("threads.net") || lower.includes("threads.com")) {
+    return extractThreadsPublicMedia(targetUrl);
+  }
+  if (social === "snapchat" || lower.includes("snapchat.com")) {
+    return extractSnapchatPublicMedia(targetUrl);
   }
   if (social === "youtube") {
     return extractYouTubeInnertubeFallback(targetUrl);

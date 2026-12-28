@@ -167,8 +167,29 @@ function applyDesignPreset(brand: CreativeBrand, presetId: string): CreativeBran
     };
 }
 
+function normalizeHashtagBlock(raw?: string): string {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    let list: string[] = [];
+    if (s.startsWith('[')) {
+        try {
+            const arr = JSON.parse(s);
+            if (Array.isArray(arr)) list = arr.map((x) => String(x || ''));
+        } catch {}
+    }
+    if (list.length === 0) {
+        list = s.replace(/[\[\]"]/g, '').split(/[\s,]+/);
+    }
+    return list
+        .map((t) => t.trim().replace(/^["'\[\]]+|["'\[\]]+$/g, ''))
+        .filter(Boolean)
+        .map((t) => (t.startsWith('#') ? t : `#${t}`))
+        .join(' ');
+}
+
 function formatTextCaption(headline: string, body: string, hashtags?: string, cta?: string): string {
-    return [headline.trim(), body.trim(), cta?.trim(), hashtags?.trim()]
+    const cleanTags = normalizeHashtagBlock(hashtags);
+    return [headline.trim(), body.trim(), cta?.trim(), cleanTags]
         .filter((s): s is string => Boolean(s && s.length > 0))
         .join('\n\n')
         .slice(0, 2900);

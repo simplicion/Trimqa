@@ -41,6 +41,21 @@ const ALLOWED_HOSTS = [
   "fb.watch",
   "linkedin.com",
   "www.linkedin.com",
+  "tiktok.com",
+  "www.tiktok.com",
+  "vm.tiktok.com",
+  "vt.tiktok.com",
+  "x.com",
+  "www.x.com",
+  "twitter.com",
+  "www.twitter.com",
+  "threads.net",
+  "www.threads.net",
+  "threads.com",
+  "www.threads.com",
+  "snapchat.com",
+  "www.snapchat.com",
+  "t.snapchat.com",
 ];
 
 const PRIVATE_IP_REGEX = /^(127\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|192\.168\.|169\.254\.|::1|localhost)/i;
@@ -232,20 +247,29 @@ export class YtDlpService {
    * Executes yt-dlp with multi-client fallback for cloud IP rate-limiting & bot protection.
    */
   public static async executeWithFallback(url: string, baseFlags: any, isYouTube: boolean): Promise<any> {
+    const hasBypass = Boolean(baseFlags?.cookies || baseFlags?.proxy);
     const clients = isYouTube
-      ? [
-          "youtube:player_client=tv",
-          "youtube:player_client=android_vr",
-          "youtube:player_client=web_safari",
-          "youtube:player_client=mweb",
-          "youtube:player_client=ios",
-          "youtube:player_client=visionos,web",
-          "youtube:player_client=web_embedded",
-          undefined,
-        ]
+      ? hasBypass
+        ? [
+            "youtube:player_client=tv",
+            "youtube:player_client=android_vr",
+            "youtube:player_client=web_safari",
+            "youtube:player_client=mweb",
+            "youtube:player_client=ios",
+            "youtube:player_client=visionos,web",
+            "youtube:player_client=web_embedded",
+            undefined,
+          ]
+        : [
+            // Without residential proxy/cookies, fail fast after 2 datacenter-hardened clients so
+            // mobile/device InnerTube recovery starts within ~8s instead of stalling for 65s.
+            "youtube:player_client=tv",
+            "youtube:player_client=android_vr",
+          ]
       : [undefined];
 
     let lastError: any;
+    let botBlocks = 0;
     for (const client of clients) {
       try {
         const flags = { ...baseFlags };
@@ -254,15 +278,21 @@ export class YtDlpService {
       } catch (err: any) {
         lastError = err;
         const msg = String(err?.stderr || err?.message || err || "");
-        if (
+        const isBotBlock =
           msg.includes("not a bot") ||
           msg.includes("Sign in to confirm") ||
+          msg.includes("HTTP Error 403") ||
+          msg.includes("HTTP Error 429");
+        if (isBotBlock) botBlocks++;
+        if (
+          isBotBlock ||
           msg.includes("Requested format is not available") ||
           msg.includes("Skipping unsupported client") ||
-          msg.includes("HTTP Error 403") ||
-          msg.includes("HTTP Error 429") ||
           msg.includes("timed out")
         ) {
+          if (isYouTube && !hasBypass && botBlocks >= 2) {
+            break;
+          }
           console.warn(`[YtDlpService] Retrying yt-dlp with alternative client (${client || "default"})...`);
           continue;
         }

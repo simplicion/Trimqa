@@ -2,7 +2,16 @@ import dns from "dns/promises";
 import net from "net";
 import { URL } from "url";
 
-export type SocialPlatform = "youtube" | "instagram" | "facebook" | "linkedin" | "unknown";
+export type SocialPlatform =
+  | "youtube"
+  | "instagram"
+  | "facebook"
+  | "linkedin"
+  | "tiktok"
+  | "x"
+  | "threads"
+  | "snapchat"
+  | "unknown";
 export type SocialFormat = "reel" | "video" | "carousel" | "text_post" | "image" | "unknown";
 
 const PRIVATE_HOST_REGEX =
@@ -13,6 +22,9 @@ const SHORTENER_HOSTS = new Set([
   "fb.watch",
   "youtu.be",
   "ig.me",
+  "vm.tiktok.com",
+  "vt.tiktok.com",
+  "t.snapchat.com",
   "bit.ly",
   "tinyurl.com",
   "t.co",
@@ -23,6 +35,10 @@ const PLATFORM_HOST_SUFFIXES: Array<[SocialPlatform, string[]]> = [
   ["instagram", ["instagram.com", "instagr.am", "ig.me"]],
   ["facebook", ["facebook.com", "fb.watch", "fb.com"]],
   ["linkedin", ["linkedin.com", "lnkd.in"]],
+  ["tiktok", ["tiktok.com", "vm.tiktok.com", "vt.tiktok.com"]],
+  ["x", ["x.com", "twitter.com", "mobile.twitter.com", "fxtwitter.com", "vxtwitter.com"]],
+  ["threads", ["threads.net", "threads.com"]],
+  ["snapchat", ["snapchat.com", "t.snapchat.com", "story.snapchat.com"]],
 ];
 
 export function isPrivateIp(ip: string): boolean {
@@ -101,6 +117,10 @@ export function detectPlatform(url?: string | null, sharedText?: string | null):
   if (hay.includes("instagram.com") || hay.includes("ig.me")) return "instagram";
   if (hay.includes("facebook.com") || hay.includes("fb.watch")) return "facebook";
   if (hay.includes("linkedin.com") || hay.includes("lnkd.in")) return "linkedin";
+  if (hay.includes("tiktok.com")) return "tiktok";
+  if (hay.includes("x.com") || hay.includes("twitter.com")) return "x";
+  if (hay.includes("threads.net") || hay.includes("threads.com")) return "threads";
+  if (hay.includes("snapchat.com")) return "snapchat";
   return "unknown";
 }
 

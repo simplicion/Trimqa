@@ -69,6 +69,7 @@ class ActiveTaskItem {
         'calendar_swarm' => Icons.auto_awesome_rounded,
         'carousel_render' => Icons.view_carousel_rounded,
         'video_export' => Icons.movie_creation_rounded,
+        'post_publish' => Icons.publish_rounded,
         _ => Icons.sync_rounded,
       };
 }
@@ -87,7 +88,20 @@ class ActiveTasksNotifier extends StateNotifier<List<ActiveTaskItem>> {
     // Keep at most 20 items so history stays crisp.
     state = next.take(20).toList();
 
+    if (item.status == ActiveTaskStatus.running && item.kind == 'post_publish') {
+      unawaited(PushNotificationService.showProgressNotification(
+        tag: item.id,
+        title: item.title,
+        body: item.stage,
+        progress: item.progress,
+        route: item.route,
+      ));
+    }
+
     if (notify && prev != null && prev.status == ActiveTaskStatus.running && item.status != ActiveTaskStatus.running) {
+      if (item.kind == 'post_publish') {
+        unawaited(PushNotificationService.cancelNotification(item.id));
+      }
       final token = '${item.id}:${item.status.name}';
       if (_notifiedTransitions.add(token)) {
         if (item.status == ActiveTaskStatus.completed) {

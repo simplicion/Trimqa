@@ -66,24 +66,88 @@ String formatLeft(Duration d) {
   return '< 1 min';
 }
 
-/// One row per platform while a publish request is running. The server answers only when every platform is done,
-/// so rows show an indeterminate indicator (no invented percentages).
+/// One row per platform while a publish request is running. Shows real server-reported upload & container
+/// progress (`1%..100%`) as ticks arrive, with an indeterminate fallback only before the first server tick.
 class PublishingProgress extends StatelessWidget {
-  const PublishingProgress({super.key, required this.platforms});
+  const PublishingProgress({
+    super.key,
+    required this.platforms,
+    this.overallPercent,
+    this.stage,
+    this.variantProgress = const {},
+  });
+
   final List<SocialPlatform> platforms;
+  final int? overallPercent;
+  final String? stage;
+  final Map<String, ({int percent, String stage, String status})> variantProgress;
 
   @override
   Widget build(BuildContext context) {
+    final hasPct = overallPercent != null && overallPercent! > 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (hasPct || (stage?.isNotEmpty ?? false)) ...[
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                stage?.isNotEmpty == true ? stage! : 'Publishing to platforms…',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+              ),
+            ),
+            if (hasPct)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '$overallPercent%',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(
+            minHeight: 5,
+            value: hasPct ? (overallPercent!.clamp(0, 100) / 100.0) : null,
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
       for (final pl in platforms)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(children: [
-            Icon(pl.icon, color: pl.color, size: 18),
-            const SizedBox(width: 8),
-            Expanded(child: Text('Posting to ${pl.label}…')),
-            const SizedBox(width: 48, child: LinearProgressIndicator()),
-          ]),
+        Builder(
+          builder: (_) {
+            final vp = variantProgress[pl.id.toLowerCase()];
+            final vPct = vp?.percent;
+            final vStage = vp?.stage;
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(children: [
+                Icon(pl.icon, color: pl.color, size: 17),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    vStage?.isNotEmpty == true ? '${pl.label} · $vStage' : 'Posting to ${pl.label}…',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (vPct != null && vPct > 0)
+                  Text('$vPct%', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: pl.color))
+                else
+                  const SizedBox(width: 44, child: LinearProgressIndicator()),
+              ]),
+            );
+          },
         ),
     ]);
   }

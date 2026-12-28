@@ -5,6 +5,7 @@ export { assertSafeMediaUrl, setPublishingDb, timing as publishingTiming } from 
 export * from './oauth-providers';
 export * from './token-vault';
 export * from './oauth.service';
+export * from './publish-progress';
 export * from './publish-dispatcher';
 export * from './social-media-normalizer';
 export * from './scheduler';

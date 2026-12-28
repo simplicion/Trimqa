@@ -9,6 +9,7 @@ class UniversalPlatformPayload {
     this.title,
     this.hashtags = const [],
     this.mediaPath,
+    this.mediaPaths = const [],
     this.mimeType = 'video/mp4',
     this.subreddit,
     this.extraMetadata = const {},
@@ -22,6 +23,7 @@ class UniversalPlatformPayload {
   final String? title;
   final List<String> hashtags;
   final String? mediaPath;
+  final List<String> mediaPaths;
   final String mimeType;
   final String? subreddit;
   final Map<String, dynamic> extraMetadata;

@@ -173,22 +173,30 @@ export class InstagramPublisher implements PlatformPublisher {
             return (await graphPost('instagram', `${ig}/media`, token, body, 'Instagram Story container')).id;
         }
         if (input.format === 'carousel') {
+            const items = input.media.filter((x) => x.kind !== 'document');
             const children: string[] = [];
-            for (const m of input.media.filter((x) => x.kind !== 'document')) {
+            for (let i = 0; i < items.length; i++) {
+                const m = items[i];
+                const pct = 18 + Math.round(((i + 1) / Math.max(1, items.length)) * 34);
+                input.onProgress?.(pct, `Uploading slide ${i + 1}/${items.length} to Instagram...`);
                 const body: Record<string, any> =
                     m.kind === 'video' ? { media_type: 'VIDEO', video_url: m.url, is_carousel_item: true } : { image_url: m.url, is_carousel_item: true, ...(m.altText ? { alt_text: m.altText } : {}) };
                 const c = await graphPost('instagram', `${ig}/media`, token, body, 'Instagram carousel item');
                 children.push(c.id);
             }
-            for (const c of children) {
-                if ((await this.waitForContainer(c, token)) !== 'ready') {
+            for (let i = 0; i < children.length; i++) {
+                const pct = 54 + Math.round(((i + 1) / Math.max(1, children.length)) * 22);
+                input.onProgress?.(pct, `Processing slide ${i + 1}/${children.length}...`);
+                if ((await this.waitForContainer(children[i], token)) !== 'ready') {
                     throw new PublishError('PROVIDER_TIMEOUT', 'Instagram is still processing a carousel item; the post will be retried.', { retryable: true, platform: 'instagram' });
                 }
             }
+            input.onProgress?.(82, 'Assembling Instagram carousel...');
             const parent = await graphPost('instagram', `${ig}/media`, token, { media_type: 'CAROUSEL', children: children.join(','), caption: input.caption }, 'Instagram carousel container');
             return parent.id;
         }
         if (input.format === 'video') {
+            input.onProgress?.(25, 'Uploading Reel to Instagram...');
             const v = input.media.find((m) => m.kind === 'video')!;
             const body: Record<string, any> = {
                 media_type: 'REELS',
@@ -234,13 +242,16 @@ export class InstagramPublisher implements PlatformPublisher {
     }
 
     async publish(input: PublishInput, token: string): Promise<PublishOutcome> {
+        input.onProgress?.(12, 'Creating Instagram media container...');
         const creationId = await this.createContainer(input, token);
+        input.onProgress?.(78, 'Processing media on Instagram...');
         const state = await this.waitForContainer(creationId, token);
         if (state === 'processing') {
             // Accepted but Instagram is still transcoding: report honestly; checkStatus publishes it once FINISHED
             // (containers expire after 24h, which is also the dispatcher's give-up window).
             return { externalId: `${CONTAINER_PREFIX}${creationId}`, url: null, state: 'processing', meta: { creationId } };
         }
+        input.onProgress?.(90, 'Publishing to Instagram...');
         return this.finish(input, creationId, token);
     }
 
@@ -554,11 +565,16 @@ export class FacebookPublisher implements PlatformPublisher {
             objectId = r.post_id || r.id;
             url = `https://www.facebook.com/${objectId}`;
         } else if (input.format === 'carousel') {
+            const imgs = input.media.filter((x) => x.kind === 'image');
             const ids: string[] = [];
-            for (const m of input.media.filter((x) => x.kind === 'image')) {
+            for (let i = 0; i < imgs.length; i++) {
+                const m = imgs[i];
+                const pct = 20 + Math.round(((i + 1) / Math.max(1, imgs.length)) * 60);
+                input.onProgress?.(pct, `Uploading photo ${i + 1}/${imgs.length} to Facebook...`);
                 const r = await graphPost('facebook', `${page}/photos`, token, { url: m.url, published: false }, 'Facebook photo upload');
                 ids.push(r.id);
             }
+            input.onProgress?.(88, 'Publishing Facebook post...');
             const r = await graphPost('facebook', `${page}/feed`, token, { message: input.caption, attached_media: ids.map((id) => ({ media_fbid: id })) }, 'Facebook multi-photo post');
             objectId = r.id;
             url = `https://www.facebook.com/${r.id}`;

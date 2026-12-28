@@ -780,8 +780,23 @@ class SocialApi {
       PublishReadiness.fromJson(await _api.get('$base/posts/$postId/validate-publish'));
 
   /// Never queued: publishing must report the server's real outcome immediately.
-  Future<PublishResult> publish(String postId) async =>
-      PublishResult.fromJson(await _api.post('$base/posts/$postId/publish', timeout: AppConfig.aiReceiveTimeout));
+  Future<PublishResult> publish(String postId, {String? youtubeCarouselMode}) async =>
+      PublishResult.fromJson(await _api.post(
+        '$base/posts/$postId/publish',
+        body: compact({'youtubeCarouselMode': youtubeCarouselMode}),
+        timeout: AppConfig.aiReceiveTimeout,
+      ));
+
+  Future<PublishProgressSnapshot?> getPublishProgress(String postId) async {
+    try {
+      final r = await _api.get('$base/posts/$postId/publish-progress');
+      final p = r['progress'];
+      if (p is Map) return PublishProgressSnapshot.fromJson(jMap(p));
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Updates user-assisted publishing status for a platform variant (e.g. X or Reddit handoff/confirmation).
   Future<Json> updateAssistedPublishStatus(

@@ -895,6 +895,8 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
           final shouldRecoverOnDevice = !kIsWeb &&
               currentTask != null &&
               (errCode == 'DATACENTER_BOT_BLOCK' ||
+                  errCode == 'AUTH_REQUIRED' ||
+                  DeviceUrlMediaExtractor.isSupportedSocialUrl(currentTask.url) ||
                   (err ?? '').contains('Server IP') ||
                   (err ?? '').contains('not a bot') ||
                   (err ?? '').contains('Could not download media from this'));

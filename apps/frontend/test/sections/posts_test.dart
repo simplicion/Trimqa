@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/core/widgets/sync_indicator.dart';
 import 'package:social_studio_mobile/core/widgets/universal_skeleton.dart';
+import 'package:social_studio_mobile/data/models/platform.dart';
 import 'package:social_studio_mobile/features/posts/post_detail_screen.dart';
+import 'package:social_studio_mobile/features/posts/publish_status.dart';
 
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
@@ -143,8 +145,6 @@ void main() {
     await pumpApp(tester, b, location: '/posts/post1');
     await tester.tap(find.text('Publish').last);
     await settle(tester);
-    await tester.tap(find.text('Auto-Publish (1-Click)'));
-    await settle(tester);
     expect(find.text('Publish now?'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, 'Publish'));
     await settle(tester);
@@ -159,10 +159,72 @@ void main() {
     await pumpApp(tester, b, location: '/posts/post1');
     await tester.tap(find.text('Publish').last);
     await settle(tester);
-    await tester.tap(find.text('Auto-Publish (1-Click)'));
-    await settle(tester);
     expect(find.text('Not ready to publish'), findsOneWidget);
     expect(find.textContaining('No media attached'), findsOneWidget);
     expect(b.calls('POST', '$sm/posts/post1/publish'), isEmpty);
+  });
+
+  appTest('Post detail: clean AppBar, sanitized hashtags, inline carousel & multi-platform YouTube Community preview', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/posts/post_car', {
+        'success': true,
+        'post': {
+          'id': 'post_car',
+          'title': 'Adult Content Monetization Guide',
+          'content': 'Stop ad bans.\n\n#["#AdultMarketing" "#SexualWellness"]',
+          'mediaType': 'carousel',
+          'mediaUrls': ['https://cdn.example/s1.jpg', 'https://cdn.example/s2.jpg'],
+          'status': 'scheduled',
+          'scheduledFor': DateTime.now().add(const Duration(hours: 3)).toIso8601String(),
+          'variants': [
+            {'id': 'v1', 'platform': 'instagram', 'publishStatus': 'pending', 'platformMeta': {}},
+            {'id': 'v2', 'platform': 'youtube', 'publishStatus': 'pending', 'platformMeta': {}},
+          ],
+        },
+      });
+    await pumpApp(tester, b, location: '/posts/post_car');
+
+    // AppBar has clean 3 icons (Share, Edit, Delete), no truncated title beside back arrow, and no eye button
+    expect(find.byIcon(Icons.share_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.edit_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.remove_red_eye_rounded), findsNothing);
+
+    // Carousel renders inline counter 1 / 2 and sanitized hashtags
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(find.textContaining('#AdultMarketing #SexualWellness'), findsOneWidget);
+    expect(find.textContaining('#["'), findsNothing);
+
+    // Tapping All Platforms opens Preview with Instagram & YouTube Community switcher
+    await tester.tap(find.text('All Platforms'));
+    await settle(tester);
+    expect(find.text('Preview'), findsWidgets);
+    expect(find.text('Instagram'), findsWidgets);
+    expect(find.text('YouTube'), findsWidgets);
+    await tester.tap(find.text('YouTube').last);
+    await settle(tester);
+    expect(find.text('Community'), findsOneWidget);
+  });
+
+  testWidgets('PublishingProgress renders real server percentage bar and per-platform status', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PublishingProgress(
+            platforms: [SocialPlatform.instagram, SocialPlatform.youtube],
+            overallPercent: 64,
+            stage: 'Uploading slide 4/5...',
+            variantProgress: {
+              'instagram': (percent: 80, stage: 'Uploading slide 4/5', status: 'running'),
+              'youtube': (percent: 48, stage: 'Preparing Community slides', status: 'running'),
+            },
+          ),
+        ),
+      ),
+    );
+    expect(find.text('64%'), findsOneWidget);
+    expect(find.text('80%'), findsOneWidget);
+    expect(find.text('48%'), findsOneWidget);
+    expect(find.text('Uploading slide 4/5...'), findsOneWidget);
   });
 }

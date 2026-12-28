@@ -2,13 +2,31 @@ import assert from "node:assert/strict";
 import {
   classifyYtDlpError,
   YtDlpService,
+  detectPlatform,
   extractInstagramEmbedMedia,
   extractFacebookPublicMedia,
   extractLinkedInPublicMedia,
+  extractTwitterFxMedia,
+  extractTikTokPublicMedia,
+  extractThreadsPublicMedia,
+  extractSnapchatPublicMedia,
   extractYouTubeInnertubeFallback,
 } from "../index";
 
 async function runTests() {
+  // 0. detectPlatform coverage across all supported social networks
+  assert.equal(detectPlatform("https://www.youtube.com/watch?v=jNQXAC9IVRw"), "youtube");
+  assert.equal(detectPlatform("https://youtube.com/shorts/hbVNV68LKy4"), "youtube");
+  assert.equal(detectPlatform("https://www.instagram.com/reel/CNQceozHg0X/"), "instagram");
+  assert.equal(detectPlatform("https://www.facebook.com/upfifilmcenter/videos/873824632987719/"), "facebook");
+  assert.equal(detectPlatform("https://www.linkedin.com/posts/fathom-marine-inc_activity-6566728183180255232-CXsJ/"), "linkedin");
+  assert.equal(detectPlatform("https://vm.tiktok.com/ZM6abc123/"), "tiktok");
+  assert.equal(detectPlatform("https://x.com/spacex/status/1788310386846179345"), "x");
+  assert.equal(detectPlatform("https://www.threads.net/@joshgad/post/C0Zh23nx3j0/"), "threads");
+  assert.equal(detectPlatform("https://www.threads.com/@zuck/post/C9abc123/"), "threads");
+  assert.equal(detectPlatform("https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAA"), "snapchat");
+  assert.equal(detectPlatform("https://t.snapchat.com/AbCdEf12"), "snapchat");
+
   // 1. classifyYtDlpError tests
   assert.equal(
     classifyYtDlpError("ERROR: [youtube] HMs_b25bDbg: Sign in to confirm you're not a bot."),
@@ -77,6 +95,68 @@ async function runTests() {
     assert.equal(yt?.candidates.length, 2);
     assert.equal(yt?.candidates[0]?.url, "https://rr1.googlevideo.com/1080p");
     assert.equal(yt?.candidates[1]?.url, "https://rr1.googlevideo.com/audio");
+
+    // 7. X/Twitter fxtwitter MP4 variant sorting
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          tweet: {
+            text: "Starship flight test",
+            media: {
+              videos: [
+                {
+                  variants: [
+                    { content_type: "video/mp4", bitrate: 600000, url: "https://video.twimg.com/low.mp4" },
+                    { content_type: "video/mp4", bitrate: 2176000, url: "https://video.twimg.com/hd.mp4" },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200 },
+      )) as any;
+    const tw = await extractTwitterFxMedia("https://x.com/spacex/status/1788310386846179345");
+    assert.equal(tw?.platform, "x");
+    assert.equal(tw?.candidates[0]?.url, "https://video.twimg.com/hd.mp4");
+
+    // 8. TikTok rehydration extraction
+    globalThis.fetch = (async () =>
+      new Response(
+        `<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"desc":"TikTok clip","video":{"downloadAddr":"https://v16.tiktokcdn.com/clip.mp4"}}}}}}</script>`,
+        { status: 200 },
+      )) as any;
+    const tt = await extractTikTokPublicMedia("https://www.tiktok.com/@creator/video/7270204570503056672");
+    assert.equal(tt?.platform, "tiktok");
+    assert.equal(tt?.candidates[0]?.url, "https://v16.tiktokcdn.com/clip.mp4");
+
+    // 9. Threads SSR crawler extraction ignores static.cdninstagram.com/rsrc.php chrome loop
+    globalThis.fetch = (async () =>
+      new Response(
+        `
+        <meta property="og:title" content="Threads Reel"/>
+        <script>{"loop":"https:\\/\\/static.cdninstagram.com\\/rsrc.php\\/y_\\/r\\/i8Ek3A1myhR.mp4"}</script>
+        <meta property="og:video" content="https://scontent.cdninstagram.com/v/t50.2886-16/real_threads_clip.mp4"/>
+        `,
+        { status: 200 },
+      )) as any;
+    const th = await extractThreadsPublicMedia("https://www.threads.net/@joshgad/post/C0Zh23nx3j0/");
+    assert.equal(th?.platform, "threads");
+    assert.equal(th?.candidates.length, 1);
+    assert.equal(th?.candidates[0]?.url, "https://scontent.cdninstagram.com/v/t50.2886-16/real_threads_clip.mp4");
+
+    // 10. Snapchat Spotlight extraction (og:video / twitter:player:stream / bolt-gcdn.sc-cdn.net)
+    globalThis.fetch = (async () =>
+      new Response(
+        `
+        <meta property="og:title" content="Spotlight Clip"/>
+        <meta property="og:video" content="https://bolt-gcdn.sc-cdn.net/y/spotlight_clip.mp4"/>
+        `,
+        { status: 200 },
+      )) as any;
+    const sc = await extractSnapchatPublicMedia("https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAA");
+    assert.equal(sc?.platform, "snapchat");
+    assert.equal(sc?.candidates[0]?.url, "https://bolt-gcdn.sc-cdn.net/y/spotlight_clip.mp4");
   } finally {
     globalThis.fetch = origFetch;
   }

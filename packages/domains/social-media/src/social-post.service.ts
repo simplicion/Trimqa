@@ -445,7 +445,7 @@ export class SocialPostService {
                     15
                 );
                 if (scheduleCollisionResult.hasCollision && scheduleCollisionResult.warningMessage) {
-                    issues.push(`Schedule Collision: ${scheduleCollisionResult.warningMessage}`);
+                    warnings.push(`Schedule Collision: ${scheduleCollisionResult.warningMessage}`);
                 }
             } catch {
                 // Non-blocking fallback
@@ -510,6 +510,16 @@ export class SocialPostService {
             if (!guard.valid) {
                 for (const err of guard.errors) {
                     issues.push(`${p} Media Constraint: ${err}`);
+                }
+            }
+        }
+
+        for (const v of post.variants || []) {
+            if (String(v?.platform || '').toLowerCase() === 'youtube' && String(post.mediaType || '').toLowerCase() !== 'video') {
+                const hasVideoMedia = Boolean(post.finalVideoUrl) || (Array.isArray(post.mediaUrls) && post.mediaUrls.some((u: any) => /\.(mp4|mov|webm|m4v)(\?|$)/i.test(String(u))));
+                if (!hasVideoMedia) {
+                    warnings.push('YouTube Data API only auto-uploads Videos & Shorts — choose "YouTube Community (Open w/ Slides)" or "Auto-Post as Short (MP4)" when publishing.');
+                    break;
                 }
             }
         }

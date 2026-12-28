@@ -1,12 +1,18 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
+import '../../core/services/active_tasks_service.dart';
+import '../../core/services/centralized_manual_publisher.dart';
 import '../../core/services/install_referrer_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/poll_backoff.dart';
@@ -17,7 +23,6 @@ import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
 import '../../data/models/user_assisted_publish_package.dart';
 import '../projects/project_provider.dart';
-import 'finish_publishing_sheet.dart';
 import 'platform_post_preview.dart';
 import 'publish_status.dart';
 import 'post_providers.dart';
@@ -29,19 +34,31 @@ Future<void> openExternal(BuildContext context, String url) async {
   }
 }
 
-void _showPostPreview(BuildContext context, SocialPost post) {
+void _showPostPreview(BuildContext context, SocialPost post, {SocialPlatform? initialPlatform}) {
   final captionsMap = <SocialPlatform, String>{};
   final titlesMap = <SocialPlatform, String>{};
   final formatsMap = <SocialPlatform, String>{};
   final handlesMap = <SocialPlatform, String>{};
   for (final v in post.variants) {
-    if (v.customContent != null && v.customContent!.trim().isNotEmpty) captionsMap[v.platform] = v.customContent!;
+    if (v.customContent != null && v.customContent!.trim().isNotEmpty) {
+      captionsMap[v.platform] = SocialPost.sanitizeCaptionDisplay(v.customContent!);
+    }
     if (v.platformMeta['title'] != null) titlesMap[v.platform] = v.platformMeta['title'].toString();
     final fmt = v.platformMeta['format']?.toString() ?? (v.platformMeta['isShort'] == true ? 'short' : null);
     if (fmt != null) formatsMap[v.platform] = fmt;
     final h = v.username ?? v.accountName;
     if (h != null && h.isNotEmpty) handlesMap[v.platform] = h;
   }
+
+  final previewUrls = post.mediaUrls.isNotEmpty
+      ? post.mediaUrls
+      : [
+          if (post.finalVideoUrl != null) post.finalVideoUrl! else if (post.thumbnailUrl != null) post.thumbnailUrl!,
+        ];
+  final enabled = post.platforms.isNotEmpty ? post.platforms : null;
+  final selected = (initialPlatform != null && (enabled == null || enabled.contains(initialPlatform)))
+      ? initialPlatform
+      : (post.platforms.firstOrNull ?? SocialPlatform.instagram);
 
   showModalBottomSheet<void>(
     context: context,
@@ -73,15 +90,15 @@ void _showPostPreview(BuildContext context, SocialPost post) {
               ),
             ),
             PlatformPostPreview(
-              caption: post.content,
+              caption: SocialPost.sanitizeCaptionDisplay(post.content),
               title: post.title,
               hook: post.hook,
-              mediaUrls: post.mediaUrls.isNotEmpty ? post.mediaUrls : [if (post.finalVideoUrl != null) post.finalVideoUrl!],
+              mediaUrls: previewUrls,
               thumbnailUrl: post.thumbnailUrl,
               mediaType: post.mediaType,
-              selectedPlatform: post.platforms.firstOrNull ?? SocialPlatform.instagram,
-              enabledPlatforms: post.platforms.isNotEmpty ? post.platforms : null,
-              showPlatformSwitcher: false,
+              selectedPlatform: selected,
+              enabledPlatforms: enabled,
+              showPlatformSwitcher: true,
               accountName: post.accountName ?? post.projectName,
               firstComment: post.firstComment,
               platformCaptions: captionsMap,
@@ -106,11 +123,10 @@ class PostDetailScreen extends ConsumerWidget {
     final post = ref.watch(postDetailProvider(postId));
     return Scaffold(
       appBar: AppBar(
-        title: Text(post.valueOrNull?.displayTitle ?? 'Post', overflow: TextOverflow.ellipsis),
         actions: [
           if (post.hasValue) ...[
             IconButton(
-              tooltip: 'Share smart link',
+              tooltip: 'Share',
               icon: const Icon(Icons.share_rounded),
               onPressed: () {
                 final p = post.value!;
@@ -120,26 +136,21 @@ class PostDetailScreen extends ConsumerWidget {
                   targetType: 'post_preview',
                   targetId: p.id,
                   title: p.displayTitle,
-                  subtitle: p.content,
+                  subtitle: SocialPost.sanitizeCaptionDisplay(p.content),
                   previewImageUrl: p.thumbnailUrl ?? p.mediaUrls.firstOrNull,
                   mediaUrl: p.finalVideoUrl,
                 );
               },
             ),
             IconButton(
-              tooltip: 'Platform Preview',
-              icon: Icon(Icons.remove_red_eye_rounded),
-              onPressed: () => _showPostPreview(context, post.value!),
-            ),
-            IconButton(
               tooltip: 'Edit',
-              icon: Icon(Icons.edit_rounded),
+              icon: const Icon(Icons.edit_rounded),
               onPressed: () => context.push('/posts/$postId/edit'),
             ),
             if (post.value!.status != PostStatus.publishing)
               IconButton(
                 tooltip: 'Delete post',
-                icon: Icon(Icons.delete_outline_rounded),
+                icon: const Icon(Icons.delete_outline_rounded),
                 onPressed: () async {
                   final p = post.value!;
                   final ok = await confirm(
@@ -193,8 +204,11 @@ class _PostBodyState extends ConsumerState<_PostBody> {
   String? _busy;
   /// Platforms of a publish request in flight (shown as live rows).
   List<SocialPlatform>? _publishing;
+  PublishProgressSnapshot? _publishProgress;
   Timer? _poll;
+  Timer? _progressTimer;
   int _polls = 0;
+  bool _expandCaption = false;
 
   SocialPost get p => widget.post;
 
@@ -228,7 +242,79 @@ class _PostBodyState extends ConsumerState<_PostBody> {
   @override
   void dispose() {
     _poll?.cancel();
+    _progressTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _handoffPlatformDirectly(SocialPlatform platform) async {
+    final variant = p.variants.where((v) => v.platform == platform).firstOrNull;
+    final rawCaption = SocialPost.sanitizeCaptionDisplay(
+      variant?.customContent?.trim().isNotEmpty == true ? variant!.customContent! : p.content,
+    );
+    final rawTitle = variant?.platformMeta['title']?.toString() ?? p.title;
+    final mediaUrls = p.mediaUrls.isNotEmpty
+        ? p.mediaUrls
+        : [if (p.finalVideoUrl != null) p.finalVideoUrl!];
+
+    final localPaths = <String>[];
+    Directory? tempDir;
+    try {
+      if (!kIsWeb && mediaUrls.isNotEmpty) {
+        tempDir = await Directory.systemTemp.createTemp('trimqa_handoff_');
+        final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 20), receiveTimeout: const Duration(seconds: 60)));
+        for (var i = 0; i < mediaUrls.length; i++) {
+          final raw = mediaUrls[i].trim();
+          if (raw.isEmpty) continue;
+          if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
+            if (File(raw).existsSync()) localPaths.add(raw);
+            continue;
+          }
+          final isVid = raw.toLowerCase().contains('.mp4') || p.mediaType == 'video';
+          final ext = isVid ? 'mp4' : 'jpg';
+          final dest = '${tempDir.path}/slide_${i + 1}.$ext';
+          try {
+            await dio.download(raw, dest);
+            if (File(dest).existsSync() && File(dest).lengthSync() > 256) {
+              localPaths.add(dest);
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (!mounted) return;
+      final isVid = p.mediaType == 'video' || mediaUrls.any((u) => u.toLowerCase().contains('.mp4'));
+      final payload = UniversalPlatformPayload(
+        platform: platform,
+        caption: rawCaption,
+        title: rawTitle,
+        mediaPath: localPaths.firstOrNull,
+        mediaPaths: localPaths,
+        mimeType: isVid ? 'video/*' : (localPaths.length > 1 ? 'image/*' : 'image/jpeg'),
+        sourceContentId: p.id,
+        projectId: p.projectId,
+      );
+      final res = await CentralizedManualPublisher.publish(context: context, payload: payload);
+      if (mounted) {
+        if (res.success) {
+          await ref.read(socialApiProvider).updateAssistedPublishStatus(
+                p.id,
+                platform: platform.id,
+                status: 'handed_off',
+                platformMeta: const {},
+              ).catchError((_) => <String, dynamic>{});
+          _refresh();
+          if (mounted) showInfo(context, res.message, color: AppTheme.success);
+        } else {
+          showError(context, res.message);
+        }
+      }
+    } finally {
+      if (tempDir != null) {
+        Future.delayed(const Duration(minutes: 2), () {
+          tempDir?.delete(recursive: true).catchError((_) => tempDir!);
+        });
+      }
+    }
   }
 
   void _refresh() {
@@ -245,44 +331,6 @@ class _PostBodyState extends ConsumerState<_PostBody> {
     } finally {
       if (mounted) setState(() => _busy = null);
     }
-  }
-
-  Future<void> _openCentralizedManualPublishSheet() async {
-    final videoUrl = p.finalVideoUrl ?? p.mediaUrls.where((u) => u.endsWith('.mp4')).firstOrNull ?? p.mediaUrls.firstOrNull;
-
-    final Map<SocialPlatform, UniversalPlatformPayload> payloads = {};
-    for (final v in p.variants) {
-      payloads[v.platform] = UniversalPlatformPayload(
-        platform: v.platform,
-        caption: v.customContent?.isNotEmpty == true ? v.customContent! : p.content,
-        title: v.platformMeta['title']?.toString() ?? p.title,
-        mediaPath: videoUrl,
-        projectId: p.projectId,
-      );
-    }
-
-    final package = UserAssistedPublishPackage(
-      id: p.id,
-      projectId: p.projectId ?? '',
-      calendarItemId: p.calendarPieceId,
-      mediaPath: videoUrl,
-      title: p.title,
-      caption: p.content,
-      platformPayloads: payloads,
-    );
-
-    await showModalBottomSheet<void>(
-      context: context,
-    useRootNavigator: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => CentralizedManualPublishSheet(
-        package: package,
-        targetPlatforms: p.platforms.toSet(), // Show all platforms if they open the hub!
-        onStatusUpdated: (platform, status) => _refresh(),
-      ),
-    );
-    _refresh();
   }
 
   Future<bool> _pickAccountForPlatform(SocialPlatform platform) async {
@@ -443,59 +491,16 @@ class _PostBodyState extends ConsumerState<_PostBody> {
   }
 
   Future<void> _publish() => _run('publish', () async {
-        final unpublishedPlatforms = p.variants
+        final unpublishedVariants = p.variants
             .where((v) => v.status != 'published' && v.status != 'delivered')
-            .map((v) => v.platform)
             .toList();
+        final unpublishedPlatforms = unpublishedVariants.map((v) => v.platform).toList();
         if (p.variants.isNotEmpty && unpublishedPlatforms.isEmpty) {
           showInfo(context, 'Already published on all selected platforms. Edit post to add another platform.', color: AppTheme.warning);
           return;
         }
         final api = ref.read(socialApiProvider);
-        final assistedPlatforms = (unpublishedPlatforms.isEmpty ? p.platforms : unpublishedPlatforms).where((pl) => pl.isUserAssisted).toList();
-        final apiPlatforms = (unpublishedPlatforms.isEmpty ? p.platforms : unpublishedPlatforms).where((pl) => !pl.isUserAssisted).toList();
-
-        if (apiPlatforms.isEmpty && assistedPlatforms.isNotEmpty) {
-          await _openCentralizedManualPublishSheet();
-          return;
-        }
-
-        // Action Sheet for Dual-Mode Choice
-        final mode = await showModalBottomSheet<String>(
-          context: context,
-    useRootNavigator: true,
-          backgroundColor: AppTheme.surfaceElevated,
-          builder: (ctx) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('Publishing Mode', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                ),
-                ListTile(
-                  leading: Icon(Icons.flash_on_rounded, color: AppTheme.primary),
-                  title: Text('Auto-Publish (1-Click)'),
-                  subtitle: Text('Post automatically via API to connected platforms.'),
-                  onTap: () => Navigator.pop(ctx, 'auto'),
-                ),
-                ListTile(
-                  leading: Icon(Icons.pan_tool_alt_rounded, color: AppTheme.accentBlue),
-                  title: Text('Manual Pre-filled Post'),
-                  subtitle: Text('Open centralized manual hub to post manually.'),
-                  onTap: () => Navigator.pop(ctx, 'manual'),
-                ),
-                SizedBox(height: 8),
-              ],
-            ),
-          ),
-        );
-
-        if (mode == null) return;
-        if (mode == 'manual') {
-          await _openCentralizedManualPublishSheet();
-          return;
-        }
+        final targetPlatforms = unpublishedPlatforms.isEmpty ? p.platforms : unpublishedPlatforms;
 
         final readiness = await api.validatePublish(p.id);
         if (!mounted) return;
@@ -512,7 +517,6 @@ class _PostBodyState extends ConsumerState<_PostBody> {
 
             if (platformsNeedingSelection.isNotEmpty) {
               if (platformsNeedingSelection.length == 1) {
-                // Single platform needs choice: directly open account picker
                 final chosen = await _pickAccountForPlatform(platformsNeedingSelection.first);
                 if (chosen && mounted) {
                   final proceed = await confirm(
@@ -527,7 +531,6 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 }
                 return;
               } else {
-                // Multiple platforms need choice: show smart actionable bottom sheet
                 await AppBottomSheet.show<void>(
                   context: context,
                   title: 'Account Selection Required',
@@ -602,24 +605,218 @@ class _PostBodyState extends ConsumerState<_PostBody> {
           );
           return;
         }
-        final warn = readiness.warnings.isEmpty ? '' : '\n\nHeads up:\n• ${readiness.warnings.join('\n• ')}';
-        final ok = await confirm(context,
-            title: 'Publish now?', message: 'This posts to ${p.platforms.map((x) => x.label).join(', ')} immediately.$warn', action: 'Publish');
-        if (!ok) return;
-        setState(() => _publishing = apiPlatforms);
+
+        final isNonVideo = p.mediaType != 'video' &&
+            p.finalVideoUrl == null &&
+            !p.mediaUrls.any((u) => u.toLowerCase().contains('.mp4'));
+        final hasYouTubeCommunityTarget =
+            targetPlatforms.contains(SocialPlatform.youtube) && isNonVideo && p.mediaUrls.isNotEmpty;
+        String ytCarouselMode = 'community';
+
+        final confirmed = await AppBottomSheet.show<bool>(
+          context: context,
+          title: 'Publish now?',
+          icon: Icon(Icons.rocket_launch_rounded, color: AppTheme.primary, size: 22),
+          actionsBuilder: (sheetCtx) => [
+            OutlinedButton(
+              onPressed: () => Navigator.pop(sheetCtx, false),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: AppTheme.border),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(sheetCtx, true),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(110, 44),
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              child: const Text('Publish', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+            ),
+          ],
+          builder: (_) => StatefulBuilder(
+            builder: (_, setModalState) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Publishing to ${targetPlatforms.map((x) => x.label).join(', ')}',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final pl in targetPlatforms)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceElevated,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PlatformBrandIcon(platform: pl, size: 15),
+                            const SizedBox(width: 6),
+                            Text(
+                              pl == SocialPlatform.youtube && isNonVideo
+                                  ? (ytCarouselMode == 'short' ? 'YouTube · Auto Short' : 'YouTube · Community')
+                                  : pl.label,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                if (hasYouTubeCommunityTarget) ...[
+                  const SizedBox(height: 12),
+                  Text('YouTube Carousel Mode', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('Community Slides', style: TextStyle(fontSize: 11.5)),
+                          selected: ytCarouselMode == 'community',
+                          onSelected: (_) => setModalState(() => ytCarouselMode = 'community'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('Auto Short (MP4)', style: TextStyle(fontSize: 11.5)),
+                          selected: ytCarouselMode == 'short',
+                          onSelected: (_) => setModalState(() => ytCarouselMode = 'short'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (readiness.warnings.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warning.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
+                    ),
+                    child: Text(
+                      readiness.warnings.join('\n• '),
+                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+
+        final taskId = 'publish:${p.id}';
+        final tasksNotifier = ref.read(activeTasksProvider.notifier);
+        tasksNotifier.upsert(
+          ActiveTaskItem(
+            id: taskId,
+            kind: 'post_publish',
+            projectId: p.projectId,
+            title: 'Publishing ${p.displayTitle}',
+            stage: 'Starting upload…',
+            progress: 2,
+            status: ActiveTaskStatus.running,
+            updatedAt: DateTime.now(),
+            route: '/posts/${p.id}',
+          ),
+          notify: false,
+        );
+
+        setState(() {
+          _publishing = targetPlatforms;
+          _publishProgress = PublishProgressSnapshot(
+            postId: p.id,
+            overallPercent: 2,
+            stage: 'Preparing media & accounts…',
+            active: true,
+          );
+        });
+
+        _progressTimer?.cancel();
+        _progressTimer = Timer.periodic(const Duration(milliseconds: 650), (_) async {
+          final snap = await api.getPublishProgress(p.id);
+          if (!mounted || snap == null) return;
+          setState(() => _publishProgress = snap);
+          tasksNotifier.upsert(
+            ActiveTaskItem(
+              id: taskId,
+              kind: 'post_publish',
+              projectId: p.projectId,
+              title: 'Publishing ${p.displayTitle}',
+              stage: snap.stage.isNotEmpty ? snap.stage : 'Uploading…',
+              progress: snap.overallPercent.clamp(1, 99),
+              status: ActiveTaskStatus.running,
+              updatedAt: DateTime.now(),
+              route: '/posts/${p.id}',
+            ),
+            notify: false,
+          );
+        });
+
         final PublishResult result;
         try {
-          result = await api.publish(p.id);
+          result = await api.publish(p.id, youtubeCarouselMode: hasYouTubeCommunityTarget ? ytCarouselMode : null);
+          tasksNotifier.complete(
+            taskId,
+            stage: result.message.isNotEmpty ? result.message : 'Published successfully',
+            route: '/posts/${p.id}',
+          );
+        } catch (e) {
+          tasksNotifier.fail(taskId, errorText(e));
+          rethrow;
         } finally {
-          if (mounted) setState(() => _publishing = null);
+          _progressTimer?.cancel();
+          _progressTimer = null;
+          if (mounted) {
+            setState(() {
+              _publishing = null;
+              _publishProgress = null;
+            });
+          }
         }
+
         _refresh();
         if (!mounted) return;
+        final assistedReady = result.readyToPublishPlatforms.map(SocialPlatform.parse).where((x) => x != SocialPlatform.unknown).toList();
+
         await AppBottomSheet.show<void>(
           context: context,
           title: 'Publish Results',
-          icon: Icon(Icons.check_circle_outline_rounded, color: AppTheme.success, size: 22),
+          icon: Icon(
+            result.errors.isEmpty ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
+            color: result.errors.isEmpty ? AppTheme.success : AppTheme.warning,
+            size: 22,
+          ),
           actionsBuilder: (sheetCtx) => [
+            for (final pl in assistedReady)
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: pl.color,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () {
+                  Navigator.pop(sheetCtx);
+                  _handoffPlatformDirectly(pl);
+                },
+                icon: Icon(pl.icon, size: 16),
+                label: Text('Open ${pl.label}'),
+              ),
             TextButton(
               style: TextButton.styleFrom(
                 minimumSize: const Size(80, 44),
@@ -662,6 +859,16 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                     ],
                   ),
                 ),
+              for (final pl in assistedReady)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    pl == SocialPlatform.youtube
+                        ? 'YouTube Community: Slides & caption are ready — tap "Open YouTube" below to post to Community.'
+                        : '${pl.label}: Ready for quick native handoff — tap "Open ${pl.label}" below.',
+                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 12.5),
+                  ),
+                ),
               for (final e in result.errors.entries)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
@@ -670,11 +877,6 @@ class _PostBodyState extends ConsumerState<_PostBody> {
             ],
           ),
         );
-
-        // If user also selected assisted-only platforms in a hybrid post, open the sheet after API publishing
-        if (assistedPlatforms.isNotEmpty && mounted) {
-          await _openCentralizedManualPublishSheet();
-        }
       });
 
   Future<void> _addFootageLink() async {
@@ -701,72 +903,122 @@ class _PostBodyState extends ConsumerState<_PostBody> {
   Widget build(BuildContext context) {
     final errors = p.platformErrors;
     final busy = _busy != null;
-    final hasMedia = p.finalVideoUrl != null || p.thumbnailUrl != null || p.mediaUrls.isNotEmpty;
+    final mediaList = p.mediaUrls.isNotEmpty
+        ? p.mediaUrls
+        : [if (p.finalVideoUrl != null) p.finalVideoUrl! else if (p.thumbnailUrl != null) p.thumbnailUrl!];
+    final hasMedia = mediaList.isNotEmpty || p.finalVideoUrl != null || p.thumbnailUrl != null;
+    final cleanCaption = SocialPost.sanitizeCaptionDisplay(p.content).trim();
+    final isLongCaption = cleanCaption.length > 180 || '\n'.allMatches(cleanCaption).length >= 4;
+    final isScheduledSoon = p.scheduledFor != null &&
+        p.scheduledFor!.isAfter(DateTime.now().subtract(const Duration(minutes: 5))) &&
+        p.status == PostStatus.scheduled;
+
     return Column(
       children: [
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 20),
             children: [
               SectionCard(
+                padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    Row(
                       children: [
-                        StatusChip(label: p.status.label, color: p.status.color),
-                        if (p.isAutoGenerated)
-                          StatusChip(
-                            label: p.isAutoPosted ? 'Auto-Posted' : 'Auto',
-                            color: p.isAutoPosted ? AppTheme.success : AppTheme.primary,
-                            icon: Icons.auto_mode_rounded,
+                        Expanded(
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              StatusChip(label: p.status.label, color: p.status.color),
+                              if (p.isAutoGenerated)
+                                StatusChip(
+                                  label: p.isAutoPosted ? 'Auto-Posted' : 'Auto',
+                                  color: p.isAutoPosted ? AppTheme.success : AppTheme.primary,
+                                  icon: Icons.auto_mode_rounded,
+                                ),
+                              if (p.mediaType != null) StatusChip(label: p.mediaType!, color: AppTheme.textSecondary),
+                            ],
                           ),
-                        if (p.mediaType != null) StatusChip(label: p.mediaType!, color: AppTheme.textSecondary),
+                        ),
+                        if (p.platforms.isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final pl in p.platforms)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 4),
+                                  child: InkWell(
+                                    onTap: () => _showPostPreview(context, p, initialPlatform: pl),
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: PlatformBrandIcon(platform: pl, size: 18),
+                                  ),
+                                ),
+                            ],
+                          ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    Text(p.displayTitle, style: Theme.of(context).textTheme.titleLarge),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
+                    Text(
+                      p.displayTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, height: 1.25),
+                    ),
+                    const SizedBox(height: 4),
                     Text(
                       [
                         if (p.projectName != null) p.projectName!,
-                        if (p.accountName != null) 'from ${p.accountName}',
+                        if (p.accountName != null) p.accountName!,
                         p.scheduledFor == null ? 'Not scheduled' : 'Scheduled ${fmtDateTime(p.scheduledFor)}',
                         if (p.publishedAt != null) 'Published ${fmtDateTime(p.publishedAt)}',
                       ].join(' · '),
-                      style: Theme.of(context).textTheme.bodyMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                     ),
+                    if (isScheduledSoon) ...[
+                      const SizedBox(height: 8),
+                      PublishCountdown(key: ValueKey(p.scheduledFor), scheduledFor: p.scheduledFor!, onDue: _refresh),
+                    ],
                   ],
                 ),
               ),
-              if (p.scheduledFor != null &&
-                  p.scheduledFor!.isAfter(DateTime.now().subtract(const Duration(minutes: 5))) &&
-                  p.status == PostStatus.scheduled)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: PublishCountdown(key: ValueKey(p.scheduledFor), scheduledFor: p.scheduledFor!, onDue: _refresh),
-                ),
               if (_publishing != null)
-                Padding(padding: const EdgeInsets.only(top: 12), child: SectionCard(child: PublishingProgress(platforms: _publishing!)))
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: SectionCard(
+                    padding: const EdgeInsets.all(12),
+                    child: PublishingProgress(
+                      platforms: _publishing!,
+                      overallPercent: _publishProgress?.overallPercent,
+                      stage: _publishProgress?.stage,
+                      variantProgress: {
+                        for (final e in (_publishProgress?.variants ?? const {}).entries)
+                          e.key: (percent: e.value.percent, stage: e.value.stage, status: e.value.status),
+                      },
+                    ),
+                  ),
+                )
               else if (_inFlight)
                 Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text('The platform is still processing the video; this page updates by itself.',
-                      style: TextStyle(color: AppTheme.textSecondary)),
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text('The platform is still processing the media; this page updates by itself.',
+                      style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
                 ),
               if (errors.isNotEmpty) ...[
                 SectionHeader('Publishing errors'),
                 SectionCard(
                   borderColor: AppTheme.error.withValues(alpha: 0.5),
+                  padding: const EdgeInsets.all(12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     for (final e in errors.entries)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.only(bottom: 4),
                         child: Row(children: [
-                          Expanded(child: Text('${e.key}: ${e.value}', style: TextStyle(color: AppTheme.error))),
+                          Expanded(child: Text('${e.key}: ${e.value}', style: TextStyle(color: AppTheme.error, fontSize: 12.5))),
                           if (SocialPlatform.parse(e.key) != SocialPlatform.unknown)
                             TextButton(onPressed: busy ? null : () => _retry(SocialPlatform.parse(e.key)), child: const Text('Retry')),
                         ]),
@@ -775,60 +1027,60 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 ),
               ],
               if (hasMedia) ...[
-                SectionHeader('Media · Tap to Preview'),
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => _showPostPreview(context, p),
-                  child: SectionCard(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (p.thumbnailUrl != null)
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Image.network(p.thumbnailUrl!, cacheWidth: 1080, height: 190, width: double.infinity, fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => const SizedBox.shrink()),
-                                const CircleAvatar(
-                                  radius: 24,
-                                  backgroundColor: Colors.black54,
-                                  child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
-                                ),
-                              ],
-                            ),
-                          )
-                        else
-                          Container(
-                            height: 110,
-                            decoration: BoxDecoration(color: AppTheme.surfaceElevated, borderRadius: BorderRadius.circular(10)),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(p.mediaType == 'video' ? Icons.play_circle_fill_rounded : Icons.photo_library_rounded, color: AppTheme.primary, size: 28),
-                                const SizedBox(width: 8),
-                                const Text('Tap to open live preview', style: TextStyle(fontWeight: FontWeight.w600)),
-                              ],
-                            ),
-                          ),
-                      ],
+                SectionHeader(
+                  'Media',
+                  trailing: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _showPostPreview(context, p),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.devices_rounded, size: 14, color: AppTheme.primary),
+                          const SizedBox(width: 4),
+                          Text('All Platforms', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary)),
+                        ],
+                      ),
                     ),
                   ),
+                ),
+                _InlinePostMediaBox(
+                  mediaUrls: mediaList,
+                  thumbnailUrl: p.thumbnailUrl,
+                  mediaType: p.mediaType,
+                  onTapPreview: () => _showPostPreview(context, p),
                 ),
               ],
               SectionHeader('Caption'),
               SectionCard(
+                padding: const EdgeInsets.all(12),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (p.hook != null && p.hook!.isNotEmpty) ...[
                     Text(p.hook!, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.primary)),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 5),
                   ],
-                  SelectableText(p.content),
+                  SelectableText(
+                    cleanCaption,
+                    maxLines: (_expandCaption || !isLongCaption) ? null : 4,
+                    style: const TextStyle(fontSize: 13, height: 1.4),
+                  ),
+                  if (isLongCaption)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(0, 28),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => setState(() => _expandCaption = !_expandCaption),
+                        child: Text(_expandCaption ? 'Show less' : 'Show more', style: const TextStyle(fontSize: 12)),
+                      ),
+                    ),
                   if (p.firstComment != null) ...[
                     const SizedBox(height: 6),
-                    Text('First comment: ${p.firstComment}', style: Theme.of(context).textTheme.bodyMedium),
+                    Text('First comment: ${p.firstComment}', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                   ],
                 ]),
               ),
@@ -1024,6 +1276,197 @@ class _PostBodyState extends ConsumerState<_PostBody> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _InlinePostMediaBox extends StatefulWidget {
+  const _InlinePostMediaBox({
+    required this.mediaUrls,
+    required this.onTapPreview,
+    this.thumbnailUrl,
+    this.mediaType,
+  });
+
+  final List<String> mediaUrls;
+  final String? thumbnailUrl;
+  final String? mediaType;
+  final VoidCallback onTapPreview;
+
+  @override
+  State<_InlinePostMediaBox> createState() => _InlinePostMediaBoxState();
+}
+
+class _InlinePostMediaBoxState extends State<_InlinePostMediaBox> {
+  final PageController _pageController = PageController();
+  int _index = 0;
+
+  static bool _isVideo(String u) {
+    final l = Uri.tryParse(u)?.path.toLowerCase() ?? u.toLowerCase();
+    return l.endsWith('.mp4') || l.endsWith('.mov') || l.endsWith('.webm') || l.endsWith('.m4v') || l.contains('/video/');
+  }
+
+  static String _resolveUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('uploads/')) {
+      final path = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+      return '${AppConfig.apiBaseUrl}$path';
+    }
+    return trimmed;
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  Widget _buildSingleSlide(String url) {
+    final resolved = _resolveUrl(url);
+    final isVid = _isVideo(resolved) || (widget.mediaType == 'video' && widget.mediaUrls.length <= 1);
+    if (isVid) {
+      return CompactMediaViewport(
+        mediaUrl: resolved,
+        thumbnailUrl: widget.thumbnailUrl != null ? _resolveUrl(widget.thumbnailUrl!) : null,
+        fit: BoxFit.cover,
+      );
+    }
+    final isRemote = resolved.startsWith('http://') || resolved.startsWith('https://');
+    if (!kIsWeb && !isRemote && File(resolved).existsSync()) {
+      return Image.file(File(resolved), fit: BoxFit.contain);
+    }
+    return Image.network(
+      resolved,
+      fit: BoxFit.contain,
+      loadingBuilder: (_, child, progress) {
+        if (progress == null) return child;
+        return const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)));
+      },
+      errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_rounded, color: Colors.white38, size: 32)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final urls = widget.mediaUrls;
+    final total = urls.length;
+    final isCarousel = total > 1;
+
+    return SectionCard(
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              height: isCarousel ? 280 : 220,
+              color: const Color(0xFF0E0E11),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    onTap: widget.onTapPreview,
+                    child: urls.isEmpty
+                        ? const Center(child: Icon(Icons.photo_library_rounded, color: Colors.white54, size: 32))
+                        : PageView.builder(
+                            controller: _pageController,
+                            itemCount: urls.length,
+                            onPageChanged: (i) => setState(() => _index = i),
+                            itemBuilder: (_, i) => _buildSingleSlide(urls[i]),
+                          ),
+                  ),
+                  if (isCarousel) ...[
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(12)),
+                        child: Text(
+                          '${_index + 1} / $total',
+                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    if (_index > 0)
+                      Positioned(
+                        left: 6,
+                        top: 0,
+                        bottom: 0,
+                        child: Center(
+                          child: InkWell(
+                            onTap: () => _pageController.previousPage(duration: const Duration(milliseconds: 220), curve: Curves.easeOut),
+                            child: CircleAvatar(
+                              radius: 14,
+                              backgroundColor: Colors.black.withValues(alpha: 0.55),
+                              child: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 20),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_index < total - 1)
+                      Positioned(
+                        right: 6,
+                        top: 0,
+                        bottom: 0,
+                        child: Center(
+                          child: InkWell(
+                            onTap: () => _pageController.nextPage(duration: const Duration(milliseconds: 220), curve: Curves.easeOut),
+                            child: CircleAvatar(
+                              radius: 14,
+                              backgroundColor: Colors.black.withValues(alpha: 0.55),
+                              child: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 20),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                  Positioned(
+                    bottom: 8,
+                    right: 8,
+                    child: InkWell(
+                      onTap: widget.onTapPreview,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(10)),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.open_in_full_rounded, color: Colors.white, size: 12),
+                            SizedBox(width: 4),
+                            Text('Preview', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (isCarousel) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (int i = 0; i < total; i++)
+                  Container(
+                    width: i == _index ? 16 : 6,
+                    height: 6,
+                    margin: const EdgeInsets.symmetric(horizontal: 2),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(3),
+                      color: i == _index ? AppTheme.primary : AppTheme.textMuted.withValues(alpha: 0.35),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

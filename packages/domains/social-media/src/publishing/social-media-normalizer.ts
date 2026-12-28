@@ -13,6 +13,11 @@
  * (e.g. 9:16 -> 4:5), so text and subjects are never chopped off.
  */
 import crypto from 'crypto';
+import { execFile } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { promisify } from 'util';
 import type { MediaItem, PublishInput } from '../adapters/types';
 import { isInstagramStory } from '../adapters/meta.adapter';
 import { downloadMedia } from './http';
@@ -426,4 +431,104 @@ export async function normalizePublishInputMedia(input: PublishInput): Promise<{
         input: { ...input, media: nextMedia },
         normalizedCount,
     };
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Compiles a list of carousel image URLs into a crisp 1080×1920 (9:16) H.264 MP4 slideshow Short
+ * with silent stereo AAC audio so creators can opt-in to auto-posting carousels as YouTube Shorts.
+ */
+export async function convertCarouselImagesToShortMp4(
+    postId: string,
+    imageUrls: string[],
+    onProgress?: (percent: number, stage: string) => void,
+): Promise<{ url: string; width: number; height: number; durationSec: number; mimeType: 'video/mp4'; sizeBytes: number }> {
+    if (!mediaUploader) {
+        throw new Error('Media uploader is not configured for carousel-to-Short conversion.');
+    }
+    const cleanUrls = imageUrls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)).slice(0, 12);
+    if (!cleanUrls.length) {
+        throw new Error('No downloadable image URLs found for YouTube Short conversion.');
+    }
+
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt_short_'));
+    try {
+        const frameFiles: string[] = [];
+        for (let i = 0; i < cleanUrls.length; i++) {
+            onProgress?.(
+                10 + Math.round(((i + 1) / cleanUrls.length) * 14),
+                `Preparing slide ${i + 1}/${cleanUrls.length} for Short...`,
+            );
+            const src = await fetchSourceBytes('youtube', cleanUrls[i]);
+            const normalized = await normalizeImageBufferForPlatform(src.bytes, src.contentType, {
+                minAspect: 9 / 16,
+                maxAspect: 9 / 16,
+                forceAspect: 9 / 16,
+                maxWidth: 1080,
+                maxBytes: 6 * 1024 * 1024,
+                forceJpeg: true,
+            });
+            const framePath = path.join(workDir, `slide_${String(i).padStart(3, '0')}.jpg`);
+            fs.writeFileSync(framePath, normalized.buffer);
+            frameFiles.push(framePath);
+        }
+
+        const secPerSlide = cleanUrls.length <= 4 ? 3 : 2.5;
+        const durationSec = Math.max(3, Math.round(cleanUrls.length * secPerSlide));
+        const concatPath = path.join(workDir, 'slides.txt');
+        const concatLines: string[] = [];
+        for (const fp of frameFiles) {
+            concatLines.push(`file '${fp.replace(/'/g, "'\\''")}'`);
+            concatLines.push(`duration ${secPerSlide}`);
+        }
+        concatLines.push(`file '${frameFiles[frameFiles.length - 1].replace(/'/g, "'\\''")}'`);
+        fs.writeFileSync(concatPath, concatLines.join('\n'), 'utf8');
+
+        onProgress?.(28, 'Rendering 1080x1920 YouTube Short...');
+        const outPath = path.join(workDir, 'short.mp4');
+        let ffmpegBin = 'ffmpeg';
+        try {
+            const mod = require('@ffmpeg-installer/ffmpeg');
+            if (mod?.path) ffmpegBin = mod.path;
+        } catch {}
+
+        await execFileAsync(
+            ffmpegBin,
+            [
+                '-y',
+                '-f', 'concat',
+                '-safe', '0',
+                '-i', concatPath,
+                '-f', 'lavfi',
+                '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+                '-t', String(durationSec),
+                '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p',
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-crf', '22',
+                '-r', '30',
+                '-c:a', 'aac',
+                '-b:a', '128k',
+                '-movflags', '+faststart',
+                outPath,
+            ],
+            { timeout: 120_000 },
+        );
+
+        const mp4Bytes = fs.readFileSync(outPath);
+        onProgress?.(38, 'Uploading rendered Short...');
+        const key = `social-media/yt-shorts/${postId}_${crypto.randomUUID().slice(0, 8)}.mp4`;
+        const uploadedUrl = await mediaUploader(key, mp4Bytes, 'video/mp4');
+        return {
+            url: uploadedUrl,
+            width: 1080,
+            height: 1920,
+            durationSec,
+            mimeType: 'video/mp4',
+            sizeBytes: mp4Bytes.length,
+        };
+    } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+    }
 }

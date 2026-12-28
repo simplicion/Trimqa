@@ -121,6 +121,34 @@ class PushNotificationService extends StateNotifier<PushStatus> {
     } catch (_) {}
   }
 
+  static Future<void> showProgressNotification({
+    required String tag,
+    required String title,
+    required String body,
+    required int progress,
+    int max = 100,
+    String? route,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      await _localNotifChannel.invokeMethod('showProgressNotification', {
+        'tag': tag,
+        'title': title.trim(),
+        'body': body.trim(),
+        'progress': progress.clamp(0, max),
+        'max': max,
+        'route': ?route,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> cancelNotification(String tag) async {
+    if (kIsWeb) return;
+    try {
+      await _localNotifChannel.invokeMethod('cancelNotification', {'tag': tag});
+    } catch (_) {}
+  }
+
   Future<void> _showForegroundNotification(RemoteMessage m) async {
     final title = (m.notification?.title ?? m.data['title'] ?? '').toString().trim();
     final body = (m.notification?.body ?? m.data['body'] ?? '').toString().trim();

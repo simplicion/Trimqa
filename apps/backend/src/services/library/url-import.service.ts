@@ -535,20 +535,7 @@ export async function defaultResolveAndDownloadUrl(params: {
         return { title, items };
     }
 
-    if (lastExtractionErrorCode === 'DATACENTER_BOT_BLOCK' || lastExtractionErrorCode === 'AUTH_REQUIRED') {
-        const plat = detectPlatform(resolvedUrl);
-        const err: any = new Error(
-            lastExtractionErrorCode === 'DATACENTER_BOT_BLOCK'
-                ? (plat === 'youtube'
-                    ? 'Server IP requires YouTube verification — retrying directly via device connection.'
-                    : `Server IP was rate-limited by ${plat} — retrying directly via device connection.`)
-                : `This ${plat === 'unknown' ? 'media' : plat} post appears private or requires sign-in.`,
-        );
-        err.errorCode = lastExtractionErrorCode;
-        throw err;
-    }
-
-    // 4) OpenGraph / HTML image & video fallback (supports single photos and multi-image carousels)
+    // 4) OpenGraph / HTML image & video fallback (run BEFORE failing on yt-dlp 403/bot-block so Snapchat, Threads, IG & FB still succeed if OG tags exist)
     params.onProgress?.(45, 'Extracting post media...');
     const og = await fetchOpenGraphMeta(resolvedUrl);
     if (og.title) title = og.title.slice(0, 120);
@@ -603,6 +590,18 @@ export async function defaultResolveAndDownloadUrl(params: {
     }
 
     if (items.length === 0) {
+        if (lastExtractionErrorCode === 'DATACENTER_BOT_BLOCK' || lastExtractionErrorCode === 'AUTH_REQUIRED') {
+            const plat = detectPlatform(resolvedUrl);
+            const err: any = new Error(
+                lastExtractionErrorCode === 'DATACENTER_BOT_BLOCK'
+                    ? (plat === 'youtube'
+                        ? 'Server IP requires YouTube verification — retrying directly via device connection.'
+                        : `Server IP was rate-limited by ${plat} — retrying directly via device connection.`)
+                    : `This ${plat === 'unknown' ? 'media' : plat} post appears private or requires sign-in.`,
+            );
+            err.errorCode = lastExtractionErrorCode;
+            throw err;
+        }
         const platform = detectPlatform(resolvedUrl, null);
         throw new Error(
             platform === 'unknown'

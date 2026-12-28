@@ -165,21 +165,29 @@ export class LinkedInPublisher implements PlatformPublisher {
         };
 
         if (input.format === 'video') {
+            input.onProgress?.(25, 'Uploading video to LinkedIn...');
             const v = input.media.find((m) => m.kind === 'video')!;
             post.content = { media: { id: await this.uploadVideo(author, v.url, token), title: (input.title || '').slice(0, 200) || undefined } };
         } else if (input.format === 'image') {
+            input.onProgress?.(35, 'Uploading image to LinkedIn...');
             const img = input.media.find((m) => m.kind === 'image')!;
             post.content = { media: { id: await this.uploadSimple('images', author, img.url, token), altText: img.altText } };
         } else if (input.format === 'document' || (input.format === 'carousel' && input.media.some((m) => m.kind === 'document'))) {
+            input.onProgress?.(35, 'Uploading document carousel to LinkedIn...');
             const doc = input.media.find((m) => m.kind === 'document')!;
             post.content = { media: { id: await this.uploadSimple('documents', author, doc.url, token), title: (input.title || input.platformMeta.documentTitle || 'Document').slice(0, 200) } };
         } else if (input.format === 'carousel') {
+            const imgs = input.media.filter((x) => x.kind === 'image');
             const images = [];
-            for (const m of input.media.filter((x) => x.kind === 'image')) {
+            for (let i = 0; i < imgs.length; i++) {
+                const m = imgs[i];
+                const pct = 20 + Math.round(((i + 1) / Math.max(1, imgs.length)) * 60);
+                input.onProgress?.(pct, `Uploading slide ${i + 1}/${imgs.length} to LinkedIn...`);
                 images.push({ id: await this.uploadSimple('images', author, m.url, token), ...(m.altText ? { altText: m.altText } : {}) });
             }
             post.content = { multiImage: { images } };
         }
+        input.onProgress?.(88, 'Publishing to LinkedIn...');
 
         const res = await providerFetch('linkedin', `${REST}/posts`, { method: 'POST', headers: headers(token), body: JSON.stringify(post) });
         if (!res.ok) throw providerFailure('linkedin', res, await readBody(res), 'LinkedIn post');

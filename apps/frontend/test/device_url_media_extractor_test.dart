@@ -49,5 +49,45 @@ void main() {
       expect(plan?['mode'], 'muxed_single');
       expect((plan?['video'] as Map)['url'], 'https://cdn/720');
     });
+
+    test('isSupportedSocialUrl recognizes all supported social media domains', () {
+      for (final u in const [
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+        'https://youtu.be/jNQXAC9IVRw',
+        'https://youtube.com/shorts/hbVNV68LKy4',
+        'https://www.instagram.com/reel/CNQceozHg0X/',
+        'https://www.facebook.com/upfifilmcenter/videos/873824632987719/',
+        'https://fb.watch/abc123/',
+        'https://www.linkedin.com/posts/fathom-marine-inc_activity-6566728183180255232-CXsJ/',
+        'https://www.tiktok.com/@viktor_a_tiktokon/video/7270204570503056672',
+        'https://x.com/spacex/status/1788310386846179345',
+        'https://www.threads.net/@joshgad/post/C0Zh23nx3j0/',
+        'https://www.threads.com/@zuck/post/C9abc123/',
+        'https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAA',
+        'https://t.snapchat.com/AbCdEf12',
+      ]) {
+        expect(DeviceUrlMediaExtractor.isSupportedSocialUrl(u), isTrue, reason: u);
+      }
+      expect(DeviceUrlMediaExtractor.isSupportedSocialUrl('https://example.com/file.mp4'), isFalse);
+    });
+
+    test('isStaticChromeAsset rejects Meta rsrc/favicon chrome loops and accepts real CDN videos', () {
+      expect(
+        DeviceUrlMediaExtractor.isStaticChromeAsset('https://static.cdninstagram.com/rsrc.php/y_/r/i8Ek3A1myhR.mp4'),
+        isTrue,
+      );
+      expect(
+        DeviceUrlMediaExtractor.isStaticChromeAsset('https://static.xx.fbcdn.net/rsrc.php/y1/r/ay1hV6OlegS.ico'),
+        isTrue,
+      );
+      expect(
+        DeviceUrlMediaExtractor.isStaticChromeAsset('https://bolt-gcdn.sc-cdn.net/y/spotlight_clip.mp4'),
+        isFalse,
+      );
+      expect(
+        DeviceUrlMediaExtractor.isStaticChromeAsset('https://scontent.cdninstagram.com/v/t50.2886-16/reel.mp4'),
+        isFalse,
+      );
+    });
   });
 }

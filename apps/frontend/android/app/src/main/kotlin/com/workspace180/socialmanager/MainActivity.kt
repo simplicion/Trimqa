@@ -391,10 +391,20 @@ class MainActivity : FlutterActivity() {
                         val text = call.argument<String>("text")
                         val title = call.argument<String>("title")
                         val mediaPath = call.argument<String>("mediaPath")
+                        val mediaPaths = call.argument<List<String>>("mediaPaths")?.filter { it.isNotBlank() } ?: emptyList()
                         val mimeType = call.argument<String>("mimeType") ?: "*/*"
 
                         try {
-                            val intent = Intent(Intent.ACTION_SEND).apply {
+                            val uris = ArrayList<Uri>()
+                            val allPaths = if (mediaPaths.isNotEmpty()) mediaPaths else listOfNotNull(mediaPath)
+                            for (p in allPaths) {
+                                val file = File(p)
+                                if (file.exists()) {
+                                    uris.add(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file))
+                                }
+                            }
+                            val action = if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND
+                            val intent = Intent(action).apply {
                                 if (!pkg.isNullOrEmpty()) {
                                     setPackage(pkg)
                                 }
@@ -406,17 +416,12 @@ class MainActivity : FlutterActivity() {
                                     putExtra(Intent.EXTRA_SUBJECT, title)
                                     putExtra(Intent.EXTRA_TITLE, title)
                                 }
-                                if (!mediaPath.isNullOrEmpty()) {
-                                    val file = File(mediaPath)
-                                    if (file.exists()) {
-                                        val uri: Uri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
+                                if (uris.size > 1) {
+                                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                } else if (uris.size == 1) {
+                                    putExtra(Intent.EXTRA_STREAM, uris[0])
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
@@ -592,6 +597,71 @@ class MainActivity : FlutterActivity() {
                                 .setContentIntent(pendingIntent)
                                 .build()
                             nm.notify(id, notification)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "showProgressNotification" -> {
+                        val tag = call.argument<String>("tag")?.trim().orEmpty()
+                        val title = call.argument<String>("title")?.trim().orEmpty()
+                        val body = call.argument<String>("body")?.trim().orEmpty()
+                        val route = call.argument<String>("route")?.trim().orEmpty()
+                        val progress = (call.argument<Int>("progress") ?: 0).coerceIn(0, 100)
+                        val max = (call.argument<Int>("max") ?: 100).coerceAtLeast(1)
+                        val id = if (tag.isNotEmpty()) (tag.hashCode() and 0x7fffffff) else 771001
+                        try {
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            val channelId = "trimqa_progress"
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                val existing = nm.getNotificationChannel(channelId)
+                                if (existing == null) {
+                                    val channel = NotificationChannel(
+                                        channelId,
+                                        "Trimqa Upload & Publish Progress",
+                                        NotificationManager.IMPORTANCE_LOW,
+                                    ).apply {
+                                        description = "Live upload and publish progress percentages."
+                                        setSound(null, null)
+                                    }
+                                    nm.createNotificationChannel(channel)
+                                }
+                            }
+                            val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                if (route.startsWith("/")) {
+                                    putExtra("trimqa_notification_route", route)
+                                }
+                            }
+                            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                            val pendingIntent = PendingIntent.getActivity(applicationContext, id, launchIntent, pendingFlags)
+                            val iconRes = resources.getIdentifier("ic_stat_render", "drawable", packageName)
+                                .let { if (it != 0) it else applicationInfo.icon }
+                            val ongoing = progress < max
+                            val builder = NotificationCompat.Builder(applicationContext, channelId)
+                                .setSmallIcon(iconRes)
+                                .setContentTitle(if (title.isNotEmpty()) title else "Publishing…")
+                                .setContentText(if (body.isNotEmpty()) "$progress% · $body" else "$progress%")
+                                .setPriority(NotificationCompat.PRIORITY_LOW)
+                                .setOnlyAlertOnce(true)
+                                .setSilent(true)
+                                .setOngoing(ongoing)
+                                .setAutoCancel(!ongoing)
+                                .setProgress(max, progress, false)
+                                .setContentIntent(pendingIntent)
+                            nm.notify(id, builder.build())
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "cancelNotification" -> {
+                        val tag = call.argument<String>("tag")?.trim().orEmpty()
+                        val id = if (tag.isNotEmpty()) (tag.hashCode() and 0x7fffffff) else 771001
+                        try {
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            nm.cancel(id)
                             result.success(true)
                         } catch (_: Throwable) {
                             result.success(false)

@@ -50,12 +50,46 @@ typedef NativeMuxFn = Future<String> Function({
 class DeviceUrlMediaExtractor {
   static const _desktopUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
+  static const _metaCrawlerUa =
+      'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)';
   static const _iosYtUa =
       'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
   static const _androidYtUa =
       'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip';
   static const _androidVrUa =
       'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
+
+  static bool isStaticChromeAsset(String rawUrl) {
+    final lower = rawUrl.toLowerCase();
+    return lower.contains('/rsrc.php') ||
+        lower.contains('static.cdninstagram.com/rsrc') ||
+        lower.contains('static.xx.fbcdn.net/rsrc') ||
+        lower.contains('favicon') ||
+        lower.contains('sprite') ||
+        lower.contains('blank.gif');
+  }
+
+  static bool isSupportedSocialUrl(String rawUrl) {
+    if (isYouTubeUrl(rawUrl)) return true;
+    final lower = rawUrl.toLowerCase();
+    return const [
+      'instagram.com',
+      'instagr.am',
+      'ig.me',
+      'facebook.com',
+      'fb.watch',
+      'fb.com',
+      'linkedin.com',
+      'lnkd.in',
+      'tiktok.com',
+      'x.com',
+      'twitter.com',
+      'threads.net',
+      'threads.com',
+      'snapchat.com',
+      't.snapchat.com',
+    ].any(lower.contains);
+  }
 
   static String? extractYouTubeVideoId(String rawUrl) {
     final trimmed = rawUrl.trim();
@@ -227,6 +261,12 @@ class DeviceUrlMediaExtractor {
       if (lower.contains('tiktok.com')) {
         return await _downloadTikTokOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
       }
+      if (lower.contains('threads.net') || lower.contains('threads.com')) {
+        return await _downloadThreadsOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
+      }
+      if (lower.contains('snapchat.com')) {
+        return await _downloadSnapchatOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
+      }
       return null;
     } catch (_) {
       await workDir.delete(recursive: true).catchError((_) => workDir);
@@ -244,6 +284,22 @@ class DeviceUrlMediaExtractor {
   }) async {
     final clients = [
       {
+        'id': '3',
+        'version': '20.10.38',
+        'ua': _androidYtUa,
+        'client': {
+          'clientName': 'ANDROID',
+          'clientVersion': '20.10.38',
+          'androidSdkVersion': 35,
+          'osName': 'Android',
+          'osVersion': '15',
+          'hl': 'en',
+          'gl': 'US',
+        },
+      },
+      {
+        'id': '5',
+        'version': '20.10.4',
         'ua': _iosYtUa,
         'client': {
           'clientName': 'IOS',
@@ -257,6 +313,8 @@ class DeviceUrlMediaExtractor {
         },
       },
       {
+        'id': '28',
+        'version': '1.60.19',
         'ua': _androidVrUa,
         'client': {
           'clientName': 'ANDROID_VR',
@@ -269,18 +327,8 @@ class DeviceUrlMediaExtractor {
         },
       },
       {
-        'ua': _androidYtUa,
-        'client': {
-          'clientName': 'ANDROID',
-          'clientVersion': '20.10.38',
-          'androidSdkVersion': 35,
-          'osName': 'Android',
-          'osVersion': '15',
-          'hl': 'en',
-          'gl': 'US',
-        },
-      },
-      {
+        'id': '7',
+        'version': '7.20250312.16.00',
         'ua': _desktopUa,
         'client': {
           'clientName': 'TVHTML5',
@@ -301,7 +349,12 @@ class DeviceUrlMediaExtractor {
             'videoId': videoId,
             'context': {'client': cfg['client']},
           },
-          options: Options(headers: {'Content-Type': 'application/json', 'User-Agent': ua}),
+          options: Options(headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': ua,
+            'X-YouTube-Client-Name': cfg['id'] as String,
+            'X-YouTube-Client-Version': cfg['version'] as String,
+          }),
         );
         final json = res.data;
         if (json == null) continue;
@@ -395,7 +448,44 @@ class DeviceUrlMediaExtractor {
         );
 
         onProgress?.call(78, 'Merging 1080p audio & video...');
-        await muxFn(videoPath: vTmp, audioPath: aTmp, destPath: outPath, useWebm: useWebm);
+        try {
+          await muxFn(videoPath: vTmp, audioPath: aTmp, destPath: outPath, useWebm: useWebm);
+        } catch (_) {
+          // If MediaMuxer fails on an incompatible stream/codec, fall back to a pre-muxed MP4 stream.
+          await File(vTmp).delete().catchError((_) => File(vTmp));
+          await File(aTmp).delete().catchError((_) => File(aTmp));
+          final muxedList = ((json['streamingData'] as Map?)?['formats'] as List?)
+                  ?.whereType<Map>()
+                  .map((m) => Map<String, dynamic>.from(m))
+                  .where((f) => f['url'] is String)
+                  .toList() ??
+              [];
+          muxedList.sort((x, y) => ((y['height'] as num?)?.toInt() ?? 0).compareTo((x['height'] as num?)?.toInt() ?? 0));
+          if (muxedList.isEmpty) rethrow;
+          final fallbackOut = '${workDir.path}/$safeTitle.mp4';
+          await _downloadStream(
+            dio: dio,
+            url: muxedList.first['url'] as String,
+            destPath: fallbackOut,
+            ua: ua,
+            onPct: (f) => onProgress?.call(78 + (f * 18).round(), 'Downloading compatible MP4 (${(f * 100).round()}%)...'),
+          );
+          final fallbackSize = await File(fallbackOut).length();
+          return DeviceExtractionResult(
+            title: rawTitle,
+            workDir: workDir.path,
+            files: [
+              DeviceExtractedMediaFile(
+                localPath: fallbackOut,
+                filename: '$safeTitle.mp4',
+                type: VaultItemType.video,
+                mimeType: 'video/mp4',
+                sizeBytes: fallbackSize,
+                durationMs: durationSec * 1000,
+              ),
+            ],
+          );
+        }
         await File(vTmp).delete().catchError((_) => File(vTmp));
         await File(aTmp).delete().catchError((_) => File(aTmp));
 
@@ -505,41 +595,60 @@ class DeviceUrlMediaExtractor {
     required Dio dio,
   }) async {
     onProgress?.call(25, 'Fetching Instagram media via device...');
-    final res = await dio.get<String>(url);
-    final finalUrl = res.realUri.toString();
-    final sc = RegExp(r'instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)', caseSensitive: false).firstMatch(finalUrl)?.group(1) ??
-        RegExp(r'instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)', caseSensitive: false).firstMatch(url)?.group(1);
-    if (sc == null) return null;
+    final scMatch = RegExp(r'instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)', caseSensitive: false).firstMatch(url);
+    var resolvedUrl = url;
+    if (scMatch == null) {
+      final probeRes = await dio.get<String>(url, options: Options(headers: {'User-Agent': _metaCrawlerUa}));
+      resolvedUrl = probeRes.realUri.toString();
+    }
+    final sc = RegExp(r'instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)', caseSensitive: false).firstMatch(resolvedUrl)?.group(1) ??
+        scMatch?.group(1);
 
-    final isReel = finalUrl.toLowerCase().contains('/reel') || url.toLowerCase().contains('/reel');
-    final urls = [
-      'https://www.instagram.com/${isReel ? 'reel' : 'p'}/$sc/embed/captioned/',
-      'https://www.instagram.com/p/$sc/embed/',
+    final isReel = resolvedUrl.toLowerCase().contains('/reel') || url.toLowerCase().contains('/reel');
+    final attempts = <({String ep, String ua})>[
+      (ep: resolvedUrl, ua: _metaCrawlerUa),
+      if (sc != null) (ep: 'https://www.instagram.com/${isReel ? 'reel' : 'p'}/$sc/embed/captioned/', ua: _desktopUa),
+      if (sc != null) (ep: 'https://www.instagram.com/p/$sc/embed/', ua: _desktopUa),
     ];
-    for (final ep in urls) {
+
+    for (final attempt in attempts) {
       try {
-        final r = await dio.get<String>(ep, options: Options(headers: {'Referer': 'https://www.instagram.com/'}));
+        final r = await dio.get<String>(
+          attempt.ep,
+          options: Options(headers: {'User-Agent': attempt.ua, 'Referer': 'https://www.instagram.com/'}),
+        );
         final html = r.data ?? '';
         final mediaList = <Map<String, String>>[];
         final seen = <String>{};
+        void addCandidate(String raw, String type, String ext, String mime) {
+          final u = _decodeEscaped(raw);
+          if (u.startsWith('http') && !isStaticChromeAsset(u) && seen.add(u)) {
+            mediaList.add({'url': u, 'type': type, 'ext': ext, 'mime': mime});
+          }
+        }
+
         for (final m in RegExp(r'"video_url"\s*:\s*"([^"]+)"').allMatches(html)) {
-          final u = _decodeEscaped(m.group(1)!);
-          if (u.startsWith('http') && seen.add(u)) mediaList.add({'url': u, 'type': 'video', 'ext': 'mp4', 'mime': 'video/mp4'});
+          addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
+        }
+        for (final m in RegExp(r'"url"\s*:\s*"(https?:[^"]+\.mp4[^"]*)"').allMatches(html)) {
+          addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
+        }
+        for (final m in RegExp(r'<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"', caseSensitive: false).allMatches(html)) {
+          addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
         }
         for (final m in RegExp(r'<video[^>]+src="([^"]+)"', caseSensitive: false).allMatches(html)) {
-          final u = _decodeEscaped(m.group(1)!);
-          if (u.startsWith('http') && seen.add(u)) mediaList.add({'url': u, 'type': 'video', 'ext': 'mp4', 'mime': 'video/mp4'});
+          addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
         }
         if (mediaList.isEmpty && !extractAudio) {
           for (final m in RegExp(r'"display_url"\s*:\s*"([^"]+)"').allMatches(html)) {
-            final u = _decodeEscaped(m.group(1)!);
-            if (u.startsWith('http') && !u.contains('logo') && seen.add(u)) {
-              mediaList.add({'url': u, 'type': 'image', 'ext': 'jpg', 'mime': 'image/jpeg'});
-            }
+            addCandidate(m.group(1)!, 'image', 'jpg', 'image/jpeg');
+          }
+          for (final m in RegExp(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', caseSensitive: false).allMatches(html)) {
+            addCandidate(m.group(1)!, 'image', 'jpg', 'image/jpeg');
           }
         }
         if (mediaList.isNotEmpty) {
-          final safe = 'instagram_$sc';
+          final safe = sc != null ? 'instagram_$sc' : 'instagram_media';
           return await _downloadCandidateList(mediaList, safe, 'Instagram Media', workDir, onProgress, dio);
         }
       } catch (_) {}
@@ -555,9 +664,14 @@ class DeviceUrlMediaExtractor {
     required Dio dio,
   }) async {
     onProgress?.call(25, 'Fetching Facebook video via device...');
-    for (final ep in [url, 'https://www.facebook.com/plugins/video.php?href=${Uri.encodeComponent(url)}&show_text=0']) {
+    final attempts = <({String ep, String ua})>[
+      (ep: url, ua: _metaCrawlerUa),
+      (ep: url, ua: _desktopUa),
+      (ep: 'https://www.facebook.com/plugins/video.php?href=${Uri.encodeComponent(url)}&show_text=0', ua: _desktopUa),
+    ];
+    for (final attempt in attempts) {
       try {
-        final r = await dio.get<String>(ep);
+        final r = await dio.get<String>(attempt.ep, options: Options(headers: {'User-Agent': attempt.ua}));
         final html = r.data ?? '';
         final title = _decodeEscaped(RegExp(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', caseSensitive: false).firstMatch(html)?.group(1) ?? 'Facebook Video');
         final patterns = [
@@ -572,7 +686,7 @@ class DeviceUrlMediaExtractor {
           final match = re.firstMatch(html);
           if (match != null) {
             final u = _decodeEscaped(match.group(1)!);
-            if (u.startsWith('http')) {
+            if (u.startsWith('http') && !isStaticChromeAsset(u)) {
               return await _downloadCandidateList(
                 [{'url': u, 'type': 'video', 'ext': 'mp4', 'mime': 'video/mp4'}],
                 sanitizeFilename(title, 'facebook_video'),
@@ -583,6 +697,105 @@ class DeviceUrlMediaExtractor {
               );
             }
           }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<DeviceExtractionResult?> _downloadThreadsOnDevice({
+    required String url,
+    required Directory workDir,
+    required bool extractAudio,
+    void Function(int, String)? onProgress,
+    required Dio dio,
+  }) async {
+    onProgress?.call(25, 'Fetching Threads media via device...');
+    final normalized = url.replaceFirst(RegExp(r'threads\.com', caseSensitive: false), 'threads.net');
+    final endpoints = <String>{url, normalized};
+    for (final ep in endpoints) {
+      for (final ua in [_metaCrawlerUa, _desktopUa]) {
+        try {
+          final r = await dio.get<String>(
+            ep,
+            options: Options(headers: {'User-Agent': ua, 'Referer': 'https://www.threads.net/'}),
+          );
+          final html = r.data ?? '';
+          final title = _decodeEscaped(RegExp(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', caseSensitive: false).firstMatch(html)?.group(1) ?? 'Threads Post');
+          final mediaList = <Map<String, String>>[];
+          final seen = <String>{};
+          void addCandidate(String raw, String type, String ext, String mime) {
+            final u = _decodeEscaped(raw);
+            if (u.startsWith('http') && !isStaticChromeAsset(u) && seen.add(u)) {
+              mediaList.add({'url': u, 'type': type, 'ext': ext, 'mime': mime});
+            }
+          }
+
+          for (final m in RegExp(r'"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"').allMatches(html)) {
+            addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
+          }
+          for (final m in RegExp(r'"video_url"\s*:\s*"([^"]+)"').allMatches(html)) {
+            addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
+          }
+          for (final m in RegExp(r'<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"', caseSensitive: false).allMatches(html)) {
+            addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
+          }
+          for (final m in RegExp(r'<video[^>]+src="([^"]+)"', caseSensitive: false).allMatches(html)) {
+            addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
+          }
+          if (mediaList.isEmpty && !extractAudio) {
+            for (final m in RegExp(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', caseSensitive: false).allMatches(html)) {
+              addCandidate(m.group(1)!, 'image', 'jpg', 'image/jpeg');
+            }
+          }
+          if (mediaList.isNotEmpty) {
+            return await _downloadCandidateList(mediaList, sanitizeFilename(title, 'threads_post'), title, workDir, onProgress, dio);
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  static Future<DeviceExtractionResult?> _downloadSnapchatOnDevice({
+    required String url,
+    required Directory workDir,
+    required bool extractAudio,
+    void Function(int, String)? onProgress,
+    required Dio dio,
+  }) async {
+    onProgress?.call(25, 'Fetching Snapchat Spotlight via device...');
+    for (final ua in [_desktopUa, _metaCrawlerUa]) {
+      try {
+        final r = await dio.get<String>(url, options: Options(headers: {'User-Agent': ua}));
+        final html = r.data ?? '';
+        final title = _decodeEscaped(RegExp(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', caseSensitive: false).firstMatch(html)?.group(1) ?? 'Snapchat Video');
+        final mediaList = <Map<String, String>>[];
+        final seen = <String>{};
+        void addCandidate(String raw, String type, String ext, String mime) {
+          final u = _decodeEscaped(raw);
+          if (u.startsWith('http') && !isStaticChromeAsset(u) && seen.add(u)) {
+            mediaList.add({'url': u, 'type': type, 'ext': ext, 'mime': mime});
+          }
+        }
+
+        for (final pat in [
+          RegExp(r'<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"', caseSensitive: false),
+          RegExp(r'<meta[^>]+(?:name|property)="twitter:player:stream"[^>]+content="([^"]+)"', caseSensitive: false),
+          RegExp(r'"contentUrl"\s*:\s*"(https?:[^"]+sc-cdn\.net[^"]+)"'),
+          RegExp(r'"(?:mediaUrl|videoUrl|playbackUrl)"\s*:\s*"(https?:[^"]+sc-cdn\.net[^"]+)"'),
+        ]) {
+          for (final m in pat.allMatches(html)) {
+            addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
+          }
+        }
+        if (mediaList.isEmpty && !extractAudio) {
+          for (final m in RegExp(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', caseSensitive: false).allMatches(html)) {
+            addCandidate(m.group(1)!, 'image', 'jpg', 'image/jpeg');
+          }
+        }
+        if (mediaList.isNotEmpty) {
+          return await _downloadCandidateList(mediaList, sanitizeFilename(title, 'snapchat_spotlight'), title, workDir, onProgress, dio);
         }
       } catch (_) {}
     }

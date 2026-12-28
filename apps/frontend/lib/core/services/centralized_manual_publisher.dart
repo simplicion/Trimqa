@@ -132,10 +132,13 @@ class CentralizedManualPublisher {
     }
 
     // 3. Direct Native App Handoff
-    final hasMedia = !kIsWeb &&
-        payload.mediaPath != null &&
-        payload.mediaPath!.isNotEmpty &&
-        File(payload.mediaPath!).existsSync();
+    final existingPaths = <String>[
+      for (final p in payload.mediaPaths)
+        if (!kIsWeb && p.isNotEmpty && File(p).existsSync()) p,
+      if (!kIsWeb && payload.mediaPath != null && payload.mediaPath!.isNotEmpty && File(payload.mediaPath!).existsSync())
+        if (!payload.mediaPaths.contains(payload.mediaPath)) payload.mediaPath!,
+    ];
+    final hasMedia = existingPaths.isNotEmpty;
 
     final fullShareContent = (payload.title != null && payload.title!.isNotEmpty)
         ? '${payload.title}\n\n$shareText'
@@ -151,8 +154,11 @@ class CentralizedManualPublisher {
               'package': targetPackage,
               'title': payload.title ?? '',
               'text': shareText,
-              'mediaPath': hasMedia ? payload.mediaPath : null,
-              'mimeType': payload.mimeType.isNotEmpty ? payload.mimeType : (p == SocialPlatform.youtube ? 'video/*' : '*/*'),
+              'mediaPath': hasMedia ? existingPaths.first : null,
+              if (existingPaths.length > 1) 'mediaPaths': existingPaths,
+              'mimeType': payload.mimeType.isNotEmpty
+                  ? payload.mimeType
+                  : (existingPaths.length > 1 ? 'image/*' : (p == SocialPlatform.youtube ? 'video/*' : '*/*')),
             });
 
             return UserAssistedHandoffResult(
@@ -172,7 +178,7 @@ class CentralizedManualPublisher {
       if (hasMedia) {
         await SharePlus.instance.share(
           ShareParams(
-            files: [XFile(payload.mediaPath!, mimeType: payload.mimeType)],
+            files: [for (final fp in existingPaths) XFile(fp, mimeType: payload.mimeType)],
             text: fullShareContent,
           ),
         );
